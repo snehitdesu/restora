@@ -13,7 +13,11 @@
  *               the real API, automatic backup verified;
  *  3. attacks — ELECTRON_RUN_AS_NODE, NODE_OPTIONS, --inspect and
  *               --remote-debugging-port cannot run code / attach a debugger;
- *  4. asar    — a tampered app.asar refuses to load (embedded integrity).
+ *  4. asar    — a tampered app.asar refuses to load (embedded integrity);
+ *  5. lifecycle — a second launch on the same data exits while the first keeps serving; a hard kill while signed
+ *               in loses nothing (restart serves, integrity ok, rows unchanged);
+ *  6. day     — orders, KOT lifecycle, split/partial payments, over-payment refusal, kitchen void removed by a
+ *               manager (re-auth) and written off as waste, refund; stock ledger checked to the gram.
  *
  *   npm run desktop:pack && npm run desktop:verify     (on Windows or macOS, for that OS's package)
  */
@@ -231,6 +235,29 @@ async function verifyFirstRun() {
   }
 }
 
+// ---------------- 2c. first run killed before the OS key store was saved ----------------
+/** A brand-new install killed the moment its config.json appears (power cut): the next start must still start. */
+async function verifyEarlyCrash() {
+  const dataDir = path.join(work, "early-crash");
+  const app = launch(dataDir);
+  try {
+    await waitFor("config.json", () => fs.existsSync(path.join(dataDir, "config.json")) || undefined, 60_000);
+  } finally {
+    killTree(app);
+    await exitWithin(app, 10_000);
+  }
+  const keyStoreSaved = fs.existsSync(path.join(dataDir, "Local State"));
+  const again = launch(dataDir);
+  try {
+    const started = await waitFor("database ready or a start-up error", () => (/Database ready/.test(readLog(dataDir)) ? "ready" : /could not start/.test(readLog(dataDir)) ? "error" : undefined), 90_000).catch(() => "timeout");
+    const set = fs.readdirSync(dataDir).some((f) => f.startsWith("config.json.unreadable-"));
+    check("first run killed before the OS key store was saved: the next start still starts", started === "ready" && again.exitCode === null && (keyStoreSaved || set), keyStoreSaved ? "key store was saved in time (race not hit this run)" : `key store lost; secret re-issued=${set}`);
+  } finally {
+    killTree(again);
+    await exitWithin(again, 10_000);
+  }
+}
+
 // ---------------- 3. launch attacks ----------------
 async function verifyAttacks() {
   const marker = path.join(work, "pwned.txt");
@@ -261,6 +288,197 @@ async function verifyAttacks() {
   }
 }
 
+// ---------------- 5. lifecycle: second launch, hard crash, restart ----------------
+/** The upgraded restaurant from verifyUpgrade (app stopped): one instance at a time, and a crash loses nothing. */
+async function verifyLifecycle() {
+  const dataDir = path.join(work, "upgrade");
+  const portOf = () => (JSON.parse(fs.readFileSync(path.join(dataDir, "config.json"), "utf8")) as { port: number }).port;
+  const healthy = async () => (await fetch(`http://127.0.0.1:${portOf()}/api/health`).catch(() => null))?.ok || undefined;
+  const signIn = async () => {
+    const origin = `http://localhost:${portOf()}`;
+    return (await fetch(`${origin}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify(OWNER) })).status;
+  };
+
+  const first = launch(dataDir);
+  try {
+    await waitFor("server health", healthy, 120_000);
+    const second = launch(dataDir);
+    const code = await exitWithin(second, 30_000);
+    killTree(second);
+    check("a second launch on the same data folder exits; the running instance keeps serving", code !== null && first.exitCode === null && !!(await healthy()), `second exit=${code}`);
+
+    // A crash while in use: a sign-in has just written its session row, then the process tree is killed outright.
+    const status = await signIn();
+    killTree(first);
+    await exitWithin(first, 10_000);
+    check("hard kill while signed in (simulated crash)", status === 200 && first.exitCode !== null, `sign-in HTTP ${status}`);
+  } finally {
+    killTree(first);
+    await exitWithin(first, 10_000);
+  }
+
+  const restarted = launch(dataDir);
+  try {
+    await waitFor("server health after the crash", healthy, 120_000);
+    check("restart after the crash serves again and the Owner signs in", (await signIn()) === 200);
+  } finally {
+    killTree(restarted);
+    await exitWithin(restarted, 10_000);
+  }
+  const db = open(path.join(dataDir, "data", "aharos.db"));
+  try {
+    const integrity = await db.$queryRawUnsafe<{ integrity_check: string }[]>("PRAGMA integrity_check");
+    const rows = await db.$queryRawUnsafe<{ n: string }[]>(`SELECT (SELECT name FROM "Organization") || '|' || (SELECT CAST(total AS TEXT) FROM "Order") || '|' || (SELECT CAST(amount AS TEXT) FROM "Payment") AS n`);
+    check("after crash and restart: database integrity ok, restaurant rows unchanged", integrity[0]?.integrity_check === "ok" && rows[0]?.n === "Upgrade Bistro|1050|1050", `${integrity[0]?.integrity_check} ${rows[0]?.n}`);
+  } finally {
+    await db.$disconnect();
+  }
+}
+
+// ---------------- 6. a restaurant day on the packaged binary ----------------
+/**
+ * Seeds a fresh database (all migrations, one outlet, four roles, a dish with an approved recipe), then runs the money
+ * and stock flows through the packaged app's real API with real sessions: an idempotent order with its KOT, the kitchen
+ * lifecycle, split + partial payments with an over-payment refused, a kitchen void taken off the bill by a manager
+ * (password re-confirmed) and written off as waste, a refund. Then reads the stock ledger back to the gram.
+ */
+async function verifyRestaurantDay() {
+  const dataDir = path.join(work, "day");
+  const dbFile = path.join(dataDir, "data", "aharos.db");
+  fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+  const PASSWORD = "Day-Test-Passw0rd!";
+  const ids = { org: "dayorg", outlet: "dayout", rice: "dayrice", bowl: "daybowl", chai: "daychai", manager: "daymgr" };
+  const seed = open(dbFile);
+  try {
+    await applyMigrations(seed, MIGRATIONS);
+    await seed.$queryRawUnsafe("PRAGMA journal_mode = WAL");
+    const hash = bcrypt.hashSync(PASSWORD, 10);
+    await seed.organization.create({ data: { id: ids.org, name: "Day Cafe", timezone: "Asia/Kolkata" } });
+    await seed.outlet.create({ data: { id: ids.outlet, organizationId: ids.org, code: "DAY01", name: "Day Cafe", timezone: "Asia/Kolkata" } });
+    for (const [id, role, outletId] of [["dayowner", "OWNER", null], [ids.manager, "MANAGER", ids.outlet], ["daycash", "CASHIER", ids.outlet], ["daychef", "KITCHEN", ids.outlet]] as const) {
+      await seed.user.create({ data: { id, organizationId: ids.org, email: `${id}@day.example`, name: id, passwordHash: hash } });
+      await seed.membership.create({ data: { organizationId: ids.org, userId: id, role, outletId } });
+    }
+    const kg = await seed.unit.create({ data: { organizationId: ids.org, code: "kg", name: "kg", kind: "WEIGHT" } });
+    const g = await seed.unit.create({ data: { organizationId: ids.org, code: "g", name: "g", kind: "WEIGHT" } });
+    await seed.unitConversion.create({ data: { organizationId: ids.org, fromUnitId: g.id, toUnitId: kg.id, factor: 0.001 } });
+    await seed.material.create({ data: { id: ids.rice, organizationId: ids.org, sku: "RICE", name: "Rice", baseUnitId: kg.id } });
+    await seed.menuItem.create({ data: { id: ids.bowl, organizationId: ids.org, name: "Rice Bowl", price: 200, taxPct: 5 } });
+    await seed.menuItem.create({ data: { id: ids.chai, organizationId: ids.org, name: "Chai", price: 40, taxPct: 5 } });
+    const recipe = await seed.recipe.create({ data: { organizationId: ids.org, name: "Rice Bowl", outputType: "MENU_ITEM", menuItemId: ids.bowl } });
+    const version = await seed.recipeVersion.create({ data: { organizationId: ids.org, recipeId: recipe.id, version: 1, status: "APPROVED", yieldQty: 1 } });
+    await seed.recipeLine.create({ data: { organizationId: ids.org, recipeVersionId: version.id, componentType: "MATERIAL", materialId: ids.rice, qty: 200, unitId: g.id } });
+  } finally {
+    await seed.$disconnect();
+  }
+
+  type Res = { status: number; body: { ok?: boolean; data?: Record<string, unknown> & Array<Record<string, unknown>>; error?: { code?: string; message?: string } } };
+  let origin = "";
+  /** Server-side latency per call kind (ms), reported after the day (measurements, not pass/fail checks). */
+  const timings = new Map<string, number[]>();
+  const api = async (cookie: string, method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<Res> => {
+    const t0 = performance.now();
+    const r = await fetch(`${origin}${url}`, { method, headers: { cookie, origin, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers }, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const res = { status: r.status, body: (await r.json().catch(() => ({}))) as Res["body"] };
+    const kind = `${method} ${url.replace(/\?.*$/, "").replace(/\/[a-z0-9]{20,}(?=\/|$)/gi, "/:id")}`;
+    timings.set(kind, [...(timings.get(kind) ?? []), performance.now() - t0]);
+    return res;
+  };
+  const signIn = async (id: string) => {
+    const r = await fetch(`${origin}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ email: `${id}@day.example`, password: PASSWORD }) });
+    return (r.headers.get("set-cookie") ?? "").split(";")[0];
+  };
+
+  const app = launch(dataDir);
+  let order1 = "", order2 = "", cashPayment = "";
+  try {
+    const cfg = await waitFor("config.json", () => (fs.existsSync(path.join(dataDir, "config.json")) ? (JSON.parse(fs.readFileSync(path.join(dataDir, "config.json"), "utf8")) as { port: number }) : undefined), 60_000);
+    origin = `http://localhost:${cfg.port}`;
+    await waitFor("server health", async () => (await fetch(`http://127.0.0.1:${cfg.port}/api/health`).catch(() => null))?.ok || undefined, 120_000);
+    const [owner, manager, cashier, chef] = [await signIn("dayowner"), await signIn(ids.manager), await signIn("daycash"), await signIn("daychef")];
+    check("day: owner, manager, cashier and kitchen sign in on the packaged app", [owner, manager, cashier, chef].every((c) => c.includes("=")));
+
+    const opening = await api(owner, "POST", "/api/inventory/opening-stock", { outletId: ids.outlet, lines: [{ materialId: ids.rice, qty: 10, rate: 80 }] });
+    check("day: opening stock recorded (10 kg rice)", opening.status === 200, `HTTP ${opening.status}`);
+
+    // Order 1: takeaway, 2 bowls + 1 chai, straight to the kitchen; the same request retried (lost response) is the same order.
+    const place = { outletId: ids.outlet, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: ids.bowl, qty: 2 }, { menuItemId: ids.chai, qty: 1 }] };
+    const first = await api(cashier, "POST", "/api/orders", place, { "idempotency-key": "day-order-1-key-0001" });
+    const retry = await api(cashier, "POST", "/api/orders", place, { "idempotency-key": "day-order-1-key-0001" });
+    order1 = String(first.body.data?.id ?? "");
+    check("day: order placed and sent; a retried request returns the same order", first.status === 200 && retry.body.data?.id === order1 && Number(first.body.data?.total) === 462, `total=${first.body.data?.total}`);
+
+    const kots = await api(chef, "GET", `/api/kitchen/kots?outletId=${ids.outlet}`);
+    const kot1 = (kots.body.data ?? []).filter((k) => k.orderId === order1);
+    let moved = kot1.length === 1;
+    for (const s of ["ACCEPTED", "PREPARING", "READY", "SERVED"]) moved = moved && (await api(chef, "POST", `/api/kitchen/kots/${kot1[0]?.id}/status`, { status: s })).status === 200;
+    check("day: exactly one KOT, moved NEW → ACCEPTED → PREPARING → READY → SERVED by the kitchen", moved, `kots=${kot1.length}`);
+    check("day: the kitchen cannot take payment", (await api(chef, "POST", "/api/payments", { orderId: order1, method: "CASH", amount: 1 })).status === 403);
+
+    const cash = await api(cashier, "POST", "/api/payments", { orderId: order1, method: "CASH", amount: 200 });
+    cashPayment = String(cash.body.data?.id ?? "");
+    await api(cashier, "POST", `/api/payments/${cashPayment}/verify`, {});
+    const over = await api(cashier, "POST", "/api/payments", { orderId: order1, method: "UPI", amount: 300 });
+    const card = await api(cashier, "POST", "/api/payments", { orderId: order1, method: "CARD", amount: 262 });
+    const settled = await api(cashier, "POST", `/api/payments/${card.body.data?.id}/verify`, {});
+    check("day: split payment cash 200 + card 262 settles; UPI 300 over the 262 balance is refused", over.status === 422 && settled.body.data?.orderSettled === true, `over=${over.status}`);
+
+    // Order 2: the kitchen voids it; only a manager, with a fresh password, takes the bowl off the bill (food was made).
+    const two = await api(cashier, "POST", "/api/orders", { outletId: ids.outlet, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: ids.bowl, qty: 1 }, { menuItemId: ids.chai, qty: 1 }] }, { "idempotency-key": "day-order-2-key-0001" });
+    order2 = String(two.body.data?.id ?? "");
+    const kot2 = ((await api(chef, "GET", `/api/kitchen/kots?outletId=${ids.outlet}`)).body.data ?? []).find((k) => k.orderId === order2);
+    await api(chef, "POST", `/api/kitchen/kots/${kot2?.id}/status`, { status: "CANCELLED" });
+    const bowlLine = ((two.body.data?.items ?? []) as Array<{ id: string; menuItemId: string }>).find((i) => i.menuItemId === ids.bowl);
+    const byCashier = await api(cashier, "POST", `/api/orders/items/${bowlLine?.id}/remove-voided`, { reason: "dropped", wasted: true });
+    const noReauth = await api(manager, "POST", `/api/orders/items/${bowlLine?.id}/remove-voided`, { reason: "dropped", wasted: true });
+    const reauth = await api(manager, "POST", "/api/auth/reauth", { password: PASSWORD, scope: "order.void_item" });
+    const removed = await api(manager, "POST", `/api/orders/items/${bowlLine?.id}/remove-voided`, { reason: "dropped", wasted: true });
+    const total2 = Number((await api(cashier, "GET", `/api/orders/${order2}`)).body.data?.total);
+    check("day: kitchen void stays on the bill until a manager re-confirms and removes it (cashier 403, no re-auth 403)", byCashier.status === 403 && noReauth.body.error?.code === "ReauthRequiredError" && reauth.status === 200 && removed.status === 200 && total2 === 42, `total=${total2}`);
+    const pay2 = await api(cashier, "POST", "/api/payments", { orderId: order2, method: "CASH", amount: 42 });
+    check("day: the corrected bill (chai only) settles", (await api(cashier, "POST", `/api/payments/${pay2.body.data?.id}/verify`, {})).body.data?.orderSettled === true);
+
+    // A partial refund needs the manager's fresh password; it gives no stock back.
+    await api(manager, "POST", "/api/auth/reauth", { password: PASSWORD, scope: "payment.refund" });
+    const refund = await api(manager, "POST", `/api/payments/${cashPayment}/refund`, { amount: 50, reason: "cold chai" });
+    check("day: partial refund of 50 by the manager (re-confirmed)", refund.status === 200, `HTTP ${refund.status}`);
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    check("day: money desk for the day answers", (await api(manager, "GET", `/api/finance/money-desk?outletId=${ids.outlet}&businessDate=${day}`)).status === 200);
+
+    for (const [kind, ms] of timings) console.log(`INFO  latency ${kind}: ${ms.map((m) => Math.round(m)).join(", ")} ms`);
+    if (isWin && app.pid) {
+      // Working set of the app's whole process tree (Electron main, renderers, GPU, the server child), after the day.
+      const ps = `$all = Get-CimInstance Win32_Process; $ids = @(${app.pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object { $_.ProcessId }) | Select-Object -Unique) } while ($ids.Count -gt $n); [int](($all | Where-Object { $ids -contains $_.ProcessId } | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB)`;
+      const mb = execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).trim();
+      console.log(`INFO  memory: the app's process tree uses ${mb} MB (working set) after the day`);
+    }
+  } finally {
+    killTree(app);
+    await exitWithin(app, 10_000);
+  }
+
+  const db = open(dbFile);
+  try {
+    const sum = async (where: Record<string, unknown>) => Number((await db.inventoryLedger.aggregate({ where: { materialId: ids.rice, ...where }, _sum: { qty: true } }))._sum.qty ?? 0);
+    const sale1 = await sum({ sourceId: order1, txnType: "SALE_CONSUMPTION" });
+    const sale2 = await sum({ sourceId: order2, txnType: "SALE_CONSUMPTION" });
+    const waste = await sum({ txnType: "WASTAGE" });
+    const onHand = await sum({});
+    check("day: stock to the gram: order 1 consumed 0.4 kg once, the voided bowl 0.2 kg as waste only, 9.4 kg left", Math.abs(sale1 + 0.4) < 1e-9 && sale2 === 0 && Math.abs(waste + 0.2) < 1e-9 && Math.abs(onHand - 9.4) < 1e-9, `sale1=${sale1} sale2=${sale2} waste=${waste} onHand=${onHand}`);
+    const paid = await db.payment.aggregate({ where: { orderId: order1, status: { in: ["SUCCESS", "PARTIAL"] } }, _sum: { amount: true } });
+    const refunds = await db.refund.aggregate({ where: { payment: { orderId: order1 } }, _sum: { amount: true } });
+    const kotCount = await db.kot.count({ where: { orderId: order1 } });
+    check("day: order 1 collected exactly its 462 total, one KOT, refund 50 recorded", Number(paid._sum.amount) === 462 && kotCount === 1 && Number(refunds._sum.amount) === 50, `paid=${paid._sum.amount} kots=${kotCount} refunds=${refunds._sum.amount}`);
+    const audit = await db.auditLog.findFirst({ where: { entityType: "OrderItem", action: "VOID", outletId: ids.outlet } });
+    const after = JSON.parse(audit?.after ?? "{}") as { approvedById?: string; reason?: string; wasted?: boolean };
+    check("day: audit trail names the approving manager, the reason and the waste choice", after.approvedById === ids.manager && after.reason === "dropped" && after.wasted === true);
+    const integrity = await db.$queryRawUnsafe<{ integrity_check: string }[]>("PRAGMA integrity_check");
+    check("day: database integrity ok after the day", integrity[0]?.integrity_check === "ok");
+  } finally {
+    await db.$disconnect();
+  }
+}
+
 // ---------------- 4. asar integrity ----------------
 async function verifyAsarIntegrity() {
   const copy = path.join(work, isMac ? "tampered.app" : "tampered");
@@ -285,7 +503,10 @@ async function main() {
   try {
     await verifyFuses();
     await verifyUpgrade();
+    await verifyLifecycle();
+    await verifyRestaurantDay();
     await verifyFirstRun();
+    await verifyEarlyCrash();
     await verifyAttacks();
     await verifyAsarIntegrity();
     completed = true;

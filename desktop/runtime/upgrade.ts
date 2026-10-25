@@ -23,7 +23,10 @@ export async function upgradeDatabase(opts: { db: SqlClient; open: ClientFactory
   const before = await inspectMigrations(db, migrations);
   if (before.problems.length) throw new MigrationRefusedError(before.problems);
   let backup: BackupManifest | null = null;
-  if (before.pending.length && before.state === "managed") {
+  // Back up existing data only. A first initialization interrupted before its first migration committed leaves the
+  // empty migration-history table and nothing else (each migration is its own transaction): there is no data to
+  // protect, and its copy can never pass verification (no core tables), which stopped every later start (2026-10-25).
+  if (before.pending.length && before.state === "managed" && before.applied.length > 0) {
     backup = await createVerifiedBackup({ db, open: opts.open, backupDir: opts.backupDir, reason: "pre-migration", appVersion: opts.appVersion });
   }
   // WAL: readers never block the writer; persists in the file header.

@@ -13,7 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
-import { applyMigrations, checksumOf, inspectMigrations, loadMigrations, MigrationRefusedError, type Migration } from "../../desktop/runtime/migrator";
+import { applyMigrations, checksumOf, inspectMigrations, loadMigrations, MigrationRefusedError, MIGRATIONS_TABLE_DDL, type Migration } from "../../desktop/runtime/migrator";
 import { createVerifiedBackup, sqliteUrl, verifyBackupFile, type ClientFactory } from "../../desktop/runtime/backup";
 import { upgradeDatabase } from "../../desktop/runtime/upgrade";
 import { RestoreRolledBackError, swapInDatabase } from "../../desktop/runtime/restore";
@@ -137,6 +137,22 @@ describe.skipIf(process.env.TEST_DATABASE_URL?.startsWith("postgres"))("desktop 
     const old = open(recovered);
     expect(await inspectMigrations(old, PREVIOUS_RELEASE)).toMatchObject({ state: "managed", pending: [], problems: [] });
     expect(await snapshot(old)).toEqual(before);
+  });
+
+  // 2026-10-25 (desktop:verify): a first start killed before its first migration committed left only the empty
+  // migration-history table; the pre-migration backup of it could never verify, so the app never started again.
+  it("an initialization interrupted before its first migration finishes on the next start, with nothing to back up", async () => {
+    const file = path.join(tmp, "interrupted-first-run.db");
+    const db = open(file);
+    await db.$executeRawUnsafe(MIGRATIONS_TABLE_DDL); // the migrator's first step: the history table, nothing else committed
+    const before = await inspectMigrations(db, MIGRATIONS);
+    expect(before).toMatchObject({ state: "managed", applied: [], problems: [] });
+    const backupDir = path.join(tmp, "interrupted-backups");
+    const r = await upgradeDatabase({ db, open, migrations: MIGRATIONS, backupDir, appVersion: "test" });
+    expect(r.backup).toBeNull();
+    expect(r.pending).toEqual([]);
+    expect(r.applied).toHaveLength(MIGRATIONS.length);
+    expect(fs.existsSync(backupDir) ? fs.readdirSync(backupDir) : []).toEqual([]);
   });
 
   it("refuses a database from a newer version without taking a backup or touching it", async () => {

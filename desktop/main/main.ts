@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SESSION_COOKIE } from "@/constants/auth";
-import { dataPaths, ensureDirs, loadOrCreateConfig, prismaEngineFile, readSecret, saveConfig, type DataPaths, type DesktopConfig, type SecretCodec } from "./config";
+import { dataPaths, ensureDirs, loadOrCreateConfig, prismaEngineFile, readOrRecoverSecret, saveConfig, type DataPaths, type DesktopConfig, type SecretCodec } from "./config";
 import { createLogger, type Logger } from "./log";
 import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, parseReauthReply, restoreAuthorizationFrom, splitStarterChoice, validatePrinterName, validateSetupInput, type ReauthOutcome, type RestoreAuthorization } from "./policy";
 import { AharosServer, anyFreePort, DbTool, DbToolError, portFree } from "./processes";
@@ -68,7 +68,10 @@ const timings: Record<string, number> = {};
 const mark = (k: string) => (timings[k] = Date.now() - T0);
 
 if (!app.requestSingleInstanceLock()) {
-  app.quit();
+  // exit, not quit: a quitting browser process writes Chromium's "Local State" on its way out, and on a brand-new
+  // install that file did not exist yet: the second launch stored ITS own safeStorage key there, so the running
+  // instance's secret could no longer be decrypted after a restart (desktop:verify 2026-10-25).
+  app.exit(0);
 } else {
   app.on("second-instance", () => {
     const w = mainWindow ?? splash;
@@ -279,7 +282,10 @@ async function boot() {
     decrypt: (v) => safeStorage.decryptString(Buffer.from(v, "base64")),
   };
   config = loadOrCreateConfig(paths.config, codec).config;
-  const authSecret = readSecret(config, codec);
+  const read = readOrRecoverSecret(paths.config, config, codec);
+  config = read.config;
+  const authSecret = read.secret;
+  if (read.recovered) log.warn("The install secret could not be decrypted (for example the previous run ended before the OS key store was saved); a new one was issued. Staff sign in again; re-enter any integration keys. The old config.json was kept as config.json.unreadable-*.");
   if (!(await portFree(config.port))) {
     const old = config.port;
     config.port = await anyFreePort();

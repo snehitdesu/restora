@@ -97,6 +97,32 @@ export function readSecret(config: DesktopConfig, codec: SecretCodec): string {
   return config.secret.value;
 }
 
+/**
+ * The secret, or a fresh one when the stored one cannot be decrypted.
+ *
+ * Electron's safeStorage key lives in Chromium's "Local State" file, which Chromium writes lazily. A brand-new install
+ * killed in its first seconds (crash, power cut) kept a config.json whose secret was encrypted with a key that never
+ * reached the disk, or that a second launch replaced with its own; every later start failed to decrypt it and the app
+ * could not start at all (desktop:verify 2026-10-25). A secret this machine and user cannot decrypt never becomes
+ * readable again (the same holds for a data folder copied to another PC or user), so refusing to start only keeps the
+ * restaurant closed. Instead the config is set aside (`.unreadable-<time>`, never deleted, so the old secret can still
+ * be put back by hand) and a new secret is issued, keeping the install id, port, window and printer settings. Sessions
+ * end (staff sign in again) and any integration key saved under the old secret must be re-entered. The restaurant's
+ * data is not touched. When the OS key store itself is unavailable, nothing is reset: the error stands.
+ */
+export function readOrRecoverSecret(file: string, config: DesktopConfig, codec: SecretCodec, now = new Date()): { secret: string; config: DesktopConfig; recovered: boolean } {
+  try {
+    return { secret: readSecret(config, codec), config, recovered: false };
+  } catch (e) {
+    if (config.secret.enc !== "dpapi" || !codec.available) throw e;
+  }
+  fs.renameSync(file, `${file}.unreadable-${now.getTime()}`);
+  const secret = randomBytes(48).toString("base64url");
+  const fresh: DesktopConfig = { ...config, secret: { enc: "dpapi", value: codec.encrypt(secret) } };
+  saveConfig(file, fresh);
+  return { secret, config: fresh, recovered: true };
+}
+
 /** Atomic write (temp file + rename) so a crash never leaves a half-written config. */
 export function saveConfig(file: string, config: DesktopConfig): void {
   const tmp = `${file}.tmp`;

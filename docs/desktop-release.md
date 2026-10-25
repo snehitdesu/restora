@@ -8,6 +8,14 @@ Status as of 2026-10-04. What is **implemented and verified**, and what is
 `%LOCALAPPDATA%\Programs\Aharos`) and `Aharos-Portable-<version>.exe`.
 `npm run desktop:pack` → `dist-desktop/win-unpacked/` (same app, no installer).
 
+**Portable and installed builds share one data folder (finding 2026-10-25).** The portable exe is the same app: it
+stores its database in `%APPDATA%\Aharos` like the installed copy (only `AHAROS_DATA_DIR`, a test hook, changes that).
+So on a restaurant's computer, starting a portable build **is** starting the restaurant's database: a newer portable
+version migrates it (after its verified pre-migration backup), and an installed copy older than the database then
+refuses to start. The single-instance lock stops the two running at the same time on the same data. Rule for
+Coders' Cafe: use only the installer on the café computer; use the portable build only on other machines. Giving the
+portable build its own data folder would change upgrade semantics for existing users and needs an explicit decision.
+
 **macOS (configured, NOT yet verified on a Mac — see below).**
 `npm run desktop:dist:mac` (on a Mac) → `dist-desktop/RESTORA-<version>-mac-<arch>.dmg`;
 `npm run desktop:pack` on a Mac → `dist-desktop/mac-arm64/RESTORA.app` (Apple

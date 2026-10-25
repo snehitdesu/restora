@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, parseReauthReply, restoreAuthorizationFrom, splitStarterChoice, validatePrinterName, validateSetupInput } from "../../desktop/main/policy";
-import { dataPaths, loadOrCreateConfig, prismaEngineFile, readSecret, type SecretCodec } from "../../desktop/main/config";
+import { dataPaths, loadOrCreateConfig, prismaEngineFile, readOrRecoverSecret, readSecret, type SecretCodec } from "../../desktop/main/config";
 import { sqliteUrl } from "../../desktop/runtime/backup";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aharos-shell-"));
@@ -103,6 +103,36 @@ describe("config.json", () => {
     const b = loadOrCreateConfig(file, codec);
     expect(b.created).toBe(false);
     expect(readSecret(b.config, codec)).toBe(secret);
+  });
+  describe("a secret this machine cannot decrypt (first run killed before its key store was saved, or overwritten)", () => {
+    const lostKey: SecretCodec = { ...codec, decrypt: () => { throw new Error("Error while decrypting the ciphertext provided to safeStorage.decryptString."); } };
+    it("sets the config aside, issues a new secret, keeps the install's settings", () => {
+      const file = path.join(tmp, "lost-key.json");
+      const { config } = loadOrCreateConfig(file, codec);
+      config.port = 41_234;
+      fs.writeFileSync(file, JSON.stringify(config));
+      const r = readOrRecoverSecret(file, config, lostKey);
+      expect(r.recovered).toBe(true);
+      expect(r.secret.length).toBeGreaterThanOrEqual(64);
+      expect(r.config.installId).toBe(config.installId);
+      expect(r.config.port).toBe(41_234);
+      expect(readSecret(loadOrCreateConfig(file, codec).config, codec)).toBe(r.secret); // the new secret is what is on disk now
+      expect(fs.readdirSync(tmp).some((f) => f.startsWith("lost-key.json.unreadable-"))).toBe(true); // the old one is kept
+    });
+    it("the OS key store itself unavailable: nothing is reset, the error stands", () => {
+      const file = path.join(tmp, "keep.json");
+      const { config } = loadOrCreateConfig(file, codec);
+      const before = fs.readFileSync(file, "utf8");
+      expect(() => readOrRecoverSecret(file, config, { ...lostKey, available: false })).toThrow(/operating system key store/);
+      expect(fs.readFileSync(file, "utf8")).toBe(before);
+    });
+    it("a readable secret is returned untouched", () => {
+      const file = path.join(tmp, "fine.json");
+      const { config } = loadOrCreateConfig(file, codec);
+      const r = readOrRecoverSecret(file, config, codec);
+      expect(r.recovered).toBe(false);
+      expect(r.secret).toBe(readSecret(config, codec));
+    });
   });
   it("moves a corrupt config aside instead of silently discarding it", () => {
     const file = path.join(tmp, "corrupt.json");
