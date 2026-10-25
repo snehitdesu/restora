@@ -1,6 +1,6 @@
 {
   "name": "aharos",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "private": true,
   "description": "RESTORA — The Operating System for Restaurants",
   "scripts": {
