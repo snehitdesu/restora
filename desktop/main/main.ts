@@ -7,7 +7,7 @@
  * See docs/desktop-architecture.md.
  */
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,6 +17,7 @@ import { createLogger, type Logger } from "./log";
 import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, parseReauthReply, restoreAuthorizationFrom, splitStarterChoice, validatePrinterName, validateSetupInput, type ReauthOutcome, type RestoreAuthorization } from "./policy";
 import { AharosServer, anyFreePort, DbTool, DbToolError, portFree } from "./processes";
 import { listPrinters, MockPrinterDriver, SystemPrinterDriver, testPage, type PrinterDriver } from "./hardware";
+import { agentCaller, PrintAgent } from "./printAgent";
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
 
@@ -64,6 +65,9 @@ let mainWindow: BrowserWindow | null = null;
 let splash: BrowserWindow | null = null;
 let origin = "";
 let quitting = false;
+let printAgent: PrintAgent | null = null;
+/** Per launch, given only to the server process: authenticates the print agent (api/desktop/print-agent). */
+const printAgentToken = randomBytes(32).toString("hex");
 const timings: Record<string, number> = {};
 const mark = (k: string) => (timings[k] = Date.now() - T0);
 
@@ -299,7 +303,7 @@ async function boot() {
     NEXT_TELEMETRY_DISABLED: "1",
     DATABASE_URL: sqliteUrl(paths.dbFile),
     ...prismaEngineEnv(),
-    AUTH_SECRET: authSecret, EXPORT_DIR: paths.exports, RATE_LIMIT_STORE: "memory", AHAROS_DESKTOP: "1", AHAROS_INSTALL_ID: config.installId, AHAROS_SECURE_STORAGE: codec.available ? "1" : "0" });
+    AUTH_SECRET: authSecret, EXPORT_DIR: paths.exports, RATE_LIMIT_STORE: "memory", AHAROS_DESKTOP: "1", AHAROS_INSTALL_ID: config.installId, AHAROS_SECURE_STORAGE: codec.available ? "1" : "0", AHAROS_PRINT_AGENT_TOKEN: printAgentToken });
 
   setSplashStatus("Checking restaurant database…");
   const tool = new DbTool(serverDir, toolEnv(), log);
@@ -321,6 +325,7 @@ async function boot() {
     mark("serverReady");
     log.info(`Aharos server ready on loopback in ${ms} ms`);
     createMainWindow();
+    startPrintAgent();
 
     // Automatic verified backup (background; VACUUM INTO is safe while the server runs).
     const last = config.lastAutoBackupAt ? Date.parse(config.lastAutoBackupAt) : 0;
@@ -526,6 +531,24 @@ async function restoreFromBackup() {
 
 // ---------------- hardware IPC ----------------
 
+/** Prints the server's Windows-printer jobs (automatic KOTs, receipts, test pages) silently (printAgent.ts). */
+function startPrintAgent() {
+  printAgent = new PrintAgent({
+    call: agentCaller(() => server?.origin ?? null, printAgentToken),
+    listPrinters: async () => {
+      const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+      if (!wc) throw new Error("no app window to read the Windows printers from");
+      return (await listPrinters(wc)).map((p) => p.name);
+    },
+    print: async (job) => {
+      const r = await new SystemPrinterDriver(job.printerName, "ticket").print({ kind: job.kind === "KOT" ? "kot" : job.kind === "TEST" ? "test" : "receipt", title: `RESTORA ${job.kind}`, html: job.html });
+      return r.ok ? { ok: true, simulated: r.simulated } : { ok: false, error: r.error, retryable: r.retryable };
+    },
+    log,
+  });
+  printAgent.start();
+}
+
 function printerDriver(name: string | null): PrinterDriver {
   return name ? new SystemPrinterDriver(name) : new MockPrinterDriver(paths.printSpool);
 }
@@ -601,5 +624,7 @@ app.on("before-quit", (e) => {
   e.preventDefault();
   quitting = true;
   log?.info("Shutting down");
-  void server.stop().finally(() => app.quit());
+  void (printAgent?.stop() ?? Promise.resolve())
+    .then(() => server?.stop())
+    .finally(() => app.quit());
 });

@@ -8,9 +8,19 @@
  *    `kot:<kot>:<printer>` job ever (a double tap / repeated auto-print
  *    returns the existing job). Reprints are separate jobs that need a reason
  *    and are audited.
- *  - KOT routing: a KOT printer with `station` set prints that station's
- *    tickets; without it, every station's.
+ *  - KOT routing: a KOT (or BOTH) printer with `station` set prints that
+ *    station's tickets; without it, every station's. A BOTH printer is one
+ *    physical printer for receipts and kitchen tickets.
  *  - SIMULATED printers (no hardware) mark jobs SIMULATED — never PRINTED.
+ *  - WINDOWS printers (RESTORA Desktop: a USB printer on its Windows driver):
+ *    this server cannot reach them. The job is stored QUEUED with its page
+ *    (html.ts); the desktop app claims it (PRINTING), prints it silently to the
+ *    named Windows printer and reports back. Windows accepting the job is
+ *    SPOOLED — never PRINTED: nothing tells RESTORA that paper came out.
+ *    Automatic retries only follow a failure the desktop app reports (nothing
+ *    was handed to Windows), are bounded, and stop after a few minutes so a
+ *    ticket is never printed long after the order. A job whose outcome is
+ *    unknown (the app stopped mid-print) is never retried automatically.
  */
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
@@ -22,24 +32,47 @@ import { assertCan, can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { getOrderBill, orderRef } from "@/server/services/bill";
 import { bytes, kotDoc, plain, receiptDoc, testDoc, type Doc } from "@/integrations/printer/escpos";
+import { docToHtml } from "@/integrations/printer/html";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
+import { systemContext } from "@/server/auth/context";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
 export const MAX_PRINT_ATTEMPTS = 5;
 
+/** Printers that print receipts / kitchen tickets (BOTH = one printer for both). */
+const RECEIPT_ROLES = ["RECEIPT", "BOTH"];
+const KOT_ROLES = ["KOT", "BOTH"];
+
+/** Windows printers: delay before automatic retry n (after the desktop app reported that nothing reached Windows). */
+export const WINDOWS_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000] as const;
+/**
+ * A Windows job the desktop app has not taken within this long is not printed automatically any more (RESTORA was
+ * closed, or the printer was switched off in RESTORA): yesterday's kitchen ticket must not come out at today's start.
+ * It stays in the print queue as FAILED, to print again by hand if still needed.
+ */
+export const WINDOWS_AUTO_PRINT_WINDOW_MS = 5 * 60_000;
+export const WINDOWS_NOT_TAKEN = "Not printed automatically: RESTORA Desktop did not take it within 5 minutes (closed?). Print again if it is still needed";
+export const WINDOWS_OUTCOME_UNKNOWN = "RESTORA stopped while sending this to Windows: it may or may not have printed. Check the paper before printing again";
+
+/** A Windows printer name as Windows lists it (no control characters). */
+const windowsName = z.string().trim().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/, "Invalid Windows printer name");
+
 const printerSchema = z
   .object({
     outletId: z.string().min(1),
     name: z.string().trim().min(1).max(60),
-    role: z.enum(["RECEIPT", "KOT"]),
+    role: z.enum(["RECEIPT", "KOT", "BOTH"]),
     station: z.string().trim().min(1).max(40).nullish(),
-    transport: z.enum(["NETWORK_ESCPOS", "SIMULATED"]),
+    transport: z.enum(["NETWORK_ESCPOS", "WINDOWS", "SIMULATED"]),
     host: z.string().trim().max(45).nullish(),
     port: z.number().int().min(1).max(65535).default(9100),
+    windowsPrinterName: windowsName.nullish(),
     width: z.number().int().min(24).max(64).default(42),
+    paperWidthMm: z.union([z.literal(58), z.literal(80)]).optional(),
     cashDrawer: z.boolean().default(false),
     autoPrint: z.boolean().default(true),
+    autoReceipt: z.boolean().default(false),
     active: z.boolean().default(true),
   })
   .strict();
@@ -48,18 +81,28 @@ const patchSchema = printerSchema.omit({ outletId: true }).partial().strict();
 type PrinterRow = Awaited<ReturnType<PrismaClient["printer"]["findUniqueOrThrow"]>>;
 
 const view = (p: PrinterRow) => ({
-  id: p.id, outletId: p.outletId, name: p.name, role: p.role, station: p.station, transport: p.transport, host: p.host, port: p.port, width: p.width,
-  cashDrawer: p.cashDrawer, autoPrint: p.autoPrint, active: p.active, lastStatus: p.lastStatus, lastError: p.lastError, lastSeenAt: p.lastSeenAt,
+  id: p.id, outletId: p.outletId, name: p.name, role: p.role, station: p.station, transport: p.transport, host: p.host, port: p.port,
+  windowsPrinterName: p.windowsPrinterName, width: p.width, paperWidthMm: p.paperWidthMm,
+  cashDrawer: p.cashDrawer, autoPrint: p.autoPrint, autoReceipt: p.autoReceipt, active: p.active, lastStatus: p.lastStatus, lastError: p.lastError, lastSeenAt: p.lastSeenAt,
   /** MOCK for SIMULATED printers: nothing reaches paper. */
   mode: p.transport === "SIMULATED" ? "MOCK" : "LIVE",
 });
 
-function validateTransport(d: { transport?: string; host?: string | null; port?: number }) {
+function validateTransport(d: { transport?: string; host?: string | null; port?: number; windowsPrinterName?: string | null; cashDrawer?: boolean }) {
   if (d.transport === "NETWORK_ESCPOS") {
     const problem = printerAddressProblem(d.host, d.port);
     if (problem) throw new ValidationError(problem, { fieldErrors: { host: [problem] } });
   }
+  if (d.transport === "WINDOWS") {
+    if (process.env.AHAROS_DESKTOP !== "1") throw new ValidationError("A printer installed in Windows can only be used by RESTORA Desktop on that computer", { fieldErrors: { transport: ["RESTORA Desktop only"] } });
+    if (!d.windowsPrinterName) throw new ValidationError("Choose the printer as Windows lists it", { fieldErrors: { windowsPrinterName: ["Required"] } });
+    // The drawer kick is raw ESC/POS on the printer's port; a Windows driver does not pass it through (docs/handover/epson-usb-printer-setup.md).
+    if (d.cashDrawer) throw new ValidationError("RESTORA cannot open a cash drawer through a Windows printer. Use the printer driver's own drawer setting, or a network printer", { fieldErrors: { cashDrawer: ["Not available for Windows printers"] } });
+  }
 }
+
+/** Paper width implied by characters per line when none is given (32 characters = a 58 mm roll). */
+const paperFor = (width: number) => (width <= 32 ? 58 : 80);
 
 async function loadPrinter(db: PrismaClient, ctx: AccessContext, printerId: string) {
   const p = await db.printer.findUnique({ where: { id: printerId } });
@@ -84,7 +127,12 @@ export async function createPrinter(ctx: AccessContext, input: z.input<typeof pr
   validateTransport(d);
   return db.$transaction(async (tx) => {
     if (await tx.printer.findUnique({ where: { outletId_name: { outletId: d.outletId, name: d.name } } })) throw new ValidationError(`A printer named "${d.name}" already exists at this outlet`);
-    const p = await tx.printer.create({ data: { organizationId: ctx.organizationId, ...d, station: d.station ?? null, host: d.transport === "NETWORK_ESCPOS" ? d.host : null } });
+    const p = await tx.printer.create({
+      data: {
+        organizationId: ctx.organizationId, ...d, station: d.station ?? null, host: d.transport === "NETWORK_ESCPOS" ? d.host : null,
+        windowsPrinterName: d.transport === "WINDOWS" ? d.windowsPrinterName : null, paperWidthMm: d.paperWidthMm ?? paperFor(d.width),
+      },
+    });
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Printer", entityId: p.id, outletId: p.outletId, after: view(p) });
     return view(p);
   });
@@ -94,10 +142,16 @@ export async function updatePrinter(ctx: AccessContext, printerId: string, input
   const d = patchSchema.parse(input);
   const before = await loadPrinter(db, ctx, printerId);
   assertCan(ctx, "outlet.manage", before.outletId);
-  const merged = { transport: d.transport ?? before.transport, host: d.host !== undefined ? d.host : before.host, port: d.port ?? before.port };
+  const merged = {
+    transport: d.transport ?? before.transport, host: d.host !== undefined ? d.host : before.host, port: d.port ?? before.port,
+    windowsPrinterName: d.windowsPrinterName !== undefined ? d.windowsPrinterName : before.windowsPrinterName, cashDrawer: d.cashDrawer ?? before.cashDrawer,
+  };
   validateTransport(merged);
   return db.$transaction(async (tx) => {
-    const p = await tx.printer.update({ where: { id: printerId }, data: { ...d, host: merged.transport === "NETWORK_ESCPOS" ? merged.host : null } });
+    const p = await tx.printer.update({
+      where: { id: printerId },
+      data: { ...d, host: merged.transport === "NETWORK_ESCPOS" ? merged.host : null, windowsPrinterName: merged.transport === "WINDOWS" ? merged.windowsPrinterName : null },
+    });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Printer", entityId: p.id, outletId: p.outletId, before: view(before), after: view(p) });
     return view(p);
   });
@@ -107,6 +161,8 @@ export async function updatePrinter(ctx: AccessContext, printerId: string, input
 export async function printerStatus(ctx: AccessContext, printerId: string, db: PrismaClient = prisma) {
   const p = await loadPrinter(db, ctx, printerId);
   if (!can(ctx, "outlet.manage", p.outletId) && !can(ctx, "order.view", p.outletId)) throw new ForbiddenError("Missing permission to check printers");
+  // Windows owns a Windows printer's status (Settings → Printers); its last job's outcome is on the printer row.
+  if (p.transport === "WINDOWS") return { ...view(p), simulated: false };
   const r = await probePrinter(p);
   const updated = await db.printer.update({ where: { id: p.id }, data: { lastStatus: r.online ? "ONLINE" : "OFFLINE", lastError: r.error ?? null, ...(r.online ? { lastSeenAt: new Date() } : {}) } });
   return { ...view(updated), simulated: r.simulated };
@@ -124,9 +180,14 @@ async function runJob(db: PrismaClient, ctx: AccessContext, j: JobInput) {
   const content = plain(j.doc);
   let job = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: j.dedupeKey } } });
   if (job) return { job, duplicate: true };
+  const windows = j.printer.transport === "WINDOWS";
   try {
     job = await db.printJob.create({
-      data: { organizationId: ctx.organizationId, outletId: j.printer.outletId, printerId: j.printer.id, kind: j.kind, sourceType: j.sourceType, sourceId: j.sourceId, dedupeKey: j.dedupeKey, content, reprintOfId: j.reprintOfId, reason: j.reason, requestedById: ctx.userId === "system" ? null : ctx.userId },
+      data: {
+        organizationId: ctx.organizationId, outletId: j.printer.outletId, printerId: j.printer.id, kind: j.kind, sourceType: j.sourceType, sourceId: j.sourceId, dedupeKey: j.dedupeKey, content, reprintOfId: j.reprintOfId, reason: j.reason, requestedById: ctx.userId === "system" ? null : ctx.userId,
+        // Waiting for RESTORA Desktop to take it (claimWindowsJobs); nextAttemptAt = queued since.
+        ...(windows ? { html: windowsPage(j.printer, j.doc, j.kind), nextAttemptAt: new Date() } : {}),
+      },
     });
   } catch (e) {
     if ((e as { code?: string })?.code === "P2002") {
@@ -135,7 +196,16 @@ async function runJob(db: PrismaClient, ctx: AccessContext, j: JobInput) {
     }
     throw e;
   }
+  if (windows) {
+    log.info("print job queued for RESTORA Desktop", { event: "print_queued", jobId: job.id, kind: job.kind, printerId: j.printer.id });
+    return { job, duplicate: false };
+  }
   return { job: await send(db, ctx, job, j.printer, bytes(j.doc, { cut: j.cut, kickDrawer: j.kick })), duplicate: false };
+}
+
+/** The page a Windows printer receives: the same lines as the ESC/POS ticket, sized for the printer's roll. */
+function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width">, doc: Doc, kind: string) {
+  return docToHtml(doc, { paperWidthMm: printer.paperWidthMm, chars: printer.width, title: `RESTORA ${kind.toLowerCase()}` });
 }
 
 async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; attempts: number; kind: string; outletId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null }, printer: PrinterRow, data: Buffer) {
@@ -152,8 +222,10 @@ async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; att
   return updated;
 }
 
-const jobView = (j: { id: string; kind: string; status: string; attempts: number; lastError: string | null; printerId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null; reason: string | null; createdAt: Date; printedAt: Date | null }) => ({
+const jobView = (j: { id: string; kind: string; status: string; attempts: number; lastError: string | null; printerId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null; reason: string | null; createdAt: Date; printedAt: Date | null; claimedAt?: Date | null; nextAttemptAt?: Date | null }) => ({
   id: j.id, kind: j.kind, status: j.status, attempts: j.attempts, lastError: j.lastError, printerId: j.printerId, sourceType: j.sourceType, sourceId: j.sourceId, reprintOfId: j.reprintOfId, reason: j.reason, createdAt: j.createdAt, printedAt: j.printedAt,
+  /** Windows jobs: when RESTORA Desktop took it / when it retries on its own (FAILED). */
+  claimedAt: j.claimedAt ?? null, nextAttemptAt: j.status === "FAILED" ? j.nextAttemptAt ?? null : null,
 });
 
 const timeLabel = (d: Date | string, tz: string) => new Intl.DateTimeFormat("en-IN", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(new Date(d));
@@ -168,7 +240,7 @@ export async function printReceipt(ctx: AccessContext, orderId: string, input: z
   const order = await db.order.findUniqueOrThrow({ where: { id: orderId }, select: { outletId: true } });
   const printer = d.printerId
     ? await loadPrinter(db, ctx, d.printerId)
-    : await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: "RECEIPT", active: true }, orderBy: { createdAt: "asc" } });
+    : await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: RECEIPT_ROLES }, active: true }, orderBy: { createdAt: "asc" } });
   if (!printer || printer.outletId !== order.outletId) throw new ValidationError("No receipt printer is set up at this outlet");
   const first = `receipt:${orderId}:${printer.id}`;
   const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
@@ -194,7 +266,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string) {
 }
 
 const kotPrinters = (db: PrismaClient, ctx: AccessContext, outletId: string, station: string | null, autoOnly: boolean) =>
-  db.printer.findMany({ where: { organizationId: ctx.organizationId, outletId, role: "KOT", active: true, ...(autoOnly ? { autoPrint: true } : {}), OR: [{ station: null }, ...(station ? [{ station }] : [])] }, orderBy: { createdAt: "asc" } });
+  db.printer.findMany({ where: { organizationId: ctx.organizationId, outletId, role: { in: KOT_ROLES }, active: true, ...(autoOnly ? { autoPrint: true } : {}), OR: [{ station: null }, ...(station ? [{ station }] : [])] }, orderBy: { createdAt: "asc" } });
 
 /** Print a KOT on the printers routed to its station (first print once per printer; reprints audited). */
 export async function printKot(ctx: AccessContext, kotId: string, input: z.input<typeof reprintSchema> = {}, db: PrismaClient = prisma) {
@@ -238,6 +310,41 @@ export async function autoPrintKots(ctx: AccessContext, orderId: string, db: Pri
   }
 }
 
+/**
+ * Print the paid order's receipt automatically on the receipt printers that opted in (`autoReceipt`). Once per order
+ * per printer, ever (a repeated settle / retry finds the existing job). Called AFTER the payment committed; never throws.
+ */
+export async function autoPrintReceipt(ctx: AccessContext, orderId: string, db: PrismaClient = prisma): Promise<number> {
+  try {
+    const order = await db.order.findUnique({ where: { id: orderId }, select: { organizationId: true, outletId: true } });
+    if (!order || order.organizationId !== ctx.organizationId) return 0;
+    const printers = await db.printer.findMany({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: RECEIPT_ROLES }, active: true, autoReceipt: true }, orderBy: { createdAt: "asc" } });
+    if (!printers.length) return 0;
+    const bill = await getOrderBill(db, ctx, orderId);
+    let printed = 0;
+    for (const printer of printers) {
+      const doc = receiptDoc(bill, printer.width, { timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
+      const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: `autoreceipt:${orderId}:${printer.id}`, doc, sourceType: "Order", sourceId: orderId });
+      if (!r.duplicate) printed++;
+    }
+    return printed;
+  } catch (e) {
+    log.error("auto receipt print failed", { event: "print_failed", orderId, error: e });
+    return 0;
+  }
+}
+
+/** The job's document rendered again from its source, so a retry shows current data. */
+async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: string; sourceId: string | null; reprintOfId: string | null; printer: PrinterRow }): Promise<Doc> {
+  if (job.kind === "RECEIPT" && job.sourceId) {
+    const bill = await getOrderBill(db, ctx, job.sourceId);
+    return receiptDoc(bill, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
+  }
+  if (job.kind === "KOT" && job.sourceId) return kotDoc((await kotData(db, ctx, job.sourceId)).data, job.printer.width, { reprint: Boolean(job.reprintOfId) });
+  if (job.kind === "TEST") return testDoc(job.printer.name, job.printer.width, new Date().toISOString());
+  return [];
+}
+
 /** Retry a FAILED job (bounded). Re-renders from the source so the paper shows current data. */
 export async function retryPrintJob(ctx: AccessContext, jobId: string, db: PrismaClient = prisma) {
   const job = await db.printJob.findUnique({ where: { id: jobId }, include: { printer: true } });
@@ -246,13 +353,15 @@ export async function retryPrintJob(ctx: AccessContext, jobId: string, db: Prism
   if (!can(ctx, "outlet.manage", job.outletId) && !can(ctx, job.kind === "DRAWER" ? "payment.take" : "order.view", job.outletId)) throw new ForbiddenError("Missing permission to retry this print");
   if (job.status !== "FAILED") throw new ValidationError(`Only failed jobs can be retried (this one is ${job.status})`);
   if (job.attempts >= MAX_PRINT_ATTEMPTS) throw new ValidationError(`Gave up after ${MAX_PRINT_ATTEMPTS} attempts — check the printer, then print again`);
-  let doc: Doc;
-  if (job.kind === "RECEIPT" && job.sourceId) {
-    const bill = await getOrderBill(db, ctx, job.sourceId);
-    doc = receiptDoc(bill, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
-  } else if (job.kind === "KOT" && job.sourceId) doc = kotDoc((await kotData(db, ctx, job.sourceId)).data, job.printer.width, { reprint: Boolean(job.reprintOfId) });
-  else if (job.kind === "TEST") doc = testDoc(job.printer.name, job.printer.width, new Date().toISOString());
-  else doc = [];
+  const doc = await renderAgain(db, ctx, job);
+  if (job.printer.transport === "WINDOWS") {
+    // Back in the queue for RESTORA Desktop. Only the caller that moves the unchanged FAILED row re-queues it.
+    const now = new Date();
+    const moved = await db.printJob.updateMany({ where: { id: job.id, status: "FAILED", attempts: job.attempts }, data: { status: "QUEUED", html: windowsPage(job.printer, doc, job.kind), content: plain(doc), nextAttemptAt: now, claimedAt: null } });
+    if (moved.count !== 1) throw new ValidationError("This print job changed meanwhile; refresh the print queue");
+    await db.$transaction((tx) => writeAudit(tx, ctx, { action: "PRINT", entityType: "PrintJob", entityId: job.id, outletId: job.outletId, after: { kind: job.kind, printer: job.printer.name, status: "QUEUED", retry: true, attempt: job.attempts + 1 } }));
+    return jobView(await db.printJob.findUniqueOrThrow({ where: { id: job.id } }));
+  }
   const updated = await send(db, ctx, job, job.printer, bytes(doc, { cut: job.kind !== "DRAWER", kickDrawer: job.kind === "DRAWER" }));
   return jobView(updated);
 }
@@ -265,7 +374,7 @@ export async function testPrint(ctx: AccessContext, printerId: string, db: Prism
 }
 
 export async function listPrintJobs(db: PrismaClient, ctx: AccessContext, input: { outletId: string; status?: string; take?: number }) {
-  const f = z.object({ outletId: z.string().min(1), status: z.enum(["QUEUED", "PRINTED", "SIMULATED", "FAILED"]).optional(), take: z.coerce.number().int().min(1).max(200).default(50) }).parse(input);
+  const f = z.object({ outletId: z.string().min(1), status: z.enum(["QUEUED", "PRINTING", "PRINTED", "SPOOLED", "SIMULATED", "FAILED"]).optional(), take: z.coerce.number().int().min(1).max(200).default(50) }).parse(input);
   await assertOutletInOrg(db, ctx, f.outletId);
   if (!can(ctx, "outlet.manage", f.outletId) && !can(ctx, "order.view", f.outletId)) throw new ForbiddenError("Missing permission to view print jobs");
   const rows = await db.printJob.findMany({ where: { organizationId: ctx.organizationId, outletId: f.outletId, ...(f.status ? { status: f.status } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: f.take });
@@ -283,7 +392,7 @@ export async function kickCashDrawer(ctx: AccessContext, input: { outletId: stri
   const d = z.object({ outletId: z.string().min(1), reason: z.string().trim().min(3).max(120) }).parse(input);
   await assertOutletInOrg(db, ctx, d.outletId);
   assertCan(ctx, "payment.take", d.outletId);
-  const printer = await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: d.outletId, cashDrawer: true, active: true }, orderBy: { createdAt: "asc" } });
+  const printer = await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: d.outletId, cashDrawer: true, active: true, transport: { not: "WINDOWS" } }, orderBy: { createdAt: "asc" } });
   if (!printer) return { kicked: false as const, reason: "No cash drawer is connected at this outlet" };
   const r = await runJob(db, ctx, { printer, kind: "DRAWER", dedupeKey: `drawer:${randomUUID()}`, doc: [], cut: false, kick: true, reason: d.reason });
   return { kicked: r.job.status === "PRINTED" || r.job.status === "SIMULATED", simulated: r.job.status === "SIMULATED", job: jobView(r.job) };
@@ -297,4 +406,74 @@ export async function kickDrawerAfter(ctx: AccessContext, outletId: string, reas
   } catch (e) {
     log.error("cash drawer kick failed", { event: "drawer_failed", outletId, error: e });
   }
+}
+
+// ---------------- RESTORA Desktop: Windows printers ----------------
+// Called only by the desktop app's print agent (api/desktop/print-agent, authenticated with the per-launch token
+// the desktop app gave this server). No user context: the jobs were authorized when they were queued.
+
+export type WindowsJobClaim = { id: string; kind: string; printerName: string; html: string };
+
+/**
+ * Take the Windows jobs that are due: new ones (QUEUED) and automatic retries (FAILED with a retry time), within
+ * WINDOWS_AUTO_PRINT_WINDOW_MS, oldest first. Each claim is a compare-and-set to PRINTING, so a job is handed out once.
+ */
+export async function claimWindowsJobs(db: PrismaClient = prisma, now = new Date(), limit = 5): Promise<WindowsJobClaim[]> {
+  const since = new Date(now.getTime() - WINDOWS_AUTO_PRINT_WINDOW_MS);
+  const due = await db.printJob.findMany({
+    where: { status: { in: ["QUEUED", "FAILED"] }, nextAttemptAt: { gte: since, lte: now }, attempts: { lt: MAX_PRINT_ATTEMPTS }, printer: { transport: "WINDOWS", active: true } },
+    include: { printer: { select: { windowsPrinterName: true } } },
+    orderBy: { createdAt: "asc" },
+    take: limit,
+  });
+  const claimed: WindowsJobClaim[] = [];
+  for (const j of due) {
+    const c = await db.printJob.updateMany({ where: { id: j.id, status: j.status, attempts: j.attempts, nextAttemptAt: j.nextAttemptAt }, data: { status: "PRINTING", claimedAt: now, nextAttemptAt: null } });
+    if (c.count !== 1) continue;
+    if (!j.html || !j.printer.windowsPrinterName) {
+      await finishWindowsJob(db, j.id, { ok: false, error: "Nothing to print (the printer has no Windows printer name)", retryable: false }, now);
+      continue;
+    }
+    claimed.push({ id: j.id, kind: j.kind, printerName: j.printer.windowsPrinterName, html: j.html });
+  }
+  return claimed;
+}
+
+export const windowsResultSchema = z.discriminatedUnion("ok", [
+  z.object({ jobId: z.string().min(1).max(64), ok: z.literal(true), simulated: z.boolean().default(false) }).strict(),
+  /** retryable: the desktop app is sure nothing reached Windows (printer not listed, page not loaded, print refused). */
+  z.object({ jobId: z.string().min(1).max(64), ok: z.literal(false), error: z.string().trim().min(1).max(300), retryable: z.boolean() }).strict(),
+]);
+
+export type WindowsJobResult = { ok: true; simulated?: boolean } | { ok: false; error: string; retryable: boolean };
+
+/** Record what the desktop app reports for a job it claimed. A report for a job that is not PRINTING is ignored. */
+export async function finishWindowsJob(db: PrismaClient, jobId: string, r: WindowsJobResult, now = new Date()) {
+  const job = await db.printJob.findUnique({ where: { id: jobId }, include: { printer: true } });
+  if (!job || job.status !== "PRINTING") return { recorded: false as const };
+  const attempts = job.attempts + 1;
+  const status = r.ok ? (r.simulated ? "SIMULATED" : "SPOOLED") : "FAILED";
+  const retryAt = !r.ok && r.retryable && attempts < MAX_PRINT_ATTEMPTS ? new Date(now.getTime() + WINDOWS_RETRY_DELAYS_MS[Math.min(attempts, WINDOWS_RETRY_DELAYS_MS.length) - 1]) : null;
+  const error = r.ok ? null : (r.error ?? "Print failed").slice(0, 300);
+  const done = await db.printJob.updateMany({ where: { id: jobId, status: "PRINTING" }, data: { status, attempts, lastError: error, nextAttemptAt: retryAt } });
+  if (done.count !== 1) return { recorded: false as const };
+  await db.printer.update({ where: { id: job.printerId }, data: r.ok ? { lastStatus: "UNKNOWN", lastError: null, lastSeenAt: now } : { lastStatus: "OFFLINE", lastError: error } });
+  if (!r.ok) {
+    inc("restora_integration_failures_total", { kind: "print" });
+    log.warn("print job failed", { event: "print_failed", jobId, kind: job.kind, printerId: job.printerId, attempt: attempts, error, retryAt });
+  }
+  const ctx = systemContext(job.organizationId, [job.outletId]);
+  await db.$transaction((tx) => writeAudit(tx, ctx, { action: "PRINT", entityType: "PrintJob", entityId: jobId, outletId: job.outletId, after: { kind: job.kind, printer: job.printer.name, status, attempt: attempts, source: job.sourceType ? `${job.sourceType}:${job.sourceId}` : null, reprintOf: job.reprintOfId, error, retryAt } }));
+  return { recorded: true as const, status };
+}
+
+/**
+ * Jobs the desktop app had taken but never reported (it stopped mid-print): FAILED, outcome unknown, no automatic
+ * retry (it may have printed). The desktop app calls this when it starts (every PRINTING job is then orphaned); the
+ * maintenance worker calls it with a cutoff.
+ */
+export async function failInterruptedWindowsJobs(db: PrismaClient = prisma, claimedBefore?: Date) {
+  const r = await db.printJob.updateMany({ where: { status: "PRINTING", ...(claimedBefore ? { claimedAt: { lt: claimedBefore } } : {}) }, data: { status: "FAILED", lastError: WINDOWS_OUTCOME_UNKNOWN, nextAttemptAt: null, attempts: { increment: 1 } } });
+  if (r.count) log.warn("interrupted Windows print jobs", { event: "print_interrupted", count: r.count });
+  return r.count;
 }

@@ -8,6 +8,8 @@
  *    given printer model renders it correctly is NOT verified here.
  *  - SIMULATED: no hardware. Accepts the job, reports `simulated: true`; the
  *    service records it as SIMULATED, never as printed.
+ *  - WINDOWS: a printer installed in Windows (USB). Not a transport of this
+ *    server: RESTORA Desktop's main process prints those jobs (services/printing.ts).
  *
  * SSRF guard: the destination must be an IPv4 literal in a private LAN range
  * (10/8, 172.16/12, 192.168/16) on an allowed port (9100–9109 by default). No
@@ -17,7 +19,7 @@
  */
 import net from "node:net";
 
-export type PrinterTransportKind = "NETWORK_ESCPOS" | "SIMULATED";
+export type PrinterTransportKind = "NETWORK_ESCPOS" | "WINDOWS" | "SIMULATED";
 export type PrinterTarget = { transport: PrinterTransportKind | string; host?: string | null; port?: number | null };
 export type SendResult = { ok: true; simulated: boolean } | { ok: false; error: string; retryable: boolean };
 

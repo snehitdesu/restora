@@ -18,7 +18,8 @@ import path from "node:path";
 export type PrintJob = { kind: "receipt" | "kot" | "test"; title: string; html: string };
 export type PrintResult =
   | { ok: true; driver: "mock" | "system"; simulated: boolean; deviceName?: string; spoolFile?: string }
-  | { ok: false; driver: "mock" | "system"; error: string };
+  /** retryable: nothing reached the printer queue (safe to print again without a duplicate). */
+  | { ok: false; driver: "mock" | "system"; error: string; retryable: boolean };
 
 export interface PrinterDriver {
   readonly name: "mock" | "system";
@@ -36,19 +37,38 @@ export class MockPrinterDriver implements PrinterDriver {
   }
 }
 
+/**
+ * Print options for a thermal ticket (receipt / KOT from the print queue): the paper size the printer's driver is set
+ * to (an Epson TM driver: its roll, e.g. 80 × 297 mm or 58 mm), and margins = the printer's printable area, which the
+ * ticket page (src/integrations/printer/html.ts) is sized to fill. Electron 44 WebContentsPrintOptions.
+ */
+export function ticketPrintOptions(deviceName: string): Electron.WebContentsPrintOptions {
+  return { silent: true, deviceName, printBackground: false, usePrinterDefaultPageSize: true, margins: { marginType: "printableArea" } };
+}
+
+export const PRINT_ANSWER_TIMEOUT_MS = 60_000;
+
 export class SystemPrinterDriver implements PrinterDriver {
   readonly name = "system" as const;
-  constructor(private readonly deviceName: string) {}
+  constructor(private readonly deviceName: string, private readonly layout: "page" | "ticket" = "page") {}
   async print(job: PrintJob): Promise<PrintResult> {
     const win = new BrowserWindow({
       show: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, partition: "aharos-print" },
     });
     try {
-      await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(job.html)}`);
+      try {
+        await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(job.html)}`);
+      } catch (e) {
+        return { ok: false, driver: "system", error: `The page could not be prepared: ${(e as Error).message}`, retryable: true };
+      }
+      const options = this.layout === "ticket" ? ticketPrintOptions(this.deviceName) : { silent: true, deviceName: this.deviceName, printBackground: false };
       return await new Promise<PrintResult>((resolve) => {
-        win.webContents.print({ silent: true, deviceName: this.deviceName, printBackground: false }, (success, failureReason) => {
-          resolve(success ? { ok: true, driver: "system", simulated: false, deviceName: this.deviceName } : { ok: false, driver: "system", error: failureReason || "Print failed" });
+        // Chromium answers once the job is handed to Windows' spooler (or refused). No answer: it may still print.
+        const timer = setTimeout(() => resolve({ ok: false, driver: "system", error: "Windows did not answer within 60 s; the ticket may still print. Check the paper", retryable: false }), PRINT_ANSWER_TIMEOUT_MS);
+        win.webContents.print(options, (success, failureReason) => {
+          clearTimeout(timer);
+          resolve(success ? { ok: true, driver: "system", simulated: false, deviceName: this.deviceName } : { ok: false, driver: "system", error: failureReason || "Print failed", retryable: true });
         });
       });
     } finally {
@@ -68,10 +88,18 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
+/**
+ * The Windows-printer test page. It follows the paper the printer's driver reports (58 or 80 mm roll, or A4) instead
+ * of a fixed 72 mm, which overflowed a 58 mm roll; the full-width frame shows whether the whole width is used.
+ */
 export function testPage(version: string, now = new Date()): PrintJob {
   return {
     kind: "test",
     title: "RESTORA test print",
-    html: `<!doctype html><meta charset="utf-8"><body style="font:12px monospace;width:72mm"><h3>RESTORA</h3><p>Printer test</p><p>${escapeHtml(now.toLocaleString())}</p><p>v${escapeHtml(version)}</p></body>`,
+    html:
+      `<!doctype html><meta charset="utf-8"><style>@page{margin:2mm 3mm}body{margin:0;font:12px monospace}` +
+      `.frame{border:1px solid #000;padding:4px;width:100%;box-sizing:border-box}h3{margin:0 0 4px}p{margin:2px 0}</style>` +
+      `<body><div class="frame"><h3>RESTORA</h3><p>Printer test</p><p>${escapeHtml(now.toLocaleString())}</p><p>v${escapeHtml(version)}</p>` +
+      `<p>Both side lines of this frame should be on the paper.</p></div></body>`,
   };
 }

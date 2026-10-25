@@ -197,6 +197,128 @@ test("owner: POS order → KOT → KDS lifecycle → payment; back office pages 
   }
 });
 
+test("printers: the Printers screen lists this computer's Windows printers (USB thermal printers with their driver)", async () => {
+  const app = await launch();
+  try {
+    const page = await windowWhere(app, isApp);
+    await page.waitForLoadState();
+    if (/\/login/.test(page.url())) await login(page, OWNER.email, OWNER.password);
+    await goto(page, "/settings/printers");
+    const panel = page.getByRole("region", { name: "This computer's Windows printers" });
+    await expect(panel).toBeVisible();
+    // What Electron reports (Chromium's printer list through the desktop bridge) is what the cashier sees. No test print
+    // here: on a development PC the printers are virtual (PDF / XPS) and open a save dialog.
+    const reported = await page.evaluate(async () => ((await (window as unknown as { aharosDesktop: { printers: () => Promise<Array<{ displayName: string }>> } }).aharosDesktop.printers()) ?? []).map((p) => p.displayName));
+    test.info().annotations.push({ type: "windows printers", description: reported.join(", ") || "none" });
+    const table = panel.getByRole("table", { name: "Windows printers" });
+    if (reported.length) for (const name of reported) await expect(table.getByText(name, { exact: true })).toBeVisible();
+    else await expect(panel.getByText("Windows reports no printers on this computer")).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
+type PrintDouble = { prints: Array<{ options: { silent?: boolean; deviceName?: string; usePrinterDefaultPageSize?: boolean; margins?: { marginType?: string } }; html: string }>; plugged: boolean };
+/**
+ * Replace the two Windows-facing calls of Electron's printing (WebContents.getPrintersAsync / print) in the MAIN
+ * process with a recorder: one "EPSON TM-T82III Receipt" that can be unplugged. Everything else is the real app
+ * (server queue, print agent, sandboxed print window). Nothing reaches the PC's real spooler.
+ */
+async function installPrintDouble(app: ElectronApplication) {
+  await app.evaluate(({ webContents }) => {
+    const g = globalThis as unknown as { __printDouble: PrintDouble };
+    g.__printDouble = { prints: [], plugged: true };
+    const proto = Object.getPrototypeOf(webContents.getAllWebContents()[0]) as Record<string, unknown>;
+    proto.getPrintersAsync = async function () {
+      return g.__printDouble.plugged ? [{ name: "EPSON TM-T82III Receipt", displayName: "EPSON TM-T82III Receipt", description: "test double", options: {} }] : [];
+    };
+    proto.print = function (this: { getURL(): string }, options: PrintDouble["prints"][number]["options"], cb?: (ok: boolean, reason: string) => void) {
+      g.__printDouble.prints.push({ options, html: decodeURIComponent(this.getURL().replace(/^data:text\/html;charset=utf-8,/, "")) });
+      cb?.(true, "");
+    };
+  });
+}
+const printDouble = (app: ElectronApplication) => app.evaluate(() => (globalThis as unknown as { __printDouble: PrintDouble }).__printDouble);
+const plug = (app: ElectronApplication, plugged: boolean) => app.evaluate((_e, p) => void ((globalThis as unknown as { __printDouble: PrintDouble }).__printDouble.plugged = p), plugged);
+
+test("USB printer (Windows driver): automatic KOT + receipt print silently, unplugged → retried → spooled once; settings survive a restart", async () => {
+  test.setTimeout(240_000);
+  let app = await launch();
+  let printerId = "";
+  try {
+    const page = await windowWhere(app, isApp);
+    await installPrintDouble(app);
+    await page.waitForLoadState();
+    if (/\/login/.test(page.url())) await login(page, OWNER.email, OWNER.password);
+    const outletId = (await api<{ access: { outletIds: string[] } }>(page, "GET", "/api/auth/me")).body!.data.access.outletIds[0];
+    expect((await api(page, "POST", "/api/auth/reauth", { password: OWNER.password, scope: "settings.manage" })).status).toBe(200);
+    const created = await api<{ id: string }>(page, "POST", "/api/print/printers", { outletId, name: "Counter Epson USB", role: "BOTH", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T82III Receipt", paperWidthMm: 80, width: 48, autoReceipt: true });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    printerId = created.body!.data.id;
+    const cat = await api<{ id: string }>(page, "POST", "/api/menu/categories", { name: "Tiffin", sortOrder: 2 });
+    const item = await api<{ id: string }>(page, "POST", "/api/menu/items", { name: "Printer Dosa", categoryId: cat.body!.data.id, price: 90, taxPct: 5, station: "KITCHEN", isVeg: true });
+    expect(item.status, JSON.stringify(item.body)).toBe(200);
+    const order = () => api<{ id: string }>(page, "POST", "/api/orders", { outletId, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: item.body!.data.id, qty: 1 }] });
+    type Job = { id: string; kind: string; status: string; attempts: number; lastError: string | null; sourceId: string | null; printerId: string };
+    const jobs = async () => ((await api<Job[]>(page, "GET", `/api/print/jobs?outletId=${outletId}&take=50`)).body?.data ?? []).filter((j) => j.printerId === printerId);
+
+    // 1. Automatic KOT: queued by the server, printed silently by the desktop app, recorded as SPOOLED (not PRINTED).
+    const o1 = await order();
+    expect(o1.status, JSON.stringify(o1.body)).toBe(200);
+    await expect.poll(async () => (await jobs()).map((j) => `${j.kind}:${j.status}`), { timeout: 20_000 }).toEqual(["KOT:SPOOLED"]);
+    let d = await printDouble(app);
+    expect(d.prints).toHaveLength(1);
+    expect(d.prints[0].options).toMatchObject({ silent: true, deviceName: "EPSON TM-T82III Receipt", usePrinterDefaultPageSize: true, margins: { marginType: "printableArea" } });
+    expect(d.prints[0].html).toContain("Printer Dosa");
+    expect(d.prints[0].html).toContain('data-paper="80"');
+
+    // 2. USB cable out: Windows no longer lists the printer → FAILED, retried by itself; cable back → spooled once.
+    await plug(app, false);
+    await order();
+    await expect.poll(async () => (await jobs()).filter((j) => j.status === "FAILED").map((j) => j.lastError ?? ""), { timeout: 20_000 }).toEqual([expect.stringMatching(/does not list the printer/)]);
+    expect((await printDouble(app)).prints).toHaveLength(1); // nothing sent while unplugged
+    await plug(app, true);
+    await expect.poll(async () => (await jobs()).map((j) => `${j.kind}:${j.status}:${j.attempts}`).sort(), { timeout: 45_000, intervals: [1_000] }).toEqual(["KOT:SPOOLED:1", "KOT:SPOOLED:2"]);
+    d = await printDouble(app);
+    expect(d.prints).toHaveLength(2);
+
+    // 3. The cashier's "Send to printer" on the bill goes to the same printer; a second tap prints nothing more.
+    const r1 = await api<{ status: string; duplicate: boolean }>(page, "POST", `/api/print/orders/${o1.body!.data.id}/receipt`, {});
+    expect(r1.body!.data).toMatchObject({ status: "QUEUED", duplicate: false });
+    expect((await api<{ duplicate: boolean }>(page, "POST", `/api/print/orders/${o1.body!.data.id}/receipt`, {})).body!.data.duplicate).toBe(true);
+    await expect.poll(async () => (await printDouble(app)).prints.length, { timeout: 20_000 }).toBe(3);
+    expect((await printDouble(app)).prints[2].html).toContain("TOTAL");
+    // The Printers screen says "sent to Windows", never "printed".
+    await goto(page, "/settings/printers");
+    const jobTable = page.getByRole("table", { name: "Print jobs" });
+    await expect(jobTable.getByText("Sent to Windows (paper not confirmed)").first()).toBeVisible();
+    await expect(jobTable.getByText(/^Printed$/)).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+
+  // 4. Restart: the printer settings are still there, and the agent prints again (test page through the same queue).
+  app = await launch();
+  try {
+    const page = await windowWhere(app, isApp);
+    await installPrintDouble(app);
+    await page.waitForLoadState();
+    if (/\/login/.test(page.url())) await login(page, OWNER.email, OWNER.password);
+    const outletId = (await api<{ access: { outletIds: string[] } }>(page, "GET", "/api/auth/me")).body!.data.access.outletIds[0];
+    const printers = (await api<Array<Record<string, unknown>>>(page, "GET", `/api/print/printers?outletId=${outletId}`)).body!.data;
+    expect(printers.find((p) => p.id === printerId)).toMatchObject({ role: "BOTH", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T82III Receipt", paperWidthMm: 80, autoReceipt: true, active: true });
+    const t = await api<{ id: string; status: string }>(page, "POST", `/api/print/printers/${printerId}/test`, {});
+    expect(t.body!.data.status).toBe("QUEUED");
+    await expect.poll(async () => (await printDouble(app)).prints.length, { timeout: 20_000 }).toBe(1);
+    await expect.poll(async () => ((await api<Array<{ id: string; status: string }>>(page, "GET", `/api/print/jobs?outletId=${outletId}`)).body!.data.find((j) => j.id === t.body!.data.id)?.status), { timeout: 10_000 }).toBe("SPOOLED");
+    // Switched off in RESTORA so the remaining tests run without it.
+    expect((await api(page, "POST", "/api/auth/reauth", { password: OWNER.password, scope: "settings.manage" })).status).toBe(200);
+    expect((await api(page, "PATCH", `/api/print/printers/${printerId}`, { active: false })).status).toBe(200);
+  } finally {
+    await app.close();
+  }
+});
+
 test("desktop edition: every menu entry loads; deferred features are absent (docs/archived-features.md)", async () => {
   const app = await launch();
   try {

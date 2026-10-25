@@ -90,6 +90,61 @@ describe("printers screen + receipt actions", () => {
     await waitFor(() => expect(posts().map((p) => p.path)).toEqual(expect.arrayContaining(["/api/print/printers/p1/test", "/api/print/jobs/j1/retry"])));
   });
 
+  it("RESTORA Desktop: adds a USB printer as a Windows printer for receipts + KOTs; shows 'sent to Windows', never 'printed'", async () => {
+    (globalThis as { aharosDesktop?: unknown }).aharosDesktop = {
+      printers: vi.fn(async () => [{ name: "EPSON TM-T82III Receipt", displayName: "EPSON TM-T82III Receipt", isDefault: true }]),
+      testPrint: vi.fn(async () => ({ ok: true })),
+    };
+    try {
+      state.routes = {
+        "GET /api/print/printers": () => [
+          { id: "w1", name: "Counter Epson", role: "BOTH", station: null, transport: "WINDOWS", host: null, port: 9100, windowsPrinterName: "EPSON TM-T82III Receipt", width: 48, paperWidthMm: 80, cashDrawer: false, autoPrint: true, autoReceipt: true, active: true, lastStatus: "UNKNOWN", lastError: null, lastSeenAt: at, mode: "LIVE" },
+        ],
+        "GET /api/print/jobs": () => [
+          { id: "j1", kind: "KOT", status: "SPOOLED", attempts: 1, lastError: null, printerId: "w1", sourceType: "Kot", sourceId: "k1", reason: null, createdAt: at, printedAt: null, claimedAt: at, nextAttemptAt: null },
+          { id: "j2", kind: "KOT", status: "FAILED", attempts: 1, lastError: "Windows does not list the printer", printerId: "w1", sourceType: "Kot", sourceId: "k2", reason: null, createdAt: at, printedAt: null, claimedAt: at, nextAttemptAt: at },
+        ],
+        "POST /api/print/printers": (c) => ({ id: "w2", ...c.body }),
+      };
+      renderAs(<PrintersScreen />, ["outlet.manage", "payment.take", "order.view"]);
+      const printers = await screen.findByRole("table", { name: "Printers" });
+      const row = within(printers).getByText("Counter Epson").closest("tr")!;
+      expect(row).toHaveTextContent("Receipts + KOT · all stations");
+      expect(row).toHaveTextContent("Windows: EPSON TM-T82III Receipt · 80 mm");
+      expect(row).toHaveTextContent("Receipt prints when paid");
+      expect(within(row).queryByRole("button", { name: "Check" })).toBeNull(); // Windows owns its status
+      const jobs = await screen.findByRole("table", { name: "Print jobs" });
+      expect(jobs).toHaveTextContent("Sent to Windows (paper not confirmed)");
+      expect(jobs).not.toHaveTextContent(/\bPrinted\b/);
+      expect(jobs).toHaveTextContent("Tries again by itself");
+
+      await userEvent.click(screen.getByRole("button", { name: /Add printer/ }));
+      await userEvent.type(screen.getByLabelText(/^Name/), "Kitchen Epson");
+      await userEvent.selectOptions(screen.getByLabelText(/^Prints/), "BOTH");
+      expect(screen.getByLabelText(/^Connection/)).toHaveValue("WINDOWS");
+      await waitFor(() => expect(screen.getByRole("option", { name: "EPSON TM-T82III Receipt" })).toBeInTheDocument());
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: /^Windows printer(?!s)/ }), "EPSON TM-T82III Receipt");
+      await userEvent.selectOptions(screen.getByLabelText(/^Paper/), "58");
+      expect(screen.getByLabelText(/^Characters/)).toHaveValue(32);
+      await userEvent.type(screen.getByLabelText(/^Kitchen station/), "KITCHEN");
+      expect(screen.queryByLabelText("Cash drawer connected")).toBeNull();
+      await userEvent.click(screen.getByLabelText("Print the receipt automatically when the bill is paid"));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(posts().find((p) => p.path === "/api/print/printers")?.body).toMatchObject({
+        name: "Kitchen Epson", role: "BOTH", station: "KITCHEN", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T82III Receipt", paperWidthMm: 58, width: 32, cashDrawer: false, autoPrint: true, autoReceipt: true, host: null,
+      }));
+    } finally {
+      delete (globalThis as { aharosDesktop?: unknown }).aharosDesktop;
+    }
+  });
+
+  it("receipt to a Windows printer: says it was sent to Windows, not that it printed", async () => {
+    state.routes = { "POST /api/print/orders/o8/receipt": () => ({ status: "QUEUED", duplicate: false, lastError: null }) };
+    renderAs(<PrinterActions orderId="o8" />, ["order.view"]);
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    expect(await screen.findByText(/Sent to this computer's Windows printer\. Check the paper/)).toBeInTheDocument();
+  });
+
   it("receipt: the first send dedupes, a reprint needs a reason", async () => {
     let n = 0;
     state.routes = { "POST /api/print/orders/o9/receipt": (c) => (c.body?.reprint ? { status: "PRINTED", duplicate: false, lastError: null } : ++n === 1 ? { status: "PRINTED", duplicate: false, lastError: null } : { status: "PRINTED", duplicate: true, lastError: null }) };

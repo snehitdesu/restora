@@ -7,7 +7,7 @@
  * history — and printers / cash drawer per outlet. Secrets are write-only:
  * the forms send them, nothing ever displays them (the API never returns them).
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
@@ -262,44 +262,149 @@ export function IntegrationsScreen() {
 // Printers & cash drawer
 // ============================================================
 
-type Printer = { id: string; name: string; role: string; station: string | null; transport: string; host: string | null; port: number; width: number; cashDrawer: boolean; autoPrint: boolean; active: boolean; lastStatus: string; lastError: string | null; lastSeenAt: string | null; mode: string };
-type PrintJobRow = { id: string; kind: string; status: string; attempts: number; lastError: string | null; printerId: string; sourceType: string | null; sourceId: string | null; reason: string | null; createdAt: string; printedAt: string | null };
+type Printer = { id: string; name: string; role: string; station: string | null; transport: string; host: string | null; port: number; windowsPrinterName: string | null; width: number; paperWidthMm: number; cashDrawer: boolean; autoPrint: boolean; autoReceipt: boolean; active: boolean; lastStatus: string; lastError: string | null; lastSeenAt: string | null; mode: string };
+type PrintJobRow = { id: string; kind: string; status: string; attempts: number; lastError: string | null; printerId: string; sourceType: string | null; sourceId: string | null; reason: string | null; createdAt: string; printedAt: string | null; claimedAt: string | null; nextAttemptAt: string | null };
+
+/** Characters per line for a roll (Font A): what a new printer starts with when the paper width is chosen. */
+const CHARS_FOR_PAPER: Record<string, number> = { "58": 32, "80": 48 };
+
+/** What a print job's status means for paper. SPOOLED: Windows took it; RESTORA cannot see whether paper came out. */
+const JOB_STATUS: Record<string, { label: string; tone: "ok" | "bad" | "neutral" | "warn" }> = {
+  QUEUED: { label: "Waiting", tone: "warn" },
+  PRINTING: { label: "Sending to Windows", tone: "warn" },
+  PRINTED: { label: "Printed", tone: "ok" },
+  SPOOLED: { label: "Sent to Windows (paper not confirmed)", tone: "neutral" },
+  SIMULATED: { label: "Simulated", tone: "neutral" },
+  FAILED: { label: "Failed", tone: "bad" },
+};
+
+const printsLabel = (p: Printer) =>
+  p.role === "KOT" ? `KOT · ${p.station ?? "all stations"}` : p.role === "BOTH" ? `Receipts + KOT · ${p.station ?? "all stations"}` : "Receipts";
+
+const connectionLabel = (p: Printer) =>
+  p.transport === "SIMULATED" ? "Simulated" : p.transport === "WINDOWS" ? `Windows: ${p.windowsPrinterName ?? "?"} · ${p.paperWidthMm} mm` : `${p.host}:${p.port}`;
 
 function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onClose: () => void; onDone: () => void; initial?: Printer }) {
   const { outletId } = useShell();
   const [name, setName] = useState(initial?.name ?? "");
   const [role, setRole] = useState(initial?.role ?? "RECEIPT");
   const [station, setStation] = useState(initial?.station ?? "");
-  const [transport, setTransport] = useState(initial?.transport ?? "NETWORK_ESCPOS");
+  const bridge = desktopPrintBridge();
+  const windowsList = useWindowsPrinters(bridge);
+  const [transport, setTransport] = useState(initial?.transport ?? (bridge ? "WINDOWS" : "NETWORK_ESCPOS"));
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(String(initial?.port ?? 9100));
-  const [width, setWidth] = useState(String(initial?.width ?? 42));
+  const [windowsPrinterName, setWindowsPrinterName] = useState(initial?.windowsPrinterName ?? "");
+  const [paper, setPaper] = useState(String(initial?.paperWidthMm ?? 80));
+  const [width, setWidth] = useState(String(initial?.width ?? 48));
   const [cashDrawer, setCashDrawer] = useState(initial?.cashDrawer ?? false);
   const [autoPrint, setAutoPrint] = useState(initial?.autoPrint ?? true);
+  const [autoReceipt, setAutoReceipt] = useState(initial?.autoReceipt ?? false);
   const [active, setActive] = useState(initial?.active ?? true);
-  const body = { name: name.trim(), role, station: role === "KOT" ? opt(station) ?? null : null, transport, host: transport === "NETWORK_ESCPOS" ? opt(host) ?? null : null, port: Number(port), width: Number(width), cashDrawer, autoPrint, active };
+  const windows = transport === "WINDOWS";
+  const kitchen = role === "KOT" || role === "BOTH";
+  const receipts = role === "RECEIPT" || role === "BOTH";
+  // The selected Windows printer first: an edited printer keeps its name even when Windows no longer lists it.
+  const windowsNames = [...new Set([...(windowsPrinterName ? [windowsPrinterName] : []), ...(windowsList.list ?? []).map((p) => p.name)])];
+  const body = {
+    name: name.trim(), role, station: kitchen ? opt(station) ?? null : null, transport, host: transport === "NETWORK_ESCPOS" ? opt(host) ?? null : null, port: Number(port),
+    windowsPrinterName: windows ? opt(windowsPrinterName) ?? null : null, paperWidthMm: Number(paper), width: Number(width),
+    cashDrawer: windows ? false : cashDrawer, autoPrint, autoReceipt, active,
+  };
   return (
     <FormDialog open={open} onClose={onClose} title={initial ? `Edit ${initial.name}` : "Add printer"} size="lg" submitLabel="Save"
-      description="Network printers receive raw ESC/POS on a LAN address (port 9100). A simulated printer has no hardware: its jobs are recorded, never reported as printed."
+      description="A Windows printer is a printer installed on this computer (for example an Epson on USB with its Epson driver); RESTORA Desktop prints to it silently. Network printers receive raw ESC/POS on a LAN address (port 9100). A simulated printer has no hardware: its jobs are recorded, never reported as printed."
       onSubmit={() => (initial ? api(`/api/print/printers/${initial.id}`, { method: "PATCH", body }) : api("/api/print/printers", { method: "POST", body: { ...body, outletId } }))}
       onDone={onDone}>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Name" name="name" required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required /></Field>
-        <Field label="Prints" name="role"><Select value={role} onChange={(e) => setRole(e.target.value)}><option value="RECEIPT">Receipts / bills</option><option value="KOT">Kitchen tickets (KOT)</option></Select></Field>
-        {role === "KOT" && <Field label="Station" name="station" hint="Empty = every station"><Input value={station} onChange={(e) => setStation(e.target.value)} placeholder="KITCHEN" /></Field>}
+        <Field label="Prints" name="role"><Select value={role} onChange={(e) => setRole(e.target.value)}><option value="RECEIPT">Receipts / bills</option><option value="KOT">Kitchen tickets (KOT)</option><option value="BOTH">Receipts and kitchen tickets</option></Select></Field>
+        {kitchen && <Field label="Kitchen station" name="station" hint="Tickets of this station only. Empty = every station"><Input value={station} onChange={(e) => setStation(e.target.value)} placeholder="KITCHEN" /></Field>}
       </div>
       <div className="grid gap-3 sm:grid-cols-4">
-        <Field label="Connection" name="transport"><Select value={transport} onChange={(e) => setTransport(e.target.value)}><option value="NETWORK_ESCPOS">Network (ESC/POS)</option><option value="SIMULATED">Simulated (no hardware)</option></Select></Field>
+        <Field label="Connection" name="transport">
+          <Select value={transport} onChange={(e) => setTransport(e.target.value)}>
+            {(bridge || transport === "WINDOWS") && <option value="WINDOWS">Windows printer on this computer (USB)</option>}
+            <option value="NETWORK_ESCPOS">Network (ESC/POS)</option>
+            <option value="SIMULATED">Simulated (no hardware)</option>
+          </Select>
+        </Field>
+        {windows && (
+          <Field label="Windows printer" name="windowsPrinterName" required hint={windowsList.error ?? (windowsList.list && !windowsList.list.length ? "Windows reports no printers: install the printer's driver first" : undefined)}>
+            <Select value={windowsPrinterName} onChange={(e) => setWindowsPrinterName(e.target.value)} required>
+              <option value="">Choose…</option>
+              {windowsNames.map((n) => <option key={n} value={n}>{windowsList.list?.find((p) => p.name === n)?.displayName ?? n}{windowsList.list && !windowsList.list.some((p) => p.name === n) ? " (not found in Windows)" : ""}</option>)}
+            </Select>
+          </Field>
+        )}
         {transport === "NETWORK_ESCPOS" && <Field label="IP address" name="host" required><Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="192.168.1.50" /></Field>}
         {transport === "NETWORK_ESCPOS" && <Field label="Port" name="port"><Input type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field>}
+        <Field label="Paper" name="paperWidthMm"><Select value={paper} onChange={(e) => { setPaper(e.target.value); setWidth(String(CHARS_FOR_PAPER[e.target.value] ?? 48)); }}><option value="80">80 mm roll</option><option value="58">58 mm roll</option></Select></Field>
         <Field label="Characters / line" name="width" hint="58 mm = 32, 80 mm = 42–48"><Input type="number" value={width} onChange={(e) => setWidth(e.target.value)} /></Field>
       </div>
       <div className="flex flex-wrap gap-4">
-        <Checkbox label="Cash drawer connected" checked={cashDrawer} onChange={setCashDrawer} />
-        {role === "KOT" && <Checkbox label="Print new tickets automatically" checked={autoPrint} onChange={setAutoPrint} />}
+        {!windows && <Checkbox label="Cash drawer connected" checked={cashDrawer} onChange={setCashDrawer} />}
+        {kitchen && <Checkbox label="Print new tickets automatically" checked={autoPrint} onChange={setAutoPrint} />}
+        {receipts && <Checkbox label="Print the receipt automatically when the bill is paid" checked={autoReceipt} onChange={setAutoReceipt} />}
         <Checkbox label="Active" checked={active} onChange={setActive} />
       </div>
+      {windows && <p className="text-xs text-ink-600">RESTORA hands each ticket to Windows; it cannot see whether paper came out. A cash drawer on a USB printer opens through the printer driver&apos;s own setting, not from RESTORA.</p>}
     </FormDialog>
+  );
+}
+
+type WindowsPrinter = { name: string; displayName: string; isDefault: boolean };
+type DesktopPrintResult = { ok: boolean; simulated?: boolean; deviceName?: string; error?: string };
+type DesktopPrintBridge = { printers: () => Promise<WindowsPrinter[]>; testPrint: (name?: string) => Promise<DesktopPrintResult> };
+
+/** RESTORA Desktop's printer bridge (preload), or null in a browser. */
+function desktopPrintBridge(): DesktopPrintBridge | null {
+  const b = (globalThis as { aharosDesktop?: Partial<DesktopPrintBridge> }).aharosDesktop;
+  return b?.printers && b?.testPrint ? (b as DesktopPrintBridge) : null;
+}
+
+function useWindowsPrinters(bridge: DesktopPrintBridge | null) {
+  const [list, setList] = useState<WindowsPrinter[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!bridge) return;
+    bridge.printers().then(setList, (e: unknown) => setError(e instanceof Error ? e.message : "Could not read the Windows printers"));
+  }, [bridge]);
+  return { list, error };
+}
+
+/**
+ * RESTORA Desktop only: the printers installed in Windows on this computer (for example an Epson TM on USB with its
+ * Epson driver), with a silent test print through the Windows spooler (desktop/main/hardware.ts). Add one above as a
+ * "Windows printer" for automatic kitchen tickets and receipts; the bill page's Print dialog can also use any of them.
+ */
+export function WindowsPrintersPanel() {
+  const bridge = useState(desktopPrintBridge)[0];
+  const { list, error } = useWindowsPrinters(bridge);
+  const [result, setResult] = useState<Record<string, string>>({});
+  if (!bridge) return null;
+  const test = async (name: string) => {
+    setResult((r) => ({ ...r, [name]: "Sending…" }));
+    try {
+      const r = await bridge.testPrint(name);
+      setResult((s) => ({ ...s, [name]: r.ok ? "Sent to Windows. Check the paper: both side lines of the frame should show." : `Failed: ${r.error ?? "printer unavailable"}` }));
+    } catch (e) {
+      setResult((s) => ({ ...s, [name]: `Failed: ${e instanceof Error ? e.message : "printer unavailable"}` }));
+    }
+  };
+  return (
+    <section aria-labelledby="windows-printers" className="mt-6">
+      <h2 id="windows-printers" className="mb-1 text-sm font-semibold">This computer&apos;s Windows printers</h2>
+      <p className="mb-2 text-xs text-ink-600">
+        USB printers installed in Windows (for example an Epson TM with its Epson driver). To print kitchen tickets and receipts automatically, add one above with &quot;Add printer&quot; → Connection &quot;Windows printer&quot;. &quot;Sent to Windows&quot; means Windows took the page; check the paper.
+      </p>
+      {error && <p role="alert" className="text-sm text-bad-600">{error}</p>}
+      <DataTable label="Windows printers" rows={list ?? []} rowKey={(p) => p.name} loading={list === null && !error} empty="Windows reports no printers on this computer"
+        columns={[
+          { key: "n", header: "Printer", cell: (p) => <span><span className="font-medium">{p.displayName}</span>{p.isDefault && <Badge className="ml-2">Windows default</Badge>}</span> },
+          { key: "r", header: "Test", cell: (p) => <span className="flex flex-col items-start gap-1"><Button size="sm" onClick={() => void test(p.name)}>Test print</Button>{result[p.name] && <span role="status" className="text-xs text-ink-600">{result[p.name]}</span>}</span> },
+        ]} />
+    </section>
   );
 }
 
@@ -310,6 +415,13 @@ export function PrintersScreen() {
   const [editing, setEditing] = useState<Printer | "new" | null>(null);
   const reload = () => { printers.reload(); jobs.reload(); };
   const manage = can("outlet.manage");
+  // Windows printer jobs finish a moment later (RESTORA Desktop sends them): refresh while any is still on its way.
+  const pending = (jobs.data ?? []).some((j) => j.status === "QUEUED" || j.status === "PRINTING" || (j.status === "FAILED" && j.nextAttemptAt));
+  useEffect(() => {
+    if (!pending) return;
+    const t = setInterval(() => { jobs.reload(); printers.reload(); }, 3000);
+    return () => clearInterval(t);
+  }, [pending]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <PageHeader title="Printers & cash drawer" subtitle="Receipt and kitchen printers at this outlet"
@@ -320,29 +432,34 @@ export function PrintersScreen() {
       <DataTable label="Printers" rows={printers.data ?? []} rowKey={(p) => p.id} loading={printers.loading} error={printers.error} onRetry={printers.reload} empty="No printers set up — receipts can still be printed from the browser"
         columns={[
           { key: "n", header: "Name", cell: (p) => <span><span className="font-medium">{p.name}</span>{!p.active && <Badge className="ml-2">Inactive</Badge>}</span> },
-          { key: "r", header: "Prints", cell: (p) => (p.role === "KOT" ? `KOT · ${p.station ?? "all stations"}` : "Receipts") },
-          { key: "t", header: "Connection", cell: (p) => <span>{p.transport === "SIMULATED" ? "Simulated" : `${p.host}:${p.port}`} <ModeBadge mode={p.mode} /></span> },
+          { key: "r", header: "Prints", cell: (p) => <span>{printsLabel(p)}{p.autoReceipt && (p.role === "RECEIPT" || p.role === "BOTH") && <span className="block text-xs text-ink-600">Receipt prints when paid</span>}</span> },
+          { key: "t", header: "Connection", cell: (p) => <span>{connectionLabel(p)} <ModeBadge mode={p.mode} /></span> },
           { key: "d", header: "Drawer", cell: (p) => (p.cashDrawer ? "Yes" : "—") },
-          { key: "s", header: "Status", cell: (p) => <span><Badge tone={p.lastStatus === "ONLINE" ? "ok" : p.lastStatus === "OFFLINE" ? "bad" : "neutral"}>{humanize(p.lastStatus)}</Badge>{p.lastError && <span className="block text-xs text-bad-600">{p.lastError}</span>}</span> },
+          {
+            key: "s", header: "Status", cell: (p) => p.transport === "WINDOWS" && p.lastStatus !== "OFFLINE"
+              ? <span className="text-xs text-ink-600">{p.lastSeenAt ? `Last job sent to Windows ${formatDateTime(p.lastSeenAt)}` : "No job yet"}</span>
+              : <span><Badge tone={p.lastStatus === "ONLINE" ? "ok" : p.lastStatus === "OFFLINE" ? "bad" : "neutral"}>{humanize(p.lastStatus)}</Badge>{p.lastError && <span className="block text-xs text-bad-600">{p.lastError}</span>}</span>,
+          },
           {
             key: "a", header: "", cell: (p) => manage ? (
               <span className="flex justify-end gap-1">
-                <ActionButton size="sm" action={() => api(`/api/print/printers/${p.id}/status`)} success="Status checked" onDone={printers.reload}>Check</ActionButton>
+                {p.transport !== "WINDOWS" && <ActionButton size="sm" action={() => api(`/api/print/printers/${p.id}/status`)} success="Status checked" onDone={printers.reload}>Check</ActionButton>}
                 <ActionButton size="sm" action={() => api(`/api/print/printers/${p.id}/test`, { method: "POST", body: {} })} success="Test page sent" onDone={reload}>Test print</ActionButton>
                 <Button size="sm" onClick={() => setEditing(p)}>Edit</Button>
               </span>
             ) : null,
           },
         ]} />
+      {manage && <WindowsPrintersPanel />}
       <h2 className="mb-2 mt-6 text-sm font-semibold">Recent print jobs</h2>
       <DataTable label="Print jobs" rows={jobs.data ?? []} rowKey={(j) => j.id} loading={jobs.loading} error={jobs.error} onRetry={jobs.reload} empty="No print jobs yet"
         columns={[
           { key: "c", header: "When", cell: (j) => formatDateTime(j.createdAt) },
           { key: "k", header: "Kind", cell: (j) => humanize(j.kind) },
           { key: "p", header: "Printer", cell: (j) => printers.data?.find((p) => p.id === j.printerId)?.name ?? "—" },
-          { key: "s", header: "Status", cell: (j) => <Badge tone={j.status === "PRINTED" ? "ok" : j.status === "FAILED" ? "bad" : "neutral"}>{humanize(j.status)}</Badge> },
+          { key: "s", header: "Status", cell: (j) => <Badge tone={JOB_STATUS[j.status]?.tone ?? "neutral"}>{JOB_STATUS[j.status]?.label ?? humanize(j.status)}</Badge> },
           { key: "n", header: "Attempts", numeric: true, cell: (j) => j.attempts },
-          { key: "e", header: "Detail", cell: (j) => <span className="text-xs">{j.reason ? `Reprint: ${j.reason}` : ""}{j.lastError ? <span className="block text-bad-600">{j.lastError}</span> : null}</span> },
+          { key: "e", header: "Detail", cell: (j) => <span className="text-xs">{j.reason ? `Reprint: ${j.reason}` : ""}{j.lastError ? <span className="block text-bad-600">{j.lastError}</span> : null}{j.status === "FAILED" && j.nextAttemptAt ? <span className="block text-ink-600">Tries again by itself at {formatDateTime(j.nextAttemptAt)}</span> : null}</span> },
           { key: "r", header: "", cell: (j) => (j.status === "FAILED" && j.attempts < 5 ? <ActionButton size="sm" action={() => api(`/api/print/jobs/${j.id}/retry`, { method: "POST", body: {} })} success="Retried" onDone={reload}>Retry</ActionButton> : null) },
         ]} />
       {editing && <PrinterDialog open initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}

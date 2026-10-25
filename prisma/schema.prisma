@@ -2198,11 +2198,11 @@ model Printer {
   organizationId String
   outletId       String
   name           String
-  /// RECEIPT | KOT
+  /// RECEIPT | KOT | BOTH (one physical printer for receipts and kitchen tickets)
   role           String    @default("RECEIPT")
-  /// KOT printers: the kitchen station they print for (null = every station).
+  /// KOT / BOTH printers: the kitchen station they print tickets for (null = every station).
   station        String?
-  /// NETWORK_ESCPOS | SIMULATED
+  /// NETWORK_ESCPOS | WINDOWS (a printer installed in Windows, e.g. USB; RESTORA Desktop only) | SIMULATED
   transport      String    @default("SIMULATED")
   host           String?
   port           Int       @default(9100)
@@ -2210,7 +2210,7 @@ model Printer {
   width          Int       @default(42)
   /// A cash drawer is wired to this printer's kick port.
   cashDrawer     Boolean   @default(false)
-  /// KOT printers: print new tickets automatically.
+  /// KOT / BOTH printers: print new tickets automatically.
   autoPrint      Boolean   @default(true)
   active         Boolean   @default(true)
   /// ONLINE | OFFLINE | UNKNOWN (last probe / job)
@@ -2219,6 +2219,13 @@ model Printer {
   lastSeenAt     DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+  /// WINDOWS: the printer's name in Windows (as Windows lists it).
+  windowsPrinterName String?
+  /// Paper roll width in mm: 58 | 80.
+  paperWidthMm   Int       @default(80)
+  /// RECEIPT / BOTH printers: print the receipt automatically once the order is fully paid (opt-in; `autoPrint`
+  /// is the kitchen-ticket switch and was always on for receipt printers, where it did nothing).
+  autoReceipt    Boolean   @default(false)
 
   jobs PrintJob[]
 
@@ -2239,12 +2246,19 @@ model PrintJob {
   sourceType     String?
   sourceId       String?
   dedupeKey      String
-  /// QUEUED | PRINTED | SIMULATED | FAILED
+  /// QUEUED | PRINTING (a Windows job the desktop app took) | PRINTED (network: bytes delivered) |
+  /// SPOOLED (Windows accepted the job; paper is not confirmed) | SIMULATED | FAILED
   status         String    @default("QUEUED")
   attempts       Int       @default(0)
   lastError      String?
+  /// Automatic retry due at (FAILED), or queued since (QUEUED Windows job). Null = no automatic retry.
+  nextAttemptAt  DateTime?
+  /// WINDOWS: when the desktop app took the job (PRINTING).
+  claimedAt      DateTime?
   /// Rendered text (no secrets; what was / would be printed).
   content        String
+  /// WINDOWS: the page sent to the Windows printer (self-contained HTML, no scripts).
+  html           String?
   reprintOfId    String?
   reason         String?
   requestedById  String?
@@ -2253,6 +2267,7 @@ model PrintJob {
 
   @@unique([organizationId, dedupeKey])
   @@index([organizationId, outletId, status])
+  @@index([status, nextAttemptAt])
   @@index([sourceType, sourceId])
   @@index([printerId])
 }

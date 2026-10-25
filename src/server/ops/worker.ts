@@ -60,6 +60,7 @@ import { onShutdown } from "@/server/ops/lifecycle";
 import { runScheduledJobs } from "@/server/ops/scheduled";
 import { recheckPendingPayments, type RecheckResult } from "@/server/services/paymentRecovery";
 import { isFeatureEnabled } from "@/server/config/edition";
+import { failInterruptedWindowsJobs, WINDOWS_AUTO_PRINT_WINDOW_MS, WINDOWS_NOT_TAKEN } from "@/server/services/printing";
 
 const envInt = (name: string, d: number, min = 1) => {
   const n = Number(process.env[name]);
@@ -133,7 +134,14 @@ export async function recoverStuckWork(db: PrismaClient = prisma, now = new Date
   });
   // Accounting sync: Zoho is safe to retry (the reference is looked up first); Tally waits for a person.
   const accounting = await recoverInterruptedAccountingSync(db, cutoff, now);
-  const prints = await db.printJob.updateMany({ where: { status: "QUEUED", createdAt: { lt: cutoff } }, data: { status: "FAILED", lastError: INTERRUPTED_PRINT } });
+  const network = await db.printJob.updateMany({ where: { status: "QUEUED", createdAt: { lt: cutoff }, printer: { transport: { not: "WINDOWS" } } }, data: { status: "FAILED", lastError: INTERRUPTED_PRINT } });
+  // Windows printers (RESTORA Desktop): no automatic print once the window has passed; a job the desktop app took and
+  // never reported may have printed, so it is failed without an automatic retry (services/printing.ts).
+  const windowEnd = new Date(now.getTime() - WINDOWS_AUTO_PRINT_WINDOW_MS);
+  const notTaken = await db.printJob.updateMany({ where: { status: "QUEUED", nextAttemptAt: { lt: windowEnd }, printer: { transport: "WINDOWS" } }, data: { status: "FAILED", lastError: WINDOWS_NOT_TAKEN, nextAttemptAt: null } });
+  await db.printJob.updateMany({ where: { status: "FAILED", nextAttemptAt: { lt: windowEnd }, printer: { transport: "WINDOWS" } }, data: { nextAttemptAt: null } });
+  const interrupted = await failInterruptedWindowsJobs(db, cutoff);
+  const prints = { count: network.count + notTaken.count + interrupted };
   const staleExports = await failStaleExportJobs(db, now);
   const stuckWebhooks = await db.webhookEvent.count({ where: { status: "RECEIVED", receivedAt: { lt: new Date(now.getTime() - webhookClaimStaleMs()) } } });
   const stuckDeliveries = aggregator.count + messages.count + accounting;

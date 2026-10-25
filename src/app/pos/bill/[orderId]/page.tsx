@@ -10,6 +10,8 @@ import { PrinterActions } from "@/features/billing/PrinterActions";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bill — RESTORA" };
 
+const RECEIPT_PAGE_CSS = "@page { margin: 2mm 3mm; }";
+
 /** Printable bill / receipt for one order (view, print, reprint). Same authorization as GET /api/orders/:id/bill. */
 export default async function PosBillPage({ params }: { params: Promise<{ orderId: string }> }) {
   const { orderId } = await params;
@@ -22,9 +24,12 @@ export default async function PosBillPage({ params }: { params: Promise<{ orderI
     throw e;
   }
   const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { outletId: true } });
-  const hasPrinter = (await prisma.printer.count({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: "RECEIPT", active: true } })) > 0;
+  const hasPrinter = (await prisma.printer.count({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: ["RECEIPT", "BOTH"] }, active: true } })) > 0;
   return (
     <main className="min-h-screen bg-ink-100 py-6 print:bg-paper print:py-0">
+      {/* Thermal rolls (58 / 80 mm, e.g. an Epson TM on its Windows driver): Chromium's default page margins (~10 mm a
+          side) would leave a 58 mm receipt about 28 mm of text. This page only; A4 reports keep the default. */}
+      <style>{RECEIPT_PAGE_CSS}</style>
       <div className="mx-auto mb-4 flex max-w-md items-center justify-between gap-2 px-4 print:hidden">
         <a href="/pos" className="text-sm font-medium text-brand-700 hover:underline">← Back to POS</a>
         <div className="flex items-start gap-2">

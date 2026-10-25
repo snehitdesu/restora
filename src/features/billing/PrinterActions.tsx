@@ -24,7 +24,7 @@ export function PrinterActions({ orderId }: { orderId: string }) {
       if (job.duplicate) {
         setMsg(`Already sent to the printer (${job.status.toLowerCase()}). Use Reprint for another copy.`);
         setAskReason(true);
-      } else setMsg(job.status === "PRINTED" ? "Printed." : job.status === "SIMULATED" ? "Simulated printer: nothing was printed on paper." : `Print failed: ${job.lastError ?? "printer unavailable"}. Retry from Printers.`);
+      } else setMsg(job.status === "PRINTED" ? "Printed." : job.status === "SIMULATED" ? "Simulated printer: nothing was printed on paper." : job.status === "QUEUED" ? "Sent to this computer's Windows printer. Check the paper; Printers shows the job's status." : `Print failed: ${job.lastError ?? "printer unavailable"}. Retry from Printers.`);
       if (reprint) setAskReason(false);
     } catch (e) {
       setMsg(describeError(e));

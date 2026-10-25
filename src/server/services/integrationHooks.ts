@@ -5,7 +5,7 @@
  * swallows its own errors (they are recorded on PrintJob / IntegrationDelivery).
  */
 import type { AccessContext } from "@/server/db/scope";
-import { autoPrintKots, kickDrawerAfter } from "@/server/services/printing";
+import { autoPrintKots, autoPrintReceipt, kickDrawerAfter } from "@/server/services/printing";
 import { queueOrderMessage } from "@/server/services/messaging";
 import { isFeatureEnabled } from "@/server/config/edition";
 
@@ -15,9 +15,10 @@ export async function afterKotsCreated(ctx: AccessContext, orderId: string) {
   await queueOrderMessage(ctx, { template: "ORDER_CONFIRMED", orderId, auto: true });
 }
 
-/** The order is fully paid: receipt message (if enabled); cash → open the drawer; prepaid tickets → print. */
+/** The order is fully paid: receipt message (if enabled); cash → open the drawer; prepaid tickets → print; receipt → print (printers that opted in). */
 export async function afterPaymentSettled(ctx: AccessContext, p: { orderId: string; outletId: string; method: string }) {
   await autoPrintKots(ctx, p.orderId);
+  await autoPrintReceipt(ctx, p.orderId);
   await queueOrderMessage(ctx, { template: "PAYMENT_RECEIVED", orderId: p.orderId, auto: true });
   if (p.method === "CASH") await kickDrawerAfter(ctx, p.outletId, "Cash sale");
 }

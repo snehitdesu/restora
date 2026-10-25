@@ -38,6 +38,8 @@ test("BILL-001 unpaid bill then paid receipt: right document, print styles hide 
   await expect(bill).toContainText("₹126.00"); // 3 × 40 × 1.05
   await expect(bill).not.toContainText(/\bPaid\b/);
   await expect(page.getByTestId("invoice-number")).toHaveCount(0);
+  // Thermal rolls: the bill page sets small print margins (not Chromium's ~10 mm), so 58 / 80 mm paper keeps its width.
+  expect(await page.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).some((r) => r instanceof CSSPageRule && /2mm 3mm/.test(r.cssText)))).toBe(true);
   await page.getByRole("button", { name: "Print bill" }).click();
   expect(await page.evaluate(() => (window as unknown as { __prints: number }).__prints)).toBe(1);
   // The browser never says whether paper came out: the page does not claim it did.
