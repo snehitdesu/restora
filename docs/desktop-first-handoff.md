@@ -47,6 +47,20 @@ pressure): SQLite 4 shards (~3 min each), PG `bash $CLAUDE_JOB_DIR/tmp/pg-shard.
 (the quality-sweep accessibility tests take ~7 min: run `--grep QUALITY-002` separately), `npm run desktop:build`,
 `npx electron-builder --dir --publish never`, `npm run desktop:verify` (~6 min), `npm run desktop:e2e` (~2 min).
 
+## USB printing (Windows-printer transport) 2026-10-25, rc.3
+
+Decision taken: Windows-printer transport. Printer `transport = WINDOWS` (RESTORA Desktop only), role `BOTH`, paper
+58 / 80 mm, opt-in `autoReceipt` (migration `20261027100000_windows_printing`, additive, SQLite + PG). The server
+queues the ticket page (`src/integrations/printer/html.ts`) as a QUEUED PrintJob; the Electron main process
+(`desktop/main/printAgent.ts`) claims due jobs over loopback (`POST /api/desktop/print-agent`, per-launch bearer token
+only the server process gets), prints silently in a sandboxed script-less window (`usePrinterDefaultPageSize`, margins
+= printable area) and reports: SPOOLED (Windows took it; never PRINTED), FAILED retryable (printer not listed / Chromium
+refused: retried 15 s, 30 s, 60 s, 120 s, max 5 attempts) or FAILED not retryable (no answer in 60 s). Jobs older than
+5 minutes are not printed by themselves; a job orphaned mid-print is "outcome unknown", never auto-retried. No drawer
+kick over USB (refused in config). Network ESC/POS unchanged. Tests: `windows-printing`, `print-agent`,
+`print-agent-route`, `printer-html`, UI printers dialog, desktop E2E "USB printer" (Electron print calls replaced by a
+recorder in the main process). Physical Epson: `docs/handover/epson-usb-printer-setup.md` (NOT RUN).
+
 ## Next exact actions (need the owner)
 
 Done 2026-10-25 (owner approved): diff reviewed and committed (`59eef25`…`796ea34`, not pushed); `1.0.0-rc.2` built,

@@ -1,4 +1,9 @@
-# Coders' Cafe hardware acceptance (RESTORA Desktop 1.0.0-rc.2)
+# Coders' Cafe hardware acceptance (RESTORA Desktop 1.0.0-rc.3)
+
+**The café's printer is an Epson on USB (model to be confirmed): start with `docs/handover/epson-usb-printer-setup.md`.**
+From rc.3 a USB printer is added as a **Windows printer** and prints automatic KOTs and receipts silently; RESTORA
+records such a job as "Sent to Windows", never as printed. The drawer kick below needs a network (Ethernet / Wi-Fi)
+printer; a drawer on a USB printer can only be opened by the Epson driver's own setting (unverified).
 
 Status: **NOT RUN.** Printing and the cash drawer have only been tested with simulators (ESC/POS over a TCP socket,
 drawer-kick bytes). Acceptance requirement 9 stays **BLOCKED** until this sheet is filled in at the café with the
@@ -6,10 +11,11 @@ café's own devices. Detailed receipt-printer steps: `docs/physical-printer-test
 
 ## Before you start
 
-- [ ] RESTORA 1.0.0-rc.2 installed on the café PC (only after the clean-machine checklist passed:
+- [ ] RESTORA 1.0.0-rc.3 installed on the café PC (only after the clean-machine checklist passed:
       `docs/handover/clean-windows-vm-test-checklist.md`), the café's existing data backed up first.
 - [ ] Each printer: make, model, paper width (58 / 80 mm), connection. RESTORA prints raw ESC/POS over the network
-      (TCP 9100-9109, private IP). A USB-only printer can only use browser printing (no KOT auto-print, no drawer kick).
+      (TCP 9100-9109, private IP), or prints to a printer installed in Windows (USB: `epson-usb-printer-setup.md`;
+      KOTs and receipts yes, drawer kick no).
 - [ ] Fixed IP for every network printer (router DHCP reservation), same network as the café PC.
 - [ ] Owner or manager login (Settings › Printers & drawer).
 

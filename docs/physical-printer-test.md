@@ -18,8 +18,9 @@ RESTORA prints in two ways. Test the one the restaurant will use.
 ## Before the test (check once, 10 minutes)
 
 - [ ] Which printer, exactly (make, model, 58 or 80 mm), and how it connects:
-      Ethernet / Wi-Fi (method A) or USB to a Windows PC (method B only;
-      RESTORA has no USB ESC/POS driver).
+      Ethernet / Wi-Fi (method A) or USB to a Windows PC (RESTORA Desktop
+      rc.3+: add it as a Windows printer, `docs/handover/epson-usb-printer-setup.md`;
+      RESTORA has no raw USB ESC/POS driver, so no drawer kick over USB).
 - [ ] For method A: the manual says it accepts raw TCP on port 9100.
 - [ ] Paper roll loaded; the RESTORA server / desktop PC and the printer on the
       same network (method A).
