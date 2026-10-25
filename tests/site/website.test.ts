@@ -38,19 +38,19 @@ describe("downloads", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "https://downloads.example.com/restora/v1");
     const r = await load();
-    expect(r.release.version).toBe("1.0.0-rc.1");
-    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.1.exe", bytes: 136792602 });
-    expect(r.TARGETS["windows-portable"].artifact).toMatchObject({ file: "RESTORA-Portable-1.0.0-rc.1.exe", bytes: 136579941 });
-    expect(r.artifactUrl("windows")).toBe("https://downloads.example.com/restora/v1/RESTORA-Setup-1.0.0-rc.1.exe");
-    expect(r.artifactUrl("windows-portable")).toBe("https://downloads.example.com/restora/v1/RESTORA-Portable-1.0.0-rc.1.exe");
+    expect(r.release.version).toBe("1.0.0-rc.2");
+    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.2.exe", bytes: 138155183 });
+    expect(r.TARGETS["windows-portable"].artifact).toMatchObject({ file: "RESTORA-Portable-1.0.0-rc.2.exe", bytes: 137942601 });
+    expect(r.artifactUrl("windows")).toBe("https://downloads.example.com/restora/v1/RESTORA-Setup-1.0.0-rc.2.exe");
+    expect(r.artifactUrl("windows-portable")).toBe("https://downloads.example.com/restora/v1/RESTORA-Portable-1.0.0-rc.2.exe");
     expect(r.targetStatus("windows").available).toBe(true);
     expect(r.targetStatus("windows-portable").available).toBe(true);
     expect(r.artifactUrl("mac-arm64")).toBeNull();
     expect(r.targetStatus("mac-arm64").available).toBe(false);
-    const setup = path.join(root, "dist-desktop", "RESTORA-Setup-1.0.0-rc.1.exe");
-    const portable = path.join(root, "dist-desktop", "RESTORA-Portable-1.0.0-rc.1.exe");
-    if (fs.existsSync(setup)) expect(fs.statSync(setup).size).toBe(136792602);
-    if (fs.existsSync(portable)) expect(fs.statSync(portable).size).toBe(136579941);
+    const setup = path.join(root, "dist-desktop", "RESTORA-Setup-1.0.0-rc.2.exe");
+    const portable = path.join(root, "dist-desktop", "RESTORA-Portable-1.0.0-rc.2.exe");
+    if (fs.existsSync(setup)) expect(fs.statSync(setup).size).toBe(138155183);
+    if (fs.existsSync(portable)) expect(fs.statSync(portable).size).toBe(137942601);
   });
 
   it("links built artifacts under the configured host, and never unbuilt ones", async () => {

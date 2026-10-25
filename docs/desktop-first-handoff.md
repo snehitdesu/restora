@@ -49,10 +49,13 @@ pressure): SQLite 4 shards (~3 min each), PG `bash $CLAUDE_JOB_DIR/tmp/pg-shard.
 
 ## Next exact actions (need the owner)
 
-1. Review the diff; approve a commit (and the rc.2 version bump) on `feat/desktop-edition-phase1`.
-2. Build `1.0.0-rc.2` from a clean checkout of that commit (`docs/desktop-release.md`), verify, record hashes, update
-   `website/src/site/release-manifest.json` and set `verified: true` only after step 3.
-3. Clean Windows machine: install, upgrade over rc.1, uninstall / reinstall, offline service.
-4. Café: hardware tests, recipe / price sign-off by the chef, staff accounts, training, handover checklist.
+Done 2026-10-25 (owner approved): diff reviewed and committed (`59eef25`…`796ea34`, not pushed); `1.0.0-rc.2` built,
+verified and hashed (`docs/desktop-release-rc2.md`); upgrade rehearsal on a copy of the real database passed.
+
+1. Push the branch / open a PR, upload rc.2 to a draft GitHub release: only on the owner's word.
+2. (kept for reference) website `verified: true` only after step 3.
+3. Clean Windows machine: `docs/handover/clean-windows-vm-test-checklist.md`.
+4. Café: `docs/handover/coders-cafe-hardware-acceptance.md`, recipe / price sign-off by the chef, staff accounts,
+   training, `docs/handover/coders-cafe-handover-checklist.md`.
 5. Decide: website deployment target; whether the main app's `src/app/(site)` is removed (changes hosted `/`); whether
    the portable build should get its own data folder (changes upgrade semantics).

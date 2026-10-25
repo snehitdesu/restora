@@ -173,6 +173,10 @@ the uncommitted review work, which is not yet approved. When it is:
 5. The installed copy on this PC reports 1.0.0-rc.1 but is the 2026-10-15 build:
    install rc.2 over it once released.
 
+**rc.2 built 2026-10-25** from commit `796ea34` following steps 1-4 (version bumped, clean tree, `desktop:verify`
+42/42, manifest regenerated, hashes re-checked with `certutil`): `docs/desktop-release-rc2.md`. Not yet uploaded or
+installed; step 5 waits for the clean-machine checklist.
+
 ## Start-up time (measured 2026-10-19, installed 1.0.0-rc.1 build of 2026-10-15)
 Measured from the app's own `Startup timings` log line on this machine (8 GB RAM,
 under 1 GB free during the runs), with isolated data folders (`AHAROS_DATA_DIR`):
