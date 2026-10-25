@@ -1,5 +1,11 @@
 # RESTORA public website
 
+> **2026-10 (desktop-first separation, Phase 3):** the website now has its own app in `website/` (own package,
+> Tailwind setup, tests and deployment; no database or restaurant API; see `website/README.md`). Its copy describes
+> RESTORA Desktop only and it links a download only for a build marked `verified` in its release manifest. The
+> `src/app/(site)` route group described below is still served by this app unchanged; removing it changes what the
+> hosted deployment shows at `/` and is a separate, approved cutover. Until then, content changes go into `website/`.
+
 The public product website lives in the same Next.js app as RESTORA, in the
 `src/app/(site)` route group. It shares the brand tokens (`tailwind.config.ts`)
 but has its own scoped design system (`src/app/(site)/site.css`, everything under

@@ -1,6 +1,6 @@
 {
   "extends": "next/core-web-vitals",
-  "ignorePatterns": ["node_modules/", ".next/", ".next-desktop/", "prisma/migrations/"],
+  "ignorePatterns": ["node_modules/", ".next/", ".next-desktop/", "prisma/migrations/", "website/"],
   "rules": {
     "@next/next/no-html-link-for-pages": "off"
   }
