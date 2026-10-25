@@ -77,17 +77,17 @@ export const { GET, POST } = createRouter([
   { method: "POST", path: "money-desk/close", handler: ({ ctx, body }) => closeDay(ctx, body as never) },
   { method: "POST", path: "money-desk/reopen", reauth: "finance.reopen", handler: ({ ctx, body }) => reopenDay(ctx, body as never) },
   // aggregator control room (proposal p. 9 and p. 17): payout statements, shortfalls, penalty / ad-spend charges, net margin
-  { method: "GET", path: "aggregators", handler: ({ ctx }) => listAggregators(prisma, ctx) },
-  { method: "POST", path: "aggregators", reauth: "settings.manage", handler: ({ ctx, body }) => saveAggregator(ctx, body as never) },
-  { method: "POST", path: "aggregators/statements", rateLimit: RATE_POLICIES.export, handler: ({ ctx, body }) => importAggregatorStatement(ctx, body as never) },
-  { method: "GET", path: "aggregators/statements", handler: ({ ctx, query }) => listAggregatorStatements(prisma, ctx, z.object({ outletId: z.string().min(1), aggregatorId: z.string().optional() }).parse(query)) },
-  { method: "GET", path: "aggregators/reconcile", handler: ({ ctx, query }) => reconcileAggregatorStatement(prisma, ctx, query as never) },
-  { method: "POST", path: "aggregators/review", handler: ({ ctx, body }) => reviewAggregatorStatement(ctx, body as never) },
-  { method: "GET", path: "aggregators/outstanding", handler: ({ ctx, query }) => outstandingAggregatorOrders(prisma, ctx, query as never) },
-  { method: "GET", path: "aggregators/charges", handler: ({ ctx, query }) => listAggregatorCharges(prisma, ctx, z.object({ outletId: z.string().min(1), aggregatorId: z.string().optional(), from: z.coerce.date().optional(), to: z.coerce.date().optional(), includeVoided: z.enum(["true", "false"]).optional().transform((v) => v === "true") }).parse(query)) },
-  { method: "POST", path: "aggregators/charges", handler: ({ ctx, body, req }) => createAggregatorCharge(ctx, body as never, idemKey(req)) },
-  { method: "POST", path: "aggregators/charges/:id/void", reauth: "finance.void", handler: ({ ctx, params, body }) => voidAggregatorCharge(ctx, params.id, z.object({ reason: z.string() }).parse(body).reason) },
-  { method: "GET", path: "aggregators/margin", handler: ({ ctx, query }) => aggregatorMargin(prisma, ctx, query as never) },
+  { method: "GET", path: "aggregators", feature: "aggregators", handler: ({ ctx }) => listAggregators(prisma, ctx) },
+  { method: "POST", path: "aggregators", feature: "aggregators", reauth: "settings.manage", handler: ({ ctx, body }) => saveAggregator(ctx, body as never) },
+  { method: "POST", path: "aggregators/statements", feature: "aggregators", rateLimit: RATE_POLICIES.export, handler: ({ ctx, body }) => importAggregatorStatement(ctx, body as never) },
+  { method: "GET", path: "aggregators/statements", feature: "aggregators", handler: ({ ctx, query }) => listAggregatorStatements(prisma, ctx, z.object({ outletId: z.string().min(1), aggregatorId: z.string().optional() }).parse(query)) },
+  { method: "GET", path: "aggregators/reconcile", feature: "aggregators", handler: ({ ctx, query }) => reconcileAggregatorStatement(prisma, ctx, query as never) },
+  { method: "POST", path: "aggregators/review", feature: "aggregators", handler: ({ ctx, body }) => reviewAggregatorStatement(ctx, body as never) },
+  { method: "GET", path: "aggregators/outstanding", feature: "aggregators", handler: ({ ctx, query }) => outstandingAggregatorOrders(prisma, ctx, query as never) },
+  { method: "GET", path: "aggregators/charges", feature: "aggregators", handler: ({ ctx, query }) => listAggregatorCharges(prisma, ctx, z.object({ outletId: z.string().min(1), aggregatorId: z.string().optional(), from: z.coerce.date().optional(), to: z.coerce.date().optional(), includeVoided: z.enum(["true", "false"]).optional().transform((v) => v === "true") }).parse(query)) },
+  { method: "POST", path: "aggregators/charges", feature: "aggregators", handler: ({ ctx, body, req }) => createAggregatorCharge(ctx, body as never, idemKey(req)) },
+  { method: "POST", path: "aggregators/charges/:id/void", feature: "aggregators", reauth: "finance.void", handler: ({ ctx, params, body }) => voidAggregatorCharge(ctx, params.id, z.object({ reason: z.string() }).parse(body).reason) },
+  { method: "GET", path: "aggregators/margin", feature: "aggregators", handler: ({ ctx, query }) => aggregatorMargin(prisma, ctx, query as never) },
   // invoices / tax
   { method: "GET", path: "invoices", handler: ({ ctx, query }) => listInvoices(prisma, ctx, query as never) },
   { method: "GET", path: "tax-summary", handler: ({ ctx, query }) => { const q = range.extend({ outletId: z.string().optional() }).parse(query); return taxSummary(prisma, ctx, { outletIds: authorizedOutletIds(ctx, { outletId: q.outletId }, "finance.view"), from: q.from, to: q.to }); } },
@@ -97,19 +97,20 @@ export const { GET, POST } = createRouter([
   { method: "POST", path: "reconciliations/daily", handler: ({ ctx, body }) => saveDailyReconciliation(ctx, body as never) },
   { method: "POST", path: "reconciliations/:id/complete", handler: ({ ctx, params }) => completeDailyReconciliation(ctx, params.id) },
   {
-    method: "POST", path: "reconciliations/pos",
+    // Against a third-party POS / an online gateway / a platform statement: deferred in RESTORA Desktop (lib/edition.ts).
+    method: "POST", path: "reconciliations/pos", feature: "aggregators",
     handler: async ({ ctx, body }) => {
       const b = runBody.extend({ provider: z.string().default("mock"), autoImport: z.boolean().default(false) }).parse(body);
       return runPOSReconciliation(ctx, { ...b, provider: resolveProvider("POS", b.provider) as POSProvider });
     },
   },
   {
-    method: "POST", path: "reconciliations/gateway",
+    method: "POST", path: "reconciliations/gateway", feature: "onlinePayments",
     handler: async ({ ctx, body }) => {
       const b = runBody.extend({ provider: z.string().default("mock") }).parse(body);
       return runPaymentReconciliation(ctx, { ...b, provider: resolveProvider("PAYMENT", b.provider) as PaymentProvider });
     },
   },
-  { method: "POST", path: "reconciliations/aggregator", handler: ({ ctx, body }) => runAggregatorReconciliation(ctx, runBody.extend({ aggregatorId: z.string() }).parse(body)) },
+  { method: "POST", path: "reconciliations/aggregator", feature: "aggregators", handler: ({ ctx, body }) => runAggregatorReconciliation(ctx, runBody.extend({ aggregatorId: z.string() }).parse(body)) },
   { method: "POST", path: "reconciliations/vendor", handler: ({ ctx, body }) => runVendorPaymentReconciliation(ctx, runBody.parse(body)) },
 ]);

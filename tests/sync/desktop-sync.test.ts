@@ -29,6 +29,9 @@ import * as Payments from "@/app/api/payments/[[...path]]/route";
 import * as CloudApi from "@/app/api/cloud/[[...path]]/route";
 import { call } from "../api/routeSupport";
 import { CLOUD_ORIGIN, fakeCloud, makeStaff, makeWorld, PASSWORD, RUN, type FakeCloud, type World } from "./harness";
+import { FEATURES } from "@/lib/edition";
+
+const ALL_FEATURES = FEATURES.join(",");
 
 /**
  * The desktop side of this suite needs CloudLink / CloudRecordMap / SyncOperation, which exist only in the desktop's
@@ -51,6 +54,8 @@ let n = 0;
 beforeAll(async () => {
   if (!desktopEngine) return;
   vi.stubEnv("AHAROS_DESKTOP", "1");
+  // Cloud and desktop run in this one process: serve every deferred feature (lib/edition.ts) so the archived code stays tested.
+  vi.stubEnv("AHAROS_DESKTOP_FEATURES", ALL_FEATURES);
   cloud = await makeWorld("Cloud", { qr: true });
   desk = await makeWorld("Desk");
   desk2 = await makeWorld("DeskNoBrownie", { skipDish: "Brownie" });
@@ -678,6 +683,7 @@ suite("table QR codes on a linked desktop", () => {
     } finally {
       vi.unstubAllEnvs();
       vi.stubEnv("AHAROS_DESKTOP", "1");
+      vi.stubEnv("AHAROS_DESKTOP_FEATURES", ALL_FEATURES);
     }
     expect(hostedGuestOrigin(null, "http://localhost:3000")).toBe("http://localhost:3000");
     expect(() => hostedGuestOrigin(null, "http://cafe.example")).toThrow(/https/);

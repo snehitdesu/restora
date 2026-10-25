@@ -16,7 +16,7 @@ export default async function PosPage() {
     <ToastProvider>
       <ReauthProvider>
       <div className="flex h-screen flex-col overflow-hidden bg-ink-100">
-        <OperatorBar shell={shell} title="POS">{shell.desktop ? <CloudSyncBadge /> : null}</OperatorBar>
+        <OperatorBar shell={shell} title="POS">{shell.desktop && shell.features.includes("cloudSync") ? <CloudSyncBadge /> : null}</OperatorBar>
         {!shell.outletId ? (
           <ForbiddenPage title="No outlet" reason="You don't have access to any active outlet." />
         ) : !has.has("order.create") ? (
@@ -31,6 +31,7 @@ export default async function PosPage() {
               cancel: has.has("order.cancel"),
               customerView: has.has("customer.view"),
               customerManage: has.has("customer.manage"),
+              coupons: shell.features.includes("growth"),
             }}
           />
         )}

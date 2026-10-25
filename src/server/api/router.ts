@@ -21,7 +21,6 @@ import { z } from "zod";
 import { BACKGROUND_HEADER, SESSION_COOKIE, type ReauthScope } from "@/constants/auth";
 import { isKitchenDisplayUser, resolveFromToken, type CurrentUser } from "@/server/auth/current-user";
 import { recordSessionActivity } from "@/server/auth/session";
-import { resolveFromDeviceToken } from "@/server/sync/device";
 import { requireFreshAuth } from "@/server/auth/reauth";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/server/db/scope";
@@ -32,7 +31,8 @@ import { withRequestContext, currentRequestContext } from "@/server/observabilit
 import { inc } from "@/server/observability/metrics";
 import { recordServerError } from "@/server/observability/alerts";
 import { beginRequest } from "@/server/ops/lifecycle";
-import { guardMirroredRequest } from "@/server/sync/mirrorGuard";
+import { isFeatureEnabled } from "@/server/config/edition";
+import type { Feature } from "@/lib/edition";
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 export type HandlerArgs = { ctx: AccessContext; user: CurrentUser; params: Record<string, string>; query: Record<string, string>; body: unknown; req: NextRequest; deviceId?: string };
@@ -40,7 +40,7 @@ export type HandlerArgs = { ctx: AccessContext; user: CurrentUser; params: Recor
  * `reauth`: the route is a sensitive action and needs a fresh password
  * confirmation for that scope on the calling session (see server/auth/reauth.ts).
  */
-export type Route = { method: Method; path: string; handler: (a: HandlerArgs) => Promise<unknown>; rateLimit?: RatePolicy; reauth?: ReauthScope; /** Unauthenticated (pairing redemption / device enroll). */ public?: true; /** Rate-limit public routes by client IP instead of user id. */ rateLimitByIp?: true; /** Kitchen-display poll: counts as activity only for kitchen-only accounts (isKitchenDisplayUser), whatever the headers say. */ kdsIdleExempt?: true };
+export type Route = { method: Method; path: string; handler: (a: HandlerArgs) => Promise<unknown>; rateLimit?: RatePolicy; reauth?: ReauthScope; /** Unauthenticated (pairing redemption / device enroll). */ public?: true; /** Rate-limit public routes by client IP instead of user id. */ rateLimitByIp?: true; /** Kitchen-display poll: counts as activity only for kitchen-only accounts (isKitchenDisplayUser), whatever the headers say. */ kdsIdleExempt?: true; /** Deferred-feature route: 404 in an edition that does not serve it (server/config/edition.ts). */ feature?: Feature };
 
 const MAX_BODY = 1_000_000;
 
@@ -158,7 +158,11 @@ export function assertUnambiguousRoutes(routes: Array<Pick<Route, "method" | "pa
   }
 }
 
-export function createRouter(routes: Route[], opts: { resource?: string } = {}) {
+/**
+ * `opts.feature`: the whole mount belongs to a deferred feature. It (and any route marked `feature`) answers
+ * 404 "Unknown endpoint" in an edition that does not serve it, before authentication, as if it did not exist.
+ */
+export function createRouter(routes: Route[], opts: { resource?: string; feature?: Feature } = {}) {
   assertUnambiguousRoutes(routes);
   const compiled = routes.map((r) => ({ ...r, segs: r.path.split("/").filter(Boolean) }));
   const dispatch = (method: Method) => (req: NextRequest, context: { params: Promise<{ path?: string[] }> }) => {
@@ -178,8 +182,9 @@ export function createRouter(routes: Route[], opts: { resource?: string } = {}) 
       return res;
     }
     try {
+      if (opts.feature && !isFeatureEnabled(opts.feature)) throw new NotFoundError("Unknown endpoint");
       const segs = (await context.params).path ?? [];
-      const candidates = compiled.map((r) => ({ r, params: match(segs, r.segs) })).filter((c) => c.params);
+      const candidates = compiled.filter((r) => !r.feature || isFeatureEnabled(r.feature)).map((r) => ({ r, params: match(segs, r.segs) })).filter((c) => c.params);
       if (!candidates.length) throw new NotFoundError("Unknown endpoint");
       const hit = candidates.find((c) => c.r.method === method);
       if (!hit) {
@@ -192,7 +197,12 @@ export function createRouter(routes: Route[], opts: { resource?: string } = {}) 
       const background = req.headers.get(BACKGROUND_HEADER) === "1";
       let current = hit.r.public ? null : await resolveFromToken(req.cookies.get(SESSION_COOKIE)?.value, { activity: !background && !hit.r.kdsIdleExempt });
       if (current && hit.r.kdsIdleExempt && isKitchenDisplayUser(current.ctx)) await recordSessionActivity(prisma, current.session);
-      if (!hit.r.public && !current) current = await resolveFromDeviceToken(prisma, req.headers.get("authorization"), { touch: true });
+      // Linked-desktop device tokens exist only where Cloud Sync is served (never on RESTORA Desktop itself).
+      if (!hit.r.public && !current && isFeatureEnabled("cloudSync")) {
+        // Loaded on demand: RESTORA Desktop never loads the Cloud Sync device code (lib/edition.ts).
+        const { resolveFromDeviceToken } = await import("@/server/sync/device");
+        current = await resolveFromDeviceToken(prisma, req.headers.get("authorization"), { touch: true });
+      }
       if (!hit.r.public && !current) throw new UnauthorizedError();
       if (current) {
         userId = current.user.id;
@@ -222,7 +232,8 @@ export function createRouter(routes: Route[], opts: { resource?: string } = {}) 
       const query = Object.fromEntries(req.nextUrl.searchParams.entries());
       if (current) await assertNamedOutletsInOrg(current.ctx, query, body);
       // Desktop only: an action on a mirrored cloud order is routed to the cloud (or refused) instead of changing the local cache.
-      const mirrored = current ? await guardMirroredRequest(prisma, { ctx: current.ctx, method, segs, body, resource: opts.resource, pathname: req.nextUrl.pathname, idempotencyKey: req.headers.get("idempotency-key") ?? undefined }) : null;
+      // The guard (and the Cloud Sync client behind it) is loaded on demand, so the hosted edition and reads never pull it in.
+      const mirrored = current && process.env.AHAROS_DESKTOP === "1" && method !== "GET" ? await (await import("@/server/sync/mirrorGuard")).guardMirroredRequest(prisma, { ctx: current.ctx, method, segs, body, resource: opts.resource, pathname: req.nextUrl.pathname, idempotencyKey: req.headers.get("idempotency-key") ?? undefined }) : null;
       // Step-up gate last, immediately before the handler: a request rejected for
       // origin/size/JSON/tenant never records a REAUTH_USED for an action that did not run.
       if (!mirrored && hit.r.reauth) {

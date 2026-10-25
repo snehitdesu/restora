@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 beforeEach(installFetch);
 afterEach(teardown);
 
-const perms = { pay: true, discount: true, cancel: true, customerView: true, customerManage: true };
+const perms = { pay: true, discount: true, cancel: true, customerView: true, customerManage: true, coupons: true };
 const dosa = { id: "i-dosa", name: "Masala Dosa", description: null, price: "120", taxPct: "5", station: "KITCHEN", isVeg: true, active: true, soldOut: false, categoryId: "c1", category: { id: "c1", name: "Tiffin", sortOrder: 1 }, variants: [], modifierGroups: [], effectivePrice: 120, offered: true, effectiveSoldOut: false };
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const heldRow = (id: string, label: string | null, ageMin: number) => ({ id, channel: "TAKEAWAY", source: "POS", status: "OPEN", total: "126", createdAt: minutesAgo(ageMin), heldAt: minutesAgo(ageMin), holdLabel: label, tableId: null, table: null, customer: null, kots: [] });

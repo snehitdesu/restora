@@ -37,12 +37,12 @@ type ReconLine = { id: string; method: string; expected: string; actual: string;
 type Recon = { id: string; businessDate: string; kind: string; status: string; notes: string | null; createdAt: string; lines?: ReconLine[] };
 
 function FinanceNav() {
-  const { can } = useShell();
+  const { can, feature } = useShell();
   const fv = !can("finance.view");
   return (
     <SubNav label="Finance" items={[
       { href: "/finance/money-desk", label: "Money desk", hidden: fv }, { href: "/finance", label: "Overview", hidden: fv }, { href: "/finance/payments", label: "Payments & refunds", hidden: fv }, { href: "/finance/expenses", label: "Expenses", hidden: fv },
-      { href: "/finance/petty-cash", label: "Petty cash", hidden: fv && !can("finance.petty_cash") }, { href: "/finance/drawer", label: "Cash drawer", hidden: fv }, { href: "/finance/reconciliation", label: "Reconciliation", hidden: fv }, { href: "/finance/aggregators", label: "Aggregators", hidden: fv },
+      { href: "/finance/petty-cash", label: "Petty cash", hidden: fv && !can("finance.petty_cash") }, { href: "/finance/drawer", label: "Cash drawer", hidden: fv }, { href: "/finance/reconciliation", label: "Reconciliation", hidden: fv }, { href: "/finance/aggregators", label: "Aggregators", hidden: fv || !feature("aggregators") },
     ]} />
   );
 }
@@ -513,7 +513,7 @@ function DailyPayments({ day, existing, onSaved }: { day: string; existing: Reco
 }
 
 export function ReconciliationScreen() {
-  const { can, outletId, outlet } = useShell();
+  const { can, outletId, outlet, feature } = useShell();
   const today = useToday();
   const [day, setDay] = useState(today);
   const [kind, setKind] = useState<Kind>("PAYMENTS");
@@ -529,7 +529,7 @@ export function ReconciliationScreen() {
       <FinanceNav />
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <DayPicker value={day} onChange={setDay} />
-        <SelectFilter label="Kind" value={kind} onChange={(v) => setKind((v || "PAYMENTS") as Kind)} options={[{ value: "PAYMENTS", label: "Daily payments" }, { value: "POS", label: "POS sales" }, { value: "GATEWAY", label: "Payment gateway" }, { value: "VENDOR", label: "Vendor payments" }]} anyLabel="Daily payments" />
+        <SelectFilter label="Kind" value={kind} onChange={(v) => setKind((v || "PAYMENTS") as Kind)} options={[{ value: "PAYMENTS", label: "Daily payments" }, ...(feature("aggregators") ? [{ value: "POS", label: "POS sales" }] : []), ...(feature("onlinePayments") ? [{ value: "GATEWAY", label: "Payment gateway" }] : []), { value: "VENDOR", label: "Vendor payments" }]} anyLabel="Daily payments" />
       </div>
       {one.error ? <ErrorState error={one.error} onRetry={one.reload} /> : one.loading && one.data === undefined ? <LoadingState /> : (
         <div className="mb-6 flex flex-col gap-3">

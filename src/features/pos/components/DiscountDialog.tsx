@@ -3,6 +3,7 @@
 /**
  * Order discount at the till: a coupon code the guest gives (the server prices it, checks every rule and counts the
  * use) and/or a manual amount. The manual amount is the order's TOTAL discount, including any coupon on it.
+ * `coupons` false (RESTORA Desktop: Growth is deferred, lib/edition.ts): the manual amount only.
  */
 import { useCallback, useEffect, useState } from "react";
 import { api, describeError } from "@/lib/api/client";
@@ -14,7 +15,7 @@ import { useToast } from "@/components/ui/Toast";
 
 type AppliedCoupon = { code: string; name: string; amount: number; stackable: boolean } | null;
 
-export function DiscountDialog({ order, onClose, onChanged }: { order: OrderDTO; onClose: () => void; onChanged: () => Promise<unknown> }) {
+export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { order: OrderDTO; onClose: () => void; onChanged: () => Promise<unknown>; coupons?: boolean }) {
   const toast = useToast();
   const [coupon, setCoupon] = useState<AppliedCoupon | undefined>(undefined);
   const [code, setCode] = useState("");
@@ -23,12 +24,13 @@ export function DiscountDialog({ order, onClose, onChanged }: { order: OrderDTO;
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!coupons) return setCoupon(null);
     try {
       setCoupon((await api<{ coupon: AppliedCoupon }>(`/api/growth/orders/${order.id}/coupon`)).coupon);
     } catch {
       setCoupon(null); // no coupon support for this login: the manual amount still works
     }
-  }, [order.id]);
+  }, [order.id, coupons]);
   useEffect(() => { void load(); }, [load]);
 
   async function run(kind: "apply" | "remove" | "amount", fn: () => Promise<unknown>, done: string) {
@@ -63,7 +65,7 @@ export function DiscountDialog({ order, onClose, onChanged }: { order: OrderDTO;
     <Dialog open onClose={onClose} title="Order discount" size="sm" footer={<Button variant="primary" onClick={applyAmount} loading={busy === "amount"} disabled={busy !== null && busy !== "amount"}>Apply</Button>}>
       <div className="space-y-4">
         {error && <p role="alert" className="rounded-md border border-bad-100 bg-bad-50 px-3 py-2 text-sm text-bad-700">{error}</p>}
-        <section aria-label="Coupon">
+        {coupons && <section aria-label="Coupon">
           <h3 className="text-sm font-medium text-ink-700">Coupon</h3>
           {coupon ? (
             <div className="mt-1 flex items-center justify-between gap-3 rounded-md bg-paper-warm px-3 py-2 text-sm">
@@ -77,7 +79,7 @@ export function DiscountDialog({ order, onClose, onChanged }: { order: OrderDTO;
               <Button type="submit" loading={busy === "apply"} disabled={!code.trim() || (busy !== null && busy !== "apply")}>Use code</Button>
             </form>
           )}
-        </section>
+        </section>}
         <div className="text-sm">
           <label htmlFor="discount-amount">Discount amount (₹)</label>
           <input id="discount-amount" name="discount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} aria-describedby="discount-amount-hint" className="mt-1 h-10 w-full rounded-md border border-ink-300 px-3 text-sm" />

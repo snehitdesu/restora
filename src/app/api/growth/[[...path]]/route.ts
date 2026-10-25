@@ -59,4 +59,4 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "POST", path: "feedback/:id/handle", handler: ({ ctx, params, body }) => handleFeedback(ctx, params.id, body as never) },
 
   { method: "GET", path: "digest", handler: ({ ctx, query }) => digestPreview(prisma, ctx, z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(query).date) },
-]);
+], { feature: "growth" });

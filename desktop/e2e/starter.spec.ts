@@ -6,12 +6,11 @@
  *              the starter existed is in): the owner imports the Coders' Cafe
  *              menu from Menu → Items; nothing that existed is changed.
  *  STARTER-002 first run with "Start with the Coders' Cafe menu": 8 categories,
- *              64 items, sizes, pizza add-ons, tables T01–T10 with QR codes;
- *              owner creates manager / chef / cashier through the real staff
- *              flow; Table 07's QR → real menu → cart → checkout (guest phone),
- *              where the order cannot be placed: a guest QR order reaches the
- *              kitchen only after a verified online payment, and the desktop has
- *              no payment gateway. The guest orders with the staff instead:
+ *              64 items, sizes, pizza add-ons, tables T01–T10; owner creates
+ *              manager / chef / cashier through the real staff flow; guest QR
+ *              ordering is deferred in RESTORA Desktop (docs/archived-features.md):
+ *              no QR on the floor plan, Table 07's old link and its API are 404s
+ *              and nothing is created. The guest orders with the staff:
  *              manager rings it up for T07 → KOT → chef cooks → cashier takes
  *              cash → bill, finance, analytics, audit: exactly one of each;
  *              RBAC per role.
@@ -143,7 +142,7 @@ test("STARTER-001 existing install with an empty menu: the owner imports the Cod
   }
 });
 
-test("STARTER-002 first run with the Coders' Cafe menu: Table 07 QR → checkout refused (no payment gateway) → staff order → KOT → kitchen → cash → bill, finance, analytics; every role", async () => {
+test("STARTER-002 first run with the Coders' Cafe menu: guest QR deferred (Table 07 link 404, nothing created) → staff order → KOT → kitchen → cash → bill, finance, analytics; every role", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aharos starter fresh-"));
   dirs.push(dir);
   const app = await launch(dir);
@@ -154,21 +153,19 @@ test("STARTER-002 first run with the Coders' Cafe menu: Table 07 QR → checkout
     const origin = new URL(owner.url()).origin;
     const outletId = (await ok<{ access: { outletIds: string[] } }>(owner, "GET", "/api/auth/me")).access.outletIds[0];
 
-    // Tables T01–T10, each with its own QR; T07's link opens on this computer.
+    // Tables T01–T10, each with its own (dormant) QR token.
     const tables = await ok<Array<{ id: string; code: string; qrToken: string | null }>>(owner, "GET", `/api/master/tables?outletId=${outletId}`);
     expect(tables.map((t) => t.code).sort()).toEqual(["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]);
     expect(new Set(tables.map((t) => t.qrToken)).size).toBe(10); // each table its own QR
     const t07 = tables.find((t) => t.code === "T07")!;
     expect(t07.qrToken).toMatch(/^[A-Za-z0-9_-]{20,}$/);
-    // No PUBLIC_BASE_URL on the desktop: the link is this computer's address, and the screen says phones cannot open it.
+    // Guest QR ordering is deferred in RESTORA Desktop (docs/archived-features.md): the tokens stay in the
+    // database untouched, but the floor plan offers no QR code and no scanner.
     await goto(owner, "/tables");
-    await owner.getByRole("button", { name: "QR for T07" }).click();
-    const qr = owner.getByRole("dialog", { name: /QR — table T07/ });
-    await expect(qr.getByRole("img", { name: "QR code for table T07" })).toBeVisible();
-    const t07Link = (await qr.getByLabel("Guest ordering link").textContent())!.trim();
-    expect(t07Link).toBe(`${origin}/t/${t07.qrToken}`);
-    await expect(qr.getByText(/guests' phones cannot open it/)).toBeVisible();
-    await qr.getByRole("button", { name: "Close" }).first().click();
+    await expect(owner.getByRole("table", { name: "Tables" }).getByText("T07")).toBeVisible();
+    await expect(owner.getByRole("button", { name: /^QR for / })).toHaveCount(0);
+    await expect(owner.getByRole("link", { name: /Scan QR/ })).toHaveCount(0);
+    const t07Link = `${origin}/t/${t07.qrToken}`;
 
     // Staff through the real flow: step-up confirmation, one-time setup link, own password.
     expect((await api(owner, "POST", "/api/auth/reauth", { password: OWNER.password, scope: "staff.manage" })).status).toBe(200);
@@ -203,34 +200,24 @@ test("STARTER-002 first run with the Coders' Cafe menu: Table 07 QR → checkout
 
     const before = await ok<{ orders: number; revenue: number }>(owner, "GET", `/api/analytics/sales-summary?outletId=${outletId}`);
 
-    // Customer's phone: scan Table 07 → real menu → cart (priced by the server) → checkout.
+    // Table 07's old guest link, opened on this computer (the only place a desktop link ever resolved): the
+    // storefront and its API are plain 404s, however the order is asked for (pay at the counter, or online),
+    // and nothing is created.
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const guest = await phone.newPage();
-    await guest.goto(t07Link);
-    await expect(guest.getByLabel("Table T07").first()).toBeVisible();
-    await guest.getByRole("button", { name: "Add Loaded Veg Nachos" }).click();
-    await guest.getByRole("button", { name: "Add Veg Arrabita Penne" }).click();
-    await guest.getByRole("link", { name: /^View cart/ }).click();
-    await expect(guest.getByTestId("cart-total")).toHaveText(inr(351.75)); // 150 + 185 = 335 + 5% GST
-    await guest.getByRole("link", { name: /^Proceed to checkout/ }).click();
-    // A guest QR order goes to the kitchen only after a verified online payment, and the desktop has no
-    // payment gateway (its server gets only allow-listed OS variables): the order cannot be placed here.
-    await expect(guest.getByRole("status").filter({ hasText: "Online payment isn't available right now" })).toContainText("Please order with the staff.");
-    await expect(guest.getByRole("button", { name: /^Place order & pay/ })).toBeDisabled();
-    // The server refuses it too, however it is asked (pay at the counter, or online): nothing is created.
-    const menu = await ok<{ menu: Array<{ id: string; name: string }>; payment: { online: boolean } }>(guest, "GET", `/api/qr/t/${t07.qrToken}`);
-    expect(menu.payment.online).toBe(false);
-    const lines = ["Loaded Veg Nachos", "Veg Arrabita Penne"].map((n) => ({ menuItemId: menu.menu.find((i) => i.name === n)!.id, qty: 1 }));
-    for (const [paymentMethod, message] of [["CASH", /paid online before they go to the kitchen/], ["ONLINE", /Online payment isn't available right now/]] as const) {
+    expect((await guest.goto(t07Link))?.status()).toBe(404);
+    expect((await api(guest, "GET", `/api/qr/t/${t07.qrToken}`)).status).toBe(404);
+    const menuItems = await ok<MenuRow[]>(owner, "GET", "/api/menu");
+    const lines = ["Loaded Veg Nachos", "Veg Arrabita Penne"].map((n) => ({ menuItemId: menuItems.find((i) => i.name === n)!.id, qty: 1 }));
+    for (const paymentMethod of ["CASH", "ONLINE"] as const) {
       const r = await guest.evaluate(
         async ([u, b, k]) => {
           const res = await fetch(u, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": k }, body: JSON.stringify(b) });
-          return { status: res.status, body: (await res.json().catch(() => null)) as { error?: { message: string } } | null };
+          return { status: res.status, body: (await res.json().catch(() => null)) as { error?: { code: string } } | null };
         },
         [`/api/qr/t/${t07.qrToken}/orders`, { items: lines, paymentMethod }, `starter-002-${paymentMethod.toLowerCase()}`] as const
       );
-      expect(r.status, paymentMethod).toBe(422);
-      expect(r.body?.error?.message).toMatch(message);
+      expect(r.status, paymentMethod).toBe(404);
     }
     expect((await ok<{ items: unknown[] }>(owner, "GET", `/api/orders?outletId=${outletId}&tableId=${t07.id}`)).items).toHaveLength(0);
 

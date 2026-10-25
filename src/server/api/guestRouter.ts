@@ -14,6 +14,8 @@ import { ok, fail } from "@/server/api/respond";
 import { assertSameOrigin, assertUnambiguousRoutes } from "@/server/api/router";
 import { RATE_POLICIES, clientIp, enforceRateLimit, type RatePolicy } from "@/server/api/rateLimit";
 import { applyTimingHeaders, logSlowRequest, newRequestId } from "@/server/observability/timing";
+import { isFeatureEnabled } from "@/server/config/edition";
+import type { Feature } from "@/lib/edition";
 
 type Method = "GET" | "POST";
 export type GuestHandlerArgs = { params: Record<string, string>; query: Record<string, string>; body: unknown; req: NextRequest; ip: string };
@@ -43,7 +45,8 @@ function noStore(res: Response): Response {
   return res;
 }
 
-export function createGuestRouter(routes: GuestRoute[]) {
+/** `opts.feature`: the mount belongs to a deferred feature and answers 404 where it is not served (before any rate limit or body read). */
+export function createGuestRouter(routes: GuestRoute[], opts: { feature?: Feature } = {}) {
   assertUnambiguousRoutes(routes);
   const compiled = routes.map((r) => ({ ...r, segs: r.path.split("/").filter(Boolean) }));
   const dispatch = (method: Method) => async (req: NextRequest, context: { params: Promise<{ path?: string[] }> }) => {
@@ -55,6 +58,7 @@ export function createGuestRouter(routes: GuestRoute[]) {
     let status = 500;
     let res: Response;
     try {
+      if (opts.feature && !isFeatureEnabled(opts.feature)) throw new NotFoundError("Unknown endpoint");
       const segs = (await context.params).path ?? [];
       const parts = req.nextUrl.pathname.split("/");
       const mount = parts.slice(0, parts.length - segs.length).join("/");

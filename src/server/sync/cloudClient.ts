@@ -13,29 +13,10 @@ import { ValidationError } from "@/server/db/scope";
 
 export type Transport = (url: string, init: RequestInit) => Promise<Response>;
 
-export class CloudOfflineError extends Error {
-  status = 503;
-  constructor(message = "The cloud could not be reached") {
-    super(message);
-    this.name = "CloudOfflineError";
-  }
-}
-export class CloudAuthError extends Error {
-  status = 401;
-  constructor(message = "The cloud session is no longer valid") {
-    super(message);
-    this.name = "CloudAuthError";
-  }
-}
-/** The cloud answered, but is overloaded / restarting — retry later; this is not a healthy link. */
-export class CloudUnavailableError extends Error {
-  status = 503;
-  retryAfterSeconds = 2;
-  constructor(message = "The cloud is temporarily unavailable. Try again in a moment.") {
-    super(message);
-    this.name = "CloudUnavailableError";
-  }
-}
+// Declared in a neutral module (respond.ts maps them on every request path); the sync code imports them from here.
+import { CloudAuthError, CloudOfflineError, CloudUnavailableError } from "@/server/api/cloudErrors";
+export { CloudAuthError, CloudOfflineError, CloudUnavailableError };
+
 export class CloudHttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);

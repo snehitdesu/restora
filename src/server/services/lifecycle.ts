@@ -24,6 +24,7 @@ import { safeMessage } from "@/integrations/http";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 import type { MessageChannel } from "@/integrations/messaging";
+import { isFeatureEnabled } from "@/server/config/edition";
 
 export const JOBS = { BIRTHDAY: "GROWTH_BIRTHDAY", ANNIVERSARY: "GROWTH_ANNIVERSARY", WINBACK: "GROWTH_WINBACK", DIGEST: "GROWTH_DIGEST", TIERS: "GROWTH_TIERS" } as const;
 export const CHANNEL_ORDER: MessageChannel[] = ["WHATSAPP", "SMS", "EMAIL"];
@@ -201,8 +202,13 @@ export async function runGrowthJobs(db: PrismaClient = prisma, now = new Date(),
   const guard = async <T>(name: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await fn(); } catch (e) { inc("restora_job_failures_total", { type: "growth" }); log.error("growth job failed", { event: "growth_job_failed", job: name, error: e }); return fallback; }
   };
-  result.campaigns = await guard("campaigns", () => runCampaigns(db, now, onlyOrganizationId), result.campaigns);
-  result.feedback = await guard("feedback", () => runFeedbackRequests(db, now, onlyOrganizationId), result.feedback);
+  // Growth (campaigns, feedback links, offers, tiers) is deferred in RESTORA Desktop (lib/edition.ts); booking messages and the
+  // daily summary are core and still run. Rows a deferred job would have touched are left exactly as they are.
+  const growth = isFeatureEnabled("growth");
+  if (growth) {
+    result.campaigns = await guard("campaigns", () => runCampaigns(db, now, onlyOrganizationId), result.campaigns);
+    result.feedback = await guard("feedback", () => runFeedbackRequests(db, now, onlyOrganizationId), result.feedback);
+  }
   result.booking = await guard("booking", () => runBookingMessages(db, now, onlyOrganizationId), result.booking);
 
   const orgs = await db.growthSettings.findMany({ where: onlyOrganizationId ? { organizationId: onlyOrganizationId } : {}, select: { organizationId: true } });
@@ -225,12 +231,12 @@ export async function runGrowthJobs(db: PrismaClient = prisma, now = new Date(),
       }
     };
     // Offers go out in the guest's day, never in the quiet hours.
-    if (!inQuietHours(now, tz, settings.quietHoursStart, settings.quietHoursEnd)) {
+    if (growth && !inQuietHours(now, tz, settings.quietHoursStart, settings.quietHoursEnd)) {
       if (settings.birthdayCouponId) await run(JOBS.BIRTHDAY, () => sendDateOffers(db, organizationId, "BIRTHDAY", date, settings, now));
       if (settings.anniversaryCouponId) await run(JOBS.ANNIVERSARY, () => sendDateOffers(db, organizationId, "ANNIVERSARY", date, settings, now));
       if (settings.winbackCouponId) await run(JOBS.WINBACK, () => sendWinback(db, organizationId, settings, now));
     }
-    await run(JOBS.TIERS, () => refreshTiers(db, organizationId, now));
+    if (growth) await run(JOBS.TIERS, () => refreshTiers(db, organizationId, now));
     if (settings.digestEnabled && localHour(now, tz) >= settings.digestHour) await run(JOBS.DIGEST, () => sendDigest(db, organizationId, date, now));
   }
   return result;

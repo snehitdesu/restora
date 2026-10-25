@@ -59,6 +59,7 @@ import { raiseAlert } from "@/server/observability/alerts";
 import { onShutdown } from "@/server/ops/lifecycle";
 import { runScheduledJobs } from "@/server/ops/scheduled";
 import { recheckPendingPayments, type RecheckResult } from "@/server/services/paymentRecovery";
+import { isFeatureEnabled } from "@/server/config/edition";
 
 const envInt = (name: string, d: number, min = 1) => {
   const n = Number(process.env[name]);
@@ -77,7 +78,8 @@ export type TickResult = { retried: number; sent: number; givenUp: number; stuck
 /** 1. Re-send due deliveries. */
 export async function retryDueDeliveries(db: PrismaClient = prisma, now = new Date()) {
   const due = await db.integrationDelivery.findMany({
-    where: { status: "FAILED", kind: { in: ["MESSAGE", "AGGREGATOR_STATUS", "AGGREGATOR_ITEM", "ACCOUNTING_SYNC"] }, nextAttemptAt: { lte: now } },
+    // Ordering-platform deliveries only where that feature is served (RESTORA Desktop defers it, lib/edition.ts): their rows are left as they are.
+    where: { status: "FAILED", kind: { in: isFeatureEnabled("aggregators") ? ["MESSAGE", "AGGREGATOR_STATUS", "AGGREGATOR_ITEM", "ACCOUNTING_SYNC"] : ["MESSAGE", "ACCOUNTING_SYNC"] }, nextAttemptAt: { lte: now } },
     orderBy: { nextAttemptAt: "asc" },
     take: BATCH,
   });
@@ -203,7 +205,8 @@ export async function runWorkerTick(db: PrismaClient = prisma, now = new Date(),
     result.housekeeping = await housekeeping(db, now);
     await checkBackupFreshness(now);
   }
-  if (opts.paymentRecheck !== false) {
+  // Asking banks about pending gateway payments: only where online gateways are served (deferred in RESTORA Desktop).
+  if (opts.paymentRecheck !== false && isFeatureEnabled("onlinePayments")) {
     try {
       result.paymentRecheck = await recheckPendingPayments(db, now, { deadlineAt: opts.paymentRecheck?.deadlineAt ?? Date.now() + PAYMENT_RECHECK_BUDGET_MS, maxCalls: opts.paymentRecheck?.maxCalls });
     } catch (e) {

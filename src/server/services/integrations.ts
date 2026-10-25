@@ -19,6 +19,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
+import { isFeatureEnabled } from "@/server/config/edition";
 import { writeAudit } from "@/server/audit/log";
 import { decryptSecret, encryptSecret } from "@/server/integrations/secrets";
 import { getCheckoutProvider, getPaymentProvider, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
@@ -79,6 +80,9 @@ const view = (c: ConnectionRow) => ({
 });
 
 function validateFor(d: z.output<typeof upsertSchema>) {
+  // Deferred in RESTORA Desktop: gateways and ordering platforms need a public server their webhooks can reach.
+  if (d.kind === "PAYMENT" && !isFeatureEnabled("onlinePayments")) throw new ValidationError("Online payment gateways are not available in RESTORA Desktop");
+  if ((d.kind === "AGGREGATOR" || d.kind === "POS") && !isFeatureEnabled("aggregators")) throw new ValidationError("Ordering platform connections are not available in RESTORA Desktop");
   if (WEBHOOK_KINDS.has(d.kind) && !d.externalRef) throw new ValidationError("This integration needs the provider's account / store id", { fieldErrors: { externalRef: ["Required"] } });
   if (d.kind !== "PAYMENT" && WEBHOOK_KINDS.has(d.kind) && !d.outletId) throw new ValidationError("POS and aggregator connections must be bound to an outlet", { fieldErrors: { outletId: ["Choose the outlet these orders belong to"] } });
   if ((d.kind === "MESSAGING" || d.kind === "ACCOUNTING" || d.kind === "SHEETS") && d.outletId) throw new ValidationError("Messaging, accounting and spreadsheet connections are organization-wide");

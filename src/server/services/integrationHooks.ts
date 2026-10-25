@@ -7,8 +7,7 @@
 import type { AccessContext } from "@/server/db/scope";
 import { autoPrintKots, kickDrawerAfter } from "@/server/services/printing";
 import { queueOrderMessage } from "@/server/services/messaging";
-import { pushAggregatorStatus } from "@/server/services/aggregatorSync";
-import { pushItemAvailability } from "@/server/services/aggregatorMenu";
+import { isFeatureEnabled } from "@/server/config/edition";
 
 /** New kitchen tickets: auto-print them; tell the guest the order is confirmed (if enabled). */
 export async function afterKotsCreated(ctx: AccessContext, orderId: string) {
@@ -26,6 +25,9 @@ export async function afterPaymentSettled(ctx: AccessContext, p: { orderId: stri
 /** Every live ticket of the order is READY: tell the guest (if enabled) and the ordering platform. */
 export async function afterOrderReady(ctx: AccessContext, orderId: string) {
   await queueOrderMessage(ctx, { template: "ORDER_READY", orderId, auto: true });
+  // Ordering platforms are deferred in RESTORA Desktop (lib/edition.ts); loaded on demand where served.
+  if (!isFeatureEnabled("aggregators")) return;
+  const { pushAggregatorStatus } = await import("@/server/services/aggregatorSync");
   await pushAggregatorStatus(ctx, orderId, "READY");
 }
 
@@ -36,5 +38,7 @@ export async function afterCashMovement(ctx: AccessContext, outletId: string, re
 
 /** A dish was switched on / off or marked sold out (everywhere, or at one outlet): tell the connected ordering platforms. */
 export async function afterMenuAvailabilityChanged(ctx: AccessContext, p: { menuItemId: string; outletId?: string; changeKey: string }) {
+  if (!isFeatureEnabled("aggregators")) return;
+  const { pushItemAvailability } = await import("@/server/services/aggregatorMenu");
   await pushItemAvailability(ctx, p);
 }

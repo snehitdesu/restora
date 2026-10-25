@@ -197,6 +197,44 @@ test("owner: POS order → KOT → KDS lifecycle → payment; back office pages 
   }
 });
 
+test("desktop edition: every menu entry loads; deferred features are absent (docs/archived-features.md)", async () => {
+  const app = await launch();
+  try {
+    const page = await windowWhere(app, isApp);
+    await page.waitForLoadState();
+    if (/\/login/.test(page.url())) await login(page, OWNER.email, OWNER.password);
+    await goto(page, "/dashboard");
+    const hrefs = await page.locator('nav[aria-label="Main"] a').evaluateAll((as) => as.map((a) => a.getAttribute("href")!));
+    test.info().annotations.push({ type: "menu", description: `${hrefs.length} entries` });
+    expect(hrefs.length).toBeGreaterThan(40);
+    for (const deferred of ["/captain", "/manager", "/customers/coupons", "/customers/campaigns", "/customers/growth-settings", "/customers/loyalty", "/customers/feedback", "/finance/aggregators", "/settings/cloud-sync"]) expect(hrefs).not.toContain(deferred);
+    for (const core of ["/pos", "/kitchen", "/tables", "/menu", "/recipes", "/inventory", "/procurement/purchase-orders", "/staff", "/finance/money-desk", "/analytics", "/reports", "/settings/printers"]) expect(hrefs).toContain(core);
+
+    for (const p of hrefs) {
+      const res = await goto(page, p);
+      expect(res?.status(), p).toBe(200);
+      await expect(page.getByText(/Something went wrong/i), p).toHaveCount(0);
+    }
+
+    // Deferred pages are plain 404s (typed-in URLs, old bookmarks), and so are their APIs.
+    for (const p of ["/captain", "/manager", "/customers/coupons", "/finance/aggregators", "/settings/cloud-sync", "/tables/scan", "/t/any-token", "/o/any-order", "/u/any-token"]) {
+      expect((await goto(page, p))?.status(), p).toBe(404);
+    }
+    for (const [m, u] of [["GET", "/api/cloud/status"], ["GET", "/api/growth/coupons"], ["GET", `/api/mobile/tables?outletId=${outletId}`], ["GET", "/api/qr/t/any-token"], ["GET", "/api/sync/devices"], ["GET", "/api/cron/worker"], ["POST", "/api/webhooks/payment/mock"]] as const) {
+      await goto(page, "/dashboard");
+      const r = await api(page, m, u, m === "POST" ? {} : undefined);
+      expect(r.status, `${m} ${u}`).toBe(404);
+    }
+    // The floor plan (table D1 from the POS test) shows no QR code or scanner.
+    await goto(page, "/tables");
+    await expect(page.getByRole("table", { name: "Tables" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^QR for / })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Scan QR/ })).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test("renderer isolation: no Node, no external network, navigation locked, validated IPC", async () => {
   const app = await launch();
   try {

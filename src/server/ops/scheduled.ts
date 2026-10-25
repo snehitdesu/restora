@@ -31,6 +31,7 @@ import { businessDayRange } from "@/domain/time";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 import { raiseAlert } from "@/server/observability/alerts";
+import { isFeatureEnabled } from "@/server/config/edition";
 
 export const POS_REPULL = "POS_REPULL";
 export const REPULL_AT = { hour: 1, minute: 30 };
@@ -176,7 +177,8 @@ export async function runOperationsAlerts(db: PrismaClient = prisma, now = new D
 
 /** All scheduled jobs; called from the worker tick (cheap when nothing is due). */
 export async function runScheduledJobs(db: PrismaClient = prisma, now = new Date()) {
-  const posRepull = await runNightlyPosRepull(db, now);
+  // Third-party POS connections belong to the ordering-platform feature, deferred in RESTORA Desktop (lib/edition.ts).
+  const posRepull = isFeatureEnabled("aggregators") ? await runNightlyPosRepull(db, now) : { outlets: 0, started: 0, succeeded: 0, failed: 0, skipped: 0, imported: 0 };
   let opsAlerts: OpsAlertsResult | null = null;
   try {
     opsAlerts = await runOperationsAlerts(db, now);

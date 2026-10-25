@@ -7,6 +7,7 @@
  */
 import type { Permission } from "@/server/auth/rbac";
 import type { IconName } from "@/components/ui/Icon";
+import type { Feature } from "@/lib/edition";
 
 export type NavSection = "Operations" | "Menu" | "Inventory" | "Purchasing" | "Master data" | "Customers" | "People" | "Finance" | "Insights" | "Admin";
 
@@ -22,13 +23,15 @@ export type NavItem = {
   description: string;
   /** Screen not built yet: kept for the route map, hidden from navigation. */
   planned?: true;
+  /** Deferred-feature screen (lib/edition.ts): hidden, and its page 404s, in an edition that does not serve it. */
+  feature?: Feature;
 };
 
 export const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: "home", section: "Operations", description: "Today at this outlet" },
   { href: "/pos", label: "POS", icon: "pos", permission: "order.create", section: "Operations", description: "Take orders and payments" },
-  { href: "/captain", label: "Captain (mobile)", icon: "table", permission: "order.create", section: "Operations", description: "Tables, orders and kitchen status on a phone" },
-  { href: "/manager", label: "Manager (mobile)", icon: "chart", anyOf: ["reports.view", "finance.view"], section: "Operations", description: "Today, live operations, alerts and staff on a phone" },
+  { href: "/captain", label: "Captain (mobile)", icon: "table", permission: "order.create", section: "Operations", description: "Tables, orders and kitchen status on a phone", feature: "mobileApps" },
+  { href: "/manager", label: "Manager (mobile)", icon: "chart", anyOf: ["reports.view", "finance.view"], section: "Operations", description: "Today, live operations, alerts and staff on a phone", feature: "mobileApps" },
   { href: "/kitchen", label: "Kitchen", icon: "kitchen", permission: "kot.view", section: "Operations", description: "Kitchen display (KDS)" },
   { href: "/reservations", label: "Reservations", icon: "calendar", permission: "reservation.manage", section: "Operations", description: "Bookings and waitlist" },
   { href: "/tables", label: "Floors & tables", icon: "table", anyOf: ["outlet.manage", "order.view", "reservation.manage"], section: "Operations", description: "Floor plan, table status, QR" },
@@ -66,11 +69,11 @@ export const NAV_ITEMS: NavItem[] = [
 
   { href: "/customers", label: "Customers", icon: "users", permission: "customer.view", section: "Customers", description: "Guests, history and loyalty" },
   { href: "/customers/segments", label: "Segments", icon: "chart", permission: "customer.view", section: "Customers", description: "Rule-based guest segments" },
-  { href: "/customers/feedback", label: "Feedback", icon: "star", permission: "customer.view", section: "Customers", description: "What guests say, who followed up, what keeps going wrong" },
-  { href: "/customers/loyalty", label: "Loyalty & referrals", icon: "wallet", permission: "customer.view", section: "Customers", description: "Tiers from 365-day spend, and referral rewards" },
-  { href: "/customers/coupons", label: "Coupons", icon: "tag", permission: "growth.view", section: "Customers", description: "Codes for guests and the counter, priced by the server" },
-  { href: "/customers/campaigns", label: "Campaigns", icon: "send", permission: "growth.view", section: "Customers", description: "Offers to guests who agreed to hear from you" },
-  { href: "/customers/growth-settings", label: "Growth settings", icon: "sliders", permission: "growth.view", section: "Customers", description: "Automatic offers, quiet hours, feedback and the morning summary" },
+  { href: "/customers/feedback", label: "Feedback", icon: "star", permission: "customer.view", section: "Customers", description: "What guests say, who followed up, what keeps going wrong", feature: "growth" },
+  { href: "/customers/loyalty", label: "Loyalty & referrals", icon: "wallet", permission: "customer.view", section: "Customers", description: "Tiers from 365-day spend, and referral rewards", feature: "growth" },
+  { href: "/customers/coupons", label: "Coupons", icon: "tag", permission: "growth.view", section: "Customers", description: "Codes for guests and the counter, priced by the server", feature: "growth" },
+  { href: "/customers/campaigns", label: "Campaigns", icon: "send", permission: "growth.view", section: "Customers", description: "Offers to guests who agreed to hear from you", feature: "growth" },
+  { href: "/customers/growth-settings", label: "Growth settings", icon: "sliders", permission: "growth.view", section: "Customers", description: "Automatic offers, quiet hours, feedback and the morning summary", feature: "growth" },
 
   { href: "/staff", label: "Staff", icon: "user", permission: "staff.manage", section: "People", description: "Users, roles and outlet access" },
   { href: "/staff/roster", label: "Roster", icon: "calendar", section: "People", description: "Who works which shift, and my shifts" },
@@ -80,7 +83,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/staff/checklists", label: "Checklists", icon: "list", permission: "task.view", section: "People", description: "Opening, closing and training duty lists" },
 
   { href: "/finance/money-desk", label: "Money desk", icon: "scale", permission: "finance.view", section: "Finance", description: "Close the day: POS vs declared vs bank, deposits, discrepancies" },
-  { href: "/finance/aggregators", label: "Aggregators", icon: "truck", permission: "finance.view", section: "Finance", description: "Zomato and Swiggy payouts against orders, charges and net margin" },
+  { href: "/finance/aggregators", label: "Aggregators", icon: "truck", permission: "finance.view", section: "Finance", description: "Zomato and Swiggy payouts against orders, charges and net margin", feature: "aggregators" },
   { href: "/finance", label: "Finance overview", icon: "chart", permission: "finance.view", section: "Finance", description: "Daily closing and P&L" },
   { href: "/finance/payments", label: "Payments & refunds", icon: "card", permission: "finance.view", section: "Finance", description: "Customer payments and refunds" },
   { href: "/finance/expenses", label: "Expenses", icon: "receipt", permission: "finance.view", section: "Finance", description: "Outlet expenses" },
@@ -101,7 +104,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/settings/outlets", label: "Outlets", icon: "store", anyOf: ["org.manage", "outlet.manage"], section: "Admin", description: "Outlets" },
   { href: "/settings/purchasing", label: "Purchasing rules", icon: "sliders", permission: "org.manage", section: "Admin", description: "Who approves a purchase order, by its size: automatic below one amount, two approvers above another" },
   { href: "/settings/integrations", label: "Integrations", icon: "swap", permission: "integration.manage", section: "Admin", description: "Payment gateway, ordering platforms, messaging, accounting export" },
-  { href: "/settings/cloud-sync", label: "Cloud sync", icon: "swap", permission: "outlet.manage", section: "Admin", description: "Link the desktop POS to the hosted restaurant, or pair a desktop from the hosted POS" },
+  { href: "/settings/cloud-sync", label: "Cloud sync", icon: "swap", permission: "outlet.manage", section: "Admin", description: "Link the desktop POS to the hosted restaurant, or pair a desktop from the hosted POS", feature: "cloudSync" },
   { href: "/settings/printers", label: "Printers & drawer", icon: "receipt", anyOf: ["outlet.manage", "payment.take"], section: "Admin", description: "Receipt / kitchen printers and the cash drawer" },
   { href: "/settings/departments", label: "Departments", icon: "grid", permission: "master.view", section: "Admin", description: "Outlet departments" },
   { href: "/audit", label: "Audit log", icon: "shield", permission: "audit.view", section: "Admin", description: "Who changed what" },
@@ -113,8 +116,9 @@ export function navAllowed(item: Pick<NavItem, "permission" | "anyOf">, permissi
   return true;
 }
 
-export function visibleNav(permissions: ReadonlySet<string>, items: NavItem[] = NAV_ITEMS): NavItem[] {
-  return items.filter((i) => !i.planned && navAllowed(i, permissions));
+/** `served`: the edition's features (server/config/edition.ts); entries of any other feature are left out. */
+export function visibleNav(permissions: ReadonlySet<string>, items: NavItem[] = NAV_ITEMS, served?: ReadonlySet<Feature>): NavItem[] {
+  return items.filter((i) => !i.planned && (!i.feature || !served || served.has(i.feature)) && navAllowed(i, permissions));
 }
 
 /** Visible items grouped by section, in declaration order. */

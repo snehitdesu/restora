@@ -31,4 +31,4 @@ export const { GET, POST } = createGuestRouter([
   // One-click unsubscribe from marketing (the signed token in every marketing message).
   { method: "GET", path: "unsubscribe/:token", handler: async ({ params }) => { const i = await unsubscribeInfo(prisma, params.token); if (!i) throw new NotFoundError("This link is not valid"); return { restaurant: i.restaurant, channel: i.channel }; } },
   { method: "POST", path: "unsubscribe/:token", ipPolicy: RATE_POLICIES.guestUnsubscribePerIp, handler: async ({ params }) => { const r = await applyUnsubscribe(params.token); if (!r.ok) throw new NotFoundError("This link is not valid"); return { done: true, restaurant: r.restaurant }; } },
-]);
+], { feature: "guestQr" });

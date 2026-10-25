@@ -878,7 +878,7 @@ describe("floors & tables", () => {
       "GET /api/master/outlets/out-a/common-qr": () => ({ outletId: OUT_A, qrToken: "local_common", guestUrl: null }),
       "GET /api/cloud/qr": () => hosted,
     };
-    renderAs(<TablesScreen />, ["outlet.manage", "master.view"], { desktop: true });
+    renderAs(<TablesScreen />, ["outlet.manage", "master.view"], { desktop: true, reenabled: ["cloudSync", "guestQr"] });
     const card = await screen.findByRole("region", { name: "Restaurant QR" });
     expect(await within(card).findByLabelText("Restaurant guest ordering link")).toHaveTextContent("https://cafe.example/t/cloud_common");
     expect(within(card).queryByRole("button", { name: "Rotate" })).not.toBeInTheDocument();
@@ -911,7 +911,7 @@ describe("floors & tables", () => {
       "GET /api/master/outlets/out-a/common-qr": () => ({ outletId: OUT_A, qrToken: "local_common", guestUrl: null }),
       "GET /api/cloud/qr": () => ({ mode: "CLOUD_UNAVAILABLE", origin: "https://cafe.example", message: "The cloud could not be reached, so the QR codes cannot be shown." }),
     };
-    renderAs(<TablesScreen />, ["outlet.manage", "master.view"], { desktop: true });
+    renderAs(<TablesScreen />, ["outlet.manage", "master.view"], { desktop: true, reenabled: ["cloudSync", "guestQr"] });
     const table = await screen.findByRole("table", { name: "Tables" });
     await userEvent.click(within(table).getByRole("button", { name: "QR for T1" }));
     const qr = await screen.findByRole("dialog", { name: "QR — table T1" });
@@ -926,7 +926,7 @@ describe("floors & tables", () => {
       "GET /api/master/outlets/out-a/common-qr": () => ({ outletId: OUT_A, qrToken: null, guestUrl: null }),
       "GET /api/cloud/qr": () => ({ mode: "LOCAL" }),
     };
-    renderAs(<TablesScreen />, ["outlet.manage", "master.view"], { desktop: true });
+    renderAs(<TablesScreen />, ["outlet.manage", "master.view"], { desktop: true, reenabled: ["cloudSync", "guestQr"] });
     const table = await screen.findByRole("table", { name: "Tables" });
     await userEvent.click(within(table).getByRole("button", { name: "QR for T1" }));
     const qr = await screen.findByRole("dialog", { name: "QR — table T1" });

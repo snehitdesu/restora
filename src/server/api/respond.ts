@@ -7,7 +7,7 @@ import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
 import { isDatabaseBusy, isDatabaseUnavailable, isSerializationConflict } from "@/server/db/conflict";
 import { log } from "@/server/observability/log";
-import { CloudAuthError, CloudOfflineError, CloudUnavailableError } from "@/server/sync/cloudClient";
+import { CloudAuthError, CloudOfflineError, CloudUnavailableError } from "@/server/api/cloudErrors";
 
 type WithStatus = { status?: number; message?: string; name?: string; details?: unknown; retryAfterSeconds?: number };
 

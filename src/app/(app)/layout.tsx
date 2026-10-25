@@ -18,7 +18,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <ToastProvider>
       <ReauthProvider>
-      <AppShell shell={shell} nav={visibleNav(new Set(shell.permissions))} unread={unread}>
+      <AppShell shell={shell} nav={visibleNav(new Set(shell.permissions), undefined, new Set(shell.features))} unread={unread}>
         {children}
       </AppShell>
       </ReauthProvider>

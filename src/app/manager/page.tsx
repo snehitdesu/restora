@@ -1,4 +1,5 @@
 import { requireShell } from "@/lib/auth/shell";
+import { requireFeature } from "@/lib/auth/gate";
 import { ShellProvider } from "@/lib/shellContext";
 import { OperatorBar } from "@/components/layout/OperatorBar";
 import { ForbiddenPage } from "@/components/ui/States";
@@ -11,6 +12,7 @@ export const metadata = { title: "Manager — RESTORA" };
 
 /** Owner / manager app (phone-first). Sections follow the role; the API re-checks every permission. */
 export default async function ManagerPage() {
+  requireFeature("mobileApps"); // phones cannot reach RESTORA Desktop (lib/edition.ts)
   const { shell } = await requireShell("/manager");
   const has = new Set(shell.permissions);
   const outlet = shell.outlets.find((o) => o.id === shell.outletId);

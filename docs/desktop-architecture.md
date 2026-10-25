@@ -4,6 +4,36 @@ Status: Windows build implemented (`npm run desktop:dist`); macOS build configur
 architecture plan the implementation follows; sections marked **Planned** are
 designed but not built yet.
 
+## 0. Desktop-first editions (2026-10, Phases 1–2)
+
+RESTORA now ships as **RESTORA Desktop** (the product Coders' Cafe runs) plus a separate marketing website.
+The same server runs in two editions (`src/lib/edition.ts`, decided by `src/server/config/edition.ts`):
+`desktop` (`AHAROS_DESKTOP=1`, SQLite on 127.0.0.1) and `hosted` (the web deployment, every feature as before).
+The switch-by-switch list of what is deferred, and how to re-enable it, is in `docs/archived-features.md`.
+
+| Area | Ownership |
+|---|---|
+| **Active in RESTORA Desktop** | POS (dine-in, takeaway, delivery counter orders), KOT/KDS, billing, counter payments (cash, card terminal, till UPI), refunds, inventory, recipes and consumption, procurement (indent → PO → GRN → vendor bill → payment), wastage / counts / transfers, finance (money desk, drawer, expenses, vendor dues, daily + vendor reconciliation, tax, invoices), analytics, reports, exports, staff and roles, local sign-in, customers and manual loyalty, messaging connections, printing and cash drawer, backups / restore, the in-process worker. |
+| **Deferred (code and tables kept, not served)** | `cloudSync`, `guestQr`, `onlinePayments`, `growth`, `aggregators`, `mobileApps`, `hostedOps`. |
+| **Shared utilities** | `src/domain/*`, `src/server/db`, `src/server/auth`, `src/server/services/integrations.ts` (connection registry; refuses deferred kinds), `src/integrations/*` adapter registries, `src/lib/sync/ids.ts` + `wire.ts` (types only), `src/server/api/cloudErrors.ts` (error classes the router maps to HTTP, no network code). |
+| **Website-only** | `src/app/(site)` (marketing pages, `site.css`, `site-art.css`) — being extracted into its own app in Phase 3. The desktop shell redirects `/` to sign-in. |
+| **Database** | One Prisma schema per engine. The desktop SQLite file is the restaurant's own data (`%APPDATA%\Aharos\…`). Deferred features' tables stay (the desktop migrator refuses an altered migration history); desktop-only sync tables (`CloudLink`, `CloudRecordMap`, `SyncOperation`) are reached only through `desktopSync()`. |
+
+**Runtime boundaries** (enforced by `tests/desktop/edition-boundary.test.ts`):
+
+- Start-up (`instrumentation-node.ts`), the worker, the scheduler, the API router and every core service never
+  statically import the Cloud Sync client or loop. Start-up loads the loop only when `cloudSync` is served; otherwise
+  it only counts any queue an earlier link left behind (`server/sync/dormant.ts`, read-only). The router loads the
+  mirrored-order guard on demand, for desktop requests that change data.
+- The kitchen / payment hooks load the ordering-platform push modules on demand, only where `aggregators` is served.
+- Loading any deferred module does no work by itself (no network call, no timer).
+
+**Background work in RESTORA Desktop** (`tests/domain/desktop-edition-background.test.ts`):
+
+| Runs | Skipped (rows left untouched) |
+|---|---|
+| Message and accounting delivery retries, outbox, housekeeping, backup-freshness check, morning operations alert (low stock, overdue vendor dues), booking confirmations / reminders, daily summary, loyalty points at settlement, auto-print of KOTs, cash-drawer kick | Cloud Sync loop, gateway payment re-checks, ordering-platform status / availability pushes and retries, nightly third-party POS re-pull, campaigns, feedback requests, birthday / anniversary / win-back offers, tier refresh, referral rewards |
+
 ## 1. Two product surfaces
 
 | Surface | Users | Delivery | Form factor |

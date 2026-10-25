@@ -1,4 +1,5 @@
 import { GuestOrderScreen } from "@/features/guest/components/GuestOrderScreen";
+import { requireFeature } from "@/lib/auth/gate";
 import "@/features/guest/storefront.css";
 
 // Public guest order page. The access key travels in the URL fragment (#k=…),
@@ -8,6 +9,7 @@ export const metadata = { title: "Your order", robots: { index: false, follow: f
 export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default async function GuestOrderPage({ params }: { params: Promise<{ orderId: string }> }) {
+  requireFeature("guestQr");
   const { orderId } = await params;
   return <GuestOrderScreen orderId={orderId} />;
 }

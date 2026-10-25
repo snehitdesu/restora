@@ -13,12 +13,9 @@ import { type AccessContext, assertOutletAccess, ForbiddenError } from "@/server
 import { CloudAuthError, CloudClient, CloudOfflineError, normalizeBaseUrl } from "@/server/sync/cloudClient";
 import { getLink, readToken } from "@/server/sync/link";
 import { guestTableUrl, isGuestTableToken } from "@/lib/qr/tableQrUrl";
-import type { WireGuestQr } from "@/lib/sync/wire";
+import type { DesktopGuestQr, WireGuestQr } from "@/lib/sync/wire";
 
-export type DesktopGuestQr =
-  | { mode: "LOCAL" }
-  | { mode: "CLOUD"; origin: string; tables: Record<string, string>; commonUrl: string | null }
-  | { mode: "CLOUD_UNAVAILABLE"; origin: string; message: string };
+export type { DesktopGuestQr };
 
 /**
  * The address printed codes open: the cloud's PUBLIC_BASE_URL when it is a valid https origin, else the address

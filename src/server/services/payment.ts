@@ -31,6 +31,7 @@ import { afterOrderPaidTx } from "@/server/services/growthHooks";
 import { reverseReferralRewardTx } from "@/server/services/referrals";
 import { getPaymentProvider, GATEWAY_PROVIDERS, type PaymentProvider, type VerifyResult } from "@/integrations/payment";
 import { assertCounterPaymentAllowed, fulfilmentWindowMs, isGuestQrOrder, isPastFulfilmentWindow } from "@/server/services/kitchenGate";
+import { isFeatureEnabled } from "@/server/config/edition";
 import { D, money, moneyAmount, type Decimalish } from "@/domain/money";
 
 type Tx = Prisma.TransactionClient;
@@ -70,6 +71,8 @@ function paymentRequestHash(orderId: string, data: z.infer<typeof createPaymentS
  */
 export async function createPayment(ctx: AccessContext, orderId: string, input: CreatePaymentInput, db: Client = prisma): Promise<CreatePaymentResult> {
   const data = createPaymentSchema.parse(input);
+  // RESTORA Desktop takes counter payments only (cash, card terminal, till UPI); gateway adapters are deferred there.
+  if (gatewayFor(data.provider) && !isFeatureEnabled("onlinePayments")) throw new ValidationError("Online payment gateways are not available in RESTORA Desktop: take the payment at the counter");
   const key = data.idempotencyKey;
   if (!key) return createPaymentTx(ctx, orderId, data, null, db);
   const hash = paymentRequestHash(orderId, data);

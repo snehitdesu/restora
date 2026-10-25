@@ -9,6 +9,7 @@ import { ShellProvider } from "@/lib/shellContext";
 import { ToastProvider } from "@/components/ui/Toast";
 import type { ShellData } from "@/lib/auth/shell";
 import type { Permission } from "@/server/auth/rbac";
+import { enabledFeatures, type Feature } from "@/lib/edition";
 
 export type Call = { url: string; path: string; query: URLSearchParams; method: string; body: any; headers: Record<string, string> };
 export type Routes = Record<string, (c: Call) => unknown>;
@@ -42,15 +43,17 @@ export const OUT_A = "out-a";
 export const OUT_B = "out-b";
 export const ME = "u1";
 
-export function shell(permissions: Permission[], outletId = OUT_A, orgWide = false, desktop = false): ShellData {
+/** `reenabled`: deferred features served anyway on a desktop (AHAROS_DESKTOP_FEATURES); hosted serves all. */
+export function shell(permissions: Permission[], outletId = OUT_A, orgWide = false, desktop = false, reenabled: Feature[] = []): ShellData {
   return {
     user: { id: ME, name: "Asha", email: "a@x" }, roles: ["MANAGER"], orgWide, desktop, permissions, outletId,
+    features: enabledFeatures(desktop ? "desktop" : "hosted", new Set(reenabled)),
     outlets: [{ id: OUT_A, code: "A1", name: "Andheri", timezone: "Asia/Kolkata" }, { id: OUT_B, code: "B1", name: "Bandra", timezone: "Asia/Kolkata" }],
   };
 }
 
-export const renderAs = (ui: React.ReactNode, permissions: Permission[], opts: { outletId?: string; orgWide?: boolean; desktop?: boolean } = {}) =>
-  render(<ToastProvider><ShellProvider shell={shell(permissions, opts.outletId ?? OUT_A, opts.orgWide, opts.desktop)}>{ui}</ShellProvider></ToastProvider>);
+export const renderAs = (ui: React.ReactNode, permissions: Permission[], opts: { outletId?: string; orgWide?: boolean; desktop?: boolean; reenabled?: Feature[] } = {}) =>
+  render(<ToastProvider><ShellProvider shell={shell(permissions, opts.outletId ?? OUT_A, opts.orgWide, opts.desktop, opts.reenabled)}>{ui}</ShellProvider></ToastProvider>);
 
 export const posts = () => state.calls.filter((c) => c.method !== "GET");
 export const gets = (path: string) => state.calls.filter((c) => c.method === "GET" && c.path === path);

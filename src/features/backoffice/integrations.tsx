@@ -22,6 +22,7 @@ import { Checkbox, Field, FormAlert, FormDialog, Input, Select, Textarea, formEr
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { AccountingMappingCard, AccountingSyncCard, SheetsPanel } from "@/features/backoffice/integrationsSync";
+import type { Feature } from "@/lib/edition";
 
 type Mode = "MOCK" | "SANDBOX" | "LIVE" | "UNAVAILABLE";
 type Connection = { id: string; kind: string; provider: string; outletId: string | null; externalRef: string | null; status: string; mode: Mode; declaredMode: string; configured: boolean; hasWebhookSecret: boolean; hasCredentials: boolean; config: Record<string, unknown> | null; lastCheckedAt: string | null; lastSuccessAt: string | null; lastFailureAt: string | null; lastError: string | null };
@@ -37,9 +38,12 @@ export function ModeBadge({ mode }: { mode: Mode | string }) {
 // PAYMENT: sbi_upi is the direct-bank UPI collection (adapter not implemented yet); razorpay is kept only to bind the
 // account of older (legacy) Razorpay payments for their webhooks and refunds; upi_emulator / mock are test adapters.
 const PROVIDERS: Record<string, string[]> = { PAYMENT: ["sbi_upi", "razorpay", "upi_emulator", "mock"], AGGREGATOR: ["zomato", "swiggy", "mock"], POS: ["petpooja", "mock"], MESSAGING: ["twilio", "mock"], ACCOUNTING: ["generic", "tally", "zoho", "tally_gateway", "zoho_books"], SHEETS: ["google_sheets", "mock"] };
+/** Connection types that belong to a deferred feature (lib/edition.ts): not offered where the edition does not serve it. */
+const KIND_FEATURE: Partial<Record<string, Feature>> = { PAYMENT: "onlinePayments", AGGREGATOR: "aggregators", POS: "aggregators" };
 
 function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; onClose: () => void; onDone: () => void; initial?: Connection }) {
-  const { outlets } = useShell();
+  const { outlets, feature } = useShell();
+  const kinds = Object.keys(PROVIDERS).filter((k) => k === initial?.kind || !KIND_FEATURE[k] || feature(KIND_FEATURE[k]!));
   const [kind, setKind] = useState(initial?.kind ?? "MESSAGING");
   const [provider, setProvider] = useState(initial?.provider ?? "twilio");
   const [outletId, setOutletId] = useState(initial?.outletId ?? "");
@@ -84,7 +88,7 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
       })}
       onDone={onDone}>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Type" name="kind" required><Select value={kind} disabled={Boolean(initial)} onChange={(e) => { setKind(e.target.value); setProvider(PROVIDERS[e.target.value][0]); }}>{Object.keys(PROVIDERS).map((k) => <option key={k} value={k}>{humanize(k)}</option>)}</Select></Field>
+        <Field label="Type" name="kind" required><Select value={kind} disabled={Boolean(initial)} onChange={(e) => { setKind(e.target.value); setProvider(PROVIDERS[e.target.value][0]); }}>{kinds.map((k) => <option key={k} value={k}>{humanize(k)}</option>)}</Select></Field>
         <Field label="Provider" name="provider" required><Select value={provider} disabled={Boolean(initial)} onChange={(e) => setProvider(e.target.value)}>{PROVIDERS[kind].map((p) => <option key={p} value={p}>{p}</option>)}</Select></Field>
         <Field label="Mode" name="mode" hint={provider === "mock" ? "Mock providers are always MOCK" : "Declare LIVE only for real production credentials"}><Select value={mode} onChange={(e) => setMode(e.target.value)} disabled={provider === "mock"}><option value="SANDBOX">Sandbox</option><option value="LIVE">Live</option></Select></Field>
       </div>
@@ -187,7 +191,7 @@ function AccountingExportCard() {
 }
 
 export function IntegrationsScreen() {
-  const { outlets } = useShell();
+  const { outlets, feature } = useShell();
   const toast = useToast();
   const [tab, setTab] = useState<"connections" | "outbox" | "accounting" | "sheets" | "audit">("connections");
   const data = useQuery<Overview>("/api/integrations");
@@ -203,10 +207,10 @@ export function IntegrationsScreen() {
       <Tabs label="Integration sections" value={tab} onChange={setTab} options={[{ value: "connections", label: "Connections" }, { value: "outbox", label: "Outbox" }, { value: "accounting", label: "Accounting" }, { value: "sheets", label: "Spreadsheets" }, { value: "audit", label: "History" }]} />
       {tab === "connections" && (
         <div className="space-y-4">
-          <Card title="Payment gateway (deployment)">
+          {feature("onlinePayments") && <Card title="Payment gateway (deployment)">
             <p className="flex flex-wrap items-center gap-2 text-sm" data-testid="deployment-payment"><span className="font-medium">{dep.payment.provider}</span><ModeBadge mode={dep.payment.mode} />{dep.payment.configured ? <Badge tone="ok">Configured</Badge> : <Badge tone="bad">Not configured</Badge>}{dep.payment.note && <span className="text-ink-500">{dep.payment.note}</span>}</p>
             <p className="mt-1 text-xs text-ink-500">Set on the server (environment). MOCK never moves money; SANDBOX uses the gateway&apos;s test keys; LIVE only with live keys. Mock providers in production: {dep.mockProvidersAllowed ? "allowed (non-public deployments only)" : "refused"}.</p>
-          </Card>
+          </Card>}
           <DataTable label="Connections" rows={data.data.connections} rowKey={(c) => c.id} empty="No integrations connected"
             columns={[
               { key: "k", header: "Type", cell: (c) => humanize(c.kind) },

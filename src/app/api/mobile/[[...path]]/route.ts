@@ -35,4 +35,4 @@ export const { GET } = createRouter([
       return managerSummary(prisma, ctx, outletId);
     },
   },
-]);
+], { feature: "mobileApps" });

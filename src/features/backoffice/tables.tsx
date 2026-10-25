@@ -28,7 +28,7 @@ import { PageHeader, Stat, StatusBadge } from "@/components/ui/Page";
 import { FilterBar, SelectFilter, rangeToQuery } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
 import { QrCode, qrSvgDocument } from "@/components/ui/QrCode";
-import type { DesktopGuestQr } from "@/server/sync/guestQr";
+import type { DesktopGuestQr } from "@/lib/sync/wire";
 
 export type FloorRow = { id: string; outletId: string; name: string; sortOrder: number; tableCount: number };
 export type TableRow = { id: string; outletId: string; floorId: string | null; code: string; capacity: number; status: string; qrToken: string | null; floor: { name: string } | null; guestUrl?: string | null };
@@ -123,11 +123,12 @@ export function hostedGuestLink(hosted: DesktopGuestQr | undefined, tableCode: s
   };
 }
 
-/** Desktop only: the hosted restaurant's codes for this outlet (LOCAL when not linked). */
+/** Desktop with Cloud Sync served only: the hosted restaurant's codes for this outlet (LOCAL when not linked). */
 function useHostedQr(outletId: string) {
-  const { desktop } = useShell();
-  const q = useQuery<DesktopGuestQr>(desktop ? `/api/cloud/qr?outletId=${encodeURIComponent(outletId)}` : null);
-  return { data: q.data, waiting: desktop && q.loading };
+  const { desktop, feature } = useShell();
+  const linkable = desktop && feature("cloudSync");
+  const q = useQuery<DesktopGuestQr>(linkable ? `/api/cloud/qr?outletId=${encodeURIComponent(outletId)}` : null);
+  return { data: q.data, waiting: linkable && q.loading };
 }
 
 const HOSTED_NOTE = "Guests order on the hosted restaurant, so this code is the hosted one: rotate or disable it on the hosted POS (Floors & tables), then reopen this screen.";
@@ -237,7 +238,9 @@ function CommonQrCard({ outletId }: { outletId: string }) {
 }
 
 export function TablesScreen() {
-  const { outletId, outlet, can } = useShell();
+  const { outletId, outlet, can, feature } = useShell();
+  // Guest QR ordering is deferred in RESTORA Desktop (lib/edition.ts): no codes, scanner or QR column there.
+  const guestQr = feature("guestQr");
   const manage = can("outlet.manage");
   const canStatus = manage || can("order.modify");
   const today = isoDay(new Date(), outlet?.timezone);
@@ -277,7 +280,7 @@ export function TablesScreen() {
         actions={(
           <>
             {/* A full page load, not a client navigation: the camera is allowed only by /tables/scan's own Permissions-Policy header. */}
-            <a href="/tables/scan" className="inline-flex items-center justify-center gap-2 rounded-md border border-ink-300 bg-paper px-3 py-2 text-sm font-semibold text-ink-900 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"><Icon name="qr" /> Scan QR</a>
+            {guestQr && <a href="/tables/scan" className="inline-flex items-center justify-center gap-2 rounded-md border border-ink-300 bg-paper px-3 py-2 text-sm font-semibold text-ink-900 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"><Icon name="qr" /> Scan QR</a>}
             {manage && <Button onClick={() => setDialog({ kind: "floor" })}><Icon name="plus" /> New floor</Button>}
             {manage && <Button variant="primary" onClick={() => setDialog({ kind: "table" })}><Icon name="plus" /> New table</Button>}
           </>
@@ -302,7 +305,7 @@ export function TablesScreen() {
         </section>
       )}
 
-      {manage && outletId && <CommonQrCard outletId={outletId} />}
+      {guestQr && manage && outletId && <CommonQrCard outletId={outletId} />}
 
       <FilterBar>
         <SelectFilter label="Floor" value={floorFilter} onChange={setFloorFilter} options={[...floorOptions.map((f) => ({ value: f.id, label: f.name })), { value: "none", label: "No floor" }]} />
@@ -363,13 +366,13 @@ export function TablesScreen() {
               return <Link href="/reservations" className="flex flex-col gap-0.5 text-brand-600 hover:underline">{list.map((b) => <span key={b.id}>{formatDateTime(b.reservedAt, tz)} · {b.partySize} pax{b.customer?.name ? ` · ${b.customer.name}` : ""}</span>)}</Link>;
             },
           }] : []),
-          { key: "q", header: "QR", cell: (t) => (t.qrToken ? <Badge tone="ok">Issued</Badge> : <span className="text-ink-500">—</span>) },
+          ...(guestQr ? [{ key: "q", header: "QR", cell: (t: TableRow) => (t.qrToken ? <Badge tone="ok">Issued</Badge> : <span className="text-ink-500">—</span>) }] : []),
           {
             key: "a", header: "", cell: (t) => (
               <div className="flex justify-end gap-1">
                 {canStatus && <Button size="sm" onClick={() => setDialog({ kind: "status", table: t })}>Status</Button>}
                 {manage && <Button size="sm" onClick={() => setDialog({ kind: "table", table: t })}>Edit</Button>}
-                {manage && <Button size="sm" onClick={() => setDialog({ kind: "qr", table: t })} aria-label={`QR for ${t.code}`}><Icon name="qr" /></Button>}
+                {guestQr && manage && <Button size="sm" onClick={() => setDialog({ kind: "qr", table: t })} aria-label={`QR for ${t.code}`}><Icon name="qr" /></Button>}
               </div>
             ),
           },

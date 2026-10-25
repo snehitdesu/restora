@@ -10,6 +10,7 @@ import { log, withRequestContext } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 import { recordWebhookFailure } from "@/server/observability/alerts";
 import { newRequestId } from "@/server/observability/timing";
+import { isFeatureEnabled } from "@/server/config/edition";
 
 export const runtime = "nodejs";
 
@@ -42,7 +43,8 @@ function observe(kind: string, provider: string, status: string, httpStatus: num
 async function handle(req: NextRequest, { params }: { params: Promise<{ kind: string; provider: string }> }) {
   try {
     const parsed = paramsSchema.safeParse(await params);
-    if (!parsed.success) return NextResponse.json({ ok: false, error: { code: "NotFound", message: "Unknown webhook endpoint" } }, { status: 404 });
+    // RESTORA Desktop listens on 127.0.0.1 only: no provider can reach it, so the endpoint does not exist there.
+    if (!parsed.success || !isFeatureEnabled("hostedOps")) return NextResponse.json({ ok: false, error: { code: "NotFound", message: "Unknown webhook endpoint" } }, { status: 404 });
     await enforceRateLimit(RATE_POLICIES.webhook, `${parsed.data.kind}:${parsed.data.provider}:${clientIp(req)}`);
     const rawBody = await req.text();
     if (rawBody.length > MAX_BODY) return NextResponse.json({ ok: false, error: { code: "PayloadTooLarge", message: "Payload too large" } }, { status: 413 });

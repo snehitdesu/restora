@@ -63,7 +63,7 @@ const pizza = item({
   ],
 });
 
-const perms = { pay: true, discount: true, cancel: true, customerView: true, customerManage: true };
+const perms = { pay: true, discount: true, cancel: true, customerView: true, customerManage: true, coupons: true };
 
 function posBackend(overrides: Partial<Record<string, Handler>> = {}): Handler {
   return (c) => {

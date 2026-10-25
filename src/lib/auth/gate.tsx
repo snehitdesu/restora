@@ -4,15 +4,28 @@
  * the user lacks the surface's permission at the selected outlet. The
  * permission comes from the nav entry owning the path (single source), unless
  * given explicitly. The APIs the screen calls still authorize every request.
+ *
+ * A surface whose nav entry belongs to a deferred feature (lib/edition.ts) is a
+ * plain 404 in an edition that does not serve it, before the session is read.
  */
+import { notFound } from "next/navigation";
 import { requireShell } from "@/lib/auth/shell";
 import { navAllowed, navFor } from "@/lib/nav";
 import { ForbiddenPage } from "@/components/ui/States";
+import { isFeatureEnabled } from "@/server/config/edition";
+import type { Feature } from "@/lib/edition";
 import type { Permission } from "@/server/auth/rbac";
 
+/** Pages outside the (app) shell (phone apps, guest storefront): 404 when the edition does not serve `feature`. */
+export function requireFeature(feature: Feature): void {
+  if (!isFeatureEnabled(feature)) notFound();
+}
+
 export async function gated(path: string, render: () => React.ReactNode, need?: { permission?: Permission; anyOf?: Permission[] }) {
+  const owner = navFor(path);
+  if (owner?.feature) requireFeature(owner.feature);
   const { shell } = await requireShell(path);
-  const rule = need ?? navFor(path) ?? {};
+  const rule = need ?? owner ?? {};
   if (!navAllowed(rule, new Set(shell.permissions))) {
     return <ForbiddenPage title="Not available" reason="Your role doesn't include access to this screen at the selected outlet." />;
   }

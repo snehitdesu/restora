@@ -11,6 +11,8 @@ import { getCurrentContext } from "@/server/auth/current-user";
 import { PERMISSIONS, can, type Permission } from "@/server/auth/rbac";
 import { OUTLET_COOKIE } from "@/constants/auth";
 import type { AccessContext } from "@/server/db/scope";
+import { servedFeatures } from "@/server/config/edition";
+import type { Feature } from "@/lib/edition";
 
 export type ShellOutlet = { id: string; code: string; name: string; timezone: string };
 
@@ -25,6 +27,8 @@ export type ShellData = {
   orgWide: boolean;
   /** Installed desktop app (loopback Next.js), not the hosted deployment. */
   desktop: boolean;
+  /** Features this edition serves (lib/edition.ts): deferred ones are hidden; their APIs answer 404 anyway. */
+  features: Feature[];
 };
 
 /**
@@ -43,7 +47,7 @@ const loadShell = cache(async (): Promise<{ shell: ShellData; ctx: AccessContext
   const preferred = (await cookies()).get(OUTLET_COOKIE)?.value;
   const outletId = outlets.find((o) => o.id === preferred)?.id ?? outlets[0]?.id ?? null;
   const permissions = PERMISSIONS.filter((p) => can(ctx, p, outletId ?? undefined));
-  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, permissions, orgWide: ctx.isOrgWide || ctx.isSuperAdmin, desktop: process.env.AHAROS_DESKTOP === "1" } };
+  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, permissions, orgWide: ctx.isOrgWide || ctx.isSuperAdmin, desktop: process.env.AHAROS_DESKTOP === "1", features: servedFeatures() } };
 });
 
 /** Resolve the session or send the user to /login (with a return path). */

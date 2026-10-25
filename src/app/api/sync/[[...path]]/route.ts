@@ -48,4 +48,4 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "GET", path: "orders", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, query }) => { const q = feedQuery.parse(query); return listOrderFeed(prisma, ctx, { ...q, includeActive: q.includeActive === "1" }); } },
   { method: "GET", path: "orders/:id", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, params }) => getSyncOrder(prisma, ctx, params.id) },
   { method: "POST", path: "ops", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, body }) => applySyncOp(ctx, syncOpSchema.parse(body)) },
-]);
+], { feature: "cloudSync" });

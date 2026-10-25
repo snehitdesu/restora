@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { cache, type ReactNode } from "react";
 import { guestMenuFor, resolveTable, type GuestTable } from "@/server/services/guestOrdering";
 import { NotFoundError } from "@/server/db/scope";
+import { requireFeature } from "@/lib/auth/gate";
 import { StorefrontProvider, type GuestMenuData } from "@/features/guest/storefront";
 import { StorefrontOverlays } from "@/features/guest/components/Chrome";
 import { SfIcon } from "@/features/guest/components/SfIcon";
@@ -14,6 +15,7 @@ export const dynamic = "force-dynamic";
 
 /** The table behind the token, resolved once per request (metadata, viewport and layout share it). */
 const table = cache(async (token: string): Promise<GuestTable | null> => {
+  requireFeature("guestQr"); // deferred in RESTORA Desktop (lib/edition.ts): 404 before any lookup
   try {
     return await resolveTable(token);
   } catch (e) {

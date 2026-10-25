@@ -15,7 +15,8 @@
  *      - export recovery: stale RUNNING -> FAILED, PENDING re-queued, expired purged;
  *      - the maintenance / outbox worker (server/ops/worker.ts);
  *      - graceful-shutdown tasks: worker stop, post-commit side effects,
- *        export runner, database disconnect.
+ *        export runner, database disconnect;
+ *      - desktop: the Cloud Sync loop only when that feature is served (lib/edition.ts).
  */
 import { productionEnvWarnings, validateProductionEnv } from "@/server/config/env";
 import { log } from "@/server/observability/log";
@@ -47,9 +48,21 @@ export async function registerNode(): Promise<void> {
   onShutdown("database", () => prisma.$disconnect());
 
   if (process.env.AHAROS_DESKTOP === "1") {
-    // Installed desktop only: keep the local cache in step with the cloud (QR orders in, staff actions out).
-    const { startCloudSync } = await import("@/server/sync/scheduler");
-    onShutdown("cloud-sync", startCloudSync());
+    const { isFeatureEnabled } = await import("@/server/config/edition");
+    if (isFeatureEnabled("cloudSync")) {
+      // Installed desktop with Cloud Sync re-enabled: keep the local cache in step with the cloud (QR orders in, staff actions out).
+      const { startCloudSync } = await import("@/server/sync/scheduler");
+      onShutdown("cloud-sync", startCloudSync());
+    } else {
+      // Deferred (lib/edition.ts): no loop. Say so if an earlier link left a queue behind; nothing is touched.
+      const { dormantSyncState, dormantSyncWarning } = await import("@/server/sync/dormant");
+      dormantSyncState(prisma)
+        .then((s) => {
+          const w = dormantSyncWarning(s);
+          if (w) log.warn(w, { event: "cloud_sync_dormant", ...s });
+        })
+        .catch((e) => log.error("cloud sync dormant check failed", { event: "cloud_sync_dormant_failed", error: e }));
+    }
   }
 
   setImmediate(() => {

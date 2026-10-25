@@ -108,7 +108,7 @@ function LoyaltyDialog({ customerId, action, balance, onClose, onDone }: { custo
 }
 
 export function CustomerDetail({ id }: { id: string }) {
-  const { can, outlets } = useShell();
+  const { can, outlets, feature } = useShell();
   const customer = useQuery<Customer | null>(`/api/customers/${id}`);
   const stats = useQuery<Stats>(`/api/customers/${id}/stats`);
   const [tab, setTab] = useState<"orders" | "loyalty" | "growth">("orders");
@@ -139,8 +139,8 @@ export function CustomerDetail({ id }: { id: string }) {
       <Card className="mb-4">
         <Details cols={4} items={[["Birthday", formatDate(c.birthday)], ["First order", formatDateTime(stats.data?.firstOrderAt)], ["Last order", formatDateTime(stats.data?.lastOrderAt)], ["Customer since", formatDate(c.createdAt)], ["Notes", c.notes]]} />
       </Card>
-      <Tabs label="Customer history" value={tab} onChange={setTab} options={[{ value: "orders", label: "Orders" }, { value: "loyalty", label: "Loyalty" }, { value: "growth", label: "Offers & referrals" }]} />
-      {tab === "growth" ? (
+      <Tabs label="Customer history" value={tab} onChange={setTab} options={[{ value: "orders", label: "Orders" }, { value: "loyalty", label: "Loyalty" }, ...(feature("growth") ? [{ value: "growth" as const, label: "Offers & referrals" }] : [])]} />
+      {tab === "growth" && feature("growth") ? (
         <CustomerGrowth customerId={id} hasPhone={Boolean(c.phone)} hasEmail={Boolean(c.email)} />
       ) : tab === "orders" ? (
         <>

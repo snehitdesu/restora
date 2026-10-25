@@ -25,4 +25,4 @@ export const { GET, POST } = createRouter([
   // "Retry now": runs a cycle immediately and answers with its outcome.
   { method: "POST", path: "sync", rateLimit: RATE_POLICIES.integrationAction, handler: async ({ ctx }) => { desktopOnly(); assertCan(ctx, "order.view"); const cycle = await retryNow(prisma, ctx.organizationId); return { cycle, status: await syncStatus(prisma, ctx.organizationId) }; } },
   { method: "POST", path: "operations/:id/dismiss", handler: async ({ ctx, params }) => { desktopOnly(); assertCan(ctx, "order.modify"); await dismissOperation(prisma, ctx.organizationId, params.id); return { dismissed: true }; } },
-]);
+], { feature: "cloudSync" });

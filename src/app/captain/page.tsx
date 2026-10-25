@@ -1,4 +1,5 @@
 import { requireShell } from "@/lib/auth/shell";
+import { requireFeature } from "@/lib/auth/gate";
 import { ShellProvider } from "@/lib/shellContext";
 import { OperatorBar } from "@/components/layout/OperatorBar";
 import { ForbiddenPage } from "@/components/ui/States";
@@ -11,6 +12,7 @@ export const metadata = { title: "Captain — RESTORA" };
 
 /** Captain / waiter app (phone-first). The APIs re-check every permission. */
 export default async function CaptainPage() {
+  requireFeature("mobileApps"); // phones cannot reach RESTORA Desktop (lib/edition.ts)
   const { shell } = await requireShell("/captain");
   const has = new Set(shell.permissions);
   const outlet = shell.outlets.find((o) => o.id === shell.outletId);

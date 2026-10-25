@@ -11,6 +11,7 @@
 import { cronAuthorized } from "@/server/ops/opsStatus";
 import { runWorkerTick } from "@/server/ops/worker";
 import { log } from "@/server/observability/log";
+import { isFeatureEnabled } from "@/server/config/edition";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +24,8 @@ const PAYMENT_BUDGET_MS = 35_000;
 
 async function tick(req: Request): Promise<Response> {
   const started = Date.now();
+  // Vercel Cron only: RESTORA Desktop runs the same work in its in-process worker.
+  if (!isFeatureEnabled("hostedOps")) return Response.json({ ok: false, error: { code: "NotFoundError", message: "Unknown endpoint" } }, { status: 404, headers });
   if (!cronAuthorized(req.headers.get("authorization"))) {
     return Response.json({ ok: false, error: { code: "UnauthorizedError", message: "Authentication required" } }, { status: 401, headers: { ...headers, "WWW-Authenticate": "Bearer" } });
   }
