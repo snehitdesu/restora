@@ -14,6 +14,7 @@ import { TablePicker } from "@/features/pos/components/TablePicker";
 import { CustomerPicker } from "@/features/pos/components/CustomerPicker";
 import { PaymentDialog } from "@/features/pos/components/PaymentDialog";
 import { DiscountDialog } from "@/features/pos/components/DiscountDialog";
+import { VoidedItemDialog } from "@/features/pos/components/VoidedItemDialog";
 import { UpsellStrip } from "@/features/pos/components/UpsellStrip";
 import { OpenOrdersDialog, isIncomingQr, isHeld, isPaidLateQr, type OpenOrder } from "@/features/pos/components/OpenOrdersDialog";
 import { createPoller } from "@/lib/polling";
@@ -23,7 +24,8 @@ import { Dialog } from "@/components/ui/Dialog";
 import { LoadingState, ErrorState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 
-export type PosPermissions = { pay: boolean; discount: boolean; cancel: boolean; customerView: boolean; customerManage: boolean };
+/** `coupons`: the edition serves Growth (lib/edition.ts); RESTORA Desktop offers the manual discount only. */
+export type PosPermissions = { pay: boolean; discount: boolean; cancel: boolean; customerView: boolean; customerManage: boolean; coupons: boolean };
 
 type Action = "save" | "send" | "pay" | "cancel" | null;
 
@@ -37,6 +39,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [running, setRunning] = useState<OrderDTO | null>(null);
   const [configuring, setConfiguring] = useState<MenuItemDTO | null>(null);
   const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | null>(null);
+  const [voidedItem, setVoidedItem] = useState<OrderDTO["items"][number] | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
   const [busy, setBusy] = useState<Action>(null);
   const [reason, setReason] = useState("");
@@ -269,6 +272,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           onPickTable={() => setDialog("table")}
           onPickCustomer={() => setDialog("customer")}
           canUseCustomers={perms.customerView}
+          canRemoveVoided={perms.cancel}
+          onRemoveVoided={setVoidedItem}
         />
         <UpsellStrip
           outletId={outletId}
@@ -334,7 +339,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           </label>
         </Dialog>
       )}
-      {dialog === "discount" && running && <DiscountDialog order={running} onClose={() => setDialog(null)} onChanged={() => refreshRunning(running.id)} />}
+      {voidedItem && running && <VoidedItemDialog item={voidedItem} onClose={() => setVoidedItem(null)} onChanged={() => refreshRunning(running.id)} />}
+      {dialog === "discount" && running && <DiscountDialog order={running} coupons={perms.coupons} onClose={() => setDialog(null)} onChanged={() => refreshRunning(running.id)} />}
       {payingOrderId && (
         <PaymentDialog
           orderId={payingOrderId}

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
-import { createOrder, placeOrder, addOrderItem, updateOrderItem, applyDiscount, submitOrder, fireOrderItems, cancelOrder, getOrder, listOrders, addOrderRound, removeOrderItem, requestBill } from "@/server/services/orders";
+import { createOrder, placeOrder, addOrderItem, updateOrderItem, applyDiscount, submitOrder, fireOrderItems, cancelOrder, getOrder, listOrders, addOrderRound, removeOrderItem, removeVoidedItem, requestBill } from "@/server/services/orders";
 import { transferOrderTable, setOrderTable, listQrOrdersForTables, mergeOrders, splitOrder } from "@/server/services/orderOps";
 import { getOrderBill } from "@/server/services/bill";
 import { issueInvoice, setOrderBuyer } from "@/server/services/invoicing";
@@ -46,6 +46,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: ":id/rounds", handler: ({ ctx, params, body, req }) => addOrderRound(ctx, params.id, body as never, req.headers.get("idempotency-key") ?? undefined).then((r) => (r.round.fired && !r.round.replayed ? kotsCreated(ctx, params.id, r) : r)) },
   // Remove a line that was never sent to the kitchen.
   { method: "DELETE", path: "items/:itemId", handler: ({ ctx, params }) => removeOrderItem(ctx, params.itemId) },
+  // A line the kitchen voided comes off the bill only with a manager's fresh password (billing rule 2026-10-25, orders.ts removeVoidedItem).
+  { method: "POST", path: "items/:itemId/remove-voided", reauth: "order.void_item", handler: ({ ctx, params, body }) => removeVoidedItem(ctx, params.itemId, body as never) },
   { method: "POST", path: ":id/request-bill", handler: ({ ctx, params }) => requestBill(ctx, params.id) },
   { method: "POST", path: ":id/submit", handler: ({ ctx, params }) => submitOrder(ctx, params.id).then((r) => kotsCreated(ctx, params.id, r)) },
   { method: "POST", path: ":id/fire", handler: ({ ctx, params }) => fireOrderItems(ctx, params.id).then((r) => (r.length ? kotsCreated(ctx, params.id, r) : r)) },

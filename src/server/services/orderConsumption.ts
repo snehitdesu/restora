@@ -41,6 +41,38 @@ export type ConsumptionSummary = {
   totalCost: string;
 };
 
+type LineForExplosion = { qty: Prisma.Decimal | number | string; menuItemId: string | null; variantId: string | null; modifiers: Array<{ optionId: string | null }> };
+
+/**
+ * What one order line takes out of stock, in base units: its stock-consuming add-ons (per unit ordered) and, when
+ * its dish has an approved recipe, the recipe exploded for qty x the variant's consumption factor. Shared by sale
+ * consumption below and by a kitchen-voided line written off as waste (orders.ts removeVoidedItem), so both move
+ * exactly the same quantities.
+ */
+export async function explodeOrderLine(tx: Tx, ctx: AccessContext, item: LineForExplosion) {
+  const itemQty = D(item.qty);
+  const addOns: Array<[string, Prisma.Decimal]> = [];
+  const optionIds = item.modifiers.map((m) => m.optionId).filter((x): x is string => Boolean(x));
+  if (optionIds.length) {
+    const options = await tx.modifierOption.findMany({ where: { id: { in: optionIds }, organizationId: ctx.organizationId } });
+    for (const o of options) {
+      if (!o.materialId || o.materialQty === null) continue;
+      const perUnit = await convertToBase(tx, ctx, o.materialId, D(o.materialQty), o.unitId);
+      addOns.push([o.materialId, perUnit.times(itemQty)]);
+    }
+  }
+  const version = item.menuItemId ? await getActiveVersionForMenuItem(tx, ctx, item.menuItemId) : null;
+  if (!version) return { addOns, recipe: null };
+  let factor = D(1);
+  if (item.variantId) {
+    const variant = await tx.menuItemVariant.findUnique({ where: { id: item.variantId }, select: { organizationId: true, consumptionFactor: true } });
+    if (variant && variant.organizationId === ctx.organizationId) factor = D(variant.consumptionFactor);
+  }
+  const portions = itemQty.times(factor);
+  const materials = await explodeRecipe(tx, ctx, version.id, portions, { stock: true });
+  return { addOns, recipe: { portions, overheadPct: D(version.overheadPct), materials } };
+}
+
 /** Consume inventory for a settled/paid order. Safe to call more than once. */
 export async function consumeInventoryForOrder(tx: Tx, ctx: AccessContext, orderId: string, opts: { at?: Date } = {}): Promise<ConsumptionSummary> {
   const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { modifiers: true } } } });
@@ -78,41 +110,24 @@ export async function consumeInventoryForOrder(tx: Tx, ctx: AccessContext, order
   };
 
   for (const item of order.items) {
-    const itemQty = D(item.qty);
     dept = departmentFor(item.station);
     itemUse = { all: new Map(), recipe: new Map(), portions: D(0), overheadPct: D(0) };
     perItem.set(item.id, itemUse);
 
-    // Stock-consuming add-ons first: they apply whether or not the item has a recipe.
-    const optionIds = item.modifiers.map((m) => m.optionId).filter((x): x is string => Boolean(x));
-    if (optionIds.length) {
-      const options = await tx.modifierOption.findMany({ where: { id: { in: optionIds }, organizationId: ctx.organizationId } });
-      for (const o of options) {
-        if (!o.materialId || o.materialQty === null) continue;
-        const perUnit = await convertToBase(tx, ctx, o.materialId, D(o.materialQty), o.unitId);
-        add(o.materialId, perUnit.times(itemQty));
-      }
-    }
+    // Stock-consuming add-ons apply whether or not the item has a recipe.
+    const line = await explodeOrderLine(tx, ctx, item);
+    for (const [materialId, q] of line.addOns) add(materialId, q);
 
-    let version = null;
-    if (item.menuItemId) version = await getActiveVersionForMenuItem(tx, ctx, item.menuItemId);
-
-    if (!version) {
+    if (!line.recipe) {
       const code = item.posItemCode ?? item.menuItemId ?? item.name;
       await recordUnmapped(tx, ctx, order.outletId, code, item.name, Number(item.qty), order.source);
       unmapped.push({ code, qty: Number(item.qty) });
       perItem.delete(item.id); // its plate cost is unknown (only add-ons were consumed)
       continue;
     }
-    let factor = D(1);
-    if (item.variantId) {
-      const variant = await tx.menuItemVariant.findUnique({ where: { id: item.variantId }, select: { organizationId: true, consumptionFactor: true } });
-      if (variant && variant.organizationId === ctx.organizationId) factor = D(variant.consumptionFactor);
-    }
-    itemUse.portions = itemQty.times(factor);
-    itemUse.overheadPct = D(version.overheadPct);
-    const exploded = await explodeRecipe(tx, ctx, version.id, itemUse.portions, { stock: true });
-    for (const [materialId, q] of exploded) add(materialId, q, true);
+    itemUse.portions = line.recipe.portions;
+    itemUse.overheadPct = line.recipe.overheadPct;
+    for (const [materialId, q] of line.recipe.materials) add(materialId, q, true);
   }
 
   const materials: ConsumptionSummary["materials"] = [];

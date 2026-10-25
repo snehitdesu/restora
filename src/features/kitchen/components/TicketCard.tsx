@@ -81,7 +81,7 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
           </>
         }
       >
-        <p className="text-sm text-ink-700">The kitchen will stop preparing {ticketLabel(ticket)}. This cannot be undone from the KDS.</p>
+        <p className="text-sm text-ink-700">The kitchen will stop preparing {ticketLabel(ticket)}. This cannot be undone from the KDS. The items stay on the bill until a manager removes them at the POS.</p>
       </Dialog>
     </article>
   );

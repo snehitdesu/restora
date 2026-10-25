@@ -33,6 +33,7 @@ export const BACKGROUND_HEADER = "x-aharos-background";
 export const REAUTH_SCOPES = {
   "payment.refund": "issue a refund",
   "order.void": "cancel an order",
+  "order.void_item": "remove a kitchen-voided item from the bill",
   "finance.void": "cancel a financial document",
   "finance.reopen": "reopen a closed business day",
   "staff.manage": "change staff accounts or roles",

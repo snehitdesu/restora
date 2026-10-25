@@ -146,6 +146,7 @@ describe("route tables: re-auth cannot be bypassed by duplicates or ordering", (
 const SENSITIVE: Array<{ name: string; mod: object; method: string; path: string; scope: keyof typeof REAUTH_SCOPES; body?: unknown; passes?: number[] }> = [
   { name: "refund", mod: Payments, method: "POST", path: "nope-payment/refund", scope: "payment.refund", body: { amount: 1 } },
   { name: "order void/cancel", mod: Orders, method: "POST", path: "nope-order/cancel", scope: "order.void", body: { reason: "test void" } },
+  { name: "kitchen-voided item off the bill", mod: Orders, method: "POST", path: "items/nope-item/remove-voided", scope: "order.void_item", body: { reason: "kitchen voided", wasted: false } },
   { name: "purchase bill cancel", mod: Procurement, method: "POST", path: "bills/nope-bill/cancel", scope: "finance.void" },
   { name: "expense void", mod: Finance, method: "POST", path: "expenses/nope-expense/void", scope: "finance.void", body: { reason: "duplicate entry" } },
   { name: "vendor payment reversal", mod: Finance, method: "POST", path: "vendor-payments/nope-payment/reverse", scope: "finance.void", body: { reason: "cheque bounced" } },

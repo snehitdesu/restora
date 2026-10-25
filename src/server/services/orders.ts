@@ -27,6 +27,8 @@ import { writeAudit } from "@/server/audit/log";
 import { D, dMul, dDiv, money, moneyAmount } from "@/domain/money";
 import { priceMenuSelection } from "@/server/services/menu";
 import { createKOTsForOrder } from "@/server/services/kot";
+import { explodeOrderLine } from "@/server/services/orderConsumption";
+import { createWastage, postWastage } from "@/server/services/wastage";
 import { assertKitchenReleasableTx, isGuestQrOrder, isHeldForReviewTx } from "@/server/services/kitchenGate";
 // Function-level cycle with payment.ts (it imports releaseTableTx): both are used only at call time.
 import { settleOrderTx } from "@/server/services/payment";
@@ -613,6 +615,69 @@ export function removeOrderItem(ctx: AccessContext, orderItemId: string, db: Cli
     await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
     await writeAudit(tx, ctx, { action: "VOID", entityType: "OrderItem", entityId: orderItemId, outletId: item.outletId, before: { orderId: item.orderId, name: item.name, qty: D(item.qty).toString(), lineTotal: money(item.lineTotal).toFixed(2) } });
     return updated;
+  });
+}
+
+const voidItemSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+  /** The food was already (partly) made: its ingredients are written off as waste. False = nothing was used. */
+  wasted: z.boolean(),
+});
+
+/**
+ * Take a line the kitchen voided (every KOT it is on is CANCELLED) off the bill: a manager's decision (order.cancel,
+ * plus a fresh password confirmation on the route), never the kitchen's. Billing rule of 2026-10-25:
+ *
+ *  - the order must still be open (a settled order's money and stock are final: refund it instead);
+ *  - the line is deleted and the totals recomputed; the new total may not fall below what the guest already paid
+ *    (refund first), so payments and refunds stay consistent;
+ *  - `wasted`: the line's ingredients (the same explosion a sale uses) are posted once as a wastage document in the same
+ *    transaction. The deleted line is never consumed at settlement, so the stock moves exactly once either way;
+ *  - the audit row keeps the full line, the KOT numbers, the reason, who approved it and the wastage document.
+ *
+ * A retry finds the line gone (404): nothing is removed or wasted twice.
+ */
+export async function removeVoidedItem(ctx: AccessContext, orderItemId: string, input: z.input<typeof voidItemSchema>, db: Client = prisma) {
+  const data = voidItemSchema.parse(input);
+  const head = await db.orderItem.findUnique({ where: { id: orderItemId }, select: { orderId: true, organizationId: true } });
+  if (!head || head.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+  return orderTx(db, head.orderId, async (tx) => {
+    const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, modifiers: true, kotItems: { include: { kot: { select: { number: true, status: true } } } } } });
+    if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+    assertOutletAccess(ctx, item.outletId);
+    assertCan(ctx, "order.cancel", item.outletId);
+    if (CLOSED_STATUSES.includes(item.order.status)) throw new ValidationError(`This order is ${item.order.status}: its bill can no longer change. Refund the item instead.`);
+    if (!item.kotItems.length || item.kotItems.some((k) => k.kot.status !== "CANCELLED")) {
+      throw new ValidationError("Only an item the kitchen has voided can be removed from the bill here");
+    }
+
+    let wastageId: string | null = null;
+    if (data.wasted) {
+      const line = await explodeOrderLine(tx, ctx, item);
+      const total = new Map<string, Prisma.Decimal>();
+      for (const [m, q] of [...line.addOns, ...(line.recipe ? line.recipe.materials : [])]) total.set(m, (total.get(m) ?? D(0)).plus(q));
+      const lines = [...total].map(([materialId, q]) => ({ materialId, qty: Number(q.toDecimalPlaces(6)) })).filter((l) => l.qty > 0);
+      if (lines.length) {
+        const departmentId = (await tx.department.findFirst({ where: { organizationId: ctx.organizationId, outletId: item.outletId, active: true, kind: item.station }, orderBy: [{ name: "asc" }, { id: "asc" }], select: { id: true } }))?.id;
+        const kots = item.kotItems.map((k) => k.kot.number).join(", ");
+        const doc = await createWastage(ctx, { outletId: item.outletId, departmentId, reason: "OTHER", notes: `Kitchen void: ${D(item.qty).toString()} x ${item.name}, order #${item.orderId.slice(-6).toUpperCase()}, KOT ${kots}. ${data.reason}`.slice(0, 1000), lines }, tx);
+        await postWastage(ctx, doc.id, tx);
+        wastageId = doc.id;
+      }
+    }
+
+    await tx.orderItem.delete({ where: { id: orderItemId } });
+    const updated = await recomputeTotals(tx, item.orderId);
+    await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
+    await writeAudit(tx, ctx, {
+      action: "VOID",
+      entityType: "OrderItem",
+      entityId: orderItemId,
+      outletId: item.outletId,
+      before: { orderId: item.orderId, name: item.name, qty: D(item.qty).toString(), lineTotal: money(item.lineTotal).toFixed(2), kots: item.kotItems.map((k) => k.kot.number) },
+      after: { removedFromBill: true, reason: data.reason, approvedById: ctx.userId, wasted: data.wasted, wastageId, newTotal: money(updated.total).toFixed(2) },
+    });
+    return { order: updated, wastageId };
   });
 }
 

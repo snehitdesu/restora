@@ -21,7 +21,22 @@ type Props = {
   onPickTable: () => void;
   onPickCustomer: () => void;
   canUseCustomers: boolean;
+  /** Managers (order.cancel) may take a kitchen-voided item off the bill; everyone else only sees it flagged. */
+  canRemoveVoided?: boolean;
+  onRemoveVoided?: (item: OrderDTO["items"][number]) => void;
 };
+
+/** Lines whose every kitchen ticket was voided (KOT CANCELLED): still on the bill until a manager removes them. */
+function voidedLineIds(order: OrderDTO | null): Set<string> {
+  const states = new Map<string, boolean>();
+  for (const k of order?.kots ?? []) {
+    for (const it of k.items ?? []) {
+      if (!it.orderItemId) continue;
+      states.set(it.orderItemId, (states.get(it.orderItemId) ?? true) && k.status === "CANCELLED");
+    }
+  }
+  return new Set([...states].filter(([, v]) => v).map(([id]) => id));
+}
 
 function Row({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
@@ -32,8 +47,9 @@ function Row({ label, value, strong = false }: { label: string; value: string; s
   );
 }
 
-export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers }: Props) {
+export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided }: Props) {
   const table = tables.find((t) => t.id === state.tableId);
+  const voided = voidedLineIds(running);
   const estimate = estimateTotals(state.lines);
   const locked = Boolean(running); // order type/table are fixed once the order exists
   // In-app dialog (Electron does not implement window.prompt).
@@ -108,10 +124,22 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-500">Already ordered</p>
             <ul className="space-y-1">
               {running.items.map((i) => (
-                <li key={i.id} className="flex justify-between text-sm text-ink-700">
+                <li key={i.id} className="flex justify-between gap-2 text-sm text-ink-700">
                   <span>
                     {formatQty(i.qty)} × {i.name}
                     {i.modifiers.length > 0 && <span className="block text-xs text-ink-500">{i.modifiers.map((m) => m.name).join(", ")}</span>}
+                    {voided.has(i.id) && (
+                      <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <Badge tone="bad">Voided by kitchen · still on the bill</Badge>
+                        {canRemoveVoided && onRemoveVoided ? (
+                          <Button size="sm" variant="ghost" className="text-bad-600" onClick={() => onRemoveVoided(i)} aria-label={`Remove voided ${i.name} from the bill`}>
+                            Remove from bill
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-ink-500">A manager removes it from the bill</span>
+                        )}
+                      </span>
+                    )}
                   </span>
                   <span className="tabular-nums">{formatMoney(i.lineTotal)}</span>
                 </li>

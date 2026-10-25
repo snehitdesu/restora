@@ -191,6 +191,24 @@ describe("payment balance invariant", () => {
     expect(await statusOf(p.id)).toBe("PENDING");
   });
 
+  // Phase 5 gap (2026-10-25): cancelling an order that already holds part of the bill must not strand the money.
+  it("a partly paid order cannot be cancelled until its payments are refunded", async () => {
+    const o = await order();
+    const part = await createPayment(ctx, o.id, { method: "CASH", amount: 40 });
+    await verifyPayment(ctx, part.id);
+    await expect(cancelOrder(ctx, o.id, "guest left")).rejects.toThrow(/holds 40.* in payments; refund them before cancelling/);
+    // Refused without effect: the order stays open and the ₹40 stays collected.
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("OPEN");
+    expect(await statusOf(part.id)).toBe("SUCCESS");
+    expect(await successfulTotal(o.id)).toBe(40);
+
+    await refundPayment(ctx, part.id, { amount: 40 });
+    await cancelOrder(ctx, o.id, "guest left");
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("CANCELLED");
+    expect(await successfulTotal(o.id)).toBe(0);
+    await expect(createPayment(ctx, o.id, { method: "CASH", amount: 100 })).rejects.toThrow(/CANCELLED order/);
+  });
+
   it("refunds keep their accounting: partial refunds still count as collected, full refunds free the balance", async () => {
     // Partially refunded payment (PARTIAL) still holds money: the order stays PAID.
     const o = await order();
