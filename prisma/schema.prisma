@@ -956,6 +956,14 @@ model Payment {
   /// Client Idempotency-Key: a retried creation returns this payment instead of a second one.
   idempotencyKey String?
   requestHash    String?
+  /// Equal-share payment (split bill): "Share shareIndex of shareCount". Null = an ordinary or custom-amount payment.
+  /// The amount is worked out by the server from what is still due (domain/billSplit.ts); a label is held by one
+  /// collected payment at a time (payment.ts verify).
+  shareIndex     Int?
+  shareCount     Int?
+  /// Cash handed over for this payment (>= amount; the difference was returned as change). Informational: the
+  /// money recorded is `amount`. Null when not given (non-cash, or an earlier build).
+  tendered       Decimal?
   createdAt      DateTime  @default(now())
 
   refunds Refund[]

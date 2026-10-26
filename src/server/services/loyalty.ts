@@ -17,7 +17,7 @@ import { type AccessContext, ValidationError, NotFoundError, ForbiddenError, ass
 import { assertCan, can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
-import { D } from "@/domain/money";
+import { D, money } from "@/domain/money";
 import { activeTiers, tierForSpend, trailingSpend } from "@/server/services/loyaltyTiers";
 
 const TIER_THRESHOLDS: Array<{ tier: string; minLifetimeEarned: number }> = [
@@ -111,7 +111,7 @@ export async function grantPointsTx(tx: Tx, ctx: AccessContext, customerId: stri
 
 async function orderNetValue(tx: Tx, orderId: string, total: ReturnType<typeof D>) {
   const refunds = await tx.refund.aggregate({ where: { payment: { orderId } }, _sum: { amount: true } });
-  return total.minus(D(refunds._sum.amount ?? 0));
+  return total.minus(money(D(refunds._sum.amount ?? 0))); // 2 dp: SQLite adds refunds in floating point
 }
 
 export type EarnResult = { status: "EARNED" | "DUPLICATE" | "NO_CUSTOMER" | "ZERO_POINTS"; points: number; balance?: number; txnId?: string };

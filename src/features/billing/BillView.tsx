@@ -103,7 +103,7 @@ export function BillView({ bill }: { bill: Bill }) {
 
       <dl className="space-y-1 py-3" aria-label="Payments">
         {bill.payments.map((p, i) => (
-          <Row key={i} label={`${humanize(p.method)}${p.status === "SUCCESS" ? "" : ` (${humanize(p.status)})`} · ${formatDateTime(p.at, tz)}`} value={formatMoney(p.amount)} />
+          <Row key={i} label={`${humanize(p.method)}${p.share ? ` · ${p.share}` : ""}${p.status === "SUCCESS" ? "" : ` (${humanize(p.status)})`} · ${formatDateTime(p.at, tz)}`} value={formatMoney(p.amount)} />
         ))}
         {bill.refunds.map((r, i) => (
           <Row key={`r${i}`} label={`Refund · ${formatDateTime(r.at, tz)}`} value={`−${formatMoney(r.amount)}`} />

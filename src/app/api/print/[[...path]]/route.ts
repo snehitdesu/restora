@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
-import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printerStatus, printKot, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
+import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
 
 export const runtime = "nodejs";
 
@@ -16,6 +16,8 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "GET", path: "jobs", handler: ({ ctx, query }) => listPrintJobs(prisma, ctx, query as never) },
   { method: "POST", path: "jobs/:id/retry", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => retryPrintJob(ctx, params.id) },
   { method: "POST", path: "orders/:id/receipt", handler: ({ ctx, params, body }) => printReceipt(ctx, params.id, body as never) },
+  // One payment towards a bill (a share or a part payment): an acknowledgment, never the bill or its invoice.
+  { method: "POST", path: "payments/:id/acknowledgment", handler: ({ ctx, params, body }) => printPaymentAck(ctx, params.id, body as never) },
   { method: "POST", path: "kots/:id", handler: ({ ctx, params, body }) => printKot(ctx, params.id, body as never) },
   { method: "POST", path: "drawer/kick", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, body }) => kickCashDrawer(ctx, z.object({ outletId: z.string().min(1), reason: z.string().min(3).max(120) }).parse(body)) },
 ]);

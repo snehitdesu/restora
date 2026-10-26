@@ -13,7 +13,7 @@
  * calculateOrderTotals) and its payments/refunds; nothing is taken from a client.
  */
 import type { PrismaClient } from "@prisma/client";
-import { type AccessContext, NotFoundError, assertOutletAccess } from "@/server/db/scope";
+import { type AccessContext, NotFoundError, ValidationError, assertOutletAccess } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { D, money, type Decimalish } from "@/domain/money";
 import { calculateOrderTotals } from "@/server/services/orders";
@@ -41,7 +41,8 @@ export type Bill = {
   taxes: Array<{ ratePct: string; taxable: string; amount: string }>;
   tax: string;
   total: string;
-  payments: Array<{ method: string; status: string; amount: string; at: string }>;
+  /** `share`: "Share 2 of 4" for an equal-share payment (split bill). */
+  payments: Array<{ method: string; status: string; amount: string; at: string; share?: string | null }>;
   refunds: Array<{ amount: string; at: string }>;
   paid: string;
   refunded: string;
@@ -82,13 +83,16 @@ export type BillOrder = {
   total: Decimalish;
   table: { code: string } | null;
   items: Array<{ name: string; qty: Decimalish; unitPrice: Decimalish; discount: Decimalish; taxPct: Decimalish; lineTotal: Decimalish; notes: string | null; modifiers: Array<{ name: string; priceDelta: Decimalish }> }>;
-  payments: Array<{ method: string; status: string; amount: Decimalish; createdAt: Date; verifiedAt: Date | null; refunds: Array<{ amount: Decimalish; createdAt: Date }> }>;
+  payments: Array<{ method: string; status: string; amount: Decimalish; createdAt: Date; verifiedAt: Date | null; shareIndex?: number | null; shareCount?: number | null; tendered?: Decimalish | null; refunds: Array<{ amount: Decimalish; createdAt: Date }> }>;
   kots: Array<{ status: string }>;
 };
 
 export type BillVenue = { organization: { name: string; legalName: string | null }; outlet: { name: string; address: string | null; phone: string | null; timezone: string; currency: string } };
 
 const m2 = (v: Decimalish) => money(v).toFixed(2);
+
+/** "Share 2 of 4" for an equal-share payment, null for any other. */
+export const shareLabel = (p: { shareIndex?: number | null; shareCount?: number | null }) => (p.shareIndex && p.shareCount ? `Share ${p.shareIndex} of ${p.shareCount}` : null);
 
 /** Short human reference for an order (also used by the POS and KDS). */
 export const orderRef = (id: string) => id.slice(-6).toUpperCase();
@@ -166,7 +170,7 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
     taxes: taxBreakdown(order),
     tax: m2(order.tax),
     total: m2(order.total),
-    payments: settled.map((p) => ({ method: p.method, status: p.status, amount: m2(p.amount), at: (p.verifiedAt ?? p.createdAt).toISOString() })),
+    payments: settled.map((p) => ({ method: p.method, status: p.status, amount: m2(p.amount), at: (p.verifiedAt ?? p.createdAt).toISOString(), share: shareLabel(p) })),
     refunds: refunds.map((r) => ({ amount: m2(r.amount), at: r.createdAt.toISOString() })).sort((a, b) => a.at.localeCompare(b.at)),
     paid: m2(paid),
     refunded: m2(refunded),
@@ -208,4 +212,61 @@ export async function getOrderBill(db: PrismaClient, ctx: AccessContext, orderId
   assertOutletAccess(ctx, order.outletId);
   assertCan(ctx, "order.view", order.outletId);
   return buildBill(order, await loadBillVenue(db, order.organizationId, order.outletId), await getOrderInvoices(db, order.id));
+}
+
+/**
+ * Acknowledgment of ONE payment towards a bill (a share or a part payment): what was received, how, and what is still
+ * due. It is not the bill, not a receipt for the whole order and never a tax invoice: it carries no invoice number of
+ * its own and says so on paper. The order's own bill / receipt (buildBill) stays the only document with the invoice,
+ * issued once when the order is paid in full (invoicing.ts). Rendered from the stored payment and order, like the bill:
+ * a reprint shows the same payment (the balance line is the order's balance at the time of printing).
+ */
+export type PaymentAck = {
+  kind: "PAYMENT_ACK";
+  orderId: string;
+  orderRef: string;
+  restaurant: Bill["restaurant"];
+  table: string | null;
+  channel: string;
+  payment: { method: string; status: string; amount: string; tendered: string | null; change: string | null; share: string | null; at: string };
+  billTotal: string;
+  paid: string;
+  refunded: string;
+  balanceDue: string;
+  /** The whole bill is paid (by this payment or a later one): its receipt carries the invoice. */
+  settled: boolean;
+  invoiceNumber: string | null;
+  orderStatus: string;
+};
+
+export async function getPaymentAck(db: PrismaClient, ctx: AccessContext, paymentId: string): Promise<PaymentAck> {
+  const payment = await db.payment.findUnique({ where: { id: paymentId } });
+  if (!payment || payment.organizationId !== ctx.organizationId) throw new NotFoundError("Payment not found");
+  const bill = await getOrderBill(db, ctx, payment.orderId); // org / outlet / order.view checks
+  if (!["SUCCESS", "PARTIAL", "REFUNDED"].includes(payment.status)) throw new ValidationError(payment.status === "PENDING" ? "This payment is not confirmed yet" : "This payment was not received");
+  const tendered = payment.tendered === null ? null : money(payment.tendered);
+  return {
+    kind: "PAYMENT_ACK",
+    orderId: bill.orderId,
+    orderRef: orderRef(bill.orderId),
+    restaurant: bill.restaurant,
+    table: bill.table,
+    channel: bill.channel,
+    payment: {
+      method: payment.method,
+      status: payment.status,
+      amount: m2(payment.amount),
+      tendered: tendered && tendered.toFixed(2),
+      change: tendered && tendered.gt(D(payment.amount)) ? m2(tendered.minus(D(payment.amount))) : null,
+      share: shareLabel(payment),
+      at: (payment.verifiedAt ?? payment.createdAt).toISOString(),
+    },
+    billTotal: bill.total,
+    paid: bill.paid,
+    refunded: bill.refunded,
+    balanceDue: bill.balanceDue,
+    settled: bill.orderStatus === "PAID" || bill.orderStatus === "REFUNDED",
+    invoiceNumber: bill.invoice?.number ?? null,
+    orderStatus: bill.orderStatus,
+  };
 }

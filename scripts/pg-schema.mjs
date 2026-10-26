@@ -74,7 +74,7 @@ export const DECIMAL_FIELDS = {
   // lineTotal = money(qty × unitPrice) must stay reproducible from the row.
   OrderItem: { qty: "QTY", unitPrice: "RATE", discount: "MONEY", taxPct: "PCT", lineTotal: "MONEY", unitCost: "RATE", lineCost: "MONEY" },
   OrderItemModifier: { priceDelta: "MONEY" },
-  Payment: { amount: "MONEY" },
+  Payment: { amount: "MONEY", tendered: "MONEY" },
   Refund: { amount: "MONEY" },
   KotItem: { qty: "QTY" },
   PurchaseIndentLine: { qty: "QTY" },

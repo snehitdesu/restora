@@ -11,7 +11,7 @@ type Job = { status: string; duplicate: boolean; lastError: string | null };
  * (a second tap returns the same job); a reprint needs a reason and is
  * audited. Shown only when a receipt printer is configured (the page checks).
  */
-export function PrinterActions({ orderId }: { orderId: string }) {
+export function PrinterActions({ orderId, endpoint }: { orderId: string; /** Default: the order's bill / receipt. */ endpoint?: string }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
@@ -20,7 +20,7 @@ export function PrinterActions({ orderId }: { orderId: string }) {
     setBusy(true);
     setMsg(null);
     try {
-      const job = await api<Job>(`/api/print/orders/${orderId}/receipt`, { method: "POST", body: reprint ? { reprint: true, reason: reason.trim() } : {} });
+      const job = await api<Job>(endpoint ?? `/api/print/orders/${orderId}/receipt`, { method: "POST", body: reprint ? { reprint: true, reason: reason.trim() } : {} });
       if (job.duplicate) {
         setMsg(`Already sent to the printer (${job.status.toLowerCase()}). Use Reprint for another copy.`);
         setAskReason(true);

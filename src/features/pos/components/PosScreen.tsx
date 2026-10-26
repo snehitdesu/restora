@@ -12,7 +12,9 @@ import { CartPanel } from "@/features/pos/components/CartPanel";
 import { ModifierDialog } from "@/features/pos/components/ModifierDialog";
 import { TablePicker } from "@/features/pos/components/TablePicker";
 import { CustomerPicker } from "@/features/pos/components/CustomerPicker";
-import { PaymentDialog } from "@/features/pos/components/PaymentDialog";
+import { PaymentDialog, type PaymentMode } from "@/features/pos/components/PaymentDialog";
+import { SplitBillDialog } from "@/features/pos/components/SplitBillDialog";
+import { MergeBillsDialog } from "@/features/pos/components/MergeBillsDialog";
 import { DiscountDialog } from "@/features/pos/components/DiscountDialog";
 import { VoidedItemDialog } from "@/features/pos/components/VoidedItemDialog";
 import { UpsellStrip } from "@/features/pos/components/UpsellStrip";
@@ -25,7 +27,8 @@ import { LoadingState, ErrorState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 
 /** `coupons`: the edition serves Growth (lib/edition.ts); RESTORA Desktop offers the manual discount only. */
-export type PosPermissions = { pay: boolean; discount: boolean; cancel: boolean; customerView: boolean; customerManage: boolean; coupons: boolean };
+/** `modify`: split / merge running bills (order.modify). */
+export type PosPermissions = { pay: boolean; discount: boolean; cancel: boolean; customerView: boolean; customerManage: boolean; coupons: boolean; modify?: boolean };
 
 type Action = "save" | "send" | "pay" | "cancel" | null;
 
@@ -38,9 +41,10 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [cart, dispatch] = useReducer(cartReducer, emptyCart("DINE_IN"));
   const [running, setRunning] = useState<OrderDTO | null>(null);
   const [configuring, setConfiguring] = useState<MenuItemDTO | null>(null);
-  const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | null>(null);
+  const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | "split" | "merge" | null>(null);
   const [voidedItem, setVoidedItem] = useState<OrderDTO["items"][number] | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const [payMode, setPayMode] = useState<PaymentMode>("amount");
   const [busy, setBusy] = useState<Action>(null);
   const [reason, setReason] = useState("");
   const guard = useRef(createSubmitGuard());
@@ -288,6 +292,13 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
               placeholder="Name this bill if you save it (optional)" className="h-9 w-full rounded-md border border-ink-300 bg-paper px-3 text-sm" />
           </div>
         )}
+        {running && (perms.modify || perms.pay) && (
+          <div className="grid grid-cols-3 gap-2 border-t border-ink-200 bg-ink-50 px-2 pt-2" role="toolbar" aria-label="Bill actions">
+            {perms.modify && <Button onClick={() => setDialog("split")} disabled={busy !== null}>Split bill</Button>}
+            {perms.modify && <Button onClick={() => setDialog("merge")} disabled={busy !== null}>Merge bills</Button>}
+            {perms.pay && <Button onClick={() => { setPayMode("shares"); void pay(); }} disabled={busy !== null} title="Share the bill equally; each person pays their share">Equal shares</Button>}
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2 border-t border-ink-200 bg-ink-50 p-2" role="toolbar" aria-label="Order actions">
           <Button size="lg" onClick={() => setDialog("orders")} aria-label={openOrdersLabel}>
             Open orders
@@ -311,7 +322,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
             Send to kitchen
           </Button>
           {perms.pay && (
-            <Button size="xl" variant="success" className="col-span-3" onClick={() => void pay()} loading={busy === "pay"} disabled={(!hasLines && !running) || busy !== null}>
+            <Button size="xl" variant="success" className="col-span-3" onClick={() => { setPayMode("amount"); void pay(); }} loading={busy === "pay"} disabled={(!hasLines && !running) || busy !== null}>
               {running ? "Pay" : "Send & pay"}
             </Button>
           )}
@@ -340,11 +351,29 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
         </Dialog>
       )}
       {voidedItem && running && <VoidedItemDialog item={voidedItem} onClose={() => setVoidedItem(null)} onChanged={() => refreshRunning(running.id)} />}
+      {dialog === "split" && running && (
+        <SplitBillDialog
+          orderId={running.id}
+          tableCode={tableCode(running.tableId)}
+          onClose={() => setDialog(null)}
+          onSplit={() => { void refreshRunning(running.id).catch(() => undefined); void loadTables(); }}
+          onOpen={(id) => void openOrder(id)}
+        />
+      )}
+      {dialog === "merge" && running && (
+        <MergeBillsDialog
+          order={running}
+          outletId={outletId}
+          onClose={() => setDialog(null)}
+          onMerged={(o) => { setDialog(null); setRunning(o); void loadTables(); toast.show(`Bills merged into order #${o.id.slice(-6).toUpperCase()}`, "ok"); }}
+        />
+      )}
       {dialog === "discount" && running && <DiscountDialog order={running} coupons={perms.coupons} onClose={() => setDialog(null)} onChanged={() => refreshRunning(running.id)} />}
       {payingOrderId && (
         <PaymentDialog
           orderId={payingOrderId}
-          onClose={() => setPayingOrderId(null)}
+          initialMode={payMode}
+          onClose={() => { setPayingOrderId(null); setPayMode("amount"); if (running) void refreshRunning(running.id).catch(() => undefined); }}
           onSettled={() => {
             setRunning(null);
             dispatch({ type: "clear" });

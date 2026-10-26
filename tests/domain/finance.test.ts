@@ -53,6 +53,17 @@ describe("expenses and petty cash", () => {
     await expect(recordPettyCash(mgrB, { outletId: outletA, type: "ADD", amount: 1 })).rejects.toBeInstanceOf(ForbiddenError);
   });
 
+  it("petty cash: the exact balance can be spent even when the database adds the entries inexactly (0.70 + 0.10)", async () => {
+    const outlet = (await prisma.outlet.create({ data: { organizationId: orgId, code: `FX${RUN}`, name: "FX" } })).id;
+    const mgr = { ...member("MANAGER", outlet) };
+    await recordPettyCash(mgr, { outletId: outlet, type: "OPENING", amount: 0.7 });
+    await recordPettyCash(mgr, { outletId: outlet, type: "ADD", amount: 0.1 }); // 0.7 + 0.1 = 0.7999999999999999 in floating point
+    expect(await pettyCashBalance(prisma, mgr, outlet)).toBe(0.8);
+    await expect(recordPettyCash(mgr, { outletId: outlet, type: "EXPENSE", amount: 0.81 })).rejects.toBeInstanceOf(ValidationError);
+    await recordPettyCash(mgr, { outletId: outlet, type: "EXPENSE", amount: 0.8 });
+    expect(await pettyCashBalance(prisma, mgr, outlet)).toBe(0);
+  });
+
   it("expenses: petty-cash expenses draw down the box and cannot overdraw it", async () => {
     await createExpense(mgrA, { outletId: outletA, category: "REPAIRS", amount: 480, paidVia: "PETTY_CASH", description: "Fridge gasket" });
     expect(await pettyCashBalance(prisma, mgrA, outletA)).toBe(1000);

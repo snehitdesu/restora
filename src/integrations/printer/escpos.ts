@@ -5,7 +5,7 @@
  * the on-screen bill. Text is reduced to printable ASCII (₹ → "Rs.") because
  * thermal printers' default code page has no rupee sign.
  */
-import type { Bill } from "@/server/services/bill";
+import type { Bill, PaymentAck } from "@/server/services/bill";
 
 export const ESC = {
   init: [0x1b, 0x40],
@@ -100,9 +100,44 @@ export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean;
     else doc.push({ text: pad(`CGST ${Number(t.ratePct) / 2}%`, rs(half), width) }, { text: pad(`SGST ${Number(t.ratePct) / 2}%`, rs(Number(t.amount) - half), width) });
   }
   doc.push({ text: pad("TOTAL", rs(bill.total), width), bold: true, big: false }, { text: rule });
-  for (const p of bill.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL" || p.status === "REFUNDED")) doc.push({ text: pad(`Paid ${p.method}`, rs(p.amount), width) });
+  for (const p of bill.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL" || p.status === "REFUNDED")) doc.push({ text: pad(`Paid ${p.method}${p.share ? ` ${p.share}` : ""}`, rs(p.amount), width) });
   if (Number(bill.refunded) > 0) doc.push({ text: pad("Refunded", `-${rs(bill.refunded)}`, width) });
   if (Number(bill.balanceDue) > 0) doc.push({ text: pad("Balance due", rs(bill.balanceDue), width), bold: true });
+  doc.push({ text: "" }, { text: "Thank you!", center: true });
+  return doc;
+}
+
+/**
+ * One payment towards a bill (services/bill.ts PaymentAck): never titled as a bill, receipt or invoice, and it says the
+ * bill is not settled while anything is still due.
+ */
+export function paymentAckDoc(ack: PaymentAck, width: number, opts: { reprint?: boolean; timeLabel: string }): Doc {
+  const rule = "-".repeat(width);
+  const p = ack.payment;
+  const doc: Doc = [
+    { text: ack.restaurant.name, bold: true, center: true, big: true },
+    { text: ack.restaurant.outletName, center: true },
+    { text: rule },
+    { text: "PAYMENT ACKNOWLEDGMENT", bold: true, center: true },
+    { text: "Not a tax invoice", center: true },
+    { text: pad(`Order #${ack.orderRef}`, opts.timeLabel, width) },
+    ...(ack.table ? [{ text: `Table ${ack.table}` }] : []),
+    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
+    { text: rule },
+    ...(p.share ? [{ text: p.share, bold: true }] : []),
+    { text: pad(`Received ${p.method}`, rs(p.amount), width), bold: true },
+    ...(p.tendered ? [{ text: pad("Cash handed over", rs(p.tendered), width) }] : []),
+    ...(p.change ? [{ text: pad("Change returned", rs(p.change), width) }] : []),
+    ...(p.status === "REFUNDED" || p.status === "PARTIAL" ? [{ text: p.status === "REFUNDED" ? "This payment was refunded" : "This payment was partly refunded" }] : []),
+    { text: rule },
+    { text: pad("Bill total", rs(ack.billTotal), width) },
+    { text: pad("Paid so far", rs(ack.paid), width) },
+    ...(Number(ack.refunded) > 0 ? [{ text: pad("Refunded", `-${rs(ack.refunded)}`, width) }] : []),
+    { text: pad("Balance due", rs(ack.balanceDue), width), bold: true },
+    { text: rule },
+  ];
+  if (ack.settled) doc.push(...wrap(ack.invoiceNumber ? `Bill paid in full. Invoice ${ack.invoiceNumber} is on the receipt.` : "Bill paid in full.", width).map((text) => ({ text, center: true })));
+  else doc.push({ text: "PART PAYMENT - BILL NOT SETTLED", bold: true, center: true });
   doc.push({ text: "" }, { text: "Thank you!", center: true });
   return doc;
 }

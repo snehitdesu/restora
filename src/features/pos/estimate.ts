@@ -1,17 +1,17 @@
 /**
  * Display-only estimate of order totals for the cart, following the server's
  * rule (orders.calculateOrderTotals): line net = qty × (unit + modifiers per
- * unit); the order discount is apportioned to the lines by net (paisa-rounded,
+ * unit) less the line's own discount; the order discount is apportioned to the lines by net (paisa-rounded,
  * remainder on the largest line); tax per rate on the discounted value,
  * rounded per rate; total = net − discount + tax. A parity test pins this to
  * the server function. After placement the UI always shows the server's totals.
  */
-export type EstimateLine = { qty: number; unitPrice: number; modifiersPerUnit: number; taxPct: number };
+export type EstimateLine = { qty: number; unitPrice: number; modifiersPerUnit: number; taxPct: number; /** The line's own discount (amount). */ discount?: number };
 
 const round2 = (x: number) => Math.round((x + Math.sign(x) * Number.EPSILON) * 100) / 100;
 
 export function estimateTotals(lines: EstimateLine[], discount = 0) {
-  const nets = lines.map((l) => l.qty * (l.unitPrice + l.modifiersPerUnit));
+  const nets = lines.map((l) => l.qty * (l.unitPrice + l.modifiersPerUnit) - (l.discount ?? 0));
   const subtotal = nets.reduce((a, n) => a + n, 0);
   const d = Math.min(Math.max(0, discount), subtotal);
   const shares = nets.map(() => 0);

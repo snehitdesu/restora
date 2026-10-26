@@ -27,6 +27,7 @@ export default async function PosPage() {
             outletId={shell.outletId}
             perms={{
               pay: has.has("payment.take"),
+              modify: has.has("order.modify"),
               discount: has.has("order.discount"),
               cancel: has.has("order.cancel"),
               customerView: has.has("customer.view"),

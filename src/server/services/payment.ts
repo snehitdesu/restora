@@ -33,6 +33,7 @@ import { getPaymentProvider, GATEWAY_PROVIDERS, type PaymentProvider, type Verif
 import { assertCounterPaymentAllowed, fulfilmentWindowMs, isGuestQrOrder, isPastFulfilmentWindow } from "@/server/services/kitchenGate";
 import { isFeatureEnabled } from "@/server/config/edition";
 import { D, money, moneyAmount, type Decimalish } from "@/domain/money";
+import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, splitShare } from "@/domain/billSplit";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -53,13 +54,56 @@ const createPaymentSchema = z.object({
   providerRef: z.string().optional(),
   /** Idempotency-Key: a retry with the same key + request returns the original payment. */
   idempotencyKey: z.string().trim().min(8).max(100).regex(/^[\w.:-]+$/, "Invalid idempotency key").optional(),
+  /**
+   * Counter payment of one equal share of the bill ("Share 2 of 4"). The amount must be the share the server works out
+   * from what is still due (domain/billSplit.ts); a screen showing an older figure gets a conflict, never a wrong amount.
+   */
+  share: z.object({ index: z.number().int().min(1).max(MAX_SPLIT_PARTS), count: z.number().int().min(MIN_SPLIT_PARTS).max(MAX_SPLIT_PARTS) }).strict().refine((s) => s.index <= s.count, "Share number is above the number of shares").optional(),
+  /** Cash handed over (>= amount); the difference was returned as change. Cash only, informational. */
+  tendered: moneyAmount(z.number().positive()).optional(),
 });
 export type CreatePaymentInput = z.input<typeof createPaymentSchema>;
 export type CreatePaymentResult = Awaited<ReturnType<Tx["payment"]["create"]>> & { replayed?: boolean };
 
 function paymentRequestHash(orderId: string, data: z.infer<typeof createPaymentSchema>): string {
-  const canonical = JSON.stringify([orderId, data.method, money(data.amount).toString(), data.provider ?? null, data.providerRef ?? null]);
-  return createHash("sha256").update(canonical).digest("hex");
+  const base = [orderId, data.method, money(data.amount).toString(), data.provider ?? null, data.providerRef ?? null];
+  // Payments without a share or tendered figure hash exactly as before (keys stored by earlier builds still replay).
+  const extra = data.share || data.tendered !== undefined ? [data.share ? `${data.share.index}/${data.share.count}` : null, data.tendered !== undefined ? money(data.tendered).toString() : null] : [];
+  return createHash("sha256").update(JSON.stringify([...base, ...extra])).digest("hex");
+}
+
+/** Collected payments (SUCCESS, or PARTIAL = partly refunded at full amount) that carry an equal-share label. */
+const heldShares = (payments: Array<{ id: string; status: string; shareIndex: number | null; shareCount: number | null }>) =>
+  payments.filter((p) => (p.status === "SUCCESS" || p.status === "PARTIAL") && p.shareCount !== null && p.shareIndex !== null);
+
+/**
+ * The next equal share of an order split `count` ways, from what is still due and the shares already collected. One
+ * split plan per bill: while shares of another plan are held, a different number of shares is refused.
+ */
+export async function nextShareTx(tx: Tx, order: { id: string; total: Decimalish }, count: number) {
+  const payments = await tx.payment.findMany({ where: { orderId: order.id }, select: { id: true, status: true, amount: true, shareIndex: true, shareCount: true } });
+  const held = heldShares(payments);
+  const plan = held[0]?.shareCount;
+  if (plan !== undefined && plan !== count) throw new ConflictError(`This bill is being paid in ${plan} equal shares; continue with ${plan} or pay a custom amount`);
+  const collected = payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL").reduce((a, p) => a.plus(D(p.amount)), D(0));
+  const outstanding = money(D(order.total).minus(collected));
+  if (outstanding.lte(0)) throw new ValidationError("Nothing is due on this order");
+  const taken = new Set(held.map((p) => p.shareIndex));
+  // The lowest share number not yet collected (a refunded share frees its number again).
+  let index = 1;
+  while (taken.has(index)) index++;
+  if (index > count) throw new ValidationError(`All ${count} shares are paid; take the rest as a custom amount`);
+  return { index, count, outstanding: outstanding.toFixed(2), ...splitShare(outstanding, count, held.length) };
+}
+
+/** What the next equal share is (the payment dialog shows it; createPayment checks it again when it is charged). */
+export async function getNextShare(ctx: AccessContext, orderId: string, input: { count?: unknown }, db: Client = prisma) {
+  const count = z.coerce.number().int().min(MIN_SPLIT_PARTS, `A bill is shared by ${MIN_SPLIT_PARTS} to ${MAX_SPLIT_PARTS} people`).max(MAX_SPLIT_PARTS, `A bill is shared by ${MIN_SPLIT_PARTS} to ${MAX_SPLIT_PARTS} people`).parse(input.count);
+  const order = await db.order.findUnique({ where: { id: orderId }, select: { id: true, organizationId: true, outletId: true, status: true, total: true } });
+  if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
+  assertCan(ctx, "payment.take", order.outletId);
+  if (["CANCELLED", "PAID", "REFUNDED"].includes(order.status)) throw new ValidationError(`This order is ${order.status.toLowerCase()}`);
+  return nextShareTx(db as Tx, order, count); // a read: the binding checks run again when the share is charged
 }
 
 /**
@@ -73,6 +117,12 @@ export async function createPayment(ctx: AccessContext, orderId: string, input: 
   const data = createPaymentSchema.parse(input);
   // RESTORA Desktop takes counter payments only (cash, card terminal, till UPI); gateway adapters are deferred there.
   if (gatewayFor(data.provider) && !isFeatureEnabled("onlinePayments")) throw new ValidationError("Online payment gateways are not available in RESTORA Desktop: take the payment at the counter");
+  // Equal shares are taken at the counter (a guest's own share on their phone goes through guestOrdering.startGuestPayment).
+  if (data.share && (gatewayFor(data.provider) || data.method === "ONLINE")) throw new ValidationError("Equal shares are counter payments");
+  if (data.tendered !== undefined) {
+    if (data.method !== "CASH") throw new ValidationError("Cash handed over is recorded for cash payments only");
+    if (D(data.tendered).lt(D(data.amount))) throw new ValidationError("Cash handed over is less than the amount paid");
+  }
   const key = data.idempotencyKey;
   if (!key) return createPaymentTx(ctx, orderId, data, null, db);
   const hash = paymentRequestHash(orderId, data);
@@ -103,10 +153,19 @@ export async function createPayment(ctx: AccessContext, orderId: string, input: 
  * PARTIAL (partially refunded) payments at their full amount — the POS
  * amount-due rule; FAILED, REFUNDED and still-PENDING payments hold nothing.
  */
+/**
+ * Money collected on an order (SUCCESS and PARTIAL payments at their full amount), added exactly. Not the database's
+ * SUM: SQLite sums a DECIMAL column as floating point (3 x 33.33 comes back as 99.98999999999999), which would leave a
+ * fully paid split bill open; each stored amount reads back exactly, so the rows are added here.
+ */
+async function collectedTx(tx: Tx, orderId: string): Promise<Prisma.Decimal> {
+  const rows = await tx.payment.findMany({ where: { orderId, status: { in: ["SUCCESS", "PARTIAL"] } }, select: { amount: true } });
+  return rows.reduce((a, p) => a.plus(D(p.amount)), D(0));
+}
+
 async function assertPayableTx(tx: Tx, order: { id: string; status: string; total: Decimalish }, amount: Decimalish): Promise<void> {
   if (["CANCELLED", "PAID", "REFUNDED"].includes(order.status)) throw new ValidationError(`Cannot take payment for a ${order.status} order`);
-  const collected = await tx.payment.aggregate({ where: { orderId: order.id, status: { in: ["SUCCESS", "PARTIAL"] } }, _sum: { amount: true } });
-  const outstanding = D(order.total).minus(D(collected._sum.amount ?? 0));
+  const outstanding = D(order.total).minus(await collectedTx(tx, order.id));
   if (D(amount).gt(outstanding)) throw new ValidationError(`Payment ${amount.toString()} exceeds outstanding ${money(outstanding).toString()}`);
 }
 
@@ -126,6 +185,12 @@ async function createPaymentTx(ctx: AccessContext, orderId: string, data: z.infe
     // cancelled, so an abandoned one would block the order forever). The
     // binding check is in verifyPayment, where a payment becomes SUCCESS.
     await assertPayableTx(tx, order, data.amount);
+    if (data.share) {
+      const next = await nextShareTx(tx, order, data.share.count);
+      if (next.index !== data.share.index || !D(next.amount).eq(money(data.amount))) {
+        throw new ConflictError(`The next share is Share ${next.index} of ${next.count}, ${money(next.amount).toFixed(2)}; reload the bill`);
+      }
+    }
 
     const payment = await tx.payment.create({
       data: {
@@ -140,6 +205,9 @@ async function createPaymentTx(ctx: AccessContext, orderId: string, data: z.infe
         actorId: ctx.userId === "system" ? null : ctx.userId,
         idempotencyKey: data.idempotencyKey,
         requestHash: hash,
+        shareIndex: data.share?.index ?? null,
+        shareCount: data.share?.count ?? null,
+        tendered: data.tendered !== undefined ? money(data.tendered) : null,
       },
     });
     return { ...payment, replayed: false };
@@ -283,6 +351,12 @@ function verifyPaymentTx(ctx: AccessContext, paymentId: string, opts: { provider
       if (!(e instanceof ValidationError) || !gateway) throw e;
       notPayable = e;
     }
+    // An equal-share label is held by one collected payment at a time: two tills (or a retry after a restart) taking
+    // "Share 2 of 4" cannot both succeed. Refused without effect; the payment stays PENDING (decline it, take the next share).
+    if (payment.shareIndex !== null && payment.shareCount !== null) {
+      const clash = await tx.payment.findFirst({ where: { orderId: payment.orderId, id: { not: payment.id }, status: { in: ["SUCCESS", "PARTIAL"] }, shareCount: { not: null }, OR: [{ shareIndex: payment.shareIndex }, { shareCount: { not: payment.shareCount } }] }, select: { shareIndex: true, shareCount: true } });
+      if (clash) throw new ValidationError(clash.shareCount === payment.shareCount ? `Share ${payment.shareIndex} of ${payment.shareCount} has already been paid; take the next share instead` : `This bill is being paid in ${clash.shareCount} equal shares, not ${payment.shareCount}`);
+    }
 
     const result: VerifyResult = gateway && check ? check.result : { verified: D(payment.amount).gt(0), providerRef: undefined, pending: false };
 
@@ -329,8 +403,7 @@ function verifyPaymentTx(ctx: AccessContext, paymentId: string, opts: { provider
     // Is the order fully paid now? Collected money as in assertPayableTx and the bill: SUCCESS plus PARTIAL
     // (partly refunded) at full amount. Counting SUCCESS alone left a split bill with a partly refunded part
     // unable to settle while it refused any further payment.
-    const paid = await tx.payment.aggregate({ where: { orderId: payment.orderId, status: { in: ["SUCCESS", "PARTIAL"] } }, _sum: { amount: true } });
-    const paidTotal = D(paid._sum.amount ?? 0);
+    const paidTotal = await collectedTx(tx, payment.orderId);
     const orderTotal = D(payment.order.total);
 
     let orderSettled = false;
@@ -355,6 +428,30 @@ function verifyPaymentTx(ctx: AccessContext, paymentId: string, opts: { provider
     }
     return { payment: updated, orderSettled };
   });
+}
+
+const declineSchema = z.object({ reason: z.string().trim().max(200).optional() }).strict();
+
+/**
+ * A counter payment that was never received: the card terminal declined it, the guest changed their mind, or the till
+ * restarted before the cashier confirmed it. PENDING -> FAILED (compare-and-set, audited). A PENDING payment holds no
+ * money, so nothing else changes: the balance, the order and the invoice are untouched. Asking again returns the same
+ * FAILED payment. A confirmed payment is refunded instead; a gateway payment is decided only by its gateway.
+ */
+export async function declineCounterPayment(ctx: AccessContext, paymentId: string, input: z.input<typeof declineSchema> = {}, db: Client = prisma) {
+  const { reason } = declineSchema.parse(input ?? {});
+  return serialByOutlet(db, paymentId, () => runInTx(db, async (tx) => {
+    const payment = await tx.payment.findUnique({ where: { id: paymentId } });
+    if (!payment || payment.organizationId !== ctx.organizationId) throw new NotFoundError("Payment not found");
+    assertCan(ctx, "payment.take", payment.outletId);
+    if (gatewayFor(payment.provider)) throw new ValidationError("An online payment is decided by its payment gateway");
+    if (payment.status === "FAILED") return { payment, replayed: true };
+    if (payment.status !== "PENDING") throw new ValidationError("This payment is already confirmed; refund it instead");
+    const moved = await tx.payment.updateMany({ where: { id: paymentId, status: "PENDING" }, data: { status: "FAILED" } });
+    if (moved.count !== 1) throw new ConflictError(CHANGED_DURING_VERIFY);
+    await writeAudit(tx, ctx, { action: "PAYMENT", entityType: "Payment", entityId: paymentId, outletId: payment.outletId, before: { status: "PENDING" }, after: { status: "FAILED", via: "counter", notReceived: true, ...(reason ? { reason } : {}) } });
+    return { payment: await tx.payment.findUniqueOrThrow({ where: { id: paymentId } }), replayed: false };
+  }));
 }
 
 /**

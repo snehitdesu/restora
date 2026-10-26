@@ -30,8 +30,8 @@ import { type AccessContext, assertOutletAccess, ForbiddenError, NotFoundError, 
 import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan, can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
-import { getOrderBill, orderRef } from "@/server/services/bill";
-import { bytes, kotDoc, plain, receiptDoc, testDoc, type Doc } from "@/integrations/printer/escpos";
+import { getOrderBill, getPaymentAck, orderRef } from "@/server/services/bill";
+import { bytes, kotDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc } from "@/integrations/printer/escpos";
 import { docToHtml } from "@/integrations/printer/html";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
 import { systemContext } from "@/server/auth/context";
@@ -242,11 +242,34 @@ export async function printReceipt(ctx: AccessContext, orderId: string, input: z
     ? await loadPrinter(db, ctx, d.printerId)
     : await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: RECEIPT_ROLES }, active: true }, orderBy: { createdAt: "asc" } });
   if (!printer || printer.outletId !== order.outletId) throw new ValidationError("No receipt printer is set up at this outlet");
-  const first = `receipt:${orderId}:${printer.id}`;
+  // The paid receipt is printed first once per printer. A bill printed while something is still due is another
+  // document: first print once per amount paid and total (after a part payment the new balance prints without a
+  // reason), and it never uses up the paid receipt's own first print.
+  const first = bill.kind === "RECEIPT" ? `receipt:${orderId}:${printer.id}` : `bill:${orderId}:${printer.id}:${bill.paid}:${bill.total}`;
   const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
   const reprint = d.reprint && Boolean(original);
   const doc = receiptDoc(bill, printer.width, { reprint, timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
   const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc, sourceType: "Order", sourceId: orderId, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
+  return { ...jobView(r.job), duplicate: r.duplicate };
+}
+
+/**
+ * Print the acknowledgment of one payment (a share or a part payment: bill.ts PaymentAck) on the outlet's receipt
+ * printer. First print once per payment per printer; a reprint needs a reason and is audited, as for a receipt.
+ */
+export async function printPaymentAck(ctx: AccessContext, paymentId: string, input: z.input<typeof reprintSchema> = {}, db: PrismaClient = prisma) {
+  const d = reprintSchema.parse(input);
+  const ack = await getPaymentAck(db, ctx, paymentId); // org / outlet / order.view checks; confirmed payments only
+  const order = await db.order.findUniqueOrThrow({ where: { id: ack.orderId }, select: { outletId: true } });
+  const printer = d.printerId
+    ? await loadPrinter(db, ctx, d.printerId)
+    : await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: RECEIPT_ROLES }, active: true }, orderBy: { createdAt: "asc" } });
+  if (!printer || printer.outletId !== order.outletId) throw new ValidationError("No receipt printer is set up at this outlet");
+  const first = `payack:${paymentId}:${printer.id}`;
+  const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
+  const reprint = d.reprint && Boolean(original);
+  const doc = paymentAckDoc(ack, printer.width, { reprint, timeLabel: timeLabel(ack.payment.at, ack.restaurant.timezone) });
+  const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc, sourceType: "Payment", sourceId: paymentId, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
   return { ...jobView(r.job), duplicate: r.duplicate };
 }
 
@@ -335,7 +358,11 @@ export async function autoPrintReceipt(ctx: AccessContext, orderId: string, db: 
 }
 
 /** The job's document rendered again from its source, so a retry shows current data. */
-async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: string; sourceId: string | null; reprintOfId: string | null; printer: PrinterRow }): Promise<Doc> {
+async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null; printer: PrinterRow }): Promise<Doc> {
+  if (job.kind === "RECEIPT" && job.sourceType === "Payment" && job.sourceId) {
+    const ack = await getPaymentAck(db, ctx, job.sourceId);
+    return paymentAckDoc(ack, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(ack.payment.at, ack.restaurant.timezone) });
+  }
   if (job.kind === "RECEIPT" && job.sourceId) {
     const bill = await getOrderBill(db, ctx, job.sourceId);
     return receiptDoc(bill, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });

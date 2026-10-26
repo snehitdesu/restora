@@ -219,7 +219,8 @@ const pettyCashSchema = z.object({
 
 async function pettyBalanceTx(tx: Tx | PrismaClient, ctx: AccessContext, outletId: string) {
   const agg = await tx.pettyCashTxn.aggregate({ where: { organizationId: ctx.organizationId, outletId }, _sum: { amount: true } });
-  return D(agg._sum.amount ?? 0);
+  // SQLite adds in floating point (0.70 + 0.10 = 0.7999999999999999); every entry has 2 dp, so 2 dp restores the exact sum.
+  return money(D(agg._sum.amount ?? 0));
 }
 
 export async function recordPettyCash(ctx: AccessContext, input: z.input<typeof pettyCashSchema>, db: Client = prisma, idempotencyKey?: string) {
@@ -262,7 +263,7 @@ function recordPettyCashTx(ctx: AccessContext, data: z.infer<typeof pettyCashSch
 export async function pettyCashBalance(db: PrismaClient, ctx: AccessContext, outletId: string): Promise<number> {
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "finance.view", outletId);
-  return num(money(await pettyBalanceTx(db, ctx, outletId)));
+  return num(await pettyBalanceTx(db, ctx, outletId)) + 0; // + 0: a balance spent to the paisa reads 0, not -0
 }
 
 // ---------------- Cash drawer ----------------

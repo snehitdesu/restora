@@ -60,6 +60,8 @@ function isPaymentsApi(a: GuardInput): boolean {
 
 const REFUSAL = "This is an online QR order managed in the cloud. On this computer you can accept it and move its kitchen tickets along; take payment here while connected; change, discount, cancel or refund it on the hosted POS.";
 
+const SHARES_REFUSAL = "This is an online QR order managed in the cloud: take its payment here as one amount (or a custom part), or split it into equal shares on the hosted POS.";
+
 export const mirroredBy = (db: PrismaClient, organizationId: string, kind: string, localId: string) =>
   desktopSync(db).cloudRecordMap.findFirst({ where: { organizationId, kind, localId } });
 
@@ -92,7 +94,15 @@ export async function guardMirroredRequest(db: PrismaClient, a: GuardInput): Pro
       const orderId = (a.body as { orderId?: unknown })?.orderId;
       if (typeof orderId !== "string") return null;
       const map = await mirroredBy(db, org, "ORDER", orderId);
-      return map ? { handled: true, value: await createPaymentMirrored(db, a.ctx, map, a.body as Record<string, unknown>, a.idempotencyKey) } : null;
+      if (!map) return null;
+      // Equal-share labels are this computer's own record; the cloud owns this order's payments.
+      if ((a.body as { share?: unknown })?.share !== undefined) throw new ConflictError(SHARES_REFUSAL);
+      return { handled: true, value: await createPaymentMirrored(db, a.ctx, map, a.body as Record<string, unknown>, a.idempotencyKey) };
+    }
+    if (seg[1] === "decline") {
+      // A cloud payment is decided in the cloud; its local copy is never changed here.
+      if (await mirroredBy(db, org, "PAYMENT", seg[0])) throw new ConflictError(REFUSAL);
+      return null;
     }
     if (seg[1] === "verify") {
       const payment = await mirroredBy(db, org, "PAYMENT", seg[0]);

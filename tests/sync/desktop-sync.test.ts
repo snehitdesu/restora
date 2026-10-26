@@ -335,6 +335,8 @@ suite("payments and cancellations (scenarios 14, 15)", () => {
     expect(l.status).toBe("PAID");
     expect(l.payments).toHaveLength(1);
     expect(l.payments[0]).toMatchObject({ status: "SUCCESS", provider: "cloud" });
+    // A cloud payment is decided in the cloud: its local copy is never declined here.
+    expect((await call(Payments, "POST", `${created.json.data.id}/decline`, { session: deskCashier.session, body: {} })).status).toBe(409);
     // exactly one payment exists on each side — no duplicate sale
     expect((await cloudOrder(placed.orderId)).payments).toHaveLength(1);
   });
@@ -431,6 +433,12 @@ suite("payments and cancellations (scenarios 14, 15)", () => {
     expect((await call(Orders, "POST", `${id}/items`, { session: deskCashier.session, body: { menuItemId: desk.brownie, qty: 1 } })).status).toBe(409);
     const item = (await localOrder(placed.orderId)).items[0];
     expect((await call(Orders, "DELETE", `items/${item.id}`, { session: deskCashier.session })).status).toBe(409);
+    // Split billing: the bill is not reshaped here, and equal-share labels are not added to the cloud's payments.
+    expect((await call(Orders, "POST", `${id}/split`, { session: deskCashier.session, body: { lines: [{ orderItemId: item.id }] } })).status).toBe(409);
+    const share = await call(Payments, "POST", "", { session: deskCashier.session, headers: { "idempotency-key": `share-${RUN}-${++n}-aaaa` }, body: { orderId: id, method: "CASH", amount: 1, share: { index: 1, count: 2 } } });
+    expect(share.status).toBe(409);
+    expect(share.json.error.message).toMatch(/equal shares on the hosted POS/);
+    expect((await cloudOrder(placed.orderId)).payments).toHaveLength(0);
     expect((await cloudOrder(placed.orderId)).status).toBe("OPEN");
     // a counter sale made on this desktop is not a mirror and works as ever
     const counter = await call(Orders, "POST", "", { session: deskCashier.session, body: { outletId: desk.outletId, items: [{ menuItemId: desk.brownie, qty: 1 }] } });

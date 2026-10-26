@@ -323,7 +323,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
   const source = await loadRunning(tx, ctx, orderId);
   await assertNoPayments(tx, orderId, "Cannot split");
   await assertNoCoupon(tx, orderId, "Cannot split");
-  const items = await tx.orderItem.findMany({ where: { orderId }, include: { modifiers: true, kotItems: true } });
+  const items = await tx.orderItem.findMany({ where: { orderId }, include: { modifiers: true, kotItems: { include: { kot: { select: { status: true } } } } } });
   const byId = new Map(items.map((i) => [i.id, i]));
 
   // The plan: which lines move whole, which are divided, and how much.
@@ -335,6 +335,8 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
     seen.add(item.id);
     const qty = l.qty === undefined ? D(item.qty) : D(l.qty);
     if (qty.gt(D(item.qty))) throw new ValidationError(`Only ${D(item.qty).toString()} × ${item.name} on the bill`);
+    // A line the kitchen voided waits on this bill for a manager to take it off (orders.removeVoidedItem); it is not passed to another bill.
+    if (item.kotItems.length && item.kotItems.every((k) => k.kot.status === "CANCELLED")) throw new ValidationError(`${item.name} was voided by the kitchen; remove it from the bill (manager approval) before splitting`);
     return { item, qty, whole: qty.eq(D(item.qty)) };
   });
   if (plan.every((p) => p.whole) && plan.length === items.length) throw new ValidationError("Leave at least one item on the original bill (to move the whole order, move it to another table)");

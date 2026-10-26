@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
-import { createPayment, verifyPayment, refundPayment } from "@/server/services/payment";
+import { getPaymentAck } from "@/server/services/bill";
+import { createPayment, verifyPayment, refundPayment, declineCounterPayment, getNextShare } from "@/server/services/payment";
 
 export const runtime = "nodejs";
 
-export const { POST } = createRouter(
+export const { GET, POST } = createRouter(
   [
     // Create a PENDING payment for an order; success is only ever set by server-side verification.
     // Idempotency-Key header (preferred) or body field: a retry returns the original payment.
@@ -16,7 +18,13 @@ export const { POST } = createRouter(
         return createPayment(ctx, orderId, { ...input, ...(key ? { idempotencyKey: key } : {}) } as never);
       },
     },
+    // The next equal share of an order split `count` ways ("Share 2 of 4" and its amount); charged as an ordinary payment with `share`.
+    { method: "GET", path: "next-share", handler: ({ ctx, query }) => getNextShare(ctx, z.string().min(1).parse(query.orderId), { count: query.count }) },
+    // Acknowledgment of one confirmed payment (amount received, method, balance still due); not a bill or invoice.
+    { method: "GET", path: ":id/acknowledgment", handler: ({ ctx, params }) => getPaymentAck(prisma, ctx, params.id) },
     { method: "POST", path: ":id/verify", handler: ({ ctx, params, body }) => verifyPayment(ctx, params.id, z.object({ providerRef: z.string().optional() }).parse(body)) },
+    // A counter payment that was not received (declined at the terminal, never handed over): PENDING -> FAILED, nothing else changes.
+    { method: "POST", path: ":id/decline", handler: ({ ctx, params, body }) => declineCounterPayment(ctx, params.id, (body ?? {}) as never) },
     { method: "POST", path: ":id/refund", reauth: "payment.refund", handler: ({ ctx, params, body }) => refundPayment(ctx, params.id, body as never) },
   ],
   { resource: "payments" },

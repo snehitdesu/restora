@@ -60,11 +60,12 @@ export function isPastFulfilmentWindow(order: { createdAt: Date }, now = new Dat
 
 /** Money verified by a gateway for this order (never staff-attested counter payments). */
 export async function verifiedOnlineTotalTx(tx: Tx, orderId: string): Promise<Prisma.Decimal> {
-  const paid = await tx.payment.aggregate({
+  const paid = await tx.payment.findMany({
     where: { orderId, status: { in: ["SUCCESS", "PARTIAL"] }, provider: { in: [...GATEWAY_PROVIDERS] }, verifiedAt: { not: null } },
-    _sum: { amount: true },
+    select: { amount: true },
   });
-  return D(paid._sum.amount ?? 0);
+  // Added here, exactly: SQLite sums a DECIMAL column as floating point (3 x 33.33 comes back as 99.98999999999999).
+  return paid.reduce((a, p) => a.plus(D(p.amount)), D(0));
 }
 
 /**
