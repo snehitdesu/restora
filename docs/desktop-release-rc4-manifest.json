@@ -1,0 +1,78 @@
+{
+  "version": "1.0.0-rc.4",
+  "status": "verified-locally-not-published",
+  "verifiedOn": "2026-10-26",
+  "sourceCommit": "c2180b05861aff41be90687ce82962d5ecaec644",
+  "sourceBranch": "feat/desktop-edition-phase1",
+  "pushed": false,
+  "artifactFolder": "dist-desktop/rc4",
+  "artifacts": {
+    "installer": {
+      "file": "RESTORA-Setup-1.0.0-rc.4.exe",
+      "bytes": 138196598,
+      "sha256": "1d54e2731c2fd171231a48233f8568a9801945959117f5e7f0ef949206bd8a70",
+      "builtAt": "2026-10-26T10:32:41+05:30",
+      "authenticode": "NotSigned"
+    },
+    "portable": {
+      "file": "RESTORA-Portable-1.0.0-rc.4.exe",
+      "bytes": 137983998,
+      "sha256": "f0ea9067e488da55d502217dbd6c31ded1dc77511bd190d64e2a4e756535fc2f",
+      "builtAt": "2026-10-26T10:32:50+05:30",
+      "authenticode": "NotSigned"
+    },
+    "blockmap": {
+      "file": "RESTORA-Setup-1.0.0-rc.4.exe.blockmap",
+      "bytes": 145316,
+      "sha256": "c47ffdd37c05e5ca7fc0375399b6a878150a58b7bffaf78adb54afde226e8dde"
+    },
+    "checksumFile": "dist-desktop/rc4/SHA256SUMS.txt"
+  },
+  "superseded": {
+    "folder": "dist-desktop/invalid-rc4-prefix-2026-10-26-1007",
+    "reason": "built before the backup-scheduler fix; desktop:verify 41/42 (no automatic backup after start-up)",
+    "installerSha256": "ecc251b72e0ee34d48d07301fa90aad773b92ec14cb2936ed68ed2acd4475870",
+    "portableSha256": "254a42bce00e76daa5ee07492836c311b3a56c4106ad3104709beba6b9484c6c"
+  },
+  "preserved": {
+    "rc2": {
+      "installer": { "file": "RESTORA-Setup-1.0.0-rc.2.exe", "sha256": "3b2da6094f147007ffac1d95968195127c52be0face2c77d007bcb814df2ee1b" },
+      "portable": { "file": "RESTORA-Portable-1.0.0-rc.2.exe", "sha256": "8a49295241fbfaf7af7f2f6826ab485494e4fb7437a9b5bb244358a058857c7f" }
+    },
+    "rc3": {
+      "installer": { "file": "RESTORA-Setup-1.0.0-rc.3.exe", "sha256": "b18e612f4fd6e0f12fd9946f3c99e21aa49728bd019672a527d832894f0af33f" },
+      "portable": { "file": "RESTORA-Portable-1.0.0-rc.3.exe", "sha256": "fb5f4f4cec627b39ec6d4427a743759d330ae23b59c8a7ad07c77796e6aaae14" },
+      "winUnpacked": "dist-desktop/win-unpacked (untouched)"
+    }
+  },
+  "identity": { "appId": "com.aharos.desktop", "product": "RESTORA", "exe": "Aharos.exe", "install": "per-user NSIS", "dataFolder": "%APPDATA%/Aharos (Windows AppData Roaming)" },
+  "migrations": { "count": 33, "newest": "20261027100000_windows_printing", "newSinceRc3": 0, "installerSqlVsSource": "33/33 identical" },
+  "environment": { "os": "Windows 11 Pro 10.0.26300", "node": "24.20.0", "prisma": "6.19.3", "electron": "44.5.1", "electronBuilder": "26.15.3", "ramGb": 7.7 },
+  "results": {
+    "typecheck": "0 errors",
+    "lint": "clean (src, desktop, tests, scripts/menu, scripts/site)",
+    "sqlite": { "files": 224, "passed": 2698, "failed": 0, "skipped": 11, "note": "before the scheduler fix, which no server code imports" },
+    "postgres16": { "files": 220, "skippedFiles": 4, "passed": 2627, "failed": 0, "skipped": 82, "note": "before the scheduler fix, which no server code imports" },
+    "schedulerAndBackupUnitAfterFix": "26/26",
+    "desktopE2E": "12/12 (run 3 on the fixed build; run 2 had one navigation timeout in test 9 before any restore step)",
+    "desktopVerify": "42/42 on dist-desktop/rc4/win-unpacked (pre-fix package 41/42)",
+    "installerPayloadVsWinUnpacked": "3006/3006 files byte-identical",
+    "portablePayloadVsWinUnpacked": "3006/3006 files byte-identical",
+    "rehearsalOnPhase0BackupCopy": "28 -> 33 migrations, verified pre-migration backup, scheduled backup 33 s after start (integrity ok), next due +4 h, source files unchanged",
+    "liveAppDataTouched": false
+  },
+  "notVerified": [
+    "installer run on any machine (extracted only)",
+    "clean Windows installation, upgrade and uninstall",
+    "Epson USB printing on paper",
+    "cash drawer",
+    "full cafe offline day",
+    "chef recipe approval",
+    "owner price and GST approval",
+    "staff training and owner sign-off",
+    "code signing",
+    "bit-for-bit rebuild from the source commit"
+  ],
+  "evidence": "artifacts/rc4-verification/",
+  "record": "docs/desktop-release-rc4.md"
+}
