@@ -87,7 +87,8 @@ describe("reservations", () => {
     const q = gets("/api/reservations")[0].query;
     expect(q.get("outletId")).toBe(OUT_A);
     expect(q.get("from")).toBeTruthy(); // defaults to today
-    for (const name of ["Confirm", "Seat", "Assign table", "No-show", "Cancel"]) expect(within(table).getByRole("button", { name })).toBeInTheDocument();
+    // The table is chosen in Edit (with the time, duration and party size) since rc.5; check-in comes before seating.
+    for (const name of ["Check in", "Confirm", "Seat", "Edit", "No-show", "Cancel"]) expect(within(table).getByRole("button", { name })).toBeInTheDocument();
     expect(within(table).queryByRole("button", { name: "Complete" })).not.toBeInTheDocument();
 
     await userEvent.click(within(table).getByRole("button", { name: "Seat" }));
@@ -105,7 +106,33 @@ describe("reservations", () => {
     const table = await screen.findByRole("table", { name: "Reservations" });
     await within(table).findByText("T6");
     expect(within(table).getByRole("button", { name: "Complete" })).toBeInTheDocument();
-    expect(within(table).queryByRole("button", { name: /Seat|Cancel|Confirm/ })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: /Seat|Cancel|Confirm|Check in|No-show/ })).not.toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: "Stay / notes" })).toBeInTheDocument();
+  });
+
+  it("an arrived guest can be seated or cancelled, never marked a no-show; a late booking says so", async () => {
+    state.routes = { "GET /api/reservations": () => ({ items: [res("ARRIVED"), res("BOOKED", { id: "r2", customer: null, customerId: null, guestName: "Late Larry", late: true, minutesLate: 22 })], nextCursor: null, graceMins: 15, defaultDurationMins: 90 }), "GET /api/master/tables": () => tables };
+    renderAs(<ReservationsScreen />, ["reservation.manage"]);
+    const table = await screen.findByRole("table", { name: "Reservations" });
+    const arrived = (await within(table).findByText("Meera")).closest("tr")!;
+    expect(within(arrived).getByRole("button", { name: "Seat" })).toBeInTheDocument();
+    expect(within(arrived).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(within(arrived).queryByRole("button", { name: /No-show|Check in/ })).not.toBeInTheDocument();
+    expect(within(table).getByTestId("late-r2")).toHaveTextContent("Late 22 min");
+    expect(screen.getByRole("alert")).toHaveTextContent(/1 guest is late: Late Larry \(22 min/);
+  });
+
+  it("edit sends the version the screen showed, so a booking changed meanwhile is refused instead of overwritten", async () => {
+    state.routes = { "GET /api/reservations": () => ({ items: [res("BOOKED", { tableId: "t6", updatedAt: "2031-06-01T10:00:00.000Z", durationMins: 90 })], nextCursor: null, graceMins: 15, defaultDurationMins: 90 }), "GET /api/master/tables": () => tables, "PATCH /api/reservations/r1": () => ({}) };
+    renderAs(<ReservationsScreen />, ["reservation.manage"]);
+    const table = await screen.findByRole("table", { name: "Reservations" });
+    await userEvent.click(await within(table).findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Hold the table for/), "120");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.calls.some((c) => c.method === "PATCH")).toBe(true));
+    const patch = state.calls.find((c) => c.method === "PATCH")!;
+    expect(patch).toMatchObject({ path: "/api/reservations/r1", body: { expectedUpdatedAt: "2031-06-01T10:00:00.000Z", durationMins: 120, tableId: "t6", partySize: 4 } });
   });
 
   it("waitlist: seat promotes the entry to a table", async () => {

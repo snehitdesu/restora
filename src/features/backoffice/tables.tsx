@@ -35,7 +35,7 @@ export type TableRow = { id: string; outletId: string; floorId: string | null; c
 type RunningOrder = { id: string; tableId: string | null; status: string; total: string | number; invoiceNo: string | null; createdAt: string };
 type Booking = { id: string; tableId: string | null; partySize: number; reservedAt: string; status: string; customer?: { name: string } | null };
 
-const UPCOMING = new Set(["BOOKED", "CONFIRMED", "SEATED"]);
+const UPCOMING = new Set(["BOOKED", "CONFIRMED", "ARRIVED", "SEATED"]);
 
 const FLOOR_TILE: Record<string, string> = {
   AVAILABLE: "border-ok-200 bg-ok-50 text-ok-800",

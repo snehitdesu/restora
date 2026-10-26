@@ -69,6 +69,9 @@ model Outlet {
   phone          String?
   currency       String       @default("INR")
   timezone       String       @default("Asia/Kolkata")
+  // Reservations: default table hold for a new booking, and minutes after the booked time before staff are told the guest is late.
+  reservationDurationMins Int @default(90)
+  reservationGraceMins    Int @default(15)
   openTime       String? // "09:00"
   closeTime      String? // "23:30"
   // Invoice number series prefix (≤ 4 chars), e.g. "HYD" -> HYD/2627/00001.
@@ -756,8 +759,26 @@ model Reservation {
   tableId        String?
   partySize      Int       @default(2)
   reservedAt     DateTime
-  status         String    @default("BOOKED") // BOOKED | CONFIRMED | SEATED | COMPLETED | CANCELLED | NO_SHOW
+  status         String    @default("BOOKED") // BOOKED | CONFIRMED | ARRIVED | SEATED | COMPLETED | CANCELLED | NO_SHOW
+  // The guest's special requests: printed on the first kitchen ticket at the table ("Booking note: ...").
   notes          String?
+  // Name-only guests (no customer profile), and the number they gave. A linked customer's own name wins on screen.
+  guestName      String?
+  guestPhone     String?
+  // How long the table is held from reservedAt (slot locks follow it). Bookings made before rc.5 read 90.
+  durationMins   Int       @default(90)
+  // Internal notes for staff; never printed or shown to the guest.
+  staffNotes     String?
+  // PHONE | WALK_IN | WAITLIST | COUNTER | ONLINE | OTHER. Null on bookings made before rc.5.
+  source         String?
+  arrivedAt      DateTime?
+  seatedAt       DateTime?
+  completedAt    DateTime?
+  cancelledAt    DateTime?
+  noShowAt       DateTime?
+  cancelReason   String?
+  // Set once when staff were told the guest is past the grace period (never cancels or no-shows by itself).
+  lateNotifiedAt DateTime?
   createdById    String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt

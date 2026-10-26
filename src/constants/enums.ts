@@ -212,8 +212,12 @@ export const WastageStatus = makeEnum(["DRAFT", "POSTED", "CANCELLED"] as const)
 export type WastageStatus = (typeof WastageStatus.values)[number];
 
 // --- CRM ---
-export const ReservationStatus = makeEnum(["BOOKED", "CONFIRMED", "SEATED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const);
+export const ReservationStatus = makeEnum(["BOOKED", "CONFIRMED", "ARRIVED", "SEATED", "COMPLETED", "CANCELLED", "NO_SHOW"] as const);
 export type ReservationStatus = (typeof ReservationStatus.values)[number];
+
+/** How a booking reached the restaurant (null on bookings made before rc.5). */
+export const ReservationSource = makeEnum(["PHONE", "COUNTER", "WALK_IN", "WAITLIST", "ONLINE", "OTHER"] as const);
+export type ReservationSource = (typeof ReservationSource.values)[number];
 
 export const WaitlistStatus = makeEnum(["WAITING", "ARRIVED", "SEATED", "LEFT", "CANCELLED"] as const);
 export type WaitlistStatus = (typeof WaitlistStatus.values)[number];
@@ -415,8 +419,10 @@ export const STOCK_COUNT_TRANSITIONS: Record<StockCountStatus, StockCountStatus[
 };
 
 export const RESERVATION_TRANSITIONS: Record<ReservationStatus, ReservationStatus[]> = {
-  BOOKED: ["CONFIRMED", "SEATED", "CANCELLED", "NO_SHOW"],
-  CONFIRMED: ["SEATED", "CANCELLED", "NO_SHOW"],
+  BOOKED: ["CONFIRMED", "ARRIVED", "SEATED", "CANCELLED", "NO_SHOW"],
+  CONFIRMED: ["ARRIVED", "SEATED", "CANCELLED", "NO_SHOW"],
+  // Checked in at the host stand, waiting for the table: no longer a no-show; the party may still leave (cancelled).
+  ARRIVED: ["SEATED", "CANCELLED"],
   SEATED: ["COMPLETED"],
   COMPLETED: [],
   CANCELLED: [],

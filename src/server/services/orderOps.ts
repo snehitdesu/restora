@@ -87,14 +87,14 @@ export async function transferOrderTable(ctx: AccessContext, orderId: string, in
     const othersAtOld = await tx.order.count({ where: { tableId: order.tableId, id: { not: orderId }, status: { notIn: CLOSED } } });
     const seated = othersAtOld === 0 ? await tx.reservation.findMany({ where: { organizationId: ctx.organizationId, tableId: order.tableId, status: "SEATED" } }) : [];
     const moving = seated.length === 1 ? seated[0] : null;
-    await assertNoTableConflict(tx, ctx, tableId, new Date(), moving?.id);
+    await assertNoTableConflict(tx, ctx, tableId, new Date(), moving?.id, moving?.durationMins);
 
     await tx.order.update({ where: { id: orderId }, data: { tableId } });
     await releaseTableTx(tx, order.tableId, orderId);
     await tx.restaurantTable.update({ where: { id: tableId }, data: { status: order.status === "BILLED" ? "BILL_REQUESTED" : "OCCUPIED" } });
     if (moving) {
       await releaseSlots(tx, moving.id);
-      await lockSlots(tx, ctx, tableId, moving.id, moving.reservedAt);
+      await lockSlots(tx, ctx, tableId, moving.id, moving.seatedAt ?? moving.reservedAt, moving.durationMins);
       await tx.reservation.update({ where: { id: moving.id }, data: { tableId } });
       await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Reservation", entityId: moving.id, outletId: order.outletId, before: { tableId: order.tableId }, after: { tableId, via: "order moved" } });
     }

@@ -32,6 +32,7 @@ import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 import { raiseAlert } from "@/server/observability/alerts";
 import { isFeatureEnabled } from "@/server/config/edition";
+import { runReservationLateCheck, type LateCheckResult } from "@/server/services/reservations";
 
 export const POS_REPULL = "POS_REPULL";
 export const REPULL_AT = { hour: 1, minute: 30 };
@@ -186,6 +187,14 @@ export async function runScheduledJobs(db: PrismaClient = prisma, now = new Date
     inc("restora_job_failures_total", { type: "ops_alerts" });
     log.error("morning stock and dues check failed", { event: "ops_alerts_failed", error: e });
   }
+  // Guests past the grace period: staff are told once per booking (bookings are never cancelled or no-showed by this).
+  let lateBookings: LateCheckResult | null = null;
+  try {
+    lateBookings = await runReservationLateCheck(db, now);
+  } catch (e) {
+    inc("restora_job_failures_total", { type: "reservation_late" });
+    log.error("late reservation check failed", { event: "reservation_late_failed", error: e });
+  }
   // Group 6 automations (campaigns, feedback requests, booking messages, birthday / win-back offers, the 9 AM summary).
   // Loaded lazily: they import this module's claim helpers. A failure there never costs the POS re-pull its result.
   const { runGrowthJobs } = await import("@/server/services/lifecycle");
@@ -196,5 +205,5 @@ export async function runScheduledJobs(db: PrismaClient = prisma, now = new Date
     inc("restora_job_failures_total", { type: "growth" });
     log.error("growth jobs failed", { event: "growth_jobs_failed", error: e });
   }
-  return { posRepull, opsAlerts, growth };
+  return { posRepull, opsAlerts, lateBookings, growth };
 }

@@ -29,3 +29,31 @@ Status words: PASS / FAIL / BLOCKED / NOT RUN.
 - Share-label uniqueness: kept app-enforced (order lock + SERIALIZABLE + in-tx check). A partial unique index
   (`WHERE status='SUCCESS'`) cannot be expressed in the Prisma schema, so `migrate diff` drift checks would report it
   and every regenerate would try to drop it. Covered by E4/E5 race tests on SQLite and PostgreSQL.
+- Committed `a6d0a76` (local). Browser E2E SPLIT-001..003 and desktop E2E: NOT RUN (build needs ~3 GB; ~0.8 GB free).
+  PG: split-billing + finance + split routes + order-ops 66/66 PASS (fresh scratch cluster).
+
+## Phase 2 — reservations
+
+- Migration `20261029100000_reservation_lifecycle` (SQLite + PG, additive): Reservation guestName, guestPhone,
+  durationMins (default 90, so existing bookings keep their 90-minute hold), staffNotes, source, arrivedAt, seatedAt,
+  completedAt, cancelledAt, noShowAt, cancelReason, lateNotifiedAt; Outlet reservationDurationMins (90),
+  reservationGraceMins (15). EXPECTED_MIGRATION bumped. No new Decimal fields. Drift: SQLite and PG `migrate diff` empty.
+- Service: ARRIVED state (BOOKED/CONFIRMED -> ARRIVED -> SEATED; ARRIVED can be cancelled, not no-showed); per-booking
+  duration for overlap + slot locks; seating re-locks from the moment the party sits down; `updateReservation`
+  (reschedule time / duration / table / party / guest details atomically with slot moves; optimistic `expectedUpdatedAt`
+  -> 409); `seatWalkIn`; waitlist promotion records source WAITLIST + name/phone (no bookkeeping note any more);
+  `getReservationHistory` (audit trail + guest's other bookings); per-outlet duration / grace settings (outlet.manage);
+  `runReservationLateCheck` on every worker tick: compare-and-set `lateNotifiedAt`, one RESERVATION notification
+  ("Guest running late"), never changes status; ignores bookings > 12 h old.
+- Permissions: CASHIER gains `reservation.manage` (approved). Tests that asserted "a cashier may not" notify the waitlist
+  now assert KITCHEN / STORE may not (floor-extras W6, floor-routes).
+- Unchanged rule kept: staff may mark a booking no-show at any time (existing test no-shows a future booking); only an
+  ARRIVED guest cannot be a no-show.
+- UI: Day / Upcoming / Late / History views, list + per-table day timeline (bookings that run past midnight shown with →),
+  late banner + badge, check-in, Edit (reschedule) with version, walk-in dialog, cancel reason, history dialog,
+  settings dialog for managers.
+- Tests: tests/domain/reservation-lifecycle.test.ts (24), tests/api/reservation-routes.test.ts (4), UI 5 (2 new);
+  SQLite 24/24 + routes 4/4; PG lifecycle + concurrency 28/28, Phase 2 PG batch 98/1 skip after one TEST fix (a
+  five-way race asserted "exactly one" for windows that do not all overlap — PG legitimately let two through).
+  Regression batch (41 files touching reservations / scheduler / notifications / RBAC): 896 pass, 3 skip, 0 fail.
+- E2E written, NOT RUN: e2e/reservations.spec.ts RES-002..004; e2e/guests.spec.ts RES-001 updated for the new screen.

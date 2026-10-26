@@ -70,14 +70,13 @@ test.describe("guests", () => {
     await page.goto("/reservations");
     await page.getByRole("button", { name: "New reservation" }).click();
     const dlg = page.getByRole("dialog", { name: "New reservation" });
-    await dlg.getByLabel(/^Guest phone/).fill("9999900001");
+    await dlg.getByLabel(/^Phone/).fill("9999900001"); // links the existing guest: no name needed
     await dlg.getByLabel(/^Party size/).fill("3");
     await dlg.getByLabel(/^Date & time/).fill(localInput(when));
     await dlg.getByRole("button", { name: "Book" }).click();
     await expect(dlg).toBeHidden();
 
-    await page.getByLabel("From").fill(day);
-    await page.getByLabel("To").fill(day);
+    await page.getByLabel("Day", { exact: true }).fill(day);
     const row = page.getByRole("table", { name: "Reservations" }).getByRole("row").filter({ hasText: "E2E Guest" });
     await expect(row).toHaveCount(1);
     const find = async () => (await apiData<{ items: Array<{ id: string; status: string; tableId: string | null; partySize: number; customer: { name: string } }> }>(page.request, `/api/reservations?outletId=${outlet.id}&from=${new Date(when.getTime() - 3600_000).toISOString()}&to=${new Date(when.getTime() + 3600_000).toISOString()}`)).items.find((r) => r.customer?.name === "E2E Guest")!;
@@ -96,7 +95,7 @@ test.describe("guests", () => {
 
     await row.getByRole("button", { name: "Complete" }).click();
     await expect.poll(async () => (await find()).status).toBe("COMPLETED");
-    await expect(row.getByRole("button")).toHaveCount(0); // terminal state
+    await expect(row.getByRole("button", { name: /Confirm|Seat|Complete|Cancel|Edit|No-show|Check in/ })).toHaveCount(0); // terminal state (only History remains)
     await context.close();
   });
 });

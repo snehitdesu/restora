@@ -473,7 +473,7 @@ export async function updateTable(ctx: AccessContext, tableId: string, patch: { 
     assertOutletManager(ctx, t.outletId);
     await assertFloor(tx, ctx, data.floorId, t.outletId);
     if (data.capacity !== undefined && data.capacity < t.capacity) {
-      const bigger = await tx.reservation.findFirst({ where: { tableId, status: { in: ["BOOKED", "CONFIRMED", "SEATED"] }, partySize: { gt: data.capacity } } });
+      const bigger = await tx.reservation.findFirst({ where: { tableId, status: { in: ["BOOKED", "CONFIRMED", "ARRIVED", "SEATED"] }, partySize: { gt: data.capacity } } });
       if (bigger) throw new ValidationError(`An active reservation for ${bigger.partySize} needs this table's capacity`);
     }
     const updated = await unique(() => tx.restaurantTable.update({ where: { id: tableId }, data }), `Table "${data.code}" already exists at this outlet`);

@@ -47,12 +47,12 @@ describe("held bills over HTTP", () => {
 });
 
 describe("POST /api/reservations/waitlist/:id/notify", () => {
-  it("the host stand tells a waiting party; the cashier cannot; unknown and foreign parties are a 404; a bad hold time is a 422", async () => {
+  it("the host stand tells a waiting party; the store cannot; unknown and foreign parties are a 404; a bad hold time is a 422", async () => {
     await connectMock(env.orgId);
     const w = await createWaitlistEntry(env.owner, { outletId: env.outletA, customerName: "Route Guest", partySize: 3, phone: phone() });
     const url = `waitlist/${w.id}/notify`;
     expect((await call(Reservations, "POST", url, { body: {} })).status).toBe(401);
-    expect((await call(Reservations, "POST", url, { session: s.cashier, body: {} })).status).toBe(403);
+    expect((await call(Reservations, "POST", url, { session: s.store, body: {} })).status).toBe(403);
     expect((await call(Reservations, "POST", url, { session: s.foreign, body: {} })).status).toBe(404);
     expect((await call(Reservations, "POST", "waitlist/no-such-entry/notify", { session: s.captain, body: {} })).status).toBe(404);
     expect((await call(Reservations, "POST", url, { session: s.captain, body: { holdMinutes: 0 } })).status).toBe(422);

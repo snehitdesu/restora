@@ -211,10 +211,10 @@ describe("W. telling a waiting party their table is ready", () => {
     await expect(notifyWaitlistEntry(env.owner, w.id)).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it("W6 permissions and tenants: the host stand (reservation.manage) may; a cashier may not; another restaurant sees no such party", async () => {
+  it("W6 permissions and tenants: the host stand (reservation.manage, incl. the cashier since rc.5) may; the kitchen may not; another restaurant sees no such party", async () => {
     await connectMock(env.orgId);
     const w = await wait();
-    await expect(notifyWaitlistEntry(env.cashier, w.id)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(notifyWaitlistEntry(member(env.orgId, "KITCHEN", env.outletA), w.id)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(notifyWaitlistEntry(env.foreign, w.id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(notifyWaitlistEntry(member(env.orgId, "CAPTAIN", env.outletB), w.id)).rejects.toThrow();
     await expect(notifyWaitlistEntry(captain, w.id, { holdMinutes: 0 })).rejects.toThrow();

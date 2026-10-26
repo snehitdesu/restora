@@ -178,6 +178,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "customer.view",
     "customer.manage",
     "finance.view",
+    // The counter runs the host stand on a desktop without a captain: bookings, check-in, walk-ins and the waitlist.
+    "reservation.manage",
   ],
   ACCOUNTANT: [
     "master.view",
