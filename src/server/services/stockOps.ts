@@ -18,7 +18,7 @@ import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
-import { appendLedger, assertAvailable, getAvgCost, recordCountAdjustment, resolveUnit, toBaseUnits } from "@/server/services/inventory";
+import { appendLedger, assertAvailable, getAvgCost, recordCountAdjustment, resolveUnit, sumQty, toBaseUnits } from "@/server/services/inventory";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { D, dMul, money } from "@/domain/money";
@@ -353,8 +353,8 @@ export function startStockCount(ctx: AccessContext, countId: string, opts?: { ma
       _sum: { qty: true },
     });
     const rows = opts?.materialIds
-      ? opts.materialIds.map((m) => ({ materialId: m, book: D(grouped.find((g) => g.materialId === m)?._sum.qty ?? 0) }))
-      : grouped.map((g) => ({ materialId: g.materialId, book: D(g._sum.qty ?? 0) }));
+      ? opts.materialIds.map((m) => ({ materialId: m, book: sumQty(grouped.find((g) => g.materialId === m)?._sum.qty) }))
+      : grouped.map((g) => ({ materialId: g.materialId, book: sumQty(g._sum.qty) }));
 
     for (const r of rows) {
       await tx.stockCountLine.create({

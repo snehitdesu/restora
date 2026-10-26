@@ -29,12 +29,16 @@ export const NotificationType = [
   "NEW_ORDER", "BILL_REQUESTED", "PAYMENT_FAILED",
   // Group 6: a guest's low rating (private follow-up) and the morning summary
   "LOW_RATING", "DAILY_SUMMARY",
+  // Phase 3: the reorder engine's hourly alerts (new / escalated items to buy)
+  "REPLENISHMENT",
 ] as const;
 export type NotificationTypeT = (typeof NotificationType)[number];
 
 /** Who may see a BROADCAST of each type (null = every member of the outlet / organization). */
 export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | null> = {
   LOW_STOCK: "inventory.view",
+  // The people who buy: owner, manager, store (not the kitchen or the accountant).
+  REPLENISHMENT: "purchase.create",
   PURCHASE_APPROVAL: "purchase.approve",
   VENDOR_DUE: "vendor.pay",
   RESERVATION: "reservation.manage",

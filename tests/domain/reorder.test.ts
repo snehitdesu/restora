@@ -270,6 +270,19 @@ describe("B. ledger inputs", () => {
     expect(row(earlier, m)).toBeUndefined(); // 150 on hand then: not below the reorder point
   });
 
+  it("B4b stock counted down to exactly zero is out of stock, even when the database adds the rows inexactly (0.1 + 0.2 - 0.3)", async () => {
+    const m = await material("Exact zero", { reorderLevel: 1, parLevel: 2 });
+    await ledger(m, 0.1, "OPENING_BALANCE", 3);
+    await ledger(m, 0.2, "PURCHASE_RECEIPT", 2);
+    await ledger(m, -0.3, "COUNT_ADJUSTMENT", 1); // not usage: no days of cover to fall back on
+    const r = row(await rowsFor(), m)!;
+    expect(r.onHand).toBe(0);
+    expect(r.reasons).toContain("OUT_OF_STOCK");
+    expect(r.reasons).not.toContain("NEGATIVE_STOCK");
+    expect(r.priority).toBe("CRITICAL");
+    expect(r.order.qty).toBe(2);
+  });
+
   it("B5 the response carries the single asOf used; asOf / window validation is 400", async () => {
     const before = Date.now();
     const r = await rowsFor();

@@ -137,7 +137,7 @@ async function updateWeightedAverageCost(
     where: { organizationId: ctx.organizationId, outletId, materialId },
     _sum: { qty: true },
   });
-  const balanceAfter = D(agg._sum.qty ?? 0);
+  const balanceAfter = sumQty(agg._sum.qty);
   const priorQty = balanceAfter.minus(inflowQty);
 
   const existing = await tx.outletMaterialCost.findUnique({
@@ -562,18 +562,24 @@ export async function adjustStock(ctx: AccessContext, input: z.input<typeof adju
 // Balance & reporting queries (all derived from the ledger)
 // ------------------------------------------------------------
 
+/**
+ * A ledger quantity sum, exact. SQLite adds in floating point (0.1 + 0.2 - 0.3 = 5.55e-17); every ledger quantity has at
+ * most 4 decimal places, so 4 dp restores the exact balance (stock used up reads 0, not a hair above or below it).
+ */
+export const sumQty = (v: Prisma.Decimal | number | string | null | undefined) => roundQty(D(v ?? 0));
+
 export async function currentQuantity(db: Client, ctx: AccessContext, outletId: string, materialId: string): Promise<Prisma.Decimal> {
   const agg = await db.inventoryLedger.aggregate({
     where: { organizationId: ctx.organizationId, outletId, materialId },
     _sum: { qty: true },
   });
-  return D(agg._sum.qty ?? 0);
+  return sumQty(agg._sum.qty);
 }
 
 /** Quantity held by one department of an outlet (null = stock not assigned to any department). */
 export async function departmentQuantity(db: Client, ctx: AccessContext, outletId: string, departmentId: string | null, materialId: string): Promise<Prisma.Decimal> {
   const agg = await db.inventoryLedger.aggregate({ where: { organizationId: ctx.organizationId, outletId, materialId, departmentId }, _sum: { qty: true } });
-  return D(agg._sum.qty ?? 0);
+  return sumQty(agg._sum.qty);
 }
 
 export type StockRow = { materialId: string; quantity: Prisma.Decimal; avgCost: Prisma.Decimal; value: Prisma.Decimal };
@@ -588,7 +594,7 @@ export async function stockByOutlet(db: Client, ctx: AccessContext, outletId: st
   const costs = await db.outletMaterialCost.findMany({ where: { organizationId: ctx.organizationId, outletId } });
   const costMap = new Map(costs.map((c) => [c.materialId, D(c.avgCost)]));
   return grouped.map((g) => {
-    const quantity = D(g._sum.qty ?? 0);
+    const quantity = sumQty(g._sum.qty);
     const avgCost = costMap.get(g.materialId) ?? D(0);
     return { materialId: g.materialId, quantity, avgCost, value: money(dMul(quantity, avgCost)) };
   });
@@ -620,5 +626,5 @@ export async function negativeStock(db: Client, ctx: AccessContext, outletId?: s
     where: { organizationId: ctx.organizationId, ...(outletId ? { outletId } : {}) },
     _sum: { qty: true },
   });
-  return grouped.filter((g) => D(g._sum.qty ?? 0).lt(0)).map((g) => ({ outletId: g.outletId, materialId: g.materialId, quantity: D(g._sum.qty ?? 0) }));
+  return grouped.map((g) => ({ outletId: g.outletId, materialId: g.materialId, quantity: sumQty(g._sum.qty) })).filter((g) => g.quantity.lt(0));
 }

@@ -7,6 +7,7 @@ import {
   createGRN, postGRN, createPurchaseBill, cancelPurchaseBill, payVendor, vendorDues,
 } from "@/server/services/procurement";
 import { computeReorder, raiseReorderPurchaseOrders, raiseReorderIndent } from "@/server/services/reorder";
+import { listReplenishmentAlerts, evaluateReplenishmentNow, snoozeReplenishmentAlert, unsnoozeReplenishmentAlert } from "@/server/services/replenishmentAlerts";
 import { getProcurementRules, saveProcurementRules } from "@/server/services/procurementRules";
 import { can } from "@/server/auth/rbac";
 import { ForbiddenError } from "@/server/db/scope";
@@ -44,6 +45,8 @@ export const { GET, POST } = createRouter([
   { method: "GET", path: "vendor-payments", handler: ({ ctx, query }) => listVendorPayments(prisma, ctx, query) },
   // Reorder engine: live recommendations (purchase.view) and DRAFT documents from them (purchase.create, Idempotency-Key required).
   { method: "GET", path: "reorder", handler: ({ ctx, query }) => computeReorder(prisma, ctx, query) },
+  // Replenishment alerts: what staff were told (purchase.view), snooze / check now (purchase.create).
+  { method: "GET", path: "reorder/alerts", handler: ({ ctx, query }) => listReplenishmentAlerts(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
   // Supplier price board and a material's purchase price history (vendor pricing: purchase.view).
   { method: "GET", path: "supplier-prices", handler: ({ ctx, query }) => supplierPriceComparison(prisma, ctx, query as never) },
   { method: "GET", path: "price-history", handler: async ({ ctx, query }) => materialPriceHistory(prisma, ctx, (await normalizeDates(prisma, ctx, query)) as never) },
@@ -53,6 +56,9 @@ export const { GET, POST } = createRouter([
   { method: "POST", path: "purchase-orders", handler: ({ ctx, body, req }) => createPurchaseOrder(ctx, body as never, undefined, idemKey(req)) },
   { method: "POST", path: "reorder/purchase-orders", handler: ({ ctx, body, req }) => raiseReorderPurchaseOrders(ctx, body, idemKey(req)) },
   { method: "POST", path: "reorder/indents", handler: ({ ctx, body, req }) => raiseReorderIndent(ctx, body, idemKey(req)) },
+  { method: "POST", path: "reorder/alerts/evaluate", handler: ({ ctx, body }) => evaluateReplenishmentNow(ctx, z.object({ outletId: z.string().min(1) }).parse(body).outletId) },
+  { method: "POST", path: "reorder/alerts/:id/snooze", handler: ({ ctx, params, body }) => snoozeReplenishmentAlert(ctx, params.id, body as never) },
+  { method: "POST", path: "reorder/alerts/:id/unsnooze", handler: ({ ctx, params }) => unsnoozeReplenishmentAlert(ctx, params.id) },
   // Line-by-line review before approval: change a quantity, take a line off, put one back (audit PP-06).
   { method: "POST", path: "purchase-orders/:id/review", handler: ({ ctx, params, body }) => reviewPurchaseOrder(ctx, params.id, body as never) },
   { method: "POST", path: "purchase-orders/:id/transition", handler: ({ ctx, params, body }) => transitionPurchaseOrder(ctx, params.id, z.object({ to: PurchaseOrderStatus.zod }).parse(body).to) },

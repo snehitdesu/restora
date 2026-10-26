@@ -2,7 +2,9 @@
  * Operational notifications that used to exist only as types: the morning stock and dues check (once a day per outlet, from
  * 08:00 on the outlet's own clock), a purchase order waiting for an approver, and a new reservation.
  *
- *  A1 morning check: nothing before 08:00 local; low stock and overdue vendor bills notify once a day; nothing to say, nothing sent
+ *  A1 morning check: nothing before 08:00 local; overdue vendor bills notify once a day; nothing to say, nothing sent. Stock to
+ *     reorder is no longer a morning threshold message (since rc.5 the hourly replenishment alerts tell it, from the reorder
+ *     engine: tests/domain/replenishment-alerts.test.ts), so the same shortage is never announced twice.
  *  A2 who sees them: only people holding the permission at that outlet; another organization never does
  *  A3 purchase orders: a submitted order waits for an approver (and the second of two); a small order that approves itself does not
  *  A4 a new reservation reaches the people who manage reservations, with the party and the time on the outlet's clock
@@ -48,14 +50,14 @@ describe("A1. the morning check", () => {
   it("A1 nothing sent when nothing is low or overdue; before 08:00 on the outlet's own clock nothing runs at all", async () => {
     expect(await run(BEFORE_8)).toMatchObject({ started: 0, skipped: 1 });
     expect(await prisma.jobRun.count({ where: { name: OPS_ALERTS, scopeKey: env.outletA } })).toBe(0);
-    expect(await run(AFTER_8)).toMatchObject({ started: 1, succeeded: 1, lowStock: 0, overdue: 0 });
+    expect(await run(AFTER_8)).toMatchObject({ started: 1, succeeded: 1, overdue: 0 });
     expect(await notes("LOW_STOCK")).toHaveLength(0);
     expect(await notes("VENDOR_DUE")).toHaveLength(0);
     const row = await prisma.jobRun.findFirstOrThrow({ where: { name: OPS_ALERTS, scopeKey: env.outletA } });
     expect(row).toMatchObject({ status: "SUCCESS", runDate: "2026-10-09" });
   });
 
-  it("A1 low stock and overdue vendor bills each produce one notification a day, however many times the worker ticks", async () => {
+  it("A1 overdue vendor bills produce one notification a day, however many times the worker ticks; low stock is not a morning message any more", async () => {
     await prisma.material.update({ where: { id: flour }, data: { reorderLevel: 10 } }); // no stock at all: at or below its reorder level
     const due = (days: number) => new Date(AFTER_8.getTime() + days * 86_400_000);
     const bill = (total: number, dueDate: Date) => prisma.purchaseBill.create({ data: { organizationId: env.orgId, outletId: env.outletA, number: `B-${uniq()}`, vendorId: vendor, total, dueDate, status: "OPEN" } });
@@ -67,32 +69,29 @@ describe("A1. the morning check", () => {
     // The day was already claimed by the first test; the next day is a new run.
     expect(await run(AFTER_8)).toMatchObject({ started: 0, skipped: 1 });
     const first = await run(NEXT_DAY);
-    expect(first).toMatchObject({ started: 1, succeeded: 1, lowStock: 1, overdue: 1 });
+    expect(first).toMatchObject({ started: 1, succeeded: 1, overdue: 1 });
     expect(await run(NEXT_DAY)).toMatchObject({ started: 0, skipped: 1 });
-    const [low] = await notes("LOW_STOCK");
     const [dues] = await notes("VENDOR_DUE");
-    expect(low).toMatchObject({ title: "Low stock alert", body: "1 item at or below reorder level" });
     expect(dues).toMatchObject({ title: "Vendor payments overdue", body: "Overdue ₹1700.00" }); // 1200 + (800 - 300)
-    expect(await notes("LOW_STOCK")).toHaveLength(1);
+    expect(await notes("LOW_STOCK")).toHaveLength(0); // flour has no stock, but that is the replenishment alerts' to say
     expect(await notes("VENDOR_DUE")).toHaveLength(1);
-    expect(JSON.parse((await prisma.jobRun.findFirstOrThrow({ where: { name: OPS_ALERTS, scopeKey: env.outletA, runDate: "2026-10-10" } })).detail!)).toMatchObject({ lowStock: 1, overdue: "1700.00" });
+    expect(JSON.parse((await prisma.jobRun.findFirstOrThrow({ where: { name: OPS_ALERTS, scopeKey: env.outletA, runDate: "2026-10-10" } })).detail!)).toMatchObject({ overdue: "1700.00" });
   });
 
   it("A1 the worker's scheduled run includes it and a failure there never costs the other jobs their result", async () => {
     const result = await runScheduledJobs(prisma, new Date("2026-10-11T03:00:00Z"));
     expect(result.opsAlerts).not.toBeNull();
+    expect(result.replenishment).not.toBeNull();
     expect(result.posRepull).toBeDefined();
   });
 });
 
 describe("A2. who sees them", () => {
-  it("A2 stock alerts go to people who can view inventory, dues to people who can pay vendors; another organization sees neither", async () => {
+  it("A2 dues go to people who can pay vendors; another organization never sees them", async () => {
     const cashier = { ...env.cashier, userId: `cashier-${uniq()}` };
     const seen = async (ctx: AccessContext) => (await listNotifications(prisma, ctx)).map((n) => n.type);
-    expect(await seen(store)).toContain("LOW_STOCK");
     expect(await seen(store)).not.toContain("VENDOR_DUE");
-    expect(await seen(managerA)).toEqual(expect.arrayContaining(["LOW_STOCK", "VENDOR_DUE"]));
-    expect(await seen(cashier)).not.toContain("LOW_STOCK");
+    expect(await seen(managerA)).toContain("VENDOR_DUE");
     expect(await seen(cashier)).not.toContain("VENDOR_DUE");
     expect(await seen(env.foreign)).toEqual([]);
   });

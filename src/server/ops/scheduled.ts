@@ -20,7 +20,6 @@ import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { reconcilePOSOrders } from "@/server/services/reconciliation";
-import { lowStock } from "@/server/services/inventory";
 import { vendorDues } from "@/server/services/procurement";
 import { notify } from "@/server/services/notifications";
 import { runInTx } from "@/server/services/_workflow";
@@ -36,7 +35,10 @@ import { runReservationLateCheck, type LateCheckResult } from "@/server/services
 
 export const POS_REPULL = "POS_REPULL";
 export const REPULL_AT = { hour: 1, minute: 30 };
-/** Once a day per outlet, from 08:00 on its own clock: low stock and overdue vendor bills reach the people who act on them. */
+/**
+ * Once a day per outlet, from 08:00 on its own clock: overdue vendor bills reach the people who pay them. (Stock to reorder
+ * is told by the hourly replenishment alerts since rc.5, from the reorder engine, not by a threshold check here.)
+ */
 export const OPS_ALERTS = "OPS_ALERTS";
 export const OPS_ALERTS_AT = { hour: 8, minute: 0 };
 const MAX_ATTEMPTS = 3;
@@ -126,15 +128,15 @@ export async function runNightlyPosRepull(db: PrismaClient = prisma, now = new D
   return result;
 }
 
-export type OpsAlertsResult = { outlets: number; started: number; succeeded: number; failed: number; skipped: number; lowStock: number; overdue: number };
+export type OpsAlertsResult = { outlets: number; started: number; succeeded: number; failed: number; skipped: number; overdue: number };
 
 /**
- * Morning check for every active outlet whose clock has passed 08:00: one LOW_STOCK notification when anything is at or
- * below its reorder level, one VENDOR_DUE notification when vendor bills are past their due date. The claim (JobRun) makes
+ * Morning check for every active outlet whose clock has passed 08:00: one VENDOR_DUE notification when vendor bills are
+ * past their due date. The claim (JobRun) makes
  * it run once per outlet per day across any number of instances; nothing is sent when there is nothing to say.
  */
 export async function runOperationsAlerts(db: PrismaClient = prisma, now = new Date(), onlyOutletId?: string): Promise<OpsAlertsResult> {
-  const result: OpsAlertsResult = { outlets: 0, started: 0, succeeded: 0, failed: 0, skipped: 0, lowStock: 0, overdue: 0 };
+  const result: OpsAlertsResult = { outlets: 0, started: 0, succeeded: 0, failed: 0, skipped: 0, overdue: 0 };
   const outlets = await db.outlet.findMany({ where: { active: true, organization: { active: true }, ...(onlyOutletId ? { id: onlyOutletId } : {}) }, select: { id: true, organizationId: true, timezone: true } });
   // The worker ticks every 30 seconds: one query tells which outlets are already done today, so the claim (an insert that
   // fails on a duplicate) is only attempted for the rest.
@@ -152,16 +154,13 @@ export async function runOperationsAlerts(db: PrismaClient = prisma, now = new D
     result.started++;
     try {
       const ctx = systemContext(outlet.organizationId, [outlet.id]);
-      const low = await lowStock(db, ctx, outlet.id);
       const dues = await vendorDues(db, ctx, { outletId: outlet.id, asOf: now });
       const overdue = dues.reduce((a, d) => a.plus(D(d.overdue)), D(0));
       await runInTx(db, async (tx) => {
-        if (low.length) await notify.lowStock(tx, ctx, outlet.id, low.length);
         if (overdue.gt(0)) await notify.vendorDue(tx, ctx, outlet.id, money(overdue).toFixed(2));
       });
-      await finishJobRun(db, OPS_ALERTS, outlet.id, day, "SUCCESS", { lowStock: low.length, overdue: money(overdue).toFixed(2) });
+      await finishJobRun(db, OPS_ALERTS, outlet.id, day, "SUCCESS", { overdue: money(overdue).toFixed(2) });
       result.succeeded++;
-      result.lowStock += low.length ? 1 : 0;
       result.overdue += overdue.gt(0) ? 1 : 0;
       inc("restora_job_runs_total", { job: OPS_ALERTS, status: "success" });
     } catch (e) {
@@ -187,6 +186,15 @@ export async function runScheduledJobs(db: PrismaClient = prisma, now = new Date
     inc("restora_job_failures_total", { type: "ops_alerts" });
     log.error("morning stock and dues check failed", { event: "ops_alerts_failed", error: e });
   }
+  // Stock to reorder, from the reorder engine, re-evaluated hourly per outlet (lazy: it imports this module's claim helpers).
+  const { runReplenishmentAlerts } = await import("@/server/services/replenishmentAlerts");
+  let replenishment: Awaited<ReturnType<typeof runReplenishmentAlerts>> | null = null;
+  try {
+    replenishment = await runReplenishmentAlerts(db, now);
+  } catch (e) {
+    inc("restora_job_failures_total", { type: "replenishment_alerts" });
+    log.error("replenishment alerts failed", { event: "replenishment_alerts_failed", error: e });
+  }
   // Guests past the grace period: staff are told once per booking (bookings are never cancelled or no-showed by this).
   let lateBookings: LateCheckResult | null = null;
   try {
@@ -205,5 +213,5 @@ export async function runScheduledJobs(db: PrismaClient = prisma, now = new Date
     inc("restora_job_failures_total", { type: "growth" });
     log.error("growth jobs failed", { event: "growth_jobs_failed", error: e });
   }
-  return { posRepull, opsAlerts, lateBookings, growth };
+  return { posRepull, opsAlerts, replenishment, lateBookings, growth };
 }

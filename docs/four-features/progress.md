@@ -57,3 +57,35 @@ Status words: PASS / FAIL / BLOCKED / NOT RUN.
   five-way race asserted "exactly one" for windows that do not all overlap — PG legitimately let two through).
   Regression batch (41 files touching reservations / scheduler / notifications / RBAC): 896 pass, 3 skip, 0 fail.
 - E2E written, NOT RUN: e2e/reservations.spec.ts RES-002..004; e2e/guests.spec.ts RES-001 updated for the new screen.
+- Committed `afb806d` (local).
+
+## Phase 3 — replenishment
+
+- DEFECT (proven by failing test B4b): ledger quantity sums used SQLite's float `_sum`; 0.1 + 0.2 − 0.3 read 5.55e-17,
+  so stock counted down to exactly zero was neither OUT_OF_STOCK nor CRITICAL (NORMAL priority), `negativeStock`
+  could report a −2.8e-17 "anomaly", stock-count book quantities were frozen as "0.30000000000000004", and
+  `assertAvailable` could refuse issuing / wasting the exact remainder (0.7 + 0.1 < 0.8). Fixed with
+  `inventory.sumQty` (4 dp, the ledger's precision) in currentQuantity, departmentQuantity, stockByOutlet,
+  negativeStock, the weighted-average prior balance, the stock-count freeze and the reorder engine.
+  Reviewed, display-only (not changed): analytics, departmentCosting, expiry, stockLabels, productionWorksheet.
+- Migration `20261030100000_replenishment_alerts` (additive): VendorMaterial minOrderQty / orderMultiple (Decimal
+  QTY 16,4; null = no rule) and table ReplenishmentAlert (unique outlet + material). Decimal count 126 → 128 (both
+  assertions). SQLite + PG drift empty.
+- Engine (`planLine`): supplier minimum then multiple, in the ORDER unit; not applied when the purchase unit does not
+  convert (SUPPLIER_RULES_NOT_APPLIED, never guessed); ABOVE_PAR + `overParBy` whenever packs / minimum / multiple push
+  the order above par (4 dp rounding alone does not); `expectedDelivery` = asOf + lead time; supplierRules on the row.
+  Reserved / committed stock: RESTORA has no reservation concept for raw materials — not applicable.
+- Alerts (`replenishmentAlerts.ts`): hourly per outlet (JobRun claim on local "YYYY-MM-DDTHH"), one REPLENISHMENT
+  notification per outlet per run (purchase.create: owner / manager / store), new → told, worse → told "(worse)",
+  better → remembered, snooze (1–168 h) quiet until it ends (reminded once) or priority rises above the snoozed one,
+  covered by stock / an incoming PO / an indent → RESOLVED silently, back → told. Manual "Check now".
+  The morning OPS_ALERTS no longer sends the threshold LOW_STOCK message (it kept vendor dues): the same shortage is
+  never told twice. ops-alerts A1/A2 tests updated accordingly (explained in their header).
+- Auto draft indents: NOT implemented (approved default OFF; manual raise from the reorder screen works and is tested).
+- UI: reorder rows show supplier rules, "N kg above par", estimate line (run-out date, delivery date, "low confidence"
+  for short history, "no usage history" when none), below-minimum warning on edited quantities; Alerts tab (snooze
+  4 h / 1 day, unsnooze, Check now; read-only without purchase.create); vendor link form has minimum / multiple.
+- Tests: tests/domain/replenishment-alerts.test.ts (17), reorder B4b, tests/api/replenishment-routes.test.ts (1),
+  UI +3. SQLite: Phase 3 files PASS; regression batch (63 files on inventory / procurement / notifications /
+  scheduler): 829 pass, 2 skip, 0 fail. PG: replenishment + reorder + reorder-concurrency + ops-alerts + routes +
+  decimal + finance: 96 pass + decimal 16/1 skip after the count fix.

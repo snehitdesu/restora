@@ -387,11 +387,41 @@ model VendorMaterial {
   lastRate       Decimal  @default(0)
   leadTimeDays   Int      @default(1)
   preferred      Boolean  @default(false)
+  // The supplier's ordering rules, in the material's ORDER unit (its purchase unit when that converts, else its base
+  // unit): the least it will take, and the steps it sells in. Null = no rule.
+  minOrderQty    Decimal?
+  orderMultiple  Decimal?
   createdAt      DateTime @default(now())
 
   @@unique([vendorId, materialId])
   @@index([organizationId])
   @@index([materialId])
+}
+
+// Replenishment alert state, one row per (outlet, material): what staff were last told about a material that needs
+// ordering, so the hourly re-evaluation tells them once, again only when it gets worse (or comes back after being
+// resolved), never while it is snoozed at the same or a lower priority, and marks it resolved when stock or an
+// incoming order covers it. Recommendations themselves are always computed live by the reorder engine.
+model ReplenishmentAlert {
+  id               String    @id @default(cuid())
+  organizationId   String
+  outletId         String
+  materialId       String
+  status           String    @default("OPEN") // OPEN | RESOLVED
+  priority         String // CRITICAL | HIGH | NORMAL (latest evaluation)
+  notifiedPriority String? // the priority staff were last told about
+  firstSeenAt      DateTime  @default(now())
+  lastEvaluatedAt  DateTime  @default(now())
+  lastNotifiedAt   DateTime?
+  snoozedUntil     DateTime?
+  snoozedPriority  String? // a snooze holds until the priority rises above this
+  snoozedById      String?
+  resolvedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([outletId, materialId])
+  @@index([organizationId, outletId, status])
 }
 
 // ============================================================

@@ -62,7 +62,7 @@ export const DECIMAL_FIELDS = {
   Material: { taxPct: "PCT", minStock: "QTY", reorderLevel: "QTY", parLevel: "QTY" },
   OutletMaterialCost: { avgCost: "RATE", lastCost: "RATE" },
   Vendor: { creditLimit: "MONEY" },
-  VendorMaterial: { lastRate: "RATE" },
+  VendorMaterial: { lastRate: "RATE", minOrderQty: "QTY", orderMultiple: "QTY" },
   MenuItem: { price: "MONEY", taxPct: "PCT" },
   OutletMenuItem: { price: "MONEY" },
   MenuItemVariant: { priceDelta: "MONEY", consumptionFactor: "FACTOR" },

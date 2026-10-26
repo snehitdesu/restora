@@ -15,7 +15,11 @@
  *             when the history is long enough
  *   Target    max(parLevel ?? reorderLevel, ROP)
  *   eligible  active, configured (ROP_static > 0 or parLevel > 0) and P < ROP
- *   order     Target − P, rounded UP to whole purchase packs (or to 4 dp)
+ *   order     Target − P, rounded UP to whole purchase packs (or to 4 dp), then raised to the selected
+ *             supplier's minimum order quantity and rounded UP to its order multiple (both in the order
+ *             unit; never applied when the order unit does not convert). An order that ends above the par
+ *             level because of packs or these rules is flagged ABOVE_PAR with the excess, never hidden.
+ *   delivery  asOf + the selected supplier's lead time (an estimate, like days of cover)
  *
  * Vendors: only ACTIVE vendors are ever suggested or accepted (the Group 1
  * approval gate, enforced again by createPurchaseOrderInTx). Raising creates
@@ -30,7 +34,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan } from "@/server/auth/rbac";
 import { idempotencyKeySchema, requestHashOf } from "@/server/services/idempotency";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
-import { resolveUnit } from "@/server/services/inventory";
+import { resolveUnit, sumQty } from "@/server/services/inventory";
 import { createIndentInTx, createPurchaseOrderInTx, ensureVendor, parseIndentInput, parsePurchaseOrderInput } from "@/server/services/procurement";
 import { D, money, num } from "@/domain/money";
 
@@ -66,7 +70,8 @@ export type HistoryStatus = "OK" | "INSUFFICIENT" | "NONE";
 export type ReasonCode =
   | "OUT_OF_STOCK" | "NEGATIVE_STOCK" | "BELOW_SAFETY_STOCK" | "BELOW_REORDER_POINT" | "STOCKOUT_BEFORE_DELIVERY"
   | "USAGE_RAISED_REORDER_POINT" | "NO_HISTORY" | "INSUFFICIENT_HISTORY" | "PARTLY_ON_ORDER" | "INCLUDES_DRAFTS"
-  | "NO_PACK_CONVERSION" | "NO_COST" | "NO_VENDOR" | "PREFERRED_VENDOR_BLOCKED";
+  | "NO_PACK_CONVERSION" | "NO_COST" | "NO_VENDOR" | "PREFERRED_VENDOR_BLOCKED"
+  | "MOQ_APPLIED" | "ORDER_MULTIPLE_APPLIED" | "ABOVE_PAR" | "SUPPLIER_RULES_NOT_APPLIED";
 
 /** 400: the request itself is malformed (bad query / body shape, missing Idempotency-Key). */
 export class BadRequestError extends Error {
@@ -98,6 +103,8 @@ export type PlanInput = {
   pack: { factor: Dec } | "missing" | null;
   /** Unit cost for the estimate (average cost, else last cost); null when unknown. */
   unitCost: Dec | null;
+  /** The selected supplier's ordering rules, in the order unit (packs when there is a pack, else base units). */
+  supplier?: { minOrderQty: Dec | null; orderMultiple: Dec | null } | null;
 };
 
 export type Plan = {
@@ -117,6 +124,8 @@ export type Plan = {
   orderBaseQty: Dec;
   packFactor: Dec | null;
   estimatedValue: Dec | null;
+  /** Base units the order leaves above the par level (packs, minimum order, multiples); 0 when it does not. */
+  overParBy: Dec;
   priority: Priority;
   reasons: ReasonCode[];
 };
@@ -142,16 +151,28 @@ export function planLine(i: PlanInput): Plan {
 
   const rawQty = eligible ? target.minus(position) : zero;
   let orderQty = zero, orderBaseQty = zero, packFactor: Dec | null = null;
+  let moqApplied = false, multipleApplied = false;
+  const rules = i.supplier && (i.supplier.minOrderQty?.gt(0) || i.supplier.orderMultiple?.gt(0)) ? i.supplier : null;
   if (eligible) {
     if (i.pack && i.pack !== "missing") {
       packFactor = i.pack.factor;
       orderQty = rawQty.div(packFactor).toDecimalPlaces(0, Prisma.Decimal.ROUND_UP);
-      orderBaseQty = orderQty.times(packFactor);
     } else {
       orderQty = rawQty.toDecimalPlaces(4, Prisma.Decimal.ROUND_UP);
-      orderBaseQty = orderQty;
     }
+    // Supplier rules are in the order unit: when a purchase unit does not convert, the order unit is unknown and the
+    // rules are not guessed at (the line is flagged instead).
+    if (rules && i.pack !== "missing") {
+      if (rules.minOrderQty?.gt(0) && orderQty.lt(rules.minOrderQty)) { orderQty = rules.minOrderQty; moqApplied = true; }
+      if (rules.orderMultiple?.gt(0)) {
+        const stepped = orderQty.div(rules.orderMultiple).toDecimalPlaces(0, Prisma.Decimal.ROUND_UP).times(rules.orderMultiple);
+        if (!stepped.eq(orderQty)) { orderQty = stepped; multipleApplied = true; }
+      }
+    }
+    orderBaseQty = packFactor ? orderQty.times(packFactor) : orderQty;
   }
+  // Rounding to 4 dp alone is not "above par"; whole packs, a minimum order or a multiple can be.
+  const overParBy = eligible && orderBaseQty.minus(rawQty).gte(D("0.0001")) ? position.plus(orderBaseQty).minus(target) : zero;
   const estimatedValue = eligible && i.unitCost ? money(orderBaseQty.times(i.unitCost)) : null;
   const daysOfCover = avgDailyUse.gt(0) ? onHandClamped.div(avgDailyUse) : null;
 
@@ -169,13 +190,17 @@ export function planLine(i: PlanInput): Plan {
   if (i.incoming.gt(0)) reasons.push("PARTLY_ON_ORDER");
   if (eligible && i.pack === "missing") reasons.push("NO_PACK_CONVERSION");
   if (eligible && !i.unitCost) reasons.push("NO_COST");
+  if (moqApplied) reasons.push("MOQ_APPLIED");
+  if (multipleApplied) reasons.push("ORDER_MULTIPLE_APPLIED");
+  if (eligible && rules && i.pack === "missing") reasons.push("SUPPLIER_RULES_NOT_APPLIED");
+  if (overParBy.gt(0)) reasons.push("ABOVE_PAR");
 
   const priority: Priority =
     i.onHand.lte(0) || belowSafety || stockoutFirst ? "CRITICAL"
       : daysOfCover !== null && daysOfCover.lte(lead * REORDER.HIGH_COVER_LEAD_TIMES) ? "HIGH"
         : "NORMAL";
 
-  return { configured, eligible, onHandClamped, position, avgDailyUse, history, reorderPoint, target, daysOfCover, rawQty, orderQty, orderBaseQty, packFactor, estimatedValue, priority, reasons };
+  return { configured, eligible, onHandClamped, position, avgDailyUse, history, reorderPoint, target, daysOfCover, rawQty, orderQty, orderBaseQty, packFactor, estimatedValue, overParBy, priority, reasons };
 }
 
 const PRIORITY_RANK: Record<Priority, number> = { CRITICAL: 0, HIGH: 1, NORMAL: 2 };
@@ -191,7 +216,7 @@ export function compareRows(a: { priority: Priority; daysOfCover: number | null;
 // Vendor selection (pure)
 // ============================================================
 
-export type VendorCandidate = { vendorId: string; name: string; status: string; lastRate: Dec | null; leadTimeDays: number | null; linkPreferred: boolean; linked: boolean };
+export type VendorCandidate = { vendorId: string; name: string; status: string; lastRate: Dec | null; leadTimeDays: number | null; linkPreferred: boolean; linked: boolean; minOrderQty?: Dec | null; orderMultiple?: Dec | null };
 export type VendorChoice = {
   selected: VendorCandidate | null;
   selectedBecause: "PREFERRED_VENDOR" | "PREFERRED_LINK" | "LOWEST_RATE" | "ONLY_ELIGIBLE" | "SHORTEST_LEAD_TIME" | "BY_NAME" | null;
@@ -341,7 +366,12 @@ export type ReorderRow = {
   position: number; safetyStock: number; reorderLevel: number; parLevel: number | null; reorderPoint: number; target: number;
   usedInWindow: number; observedDays: number; avgDailyUse: number; daysOfCover: number | null; stockoutDate: string | null;
   historyStatus: HistoryStatus; leadTimeDays: number;
+  /** When an order placed at asOf should arrive (asOf + the supplier's lead time): an estimate. */
+  expectedDelivery: string;
   suggestedBaseQty: number;
+  /** Base units the suggested order leaves above the par level (0 = none); see ABOVE_PAR. */
+  overParBy: number;
+  supplierRules: { minOrderQty: number | null; orderMultiple: number | null } | null;
   order: { unitId: string; unitCode: string; qty: number; packFactor: number | null };
   vendor: { id: string; name: string; rate: number | null; leadTimeDays: number | null; selectedBecause: VendorChoice["selectedBecause"] } | null;
   blockedVendorNote: string | null;
@@ -383,7 +413,7 @@ async function evaluate(db: Client, ctx: AccessContext, outletId: string, asOf: 
     db.inventoryLedger.groupBy({ by: ["materialId"], where: { organizationId: org, outletId, materialId: { in: ids }, txnType: { in: [...USAGE_TYPES] }, createdAt: { gt: since, lte: asOf } }, _sum: { qty: true } }),
     db.inventoryLedger.groupBy({ by: ["materialId"], where: { organizationId: org, outletId, materialId: { in: ids }, createdAt: { lte: asOf } }, _min: { createdAt: true } }),
     db.outletMaterialCost.findMany({ where: { organizationId: org, outletId, materialId: { in: ids } }, select: { materialId: true, avgCost: true, lastCost: true } }),
-    db.vendorMaterial.findMany({ where: { organizationId: org, materialId: { in: ids } }, select: { materialId: true, vendorId: true, lastRate: true, leadTimeDays: true, preferred: true } }),
+    db.vendorMaterial.findMany({ where: { organizationId: org, materialId: { in: ids } }, select: { materialId: true, vendorId: true, lastRate: true, leadTimeDays: true, preferred: true, minOrderQty: true, orderMultiple: true } }),
     loadIncoming(db, org, outletId, ids, asOf, factorOf),
     db.unit.findMany({ where: { organizationId: org }, select: { id: true, code: true } }),
   ]);
@@ -396,11 +426,11 @@ async function evaluate(db: Client, ctx: AccessContext, outletId: string, asOf: 
   const vendorById = new Map(vendors.map((v) => [v.id, v]));
   const deptName = new Map(depts.map((d) => [d.id, d.name]));
   const unitCode = new Map(units.map((u) => [u.id, u.code]));
-  const usageMap = new Map(usage.map((u) => [u.materialId, D(u._sum.qty ?? 0).neg()]));
+  const usageMap = new Map(usage.map((u) => [u.materialId, sumQty(u._sum.qty).neg()]));
   const firstMap = new Map(firstSeen.map((f) => [f.materialId, f._min.createdAt]));
   const costMap = new Map(costs.map((c) => [c.materialId, c]));
   const stockByMat = new Map<string, Array<{ departmentId: string | null; qty: Dec }>>();
-  for (const s of stock) (stockByMat.get(s.materialId) ?? stockByMat.set(s.materialId, []).get(s.materialId)!).push({ departmentId: s.departmentId, qty: D(s._sum.qty ?? 0) });
+  for (const s of stock) (stockByMat.get(s.materialId) ?? stockByMat.set(s.materialId, []).get(s.materialId)!).push({ departmentId: s.departmentId, qty: sumQty(s._sum.qty) });
 
   const out: Evaluated[] = [];
   for (const m of materials) {
@@ -416,7 +446,7 @@ async function evaluate(db: Client, ctx: AccessContext, outletId: string, asOf: 
       const v = vendorById.get(l.vendorId);
       if (!v || seen.has(v.id)) continue;
       seen.add(v.id);
-      candidates.push({ vendorId: v.id, name: v.name, status: v.status, lastRate: D(l.lastRate), leadTimeDays: l.leadTimeDays, linkPreferred: l.preferred, linked: true });
+      candidates.push({ vendorId: v.id, name: v.name, status: v.status, lastRate: D(l.lastRate), leadTimeDays: l.leadTimeDays, linkPreferred: l.preferred, linked: true, minOrderQty: l.minOrderQty === null ? null : D(l.minOrderQty), orderMultiple: l.orderMultiple === null ? null : D(l.orderMultiple) });
     }
     if (m.preferredVendorId && !seen.has(m.preferredVendorId)) {
       const v = vendorById.get(m.preferredVendorId);
@@ -436,6 +466,7 @@ async function evaluate(db: Client, ctx: AccessContext, outletId: string, asOf: 
       onHand, incoming: inc, usage: used, observedDays,
       minStock: D(m.minStock), reorderLevel: D(m.reorderLevel), parLevel: m.parLevel === null ? null : D(m.parLevel),
       leadTimeDays: lead, pack: hasPack ? (packFactor ? { factor: packFactor } : "missing") : null, unitCost,
+      supplier: choice.selected ? { minOrderQty: choice.selected.minOrderQty ?? null, orderMultiple: choice.selected.orderMultiple ?? null } : null,
     });
     const docs = incoming.docs.get(m.id) ?? [];
     const includesDrafts = docs.some((d) => d.draft);
@@ -461,7 +492,10 @@ async function evaluate(db: Client, ctx: AccessContext, outletId: string, asOf: 
       daysOfCover: cover ? num(cover.toDecimalPlaces(1, Prisma.Decimal.ROUND_DOWN)) : null,
       stockoutDate: cover ? new Date(asOf.getTime() + Math.floor(num(cover) * DAY)).toISOString() : null,
       historyStatus: plan.history, leadTimeDays: lead,
+      expectedDelivery: new Date(asOf.getTime() + lead * DAY).toISOString(),
       suggestedBaseQty: num(plan.orderBaseQty),
+      overParBy: num(plan.overParBy.toDecimalPlaces(4)),
+      supplierRules: choice.selected && (choice.selected.minOrderQty || choice.selected.orderMultiple) ? { minOrderQty: choice.selected.minOrderQty ? num(choice.selected.minOrderQty) : null, orderMultiple: choice.selected.orderMultiple ? num(choice.selected.orderMultiple) : null } : null,
       order: { unitId: orderUnitId, unitCode: unitCode.get(orderUnitId) ?? m.baseUnit.code, qty: num(plan.orderQty), packFactor: plan.packFactor ? num(plan.packFactor) : null },
       vendor: choice.selected ? { id: choice.selected.vendorId, name: choice.selected.name, rate: vendorRate ? num(vendorRate) : null, leadTimeDays: choice.selected.leadTimeDays, selectedBecause: choice.selectedBecause } : null,
       blockedVendorNote: choice.blockedNote,

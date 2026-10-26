@@ -27,7 +27,7 @@ import { writeAudit } from "@/server/audit/log";
 import { issueOutletQrToken, issueTableQrToken } from "@/server/qr/tableToken";
 import { type Client, type Tx, runInTx, assertTransition } from "@/server/services/_workflow";
 import { isValidTimeZone } from "@/domain/time";
-import { D, money, type Decimalish } from "@/domain/money";
+import { D, money, qty as roundQty, type Decimalish } from "@/domain/money";
 import { textContains } from "@/server/db/search";
 
 export function assertOrgWide(ctx: AccessContext, permission: Permission) {
@@ -320,7 +320,9 @@ export async function updateVendor(ctx: AccessContext, vendorId: string, patch: 
   });
 }
 
-const linkSchema = z.object({ vendorId: z.string(), materialId: z.string(), lastRate: z.number().nonnegative().optional(), leadTimeDays: z.number().int().min(0).max(365).optional(), preferred: z.boolean().optional() });
+/** A supplier rule quantity in the material's order unit: positive, at most 4 dp; null clears the rule. */
+const ruleQty = z.number().positive().max(1_000_000_000).refine((v) => Math.abs(Math.round(v * 10_000) - v * 10_000) < 1e-6, "Quantities can have at most 4 decimal places").nullable().optional();
+const linkSchema = z.object({ vendorId: z.string(), materialId: z.string(), lastRate: z.number().nonnegative().optional(), leadTimeDays: z.number().int().min(0).max(365).optional(), preferred: z.boolean().optional(), minOrderQty: ruleQty, orderMultiple: ruleQty });
 
 /** Upsert a vendor-material link; `preferred` makes this the single preferred vendor for the material. */
 export async function linkVendorMaterial(ctx: AccessContext, input: z.input<typeof linkSchema>, db: Client = prisma) {
@@ -335,7 +337,11 @@ export async function linkVendorMaterial(ctx: AccessContext, input: z.input<type
       await tx.vendorMaterial.updateMany({ where: { materialId: data.materialId, preferred: true }, data: { preferred: false } });
       await tx.material.update({ where: { id: data.materialId }, data: { preferredVendorId: data.vendorId } });
     }
-    const fields = { ...(data.lastRate !== undefined ? { lastRate: money(data.lastRate) } : {}), ...(data.leadTimeDays !== undefined ? { leadTimeDays: data.leadTimeDays } : {}), ...(data.preferred !== undefined ? { preferred: data.preferred } : {}) };
+    const rule = (v: number | null) => (v === null ? null : roundQty(v));
+    const fields = {
+      ...(data.lastRate !== undefined ? { lastRate: money(data.lastRate) } : {}), ...(data.leadTimeDays !== undefined ? { leadTimeDays: data.leadTimeDays } : {}), ...(data.preferred !== undefined ? { preferred: data.preferred } : {}),
+      ...(data.minOrderQty !== undefined ? { minOrderQty: rule(data.minOrderQty) } : {}), ...(data.orderMultiple !== undefined ? { orderMultiple: rule(data.orderMultiple) } : {}),
+    };
     const link = await tx.vendorMaterial.upsert({
       where: { vendorId_materialId: { vendorId: data.vendorId, materialId: data.materialId } },
       create: { organizationId: ctx.organizationId, vendorId: data.vendorId, materialId: data.materialId, ...fields },

@@ -31,7 +31,7 @@ import { ImportDialog } from "@/features/backoffice/bulkImport";
 import { MaterialSelect, VendorSelect, useMaterials, useUnits, useVendors, vendorLabel, type MaterialRow, type UnitRow, type VendorRow } from "@/features/backoffice/lookups";
 
 type MaterialCategory = { id: string; name: string; parentId: string | null; active: boolean };
-type VendorLink = { id: string; vendorId: string; materialId: string; lastRate: string | number; leadTimeDays: number; preferred: boolean };
+type VendorLink = { id: string; vendorId: string; materialId: string; lastRate: string | number; leadTimeDays: number; preferred: boolean; minOrderQty?: string | number | null; orderMultiple?: string | number | null };
 type MaterialDetailRow = MaterialRow & { baseUnit: UnitRow; category: MaterialCategory | null; vendorLinks: VendorLink[]; stockMoved: boolean };
 type VendorContactRow = { id: string; name: string; role: string | null; phone: string | null; email: string | null; isPrimary: boolean };
 type VendorDetailRow = VendorRow & { materials: Array<VendorLink & { material: { sku: string; name: string } }>; contacts?: VendorContactRow[] };
@@ -248,14 +248,20 @@ function LinkVendorDialog({ vendorId, materialId, link, vendors, materials, onCl
   const [lastRate, setLastRate] = useState(link ? String(toNumber(link.lastRate)) : "");
   const [lead, setLead] = useState(link ? String(link.leadTimeDays) : "");
   const [preferred, setPreferred] = useState(link?.preferred ?? false);
+  const [moq, setMoq] = useState(link?.minOrderQty != null ? String(toNumber(link.minOrderQty)) : "");
+  const [multiple, setMultiple] = useState(link?.orderMultiple != null ? String(toNumber(link.orderMultiple)) : "");
+  /** Blank clears a rule on an existing link (null); on a new link it is simply not set. */
+  const rule = (s: string) => (s.trim() === "" ? (link ? null : undefined) : Number(s));
   return (
     <FormDialog open onClose={onClose} title={link ? "Edit supply terms" : "Link vendor and material"} submitLabel="Save"
-      onSubmit={() => api(`/api/master/vendors/${v}/materials`, { method: "POST", body: { materialId: m, lastRate: lastRate === "" ? undefined : Number(lastRate), leadTimeDays: lead === "" ? undefined : Number(lead), preferred } })} onDone={onDone}>
+      onSubmit={() => api(`/api/master/vendors/${v}/materials`, { method: "POST", body: { materialId: m, lastRate: lastRate === "" ? undefined : Number(lastRate), leadTimeDays: lead === "" ? undefined : Number(lead), preferred, minOrderQty: rule(moq), orderMultiple: rule(multiple) } })} onDone={onDone}>
       {!vendorId && !link && vendors && <Field label="Vendor" name="vendorId" required><VendorSelect vendors={vendors} value={v} onChange={setV} required /></Field>}
       {!materialId && !link && materials && <Field label="Material" name="materialId" required><MaterialSelect materials={materials} value={m} onChange={setM} required aria-label="Material" /></Field>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Last rate (₹ per base unit)" name="lastRate"><Input type="number" inputMode="decimal" step="0.01" min="0" value={lastRate} onChange={(e) => setLastRate(e.target.value)} /></Field>
         <Field label="Lead time (days)" name="leadTimeDays"><Input type="number" step="1" min="0" max="365" value={lead} onChange={(e) => setLead(e.target.value)} /></Field>
+        <Field label="Minimum order" name="minOrderQty" hint="In the material's purchase unit (cases, bags…), else its base unit. Blank = none"><Input type="number" inputMode="decimal" step="0.0001" min="0" value={moq} onChange={(e) => setMoq(e.target.value)} /></Field>
+        <Field label="Sold in multiples of" name="orderMultiple" hint="Same unit. Blank = any quantity"><Input type="number" inputMode="decimal" step="0.0001" min="0" value={multiple} onChange={(e) => setMultiple(e.target.value)} /></Field>
       </div>
       <Checkbox label="Preferred vendor for this material (replaces the current preferred vendor)" checked={preferred} onChange={setPreferred} name="preferred" />
     </FormDialog>

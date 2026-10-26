@@ -7,6 +7,10 @@
  * per vendor) or a DRAFT purchase request. Submitting, approving and ordering
  * stay in the normal PO / indent screens. Only ACTIVE vendors are offered: the
  * server lists them per row and re-checks every vendor when raising.
+ *
+ * Forecasts (days of cover, run-out date, delivery date) are estimates from recent usage and the supplier's lead time and
+ * are labelled as such; with no usage history none is shown. The Alerts tab lists what staff were told by the hourly
+ * replenishment alerts (snooze / check now); alerts never order anything by themselves.
  */
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -14,7 +18,7 @@ import { api, ApiError } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell, useOutletId } from "@/lib/shellContext";
 import { createKeyedSubmitter } from "@/lib/idempotency";
-import { formatMoney, formatQty } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, formatQty } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -35,6 +39,7 @@ export type ReorderRow = {
   position: number; safetyStock: number; reorderLevel: number; parLevel: number | null; reorderPoint: number; target: number;
   usedInWindow: number; observedDays: number; avgDailyUse: number; daysOfCover: number | null; stockoutDate: string | null;
   historyStatus: "OK" | "INSUFFICIENT" | "NONE"; leadTimeDays: number; suggestedBaseQty: number;
+  expectedDelivery?: string; overParBy?: number; supplierRules?: { minOrderQty: number | null; orderMultiple: number | null } | null;
   order: { unitId: string; unitCode: string; qty: number; packFactor: number | null };
   vendor: { id: string; name: string; rate: number | null; leadTimeDays: number | null; selectedBecause: string | null } | null;
   blockedVendorNote: string | null;
@@ -49,6 +54,7 @@ export type ReorderData = {
   summary: { items: number; critical: number; high: number; normal: number; budget: number; noVendor: number; includesDrafts: number; coveredByDrafts: number; byVendor: Array<{ vendorId: string | null; vendorName: string | null; lines: number; spend: number }> };
 };
 type Edit = { selected: boolean; qty: string; vendorId: string; rate: string };
+type Alert = { id: string; materialId: string; name: string; sku: string; status: "OPEN" | "RESOLVED"; priority: Priority; notifiedPriority: string | null; firstSeenAt: string; lastNotifiedAt: string | null; snoozedUntil: string | null; snoozed: boolean; resolvedAt: string | null };
 
 const PRIORITY_TONE: Record<Priority, "bad" | "warn" | "neutral"> = { CRITICAL: "bad", HIGH: "warn", NORMAL: "neutral" };
 const REASON_LABEL: Record<string, string> = {
@@ -60,6 +66,9 @@ const REASON_LABEL: Record<string, string> = {
   INSUFFICIENT_HISTORY: "Short usage history",
   NO_PACK_CONVERSION: "Purchase unit has no conversion",
   NO_COST: "No cost known",
+  MOQ_APPLIED: "Raised to the supplier's minimum",
+  ORDER_MULTIPLE_APPLIED: "Rounded to the supplier's multiple",
+  SUPPLIER_RULES_NOT_APPLIED: "Supplier minimum not applied: purchase unit has no conversion",
 };
 const docHref = (d: IncomingDoc) => (d.type === "PO" ? `/procurement/purchase-orders/${d.id}` : d.type === "INDENT" ? `/procurement/indents/${d.id}` : `/procurement/grns/${d.id}`);
 const toNum = (v: string) => (v.trim() === "" ? NaN : Number(v));
@@ -91,6 +100,11 @@ function ItemDetails({ r }: { r: ReorderRow }) {
       <summary className="cursor-pointer text-brand-600">Details</summary>
       <div className="mt-1 space-y-1">
         <p>Used {formatQty(r.usedInWindow)} {r.baseUnit} over {r.observedDays} day{r.observedDays === 1 ? "" : "s"} · lead time {r.leadTimeDays} day{r.leadTimeDays === 1 ? "" : "s"} · safety stock {formatQty(r.safetyStock)} · reorder level {formatQty(r.reorderLevel)}{r.parLevel !== null ? ` · par ${formatQty(r.parLevel)}` : ""}</p>
+        <p data-testid={`forecast-${r.materialId}`}>
+          Estimates: {r.historyStatus === "NONE" ? "no usage history, so no run-out date" : <>runs out about {r.stockoutDate ? formatDate(r.stockoutDate) : "—"}{r.historyStatus === "INSUFFICIENT" ? " (short history: low confidence)" : ""}</>}
+          {r.expectedDelivery && <> · an order placed now arrives about {formatDate(r.expectedDelivery)}</>}
+        </p>
+        {r.supplierRules && <p>Supplier rules: {r.supplierRules.minOrderQty ? `minimum ${formatQty(r.supplierRules.minOrderQty)} ${r.order.unitCode}` : "no minimum"}{r.supplierRules.orderMultiple ? ` · in multiples of ${formatQty(r.supplierRules.orderMultiple)} ${r.order.unitCode}` : ""}</p>}
         {r.departments.length > 0 && <p>By department: {r.departments.map((d) => `${d.name} ${formatQty(d.onHand)}`).join(" · ")}</p>}
         {r.alternatives.length > 0 && (
           <table className="mt-1 text-xs" aria-label={`Vendor prices for ${r.name}`}>
@@ -113,7 +127,7 @@ export function ReorderScreen() {
   const toast = useToast();
   const [lookbackDays, setLookbackDays] = useState("14");
   const q = useQuery<ReorderData>(outletId ? "/api/procurement/reorder" : null, { outletId: outletId ?? undefined, lookbackDays });
-  const [tab, setTab] = useState<"reorder" | "setup">("reorder");
+  const [tab, setTab] = useState<"reorder" | "setup" | "alerts">("reorder");
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [seen, setSeen] = useState<ReorderData | undefined>(undefined);
   const [dialog, setDialog] = useState<null | "po" | "indent">(null);
@@ -203,7 +217,8 @@ export function ReorderScreen() {
               )}
             </div>
           )}
-          <Tabs label="Reorder view" value={tab} onChange={setTab} options={[{ value: "reorder", label: `To reorder (${rows.length})` }, { value: "setup", label: `Needs setup (${data.needsSetup.length})` }]} />
+          <Tabs label="Reorder view" value={tab} onChange={setTab} options={[{ value: "reorder", label: `To reorder (${rows.length})` }, { value: "setup", label: `Needs setup (${data.needsSetup.length})` }, { value: "alerts", label: "Alerts" }]} />
+          {tab === "alerts" && <AlertsPanel outletId={outletId} mayAct={mayRaise} onChecked={q.reload} />}
           {tab === "reorder" && (rows.length === 0 ? (
             <Card><p className="text-sm text-ink-600">Nothing is below its reorder point at this outlet. Items need a reorder level, minimum or par level to be checked; see Needs setup.</p></Card>
           ) : groups.map((g) => (
@@ -222,6 +237,7 @@ export function ReorderScreen() {
                         <div className="flex flex-wrap items-center gap-1.5"><Badge tone={PRIORITY_TONE[r.priority]}>{r.priority}</Badge><span className="font-medium text-ink-900">{r.name}</span><span className="text-xs text-ink-500">{r.sku}</span></div>
                         <div className="mt-1 flex flex-wrap gap-1">
                           {r.reasons.filter((x) => REASON_LABEL[x]).map((x) => <Badge key={x} tone={x === "NEGATIVE_STOCK" || x === "STOCKOUT_BEFORE_DELIVERY" ? "bad" : "neutral"}>{REASON_LABEL[x]}</Badge>)}
+                          {r.reasons.includes("ABOVE_PAR") && <Badge tone="warn">{formatQty(r.overParBy ?? 0)} {r.baseUnit} above par</Badge>}
                           {r.includesDrafts && <Badge tone="warn">Includes drafts</Badge>}
                           {r.blockedVendorNote && <Badge tone="warn">{r.blockedVendorNote}</Badge>}
                         </div>
@@ -234,6 +250,7 @@ export function ReorderScreen() {
                       <div className="flex flex-col items-end">
                         <span className="flex items-center gap-1"><span className="w-24"><Input className="text-right" type="number" inputMode="decimal" min="0" step={r.order.packFactor ? "1" : "any"} aria-label={`Order quantity for ${r.name}`} value={edits[r.materialId]?.qty ?? ""} onChange={(e) => set(r.materialId, { qty: e.target.value })} /></span>{r.order.unitCode}</span>
                         {r.order.packFactor && <span className="text-xs text-ink-500">= {formatQty((toNum(edits[r.materialId]?.qty ?? "") || 0) * r.order.packFactor)} {r.baseUnit}</span>}
+                        {r.supplierRules?.minOrderQty && toNum(edits[r.materialId]?.qty ?? "") < r.supplierRules.minOrderQty && <span className="text-xs text-warn-700" role="note">Below the supplier&apos;s minimum of {formatQty(r.supplierRules.minOrderQty)}</span>}
                       </div>
                     ) : <span>{formatQty(r.order.qty)} {r.order.unitCode}</span>,
                   },
@@ -278,6 +295,53 @@ export function ReorderScreen() {
           )}
         </>
       )}
+    </>
+  );
+}
+
+/** What the hourly replenishment alerts told staff, per item; snooze quiets one until it gets worse or the time is up. */
+function AlertsPanel({ outletId, mayAct, onChecked }: { outletId: string; mayAct: boolean; onChecked: () => void }) {
+  const toast = useToast();
+  const q = useQuery<Alert[]>("/api/procurement/reorder/alerts", { outletId });
+  const [busy, setBusy] = useState<string | null>(null);
+  const act = async (id: string, path: string, body: unknown, done: string) => {
+    if (busy) return;
+    setBusy(id);
+    try {
+      await api(`/api/procurement/reorder/alerts${path}`, { method: "POST", body });
+      toast.show(done, "ok");
+      q.reload();
+      if (id === "check") onChecked();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "Could not update the alert", "bad");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-ink-600">Checked every hour. Staff are told once per item, again only if it gets worse; nothing is ordered automatically.</p>
+        {mayAct && <Button onClick={() => void act("check", "/evaluate", { outletId }, "Checked now")} loading={busy === "check"}><Icon name="refresh" /> Check now</Button>}
+      </div>
+      <DataTable label="Replenishment alerts" rows={q.data ?? []} rowKey={(a) => a.id} loading={q.loading} error={q.error} onRetry={q.reload} empty="No alerts: nothing has needed ordering"
+        columns={[
+          { key: "i", header: "Item", cell: (a) => <span><Badge tone={a.status === "OPEN" ? PRIORITY_TONE[a.priority] : "neutral"}>{a.status === "OPEN" ? a.priority : "No longer needed"}</Badge> <span className="font-medium text-ink-900">{a.name}</span> <span className="text-xs text-ink-500">{a.sku}</span></span> },
+          { key: "t", header: "Told", cell: (a) => (a.lastNotifiedAt ? `${formatDateTime(a.lastNotifiedAt)}${a.notifiedPriority ? ` (${a.notifiedPriority.toLowerCase()})` : ""}` : "—") },
+          { key: "s", header: "Snoozed", cell: (a) => (a.snoozed && a.snoozedUntil ? `until ${formatDateTime(a.snoozedUntil)}` : a.status === "RESOLVED" && a.resolvedAt ? `resolved ${formatDateTime(a.resolvedAt)}` : "—") },
+          {
+            key: "a", header: "", cell: (a) => mayAct && a.status === "OPEN" ? (
+              <div className="flex justify-end gap-1">
+                {a.snoozed
+                  ? <Button size="sm" onClick={() => void act(a.id, `/${a.id}/unsnooze`, {}, `${a.name}: snooze ended`)} loading={busy === a.id}>Unsnooze</Button>
+                  : <>
+                    <Button size="sm" onClick={() => void act(a.id, `/${a.id}/snooze`, { hours: 4 }, `${a.name}: quiet for 4 hours`)} loading={busy === a.id}>Snooze 4 h</Button>
+                    <Button size="sm" onClick={() => void act(a.id, `/${a.id}/snooze`, { hours: 24 }, `${a.name}: quiet until tomorrow`)} disabled={busy === a.id}>1 day</Button>
+                  </>}
+              </div>
+            ) : null,
+          },
+        ]} />
     </>
   );
 }

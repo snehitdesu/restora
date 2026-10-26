@@ -148,3 +148,50 @@ describe("reorder screen", () => {
     expect(NAV_ITEMS.filter((i) => i.section === "Purchasing")[0].href).toBe("/procurement/reorder");
   });
 });
+
+describe("reorder screen: supplier rules, estimates and alerts (Phase 3)", () => {
+  const atta = row({
+    materialId: "m-atta", name: "Atta", reasons: ["BELOW_REORDER_POINT", "MOQ_APPLIED", "ABOVE_PAR"], overParBy: 15, suggestedBaseQty: 40,
+    order: { unitId: "bag", unitCode: "bag", qty: 4, packFactor: 10 }, supplierRules: { minOrderQty: 4, orderMultiple: 2 }, expectedDelivery: "2026-10-11T04:00:00.000Z", stockoutDate: "2026-10-10T04:00:00.000Z",
+    vendor: { id: "v-mill", name: "Mill", rate: 40, leadTimeDays: 3, selectedBecause: "ONLY_ELIGIBLE" }, alternatives: [{ vendorId: "v-mill", name: "Mill", rate: 40, leadTimeDays: 3, estimatedValue: 1600 }],
+  });
+  const vinegar = row({ materialId: "m-vin", name: "Vinegar", historyStatus: "NONE", daysOfCover: null, stockoutDate: null, reasons: ["BELOW_REORDER_POINT", "NO_HISTORY"] });
+
+  it("shows the supplier minimum and how far above par it takes the order; warns when the quantity is cut below the minimum; estimates are labelled", async () => {
+    state.routes = base({ "GET /api/procurement/reorder": () => ({ ...data(), rows: [atta, vinegar] }) });
+    renderAs(<ReorderScreen />, ["purchase.view", "purchase.create"]);
+    const table = await screen.findByRole("table", { name: "Reorder Mill" });
+    expect(within(table).getByText("Raised to the supplier's minimum")).toBeInTheDocument();
+    expect(within(table).getByText("15 kg above par")).toBeInTheDocument();
+    expect(within(table).getByText(/Supplier rules: minimum 4 bag · in multiples of 2 bag/)).toBeInTheDocument();
+    expect(within(table).getByTestId("forecast-m-atta")).toHaveTextContent(/Estimates: runs out about .* arrives about/);
+    setValue(within(table).getByLabelText("Order quantity for Atta"), "3");
+    expect(await within(table).findByText(/Below the supplier's minimum of 4/)).toBeInTheDocument();
+    expect(screen.getByTestId("forecast-m-vin")).toHaveTextContent("no usage history, so no run-out date");
+  });
+
+  it("alerts tab: lists what staff were told; snooze sends hours; a reader without purchase.create sees no buttons", async () => {
+    const alerts = [
+      { id: "a1", materialId: "m-atta", name: "Atta", sku: "ATTA", status: "OPEN", priority: "CRITICAL", notifiedPriority: "CRITICAL", firstSeenAt: AS_OF, lastNotifiedAt: AS_OF, snoozedUntil: null, snoozed: false, resolvedAt: null },
+      { id: "a2", materialId: "m-dal", name: "Dal", sku: "DAL", status: "RESOLVED", priority: "NORMAL", notifiedPriority: "NORMAL", firstSeenAt: AS_OF, lastNotifiedAt: AS_OF, snoozedUntil: null, snoozed: false, resolvedAt: AS_OF },
+    ];
+    state.routes = base({ "GET /api/procurement/reorder/alerts": () => alerts, "POST /api/procurement/reorder/alerts/a1/snooze": () => ({}) });
+    renderAs(<ReorderScreen />, ["purchase.view", "purchase.create"]);
+    await userEvent.click(await screen.findByRole("tab", { name: "Alerts" }));
+    const table = await screen.findByRole("table", { name: "Replenishment alerts" });
+    expect(within(table).getByText("No longer needed")).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole("button", { name: "Snooze 4 h" }));
+    await waitFor(() => expect(posts().some((c) => c.path === "/api/procurement/reorder/alerts/a1/snooze")).toBe(true));
+    expect(posts().find((c) => c.path.endsWith("/a1/snooze"))!.body).toEqual({ hours: 4 });
+  });
+
+  it("alerts tab is read-only without purchase.create", async () => {
+    state.routes = base({ "GET /api/procurement/reorder/alerts": () => [{ id: "a1", materialId: "m", name: "Atta", sku: "A", status: "OPEN", priority: "HIGH", notifiedPriority: "HIGH", firstSeenAt: AS_OF, lastNotifiedAt: AS_OF, snoozedUntil: null, snoozed: false, resolvedAt: null }] });
+    renderAs(<ReorderScreen />, ["purchase.view"]);
+    await userEvent.click(await screen.findByRole("tab", { name: "Alerts" }));
+    const table = await screen.findByRole("table", { name: "Replenishment alerts" });
+    await within(table).findByText("Atta");
+    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Check now/ })).not.toBeInTheDocument();
+  });
+});
