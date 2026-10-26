@@ -398,6 +398,179 @@ model VendorMaterial {
   @@index([materialId])
 }
 
+// ============================================================
+// REQUESTS FOR QUOTATION (Phase 4)
+// ============================================================
+
+// A request for quotation: what the outlet wants priced, which approved suppliers were asked, the quotes they gave, and
+// which supplier won each line (per-line, partial quantities allowed). Awards become one DRAFT purchase order per supplier
+// through the normal PO service (approval rules unchanged). Status: DRAFT | ISSUED | QUOTING | AWARDED | CLOSED | CANCELLED.
+model Rfq {
+  id               String    @id @default(cuid())
+  organizationId   String
+  outletId         String
+  number           String
+  title            String?
+  status           String    @default("DRAFT")
+  // MANUAL | INDENT | REORDER: where its lines came from.
+  source           String    @default("MANUAL")
+  indentId         String?
+  quoteDeadline    DateTime?
+  expectedDelivery DateTime?
+  deliveryTerms    String?
+  // Quality / specification requirements for the whole request (lines can add their own).
+  requirements     String?
+  notes            String?
+  idempotencyKey   String?
+  requestHash      String?
+  createdById      String?
+  issuedAt         DateTime?
+  issuedById       String?
+  awardedAt        DateTime?
+  awardedById      String?
+  closedAt         DateTime?
+  cancelledAt      DateTime?
+  cancelReason     String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  lines     RfqLine[]
+  suppliers RfqSupplier[]
+  quotes    RfqQuote[]
+  awards    RfqAward[]
+
+  @@unique([organizationId, idempotencyKey])
+  @@unique([outletId, number])
+  @@index([organizationId, outletId, status])
+  @@index([indentId])
+}
+
+model RfqLine {
+  id             String  @id @default(cuid())
+  organizationId String
+  rfqId          String
+  rfq            Rfq     @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  materialId     String
+  // Requested quantity in `unitId` (null = the material's base unit), and the same in base units.
+  qty            Decimal
+  unitId         String?
+  baseQty        Decimal
+  specification  String?
+  sortOrder      Int     @default(0)
+
+  quoteLines RfqQuoteLine[]
+  awards     RfqAward[]
+
+  @@unique([rfqId, materialId])
+  @@index([rfqId])
+}
+
+// A supplier asked to quote. Printing or exporting the request never marks it shared: a person records how it was sent.
+model RfqSupplier {
+  id             String    @id @default(cuid())
+  organizationId String
+  rfqId          String
+  rfq            Rfq       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  vendorId       String
+  // INVITED | SHARED | RESPONDED | DECLINED
+  status         String    @default("INVITED")
+  sharedAt       DateTime?
+  // PRINTED_HANDED | EMAIL_MANUAL | WHATSAPP_MANUAL | PHONE | IN_PERSON | OTHER
+  sharedVia      String?
+  sharedNote     String?
+  sharedById     String?
+  respondedAt    DateTime?
+  declinedReason String?
+  createdAt      DateTime  @default(now())
+
+  @@unique([rfqId, vendorId])
+  @@index([organizationId])
+}
+
+// One supplier's quotation for the request (revised in place before the award; `revision` counts the versions).
+model RfqQuote {
+  id             String    @id @default(cuid())
+  organizationId String
+  rfqId          String
+  rfq            Rfq       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  vendorId       String
+  reference      String?
+  receivedAt     DateTime  @default(now())
+  validUntil     DateTime?
+  leadTimeDays   Int?
+  paymentTerms   String?
+  deliveryTerms  String?
+  // Quote-level freight and discount in rupees (shared across its lines by value for the landed cost).
+  freight        Decimal   @default(0)
+  discount       Decimal   @default(0)
+  notes          String?
+  revision       Int       @default(1)
+  recordedById   String?
+  idempotencyKey String?
+  requestHash    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  lines RfqQuoteLine[]
+
+  @@unique([rfqId, vendorId])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId])
+}
+
+model RfqQuoteLine {
+  id             String   @id @default(cuid())
+  organizationId String
+  quoteId        String
+  quote          RfqQuote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  rfqLineId      String
+  rfqLine        RfqLine  @relation(fields: [rfqLineId], references: [id], onDelete: Cascade)
+  // Offered quantity and price in the supplier's unit (null = base unit); base-unit equivalents for comparison.
+  qty            Decimal
+  unitId         String?
+  baseQty        Decimal
+  unitPrice      Decimal
+  baseRate       Decimal
+  taxPct         Decimal  @default(0)
+  discountPct    Decimal  @default(0)
+  notes          String?
+
+  awards RfqAward[]
+
+  @@unique([quoteId, rfqLineId])
+  @@index([rfqLineId])
+}
+
+// The decision: this supplier gets this much of this line, at the quoted (discounted) rate. One PO line each on conversion.
+model RfqAward {
+  id              String       @id @default(cuid())
+  organizationId  String
+  rfqId           String
+  rfq             Rfq          @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  rfqLineId       String
+  rfqLine         RfqLine      @relation(fields: [rfqLineId], references: [id], onDelete: Cascade)
+  quoteLineId     String
+  quoteLine       RfqQuoteLine @relation(fields: [quoteLineId], references: [id], onDelete: Cascade)
+  vendorId        String
+  // Awarded quantity in the quote line's unit, and in base units; rate per quote unit after the line discount.
+  qty             Decimal
+  unitId          String?
+  baseQty         Decimal
+  rate            Decimal
+  taxPct          Decimal      @default(0)
+  // Why this supplier (not required, but kept), and the authorised exceptions taken.
+  reason          String?
+  expiredOverride Boolean      @default(false)
+  overRequested   Boolean      @default(false)
+  approvedById    String?
+  poId            String?
+  createdAt       DateTime     @default(now())
+
+  @@unique([rfqLineId, vendorId])
+  @@index([rfqId])
+  @@index([poId])
+}
+
 // Replenishment alert state, one row per (outlet, material): what staff were last told about a material that needs
 // ordering, so the hourly re-evaluation tells them once, again only when it gets worse (or comes back after being
 // resolved), never while it is snoozed at the same or a lower priority, and marks it resolved when stock or an
@@ -1169,8 +1342,10 @@ model PurchaseOrder {
   requestHash    String?
   // The approved indent this PO was raised from (raising the PO closes it).
   indentId       String?
-  // "REORDER" when raised from the reorder screen; null = made by hand.
+  // "REORDER" when raised from the reorder screen, "RFQ" from an awarded request for quotation; null = made by hand.
   source         String?
+  // The request for quotation whose award this PO carries out (one PO per awarded supplier).
+  rfqId          String?
   createdById    String?
   approvedById   String?
   approvedAt     DateTime?

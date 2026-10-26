@@ -376,6 +376,26 @@ export const KOT_TRANSITIONS: Record<KOTStatus, KOTStatus[]> = {
   CANCELLED: [],
 };
 
+export const RfqStatus = makeEnum(["DRAFT", "ISSUED", "QUOTING", "AWARDED", "CLOSED", "CANCELLED"] as const);
+export type RfqStatus = (typeof RfqStatus.values)[number];
+export const RfqSupplierStatus = makeEnum(["INVITED", "SHARED", "RESPONDED", "DECLINED"] as const);
+export type RfqSupplierStatus = (typeof RfqSupplierStatus.values)[number];
+export const RfqShareVia = makeEnum(["PRINTED_HANDED", "EMAIL_MANUAL", "WHATSAPP_MANUAL", "PHONE", "IN_PERSON", "OTHER"] as const);
+export type RfqShareVia = (typeof RfqShareVia.values)[number];
+
+/**
+ * Requests for quotation. QUOTING is reached by recording the first quote; AWARDED by the award decision; CLOSED by turning
+ * the awards into purchase orders (or closing an award by hand). Cancelling never deletes a purchase order (see rfq.ts).
+ */
+export const RFQ_TRANSITIONS: Record<RfqStatus, RfqStatus[]> = {
+  DRAFT: ["ISSUED", "CANCELLED"],
+  ISSUED: ["QUOTING", "CANCELLED"],
+  QUOTING: ["AWARDED", "CANCELLED"],
+  AWARDED: ["CLOSED", "CANCELLED"],
+  CLOSED: [],
+  CANCELLED: [],
+};
+
 export const INDENT_TRANSITIONS: Record<IndentStatus, IndentStatus[]> = {
   DRAFT: ["SUBMITTED", "CANCELLED"],
   SUBMITTED: ["APPROVED", "CANCELLED"],

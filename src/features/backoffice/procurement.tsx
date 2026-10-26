@@ -38,6 +38,7 @@ export function ProcureNav() {
       items={[
         { href: "/procurement/queue", label: "Queue", hidden: !can("purchase.view") && !can("indent.create") },
         { href: "/procurement/reorder", label: "Reorder", hidden: !can("purchase.view") },
+        { href: "/procurement/rfqs", label: "Quotations", hidden: !can("purchase.view") },
         { href: "/procurement/indents", label: "Indents", hidden: !can("purchase.view") && !can("indent.create") },
         { href: "/procurement/purchase-orders", label: "Purchase orders", hidden: !can("purchase.view") },
         { href: "/procurement/grns", label: "Goods receipts", hidden: !can("purchase.view") },
