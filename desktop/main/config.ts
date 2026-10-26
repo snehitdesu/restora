@@ -15,6 +15,8 @@ export type DataPaths = {
   dataDir: string;
   dbFile: string;
   backups: string;
+  /** Automatic-backup health, read by the server (BACKUP_STATUS_FILE; desktop/main/backupSchedule.ts). */
+  backupStatus: string;
   exports: string;
   logs: string;
   printSpool: string;
@@ -27,6 +29,7 @@ export function dataPaths(root: string): DataPaths {
     dataDir: path.join(root, "data"),
     dbFile: path.join(root, "data", "aharos.db"),
     backups: path.join(root, "backups"),
+    backupStatus: path.join(root, "backup-status.json"),
     exports: path.join(root, "exports"),
     logs: path.join(root, "logs"),
     printSpool: path.join(root, "print-spool"),
@@ -50,6 +53,12 @@ export type DesktopConfig = {
    */
   secret: { enc: "dpapi" | "plain"; value: string };
   lastAutoBackupAt?: string;
+  /**
+   * Automatic backups: every `intervalHours` (whole hours 1-24, default 4) while the app is open, and a verified copy
+   * of each backup in `secondaryDir` (a USB drive, an external disk or a network folder) when one is chosen from the
+   * RESTORA menu. Edited by the menu; a value outside the range falls back to the default.
+   */
+  backup?: { intervalHours?: number; secondaryDir?: string };
   window?: WindowBounds;
   printer?: { driver: "mock" | "system"; deviceName?: string };
 };

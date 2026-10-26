@@ -40,6 +40,7 @@ export const REAUTH_SCOPES = {
   "settings.manage": "change restaurant settings",
   "security.manage": "change account security settings",
   "backup.restore": "restore a backup",
+  "backup.settings": "change where backups are kept",
 } as const;
 export type ReauthScope = keyof typeof REAUTH_SCOPES;
 export const isReauthScope = (v: unknown): v is ReauthScope => typeof v === "string" && Object.prototype.hasOwnProperty.call(REAUTH_SCOPES, v);

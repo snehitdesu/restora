@@ -31,7 +31,7 @@ async function call(module: object, method: string, path: string, opts: { token?
   const req = new NextRequest(url, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
   const res = await (module as unknown as Mod)[method](req, { params: Promise.resolve({ path: path ? path.split("/") : undefined }) });
   const text = await res.text();
-  let json: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let json: any = null;
   try { json = JSON.parse(text); } catch { /* CSV */ }
   return { status: res.status, json, text };
 }

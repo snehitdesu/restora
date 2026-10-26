@@ -36,7 +36,7 @@ mock/planned integration shown as live, all referenced screenshots exist, no
 
 ## Publishing a release
 1. Build the installers (`npm run desktop:dist`, and on a Mac `npm run desktop:dist:mac` once verified; copy DMGs into `dist-desktop/`).
-2. `node scripts/site/release-manifest.mjs` writes `src/site/release-manifest.json` (version, file names, sizes, SHA-256) from the real files.
+2. `node scripts/site/release-manifest.mjs --version <approved version>` writes `src/site/release-manifest.json` (version, file names, sizes, SHA-256) from the real files.
 3. Upload the files to the release host, set `RESTORA_DOWNLOAD_BASE_URL`, rebuild and deploy.
 4. Check `/download`: the buttons become links, `/download/windows` redirects to the file and the checksum matches.
 

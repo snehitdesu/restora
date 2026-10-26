@@ -41,8 +41,12 @@ enum FuseState {
 const root = process.cwd();
 const isMac = process.platform === "darwin";
 const isWin = process.platform === "win32";
-/** The unpacked package directory (copied whole for the tamper test) and the binary to launch inside it. */
-const unpacked = isMac ? path.join(root, "dist-desktop", process.arch === "arm64" ? "mac-arm64" : "mac", "RESTORA.app") : path.join(root, "dist-desktop", "win-unpacked");
+/**
+ * The unpacked package directory (copied whole for the tamper test) and the binary to launch inside it.
+ * AHAROS_PACKAGE_DIR verifies a package built into another output folder (a new candidate built next to an
+ * earlier one, whose dist-desktop/win-unpacked must stay as it was released).
+ */
+const unpacked = process.env.AHAROS_PACKAGE_DIR ? path.resolve(process.env.AHAROS_PACKAGE_DIR) : isMac ? path.join(root, "dist-desktop", process.arch === "arm64" ? "mac-arm64" : "mac", "RESTORA.app") : path.join(root, "dist-desktop", "win-unpacked");
 const binaryIn = (pkg: string) => (isMac ? path.join(pkg, "Contents", "MacOS", "RESTORA") : path.join(pkg, "Aharos.exe"));
 const asarIn = (pkg: string) => (isMac ? path.join(pkg, "Contents", "Resources", "app.asar") : path.join(pkg, "resources", "app.asar"));
 const EXE = binaryIn(unpacked);

@@ -40,7 +40,7 @@ workflow exported `CSC_LINK=""` (secret not configured) and electron-builder tre
 an empty `CSC_LINK` as a certificate path. Fixed 2026-10-06 (CSC_* are exported only
 when the secret is non-empty); the next push must show the job green and attach
 `restora-mac-arm64` / `restora-mac-x64` DMGs before macOS counts as built. Then copy
-both DMGs into `dist-desktop/`, run `node scripts/site/release-manifest.mjs`, upload
+both DMGs into `dist-desktop/`, run `node scripts/site/release-manifest.mjs --version <approved version>`, upload
 them to the release host, and the download page lists them. Until then the site
 correctly says "Not released yet"; **(2)** no Developer ID signing or
 notarization: the app is ad-hoc signed and Gatekeeper requires right-click → Open
@@ -166,7 +166,7 @@ the uncommitted review work, which is not yet approved. When it is:
    `tests/site/website.test.ts` together with the manifest).
 2. `npm run desktop:dist` on a clean checkout of the approved commit (no dev server
    running; see the desktop build hazards in this file).
-3. `npm run desktop:verify`, then `node scripts/site/release-manifest.mjs`.
+3. `npm run desktop:verify`, then, once the owner approves that version for the website, `node scripts/site/release-manifest.mjs --version <version>`.
 4. Independently check `certutil -hashfile dist-desktop\RESTORA-Setup-1.0.0-rc.2.exe SHA256`
    (and Portable) against the manifest, upload both to a new draft release, and
    compare GitHub's asset digests before publishing.

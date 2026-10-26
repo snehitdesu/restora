@@ -1,0 +1,67 @@
+{
+  "version": "1.0.0-rc.3",
+  "status": "verified-locally-not-published",
+  "verifiedOn": "2026-10-26",
+  "sourceCommit": "673ceef0148748810e2ba23bebd449f672a40bdc",
+  "sourceBranch": "feat/desktop-edition-phase1",
+  "pushed": false,
+  "artifactFolder": "dist-desktop",
+  "artifacts": {
+    "installer": {
+      "file": "RESTORA-Setup-1.0.0-rc.3.exe",
+      "bytes": 138182934,
+      "sha256": "b18e612f4fd6e0f12fd9946f3c99e21aa49728bd019672a527d832894f0af33f",
+      "builtAt": "2026-10-25T14:51:42+05:30",
+      "authenticode": "NotSigned"
+    },
+    "portable": {
+      "file": "RESTORA-Portable-1.0.0-rc.3.exe",
+      "bytes": 137970335,
+      "sha256": "fb5f4f4cec627b39ec6d4427a743759d330ae23b59c8a7ad07c77796e6aaae14",
+      "builtAt": "2026-10-25T14:52:02+05:30",
+      "authenticode": "NotSigned"
+    },
+    "blockmap": {
+      "file": "RESTORA-Setup-1.0.0-rc.3.exe.blockmap",
+      "bytes": 145251,
+      "sha256": "7a218a47b4b9021af14d59bc4cf5d8e94526264117a52223a309106e1335b772"
+    }
+  },
+  "preservedRc2": {
+    "installer": { "file": "RESTORA-Setup-1.0.0-rc.2.exe", "bytes": 138155183, "sha256": "3b2da6094f147007ffac1d95968195127c52be0face2c77d007bcb814df2ee1b" },
+    "portable": { "file": "RESTORA-Portable-1.0.0-rc.2.exe", "bytes": 137942601, "sha256": "8a49295241fbfaf7af7f2f6826ab485494e4fb7437a9b5bb244358a058857c7f" },
+    "checksumFileOriginal": "dist-desktop/SHA256SUMS.rc2-original.txt"
+  },
+  "identity": { "appId": "com.aharos.desktop", "product": "RESTORA", "exe": "Aharos.exe", "install": "per-user NSIS", "dataFolder": "%APPDATA%/Aharos (Windows AppData Roaming)" },
+  "migrations": { "count": 33, "newest": "20261027100000_windows_printing" },
+  "environment": { "os": "Windows 11 Pro 10.0.26300", "node": "24.20.0", "prisma": "6.19.3", "electron": "44.5.1", "ramGb": 7.7 },
+  "results": {
+    "typecheck": "0 errors",
+    "lint": "clean (src, worktree config only)",
+    "sqlite": { "files": 221, "tests": 2653, "passed": 2640, "failed": 2, "skipped": 11 },
+    "postgres16": { "files": 221, "tests": 2653, "passed": 2575, "failed": 2, "skipped": 76 },
+    "failedTests": [
+      "tests/site/website.test.ts: release manifest names rc.2 (website manifest deliberately not updated, owner approval pending)",
+      "tests/ui/staff-ops-screens.test.tsx: roster paging uses UTC Monday vs outlet Asia/Kolkata day (fails Mondays 00:00-05:30 IST; test-only)"
+    ],
+    "desktopVerify": { "runs": 3, "each": "42/42" },
+    "desktopE2E": "12/12",
+    "installerPayloadVsWinUnpacked": "2999/2999 files byte-identical (3 extra page-cache files in win-unpacked)",
+    "payloadMigrationsVsSource": "34/34 identical",
+    "upgradeRehearsalOnPhase0BackupCopy": "28 -> 33 migrations, integrity ok, all pre-existing table rows and column values identical",
+    "portableThrowawayRun": "starts as rc.3, migrates fresh DB, reaches setup wizard",
+    "liveAppDataTouched": false
+  },
+  "notVerified": [
+    "Epson USB printing on paper",
+    "cash drawer",
+    "clean Windows installation, upgrade and uninstall",
+    "full cafe offline day",
+    "chef recipe approval",
+    "owner price and GST approval",
+    "code signing",
+    "bit-for-bit rebuild from the source commit"
+  ],
+  "evidence": "artifacts/rc3-verification/",
+  "record": "docs/desktop-release-rc3.md"
+}

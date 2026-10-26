@@ -1,4 +1,4 @@
-# Epson USB thermal printer at Coders' Cafe: setup and acceptance (RESTORA Desktop 1.0.0-rc.3)
+# Epson USB thermal printer at Coders' Cafe: setup and acceptance (RESTORA Desktop 1.0.0-rc.3 and later)
 
 Status (2026-10-25): **not tested on a real Epson printer.** Everything below is proved only by automated tests:
 the print queue and its retries (`tests/domain/windows-printing.test.ts`), the desktop print agent
@@ -116,6 +116,20 @@ If the printer has Ethernet, both ways work; USB (this sheet) needs no network s
 6.7 Restart the PC: Printers & cash drawer still shows the printer with its settings; the next order prints a KOT.
 6.8 **Internet off** (network cable out / Wi-Fi off) for a whole order → KOT → payment → receipt: everything prints.
 
+6.9 **Reprint never changes money or stock**: after 4.4 and 5.2, check Payments (no new payment), the order's
+    invoice number (unchanged) and Inventory → Ledger (no new consumption rows for that order).
+6.10 **Kitchen display**: on a second screen or tablet, sign in as Kitchen → Kitchen. A new order appears within a
+    few seconds with the same items as the printed KOT; Accept / Ready change its colour; the printed KOT and the
+    screen never disagree.
+6.11 **Hung driver (only if the café uses two or more printers)**: RESTORA's print agent sends one ticket at a time
+    to every Windows printer and waits up to 60 seconds for Windows to answer. With **one printer** (receipts and KOTs
+    on the same Epson) a stuck printer only delays its own tickets, so nothing else is affected. With a **second**
+    printer, a stuck first printer can delay the second printer's tickets by up to a minute per stuck ticket: pause
+    printer A in Windows (Printers → A → Open queue → Printer → Pause printing), send an order with items for both
+    stations, and time B's ticket. Over 5 seconds: report it before a second printer goes live (the fix, one queue per
+    printer, is described in `rc3-audit-findings-review-2026-10-26.md` D and was deliberately not built for a
+    one-printer café).
+
 ### 7. Cash drawer (if one is connected)
 
 7.1 In RESTORA, "Open drawer" with a USB printer: **nothing happens (expected)**.
@@ -140,6 +154,9 @@ If the printer has Ethernet, both ways work; USB (this sheet) needs no network s
 | 6.6 Quit + restart with a pending ticket | |
 | 6.7 Settings survive a PC restart | |
 | 6.8 Internet off: everything prints | |
+| 6.9 Reprint: no new payment, invoice or stock movement | |
+| 6.10 Kitchen display matches the printed KOT | |
+| 6.11 Hung printer A does not hold printer B (only with 2+ printers; else N/A) | |
 | 7 Drawer (driver setting, if tried) | |
 
 Checked by ______________ date ________. Acceptance requirement 9 stays **BLOCKED** until this table is filled in at

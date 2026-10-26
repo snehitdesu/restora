@@ -12,7 +12,19 @@ import { SCREENS } from "@/site/screens";
 const root = process.cwd();
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
-const siteSources = [...walk(path.join(root, "src", "site")), ...walk(path.join(root, "src", "app", "(site)"))].filter((f) => /\.(tsx?|css)$/.test(f));
+/** Compares x.y.z[-rc.n] versions; a pre-release sorts before its final release. */
+function compareVersions(a: string, b: string): number {
+  const parse = (v: string) => {
+    const [core, pre] = v.split("-");
+    const n = pre ? Number(pre.replace(/^\D+/, "")) : Infinity;
+    return [...core.split(".").map(Number), n];
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < pa.length; i++) if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+  return 0;
+}
+const siteSources =[...walk(path.join(root, "src", "site")), ...walk(path.join(root, "src", "app", "(site)"))].filter((f) => /\.(tsx?|css)$/.test(f));
 
 describe("downloads", () => {
   afterEach(() => {
@@ -96,11 +108,33 @@ describe("downloads", () => {
     expect(r.localArtifactPath("windows")).toBeNull();
   });
 
-  it("matches the release manifest to package.json", async () => {
+  // The website advertises the release the owner approved, which may be older
+  // than the candidate in package.json (rc.3 built and verified, rc.2 published).
+  // It must never advertise a version the source has not reached, and every
+  // checksum it shows must come from a committed verification record.
+  it("advertises an approved, recorded release no newer than the source", async () => {
     const r = await load();
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-    expect(r.release.version).toBe(pkg.version);
-    for (const t of Object.values(r.TARGETS)) if (t.artifact) expect(t.artifact.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(compareVersions(r.release.version, pkg.version), `${r.release.version} vs ${pkg.version}`).toBeLessThanOrEqual(0);
+    const records = fs
+      .readdirSync(path.join(root, "docs"))
+      .filter((f) => /^desktop-release-.+\.md$/.test(f))
+      .map((f) => fs.readFileSync(path.join(root, "docs", f), "utf8"))
+      .join("\n");
+    for (const t of Object.values(r.TARGETS)) {
+      if (!t.artifact) continue;
+      expect(t.artifact.file).toContain(r.release.version);
+      expect(t.artifact.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(records, `${t.artifact.file} has no verification record in docs/`).toContain(t.artifact.sha256);
+    }
+  });
+
+  it("orders release versions, pre-releases before the final release", () => {
+    expect(compareVersions("1.0.0-rc.2", "1.0.0-rc.3")).toBeLessThan(0);
+    expect(compareVersions("1.0.0-rc.10", "1.0.0-rc.9")).toBeGreaterThan(0);
+    expect(compareVersions("1.0.0-rc.3", "1.0.0")).toBeLessThan(0);
+    expect(compareVersions("1.0.1", "1.0.0")).toBeGreaterThan(0);
+    expect(compareVersions("1.0.0-rc.3", "1.0.0-rc.3")).toBe(0);
   });
 });
 

@@ -233,3 +233,128 @@ describe("a table shared by two running orders", () => {
     expect(await tableStatus()).toBe("AVAILABLE");
   });
 });
+
+/**
+ * Disaster recovery, rehearsed on the day above: back up the live database while it is
+ * open (WAL), restore the backup into a DISPOSABLE data folder the way "Restore from
+ * Backup…" does on a new PC (verified copy, swap, migrate), "restart" by opening the
+ * restored file with a fresh client, and prove that nothing was lost or changed: every
+ * table is identical row for row, the day's users / roles / menu / orders / payments /
+ * stock / recipes / suppliers / finance / printer settings are there, a password still
+ * signs in, and the totals still reconcile. The live database is only read.
+ * The desktop app is SQLite-only, so this runs on SQLite.
+ */
+describe.skipIf(process.env.TEST_DATABASE_URL?.startsWith("postgres"))("backup and restore of the day into a disposable data folder", () => {
+  it("restores every table exactly, and the restored restaurant opens, signs in and reconciles", async () => {
+    const { applyMigrations, inspectMigrations, loadMigrations } = await import("../../desktop/runtime/migrator");
+    const { createVerifiedBackup, sqliteUrl, verifyBackupFile } = await import("../../desktop/runtime/backup");
+    const { swapInDatabase } = await import("../../desktop/runtime/restore");
+    const { upgradeDatabase } = await import("../../desktop/runtime/upgrade");
+    const { hashPassword, verifyPassword } = await import("@/server/auth/password");
+    const { PrismaClient } = await import("@prisma/client");
+    const { createHash } = await import("node:crypto");
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+
+    // What the day did not create yet: a supplier, a printer (one Epson for receipts and KOTs) and a real sign-in.
+    await prisma.vendor.create({ data: { organizationId: orgId, name: `Fresh Farms ${RUN}` } });
+    await prisma.printer.create({ data: { organizationId: orgId, outletId: A, name: "Counter Epson", role: "BOTH", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T82X Receipt", paperWidthMm: 80, autoPrint: true } });
+    const pw = "Restore#Drill26";
+    const staff = await prisma.user.create({ data: { organizationId: orgId, email: `restore-${RUN}@qa.test`, name: "QA Restore", passwordHash: await hashPassword(pw) } });
+    await prisma.membership.create({ data: { organizationId: orgId, userId: staff.id, outletId: A, role: "CASHIER" } });
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "restora-restore-drill-"));
+    const clients: InstanceType<typeof PrismaClient>[] = [];
+    const open = (file: string) => {
+      const c = new PrismaClient({ datasources: { db: { url: `${sqliteUrl(file)}?connection_limit=1` } }, log: ["error"] });
+      clients.push(c);
+      return c;
+    };
+    const migrations = loadMigrations(path.join(process.cwd(), "prisma", "migrations"));
+    type Raw = { $queryRawUnsafe<T>(q: string): Promise<T> };
+    const digest = async (db: Raw) => {
+      const tables = (await db.$queryRawUnsafe<{ name: string }[]>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")).map((t) => t.name);
+      const out: Record<string, { rows: number; sha256: string }> = {};
+      for (const t of tables) {
+        const rows = await db.$queryRawUnsafe<unknown[]>(`SELECT * FROM "${t}" ORDER BY rowid`);
+        out[t] = { rows: rows.length, sha256: createHash("sha256").update(JSON.stringify(rows, (_k, v) => (typeof v === "bigint" ? v.toString() : v))).digest("hex") };
+      }
+      return out;
+    };
+    try {
+      // 1. The live database (still open, WAL) is backed up exactly as the desktop's scheduled backup does.
+      const before = await digest(prisma);
+      const backupDir = path.join(tmp, "live-backups");
+      const backup = await createVerifiedBackup({ db: prisma, open, backupDir, reason: "auto", appVersion: "drill" });
+      expect(backup.integrity).toBe("ok");
+
+      // 2. A disposable data folder on a "new PC": a freshly installed, empty RESTORA database.
+      const dataDir = path.join(tmp, "new-pc", "Aharos");
+      const dbFile = path.join(dataDir, "data", "aharos.db");
+      fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+      const fresh = open(dbFile);
+      await applyMigrations(fresh, migrations);
+      const preRestore = await createVerifiedBackup({ db: fresh, open, backupDir: path.join(dataDir, "backups"), reason: "pre-restore", appVersion: "drill" });
+      await fresh.$disconnect();
+
+      // 3. Restore: verified copy, swap, migrate to this version (the desktop's restore flow).
+      await swapInDatabase({
+        dbFile,
+        candidate: path.join(backupDir, backup.file),
+        fallback: path.join(dataDir, "backups", preRestore.file),
+        verify: (f) => verifyBackupFile(open, f),
+        migrate: async () => {
+          const db = open(dbFile);
+          try {
+            await upgradeDatabase({ db, open, migrations, backupDir: path.join(dataDir, "backups"), appVersion: "drill" });
+          } finally {
+            await db.$disconnect();
+          }
+        },
+      });
+
+      // 4. "Restart": a new client on the restored file.
+      const restored = open(dbFile);
+      const st = await inspectMigrations(restored, migrations);
+      expect(st).toMatchObject({ state: "managed", pending: [], problems: [] });
+      const after = await digest(restored);
+      expect(Object.keys(after)).toEqual(Object.keys(before));
+      for (const t of Object.keys(before)) expect(after[t], t).toEqual(before[t]);
+
+      // 5. The day's restaurant, module by module, in the restored file.
+      const n = async (sql: string) => Number((await restored.$queryRawUnsafe<{ n: bigint | number }[]>(sql))[0].n);
+      const org = `'${orgId}'`;
+      expect(await n(`SELECT COUNT(*) AS n FROM "User" WHERE organizationId = ${org}`)).toBe(6); // owner, manager, cashier, captain, kitchen, restore
+      expect(await n(`SELECT COUNT(*) AS n FROM "Membership" WHERE organizationId = ${org} AND role = 'CASHIER'`)).toBe(1);
+      expect(await n(`SELECT COUNT(*) AS n FROM "MenuItem" WHERE organizationId = ${org}`)).toBe(2);
+      expect(await n(`SELECT COUNT(*) AS n FROM "Recipe" WHERE organizationId = ${org}`)).toBe(1);
+      expect(await n(`SELECT COUNT(*) AS n FROM "Order" WHERE organizationId = ${org} AND status = 'PAID'`)).toBeGreaterThanOrEqual(2);
+      expect(await n(`SELECT COUNT(*) AS n FROM "Order" WHERE organizationId = ${org} AND status = 'REFUNDED'`)).toBe(1);
+      expect(await n(`SELECT COUNT(*) AS n FROM "Kot" WHERE organizationId = ${org}`)).toBeGreaterThanOrEqual(2);
+      expect(await n(`SELECT COUNT(*) AS n FROM "Refund" WHERE organizationId = ${org}`)).toBe(1);
+      expect(await n(`SELECT COUNT(*) AS n FROM "TaxInvoice" WHERE outletId = '${A}'`)).toBe(6); // 5 invoices (3 from the day, 2 from the shared table) + 1 credit note
+      expect(await n(`SELECT COUNT(*) AS n FROM "InventoryLedger" WHERE outletId = '${A}' AND txnType = 'SALE_CONSUMPTION'`)).toBe(6);
+      expect(await n(`SELECT COUNT(*) AS n FROM "Vendor" WHERE organizationId = ${org}`)).toBe(1);
+      expect(await n(`SELECT COUNT(*) AS n FROM "Expense" WHERE organizationId = ${org}`)).toBe(1);
+      expect(await n(`SELECT COUNT(*) AS n FROM "AuditLog" WHERE organizationId = ${org}`)).toBeGreaterThan(10);
+      const printer = (await restored.$queryRawUnsafe<{ role: string; transport: string; windowsPrinterName: string; paperWidthMm: bigint | number; autoPrint: bigint | number | boolean }[]>(`SELECT role, transport, windowsPrinterName, paperWidthMm, autoPrint FROM "Printer" WHERE organizationId = ${org}`))[0];
+      expect({ ...printer, paperWidthMm: Number(printer.paperWidthMm), autoPrint: Boolean(Number(printer.autoPrint)) }).toEqual({ role: "BOTH", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T82X Receipt", paperWidthMm: 80, autoPrint: true });
+      // Staff sign in on the restored PC with the same password.
+      const hash = (await restored.$queryRawUnsafe<{ passwordHash: string }[]>(`SELECT passwordHash FROM "User" WHERE id = '${staff.id}'`))[0].passwordHash;
+      expect(await verifyPassword(pw, hash)).toBe(true);
+      expect(await verifyPassword("wrong", hash)).toBe(false);
+      // Stock and money still reconcile on the restored data.
+      const stock = (await restored.$queryRawUnsafe<{ q: number }[]>(`SELECT SUM(CAST(qty AS REAL)) AS q FROM "InventoryLedger" WHERE outletId = '${A}' AND materialId = '${rice}'`))[0].q;
+      expect(Number(stock)).toBe(10_000 - 4 * 150 - 1000 - 50);
+      const unbalanced = await n(`SELECT COUNT(*) AS n FROM "Order" o WHERE o.organizationId = ${org} AND o.status = 'PAID' AND ABS(CAST(o.total AS REAL) - (SELECT COALESCE(SUM(CAST(p.amount AS REAL)), 0) FROM "Payment" p WHERE p.orderId = o.id AND p.status = 'SUCCESS')) > 0.001`);
+      expect(unbalanced).toBe(0);
+
+      // 6. The live database was only read.
+      expect(await digest(prisma)).toEqual(before);
+    } finally {
+      await Promise.all(clients.map((c) => c.$disconnect().catch(() => undefined)));
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

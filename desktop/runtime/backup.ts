@@ -29,7 +29,19 @@ export type BackupManifest = {
   integrity: "ok";
 };
 
-export type VerifyResult = { ok: true; migrations: string[]; organizations: number } | { ok: false; error: string };
+/**
+ * Why a ROUTINE (automatic / manual) backup must not run now, or null. Only a database at this version's
+ * migration state is backed up routinely: never one that is half-migrated, written by a newer version, or not
+ * an Aharos database. Pre-migration and pre-restore backups exist for exactly those moments and skip this.
+ */
+export function routineBackupBlocker(st: { state: string; pending: string[]; problems: string[] }): string | null {
+  if (st.problems.length) return `Backups are paused: ${st.problems[0]}`;
+  if (st.state !== "managed") return `Backups are paused: the database is ${st.state === "empty" ? "not set up yet" : "not an Aharos database"}`;
+  if (st.pending.length) return `Backups are paused: ${st.pending.length} database update(s) not applied yet; restart RESTORA`;
+  return null;
+}
+
+export type VerifyResult ={ ok: true; migrations: string[]; organizations: number } | { ok: false; error: string };
 
 /** Opens a SqlClient for a database file; the caller provides PrismaClient so this stays testable. */
 export type ClientFactory = (dbFile: string) => SqlClient & { $disconnect(): Promise<void> };
@@ -131,16 +143,102 @@ export function listBackups(backupDir: string): BackupManifest[] {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/** Keep the newest `keep` AUTOMATIC backups; other reasons are never rotated. Returns removed file names. */
-export function rotateAutoBackups(backupDir: string, keep: number): string[] {
-  const autos = listBackups(backupDir).filter((m) => m.reason === "auto");
+/**
+ * Which AUTOMATIC backups to keep: the newest `recent` ones (the last day or two at
+ * the scheduled interval) plus the newest one of each of the last `days` calendar
+ * days (this computer's local date) that has one. A count alone would shrink to a
+ * few days of history once backups run several times a day.
+ */
+export type RetentionPolicy = { recent: number; days: number };
+export const AUTO_RETENTION: RetentionPolicy = { recent: 12, days: 30 };
+
+const localDay = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+
+/** Apply `policy` to the AUTOMATIC backups in `backupDir`; other reasons are never rotated. Returns removed file names. */
+export function rotateAutoBackups(backupDir: string, policy: RetentionPolicy = AUTO_RETENTION): string[] {
+  const autos = listBackups(backupDir).filter((m) => m.reason === "auto"); // newest first
+  const keep = new Set(autos.slice(0, policy.recent).map((m) => m.file));
+  const days = new Set<string>();
+  for (const m of autos) {
+    const day = localDay(m.createdAt);
+    if (days.has(day)) continue;
+    if (days.size >= policy.days) break;
+    days.add(day);
+    keep.add(m.file);
+  }
   const removed: string[] = [];
-  for (const m of autos.slice(keep)) {
+  for (const m of autos) {
+    if (keep.has(m.file)) continue;
     fs.rmSync(path.join(backupDir, m.file), { force: true });
     fs.rmSync(path.join(backupDir, m.file.replace(/\.db$/, ".json")), { force: true });
     removed.push(m.file);
   }
   return removed;
+}
+
+/**
+ * Remove `.partial` files older than `olderThanMs`: left by a backup that was cut off
+ * (power loss, Windows shutting down mid-copy). They never count as backups (only
+ * `.db` files with a manifest do), this only reclaims the space.
+ */
+export function removeStalePartials(dir: string, olderThanMs = 60 * 60 * 1000, now = Date.now()): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const removed: string[] = [];
+  for (const f of fs.readdirSync(dir)) {
+    if (!/\.partial(-journal|-wal|-shm)?$/.test(f)) continue;
+    const full = path.join(dir, f);
+    try {
+      if (now - fs.statSync(full).mtimeMs > olderThanMs) {
+        fs.rmSync(full, { force: true });
+        removed.push(f);
+      }
+    } catch {
+      /* gone already, or still being written */
+    }
+  }
+  return removed;
+}
+
+/**
+ * Copy a verified local backup to a second folder (a USB drive, an external disk or
+ * a network share), so a dead disk or a stolen PC does not take every backup with
+ * it. The copy is written under a temporary name, then checked twice before it
+ * counts: its SHA-256 must equal the manifest's, and the copy itself must open and
+ * pass `integrity_check`. Only then is it renamed and given its manifest. The
+ * folder must already exist: an unplugged drive is a failure, never a new empty
+ * folder on the C: drive. Throws on any failure; the local backup stands either way.
+ */
+export async function copyBackupToSecondary(opts: { open: ClientFactory; backupDir: string; manifest: BackupManifest; secondaryDir: string; policy?: RetentionPolicy }): Promise<{ file: string; rotated: string[] }> {
+  const dir = path.resolve(opts.secondaryDir);
+  let isDir = false;
+  try {
+    isDir = fs.statSync(dir).isDirectory();
+  } catch {
+    /* missing: drive unplugged or folder removed */
+  }
+  if (!isDir) throw new Error(`The second backup folder is not available (${dir}). Is the backup drive plugged in?`);
+  if (path.resolve(opts.backupDir) === dir) throw new Error("The second backup folder must be different from the main backups folder");
+
+  const { manifest } = opts;
+  const final = path.join(dir, manifest.file);
+  const temp = path.join(dir, manifest.file.replace(/\.db$/, ".partial"));
+  try {
+    fs.rmSync(temp, { force: true });
+    fs.copyFileSync(path.join(opts.backupDir, manifest.file), temp);
+    const hash = await sha256File(temp);
+    if (hash !== manifest.sha256) throw new Error("The copy on the second backup folder does not match the backup (SHA-256 mismatch)");
+    const verified = await verifyDatabaseFile(opts.open, temp);
+    if (!verified.ok) throw new Error(`The copy on the second backup folder failed verification: ${verified.error}`);
+    fs.renameSync(temp, final);
+    fs.writeFileSync(path.join(dir, manifest.file.replace(/\.db$/, ".json")), JSON.stringify(manifest, null, 2));
+  } catch (e) {
+    for (const f of [temp, `${temp}-journal`, `${temp}-wal`, `${temp}-shm`]) fs.rmSync(f, { force: true });
+    throw e;
+  }
+  return { file: manifest.file, rotated: manifest.reason === "auto" ? rotateAutoBackups(dir, opts.policy) : [] };
 }
 
 /** Verify a backup file against its manifest hash (when one exists) and its contents. */

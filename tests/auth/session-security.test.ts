@@ -159,6 +159,7 @@ const SENSITIVE: Array<{ name: string; mod: object; method: string; path: string
   { name: "outlet create", mod: Master, method: "POST", path: "outlets", scope: "settings.manage", body: { code: "", name: "" } },
   { name: "outlet update", mod: Master, method: "PATCH", path: "outlets/nope-outlet", scope: "settings.manage", body: {} },
   { name: "desktop backup restore", mod: System, method: "POST", path: "restore-authorization", scope: "backup.restore", passes: [200] },
+  { name: "desktop backup drive / interval", mod: System, method: "POST", path: "backup-settings-authorization", scope: "backup.settings", passes: [200] },
 ];
 
 describe("step-up re-authentication on every sensitive endpoint", () => {
@@ -336,6 +337,14 @@ describe("step-up re-authentication on every sensitive endpoint", () => {
     const token = await login(await mkUser(orgId, "mgr-restore", "MANAGER", outletA));
     expect((await reauth(token, "backup.restore")).status).toBe(200);
     const res = await call(System, "POST", "restore-authorization", { token });
+    expect(res.status).toBe(403);
+    expect(res.json.error.code).toBe("ForbiddenError");
+  });
+
+  it("backup settings authorization: a non-owner with a backup.settings grant is still refused", async () => {
+    const token = await login(await mkUser(orgId, "mgr-backup-settings", "MANAGER", outletA));
+    expect((await reauth(token, "backup.settings")).status).toBe(200);
+    const res = await call(System, "POST", "backup-settings-authorization", { token });
     expect(res.status).toBe(403);
     expect(res.json.error.code).toBe("ForbiddenError");
   });

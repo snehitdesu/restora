@@ -457,6 +457,17 @@ test("restart: data persists, automatic backup is verified, startup is measured"
     expect(manifest.migrations.length).toBeGreaterThanOrEqual(8);
     expect(fs.existsSync(path.join(backups, manifest.file))).toBe(true);
 
+    // The scheduler's status file (read by the server as BACKUP_STATUS_FILE): last success and the next due time.
+    const status = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "backup-status.json"), "utf8"));
+    expect(status).toMatchObject({ version: 1, intervalHours: 4, backupDir: backups, lastFile: expect.stringMatching(/-auto\.db$/) });
+    expect(Date.parse(status.nextDueAt)).toBeGreaterThan(Date.parse(status.lastSuccessAt));
+    expect(fs.existsSync(path.join(backups, status.lastFile))).toBe(true);
+    // Backup details are for Owners and Managers only.
+    const me = await api<{ access: { roles: string[] } }>(page, "GET", "/api/auth/me");
+    const health = await api<{ state: string }>(page, "GET", "/api/system/backup-status");
+    if (me.body!.data.access.roles.includes("CASHIER")) expect(health.status).toBe(403);
+    else expect(health.body!.data.state).toMatch(/^(ok|pending)$/);
+
     const startup = fs.readFileSync(path.join(DATA_DIR, "logs", "startup.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     test.info().annotations.push({ type: "startup", description: JSON.stringify(startup) });
     expect(startup.length).toBeGreaterThanOrEqual(4);

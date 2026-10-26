@@ -61,6 +61,7 @@ import { runScheduledJobs } from "@/server/ops/scheduled";
 import { recheckPendingPayments, type RecheckResult } from "@/server/services/paymentRecovery";
 import { isFeatureEnabled } from "@/server/config/edition";
 import { failInterruptedWindowsJobs, WINDOWS_AUTO_PRINT_WINDOW_MS, WINDOWS_NOT_TAKEN } from "@/server/services/printing";
+import { OVERDUE_GRACE_MS } from "@/server/ops/backupHealth";
 
 const envInt = (name: string, d: number, min = 1) => {
   const n = Number(process.env[name]);
@@ -167,7 +168,8 @@ export async function housekeeping(db: PrismaClient = prisma, now = new Date()) 
   return { sessions, passwordTokens: tokens.count };
 }
 
-export type BackupStatus = { lastSuccessAt?: string; lastFailureAt?: string; lastError?: string; lastFile?: string };
+/** nextDueAt: written by RESTORA Desktop's backup scheduler (desktop/main/backupSchedule.ts). */
+export type BackupStatus = { lastSuccessAt?: string; lastFailureAt?: string; lastError?: string; lastFile?: string; nextDueAt?: string };
 
 /** 3b. Read the status file the backup script maintains (BACKUP_STATUS_FILE). */
 export async function readBackupStatus(file = process.env.BACKUP_STATUS_FILE): Promise<BackupStatus | null> {
@@ -189,6 +191,10 @@ export async function checkBackupFreshness(now = new Date()): Promise<"ok" | "st
     raiseAlert("backup_failed", "critical", "The most recent database backup FAILED", { lastFailureAt: st.lastFailureAt, error: st.lastError });
     return "failed";
   }
+  // A scheduler that says the next backup is not overdue yet (the desktop app was closed overnight and has just
+  // started, so its first backup is a minute away) is trusted over the age rule.
+  const due = st.nextDueAt ? Date.parse(st.nextDueAt) : NaN;
+  if (Number.isFinite(due) && now.getTime() <= due + OVERDUE_GRACE_MS) return "ok";
   if (!Number.isFinite(ok) || now.getTime() - ok > maxAgeMs) {
     raiseAlert("backup_stale", "critical", "No successful database backup within BACKUP_MAX_AGE_HOURS", { lastSuccessAt: st.lastSuccessAt ?? null });
     return "stale";

@@ -81,12 +81,15 @@ alert reports low stock and overdue vendor bills.
 
 ## 8. Backup and restore
 
-- RESTORA backs up the database automatically (verified copies in `%APPDATA%\Aharos\backups`), before every upgrade
-  and before every restore.
-- App menu: **Back Up Now** (manual, verified), **Open Backups Folder**, **Restore from Backup…** (Owner only, password
-  re-confirmed; the current data is backed up first, so a restore can be undone).
-- Copy the backups folder to a USB disk or a second drive at least weekly. A backup on the same disk does not survive
-  a disk failure.
+- RESTORA backs up the database automatically, **every 4 hours while it is open and when it is closed**, and before
+  every upgrade and every restore. Each copy is checked before it is kept (`%APPDATA%\Aharos\backups`).
+- Owners and Managers see the state in **Settings → Backups** and a banner on every page when a backup failed, stopped,
+  or the backup drive has no recent copy. Cashiers and kitchen staff never see it.
+- App menu: **Back Up Now**, **Backup Status…**, **Restore from Backup…** (Owner only, password re-confirmed; the
+  current data is backed up first, so a restore can be undone), **Open Backups Folder**, **Backup Settings (Owner)**
+  (backup drive folder, interval 2 / 4 / 6 / 12 hours; Owner password).
+- Off-PC copy: choose a backup drive folder once; plug the drive in weekly, Back Up Now, unplug it and keep it away
+  from the PC. Full procedure, privacy and disaster recovery: `backup-and-recovery-procedure.md`.
 
 ## 9. Upgrades
 

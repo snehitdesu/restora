@@ -12,12 +12,10 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 beforeEach(installFetch);
 afterEach(teardown);
 
-const monday = (() => {
-  const d = new Date();
-  const day = d.toISOString().slice(0, 10);
-  const back = (d.getUTCDay() + 6) % 7;
-  return new Date(Date.parse(`${day}T00:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10);
-})();
+// The roster's week is the outlet's (Asia/Kolkata in the harness), not UTC's. The clock is fixed at
+// Monday 01:30 IST, when UTC is still Sunday: the window where a UTC-based "this week" is one week off.
+const NOW = "2026-10-25T20:00:00Z";
+const monday = "2026-10-26";
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 function grid(over: { people?: unknown[]; onFirstDay?: unknown[] } = {}) {
@@ -30,6 +28,34 @@ function grid(over: { people?: unknown[]; onFirstDay?: unknown[] } = {}) {
 const mine = [{ id: "a1", date: addDays(monday, 1), outletId: OUT_A, outlet: "Andheri", shift: "Lunch", startTime: "11:00", endTime: "15:00" }];
 
 describe("roster", () => {
+  // Only Date is faked: the screen's timers and the fetch harness keep real time.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["Sunday 23:59:59 IST, the last second of the previous week", "2026-10-25T18:29:59Z", "2026-10-19"],
+    ["Monday 00:00 IST, UTC still Sunday", "2026-10-25T18:30:00Z", "2026-10-26"],
+    ["Monday 05:29 IST, UTC still Sunday", "2026-10-25T23:59:00Z", "2026-10-26"],
+    ["Monday 05:30 IST, UTC Monday too", "2026-10-26T00:00:00Z", "2026-10-26"],
+    ["Sunday 23:59 IST, end of the same week", "2026-11-01T18:29:00Z", "2026-10-26"],
+    ["Monday 00:00 IST, next week", "2026-11-01T18:30:00Z", "2026-11-02"],
+    ["Friday 1 January 00:30 IST, UTC still 31 December", "2026-12-31T19:00:00Z", "2026-12-28"],
+  ])("this week starts on the outlet's Monday: %s", async (_label, now, expected) => {
+    vi.setSystemTime(new Date(now));
+    state.routes = { "GET /api/staff/roster": () => grid(), "GET /api/staff/my-shifts": () => [] };
+    renderAs(<RosterScreen />, ["staff.manage"]);
+    await screen.findByRole("table", { name: /Roster for the week starting/ });
+    expect(gets("/api/staff/roster")[0].query.get("from")).toBe(expected);
+    expect(screen.getByRole("button", { name: "This week" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await waitFor(() => expect(gets("/api/staff/roster").at(-1)!.query.get("from")).toBe(addDays(expected, 7)));
+    await userEvent.click(screen.getByRole("button", { name: "This week" }));
+    await waitFor(() => expect(gets("/api/staff/roster").at(-1)!.query.get("from")).toBe(expected));
+  });
+
   it("a manager sees the week, puts someone on a shift, sees leave flagged, and takes someone off", async () => {
     state.routes = {
       "GET /api/staff/roster": () => grid({ onFirstDay: [{ assignmentId: "as1", userId: "u2", name: "Bala", onLeave: true }] }),

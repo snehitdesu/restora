@@ -6,7 +6,7 @@
  * the unchanged Next.js server, which the app window talks to over loopback HTTP.
  * See docs/desktop-architecture.md.
  */
-import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, safeStorage, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,11 +18,16 @@ import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl
 import { AharosServer, anyFreePort, DbTool, DbToolError, portFree } from "./processes";
 import { listPrinters, MockPrinterDriver, SystemPrinterDriver, testPage, type PrinterDriver } from "./hardware";
 import { agentCaller, PrintAgent } from "./printAgent";
+import { applyOutcome, BackupLock, BackupScheduler, intervalHours, readStatusFile, secondaryStatus, writeStatusFile, type BackupOutcome, type BackupStatusFile } from "./backupSchedule";
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
 
 const T0 = Date.now();
-const AUTO_BACKUP_INTERVAL_MS = 12 * 60 * 60 * 1000;
+/** A clean quit takes a backup unless one succeeded this recently (closing time is the backup that matters most). */
+const QUIT_BACKUP_UNLESS_WITHIN_MS = 30 * 60 * 1000;
+/** Quitting never hangs on a backup longer than this; an unfinished one stays a .partial file and never counts. */
+const QUIT_BACKUP_TIMEOUT_MS = 90 * 1000;
+const INTERVAL_CHOICES = [2, 4, 6, 12];
 
 // ---------------- process-level setup (before ready) ----------------
 
@@ -65,7 +70,11 @@ let mainWindow: BrowserWindow | null = null;
 let splash: BrowserWindow | null = null;
 let origin = "";
 let quitting = false;
+let restoring = false;
 let printAgent: PrintAgent | null = null;
+/** One backup at a time: scheduled, manual, on quit, and the restore flow. */
+const backupLock = new BackupLock();
+let scheduler: BackupScheduler | null = null;
 /** Per launch, given only to the server process: authenticates the print agent (api/desktop/print-agent). */
 const printAgentToken = randomBytes(32).toString("hex");
 const timings: Record<string, number> = {};
@@ -288,6 +297,7 @@ async function boot() {
   config = loadOrCreateConfig(paths.config, codec).config;
   const read = readOrRecoverSecret(paths.config, config, codec);
   config = read.config;
+  buildMenu(); // again, now that the backup settings are known
   const authSecret = read.secret;
   if (read.recovered) log.warn("The install secret could not be decrypted (for example the previous run ended before the OS key store was saved); a new one was issued. Staff sign in again; re-enter any integration keys. The old config.json was kept as config.json.unreadable-*.");
   if (!(await portFree(config.port))) {
@@ -303,11 +313,11 @@ async function boot() {
     NEXT_TELEMETRY_DISABLED: "1",
     DATABASE_URL: sqliteUrl(paths.dbFile),
     ...prismaEngineEnv(),
-    AUTH_SECRET: authSecret, EXPORT_DIR: paths.exports, RATE_LIMIT_STORE: "memory", AHAROS_DESKTOP: "1", AHAROS_INSTALL_ID: config.installId, AHAROS_SECURE_STORAGE: codec.available ? "1" : "0", AHAROS_PRINT_AGENT_TOKEN: printAgentToken });
+    AUTH_SECRET: authSecret, EXPORT_DIR: paths.exports, RATE_LIMIT_STORE: "memory", AHAROS_DESKTOP: "1", AHAROS_INSTALL_ID: config.installId, AHAROS_SECURE_STORAGE: codec.available ? "1" : "0", AHAROS_PRINT_AGENT_TOKEN: printAgentToken,
+    BACKUP_STATUS_FILE: paths.backupStatus });
 
   setSplashStatus("Checking restaurant database…");
   const tool = new DbTool(serverDir, toolEnv(), log);
-  let keepTool = false;
   try {
     const mig = await tool.call<{ applied: string[]; backup: { file: string } | null }>("migrate", { backupDir: paths.backups });
     if (mig.applied.length) log.info(`Applied migrations: ${mig.applied.join(", ")}${mig.backup ? ` (backup ${mig.backup.file})` : ""}`);
@@ -326,21 +336,8 @@ async function boot() {
     log.info(`Aharos server ready on loopback in ${ms} ms`);
     createMainWindow();
     startPrintAgent();
-
-    // Automatic verified backup (background; VACUUM INTO is safe while the server runs).
-    const last = config.lastAutoBackupAt ? Date.parse(config.lastAutoBackupAt) : 0;
-    if (status.initialized && Date.now() - last > AUTO_BACKUP_INTERVAL_MS) {
-      keepTool = true;
-      void tool
-        .call<{ manifest: { file: string }; rotated: string[] }>("backup", { reason: "auto", backupDir: paths.backups })
-        .then((r) => {
-          config.lastAutoBackupAt = new Date().toISOString();
-          saveConfig(paths.config, config);
-          log.info(`Automatic backup ${r.manifest.file} verified${r.rotated.length ? `; rotated ${r.rotated.length}` : ""}`);
-        })
-        .catch((e) => log.error(`Automatic backup failed: ${(e as Error).message}`))
-        .finally(() => void tool.close());
-    }
+    // Automatic verified backups while the app stays open (VACUUM INTO is safe while the server writes).
+    startBackupSchedule();
   } catch (e) {
     if (e instanceof SetupCancelled) {
       log.info("Setup closed before completion; exiting");
@@ -350,7 +347,7 @@ async function boot() {
     }
     throw e;
   } finally {
-    if (!keepTool) void tool.close();
+    void tool.close();
   }
 }
 
@@ -394,20 +391,177 @@ async function withTool<T>(fn: (tool: DbTool) => Promise<T>): Promise<T> {
   }
 }
 
+const secondaryDir = (): string | null => config?.backup?.secondaryDir || null;
+const backupIntervalHours = () => intervalHours(config?.backup?.intervalHours);
+
+/** The status file, or (first start of this version) one seeded from config.json's last automatic backup. */
+function currentBackupStatus(): BackupStatusFile {
+  const s = readStatusFile(paths.backupStatus);
+  if (s) return s;
+  return { version: 1, updatedAt: new Date().toISOString(), intervalHours: backupIntervalHours(), backupDir: paths.backups, ...(config.lastAutoBackupAt ? { lastSuccessAt: config.lastAutoBackupAt } : {}) };
+}
+
+/** Write the status (always with the current settings). A failure to write is logged; the server then reports "unknown". */
+function saveBackupStatus(s: BackupStatusFile) {
+  try {
+    writeStatusFile(paths.backupStatus, { ...s, intervalHours: backupIntervalHours(), backupDir: paths.backups, secondary: secondaryStatus(s.secondary, secondaryDir()) });
+  } catch (e) {
+    log.error(`Backup status could not be written: ${(e as Error).message}`);
+  }
+}
+
+type BackupReply = { manifest: { file: string; sizeBytes: number }; rotated: string[]; secondary: { ok: true; dir: string; file: string } | { ok: false; dir: string; error: string } | null };
+
+/** One verified backup (+ the second copy when configured), recorded in the status file. Call inside backupLock. */
+async function takeBackup(reason: "auto" | "manual"): Promise<BackupOutcome> {
+  const second = secondaryDir();
+  let outcome: BackupOutcome;
+  try {
+    const r = await withTool((t) => t.call<BackupReply>("backup", { reason, backupDir: paths.backups, ...(second ? { secondaryDir: second } : {}) }));
+    outcome = { ok: true, file: r.manifest.file, sizeBytes: r.manifest.sizeBytes, reason, secondary: r.secondary };
+    log.info(`${reason === "auto" ? "Automatic" : "Manual"} backup ${r.manifest.file} verified${r.rotated.length ? `; rotated ${r.rotated.length}` : ""}`);
+    if (r.secondary?.ok) log.info(`Second copy ${r.secondary.file} verified in ${r.secondary.dir}`);
+    else if (r.secondary) log.error(`Second copy failed: ${r.secondary.error}`);
+    if (reason === "auto") {
+      config.lastAutoBackupAt = new Date().toISOString();
+      saveConfig(paths.config, config);
+    }
+  } catch (e) {
+    const message = e instanceof DbToolError ? e.detail.message : (e as Error).message;
+    outcome = { ok: false, error: message, reason };
+    log.error(`${reason === "auto" ? "Automatic" : "Manual"} backup failed: ${message}`);
+  }
+  saveBackupStatus(applyOutcome(currentBackupStatus(), outcome, new Date(), second));
+  return outcome;
+}
+
+function startBackupSchedule() {
+  scheduler?.stop();
+  scheduler = new BackupScheduler({
+    intervalMs: backupIntervalHours() * 60 * 60 * 1000,
+    backup: () => takeBackup("auto"),
+    lock: backupLock,
+    canRun: () => Boolean(server) && !quitting && !restoring,
+    status: currentBackupStatus,
+    onNextDue: (at) => saveBackupStatus({ ...currentBackupStatus(), nextDueAt: at.toISOString(), updatedAt: new Date().toISOString() }),
+  });
+  scheduler.start();
+  log.info(`Automatic backups every ${backupIntervalHours()} h${secondaryDir() ? `, copied to ${secondaryDir()}` : ""}`);
+}
+// A PC that slept past a due backup takes it soon after waking (registered once; the scheduler may be replaced).
+app.whenReady().then(() => powerMonitor.on("resume", () => scheduler?.wake())).catch(() => undefined);
+
+const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
 async function backupNow() {
   // The menu exists from the first instant (on macOS it is always visible): no backup while the database is still being prepared.
-  if (!server) {
-    await dialog.showMessageBox({ type: "info", title: "RESTORA is starting", message: "Backups are available once RESTORA has finished starting." });
+  if (!server || restoring) {
+    await dialog.showMessageBox({ type: "info", title: "RESTORA is busy", message: "Backups are available once RESTORA has finished starting or restoring." });
     return;
   }
-  try {
-    const r = await withTool((t) => t.call<{ manifest: { file: string; sizeBytes: number } }>("backup", { reason: "manual", backupDir: paths.backups }));
-    log.info(`Manual backup ${r.manifest.file} verified`);
-    await dialog.showMessageBox({ type: "info", title: "Backup complete", message: "Backup created and verified.", detail: `${r.manifest.file}\n${(r.manifest.sizeBytes / 1024 / 1024).toFixed(1)} MB\n\nFolder: ${paths.backups}` });
-  } catch (e) {
-    log.error(`Manual backup failed: ${(e as Error).message}`);
-    dialog.showErrorBox("Backup failed", (e as Error).message);
+  const o = await backupLock.run(() => takeBackup("manual"));
+  scheduler?.wake(0); // the schedule counts from this backup
+  if (!o.ok) {
+    dialog.showErrorBox("Backup failed", `${o.error}\n\nNothing was deleted. Try again; if it fails again, call support.\nLogs: ${paths.logs}`);
+    return;
   }
+  const second = o.secondary ? (o.secondary.ok ? `\n\nCopied and verified on: ${o.secondary.dir}` : `\n\nThe copy to the backup drive FAILED: ${o.secondary.error}`) : "\n\nNo backup drive is set up (RESTORA → Choose Backup Drive Folder…).";
+  await dialog.showMessageBox({ type: o.secondary && !o.secondary.ok ? "warning" : "info", title: "Backup complete", message: "Backup created and verified.", detail: `${o.file}\n${mb(o.sizeBytes)}\n\nFolder: ${paths.backups}${second}` });
+}
+
+async function showBackupStatus() {
+  const s = currentBackupStatus();
+  const when = (v?: string) => (v ? new Date(v).toLocaleString() : "never");
+  const failed = s.lastFailureAt && (!s.lastSuccessAt || s.lastFailureAt > s.lastSuccessAt);
+  const sec = s.secondary;
+  const lines = [
+    `Last successful backup: ${when(s.lastSuccessAt)}${s.lastFile ? ` (${s.lastFile}${s.lastSizeBytes ? `, ${mb(s.lastSizeBytes)}` : ""})` : ""}`,
+    `Next automatic backup: ${s.nextDueAt ? when(s.nextDueAt) : "when RESTORA starts"} (every ${backupIntervalHours()} hours while RESTORA is open, and when it is closed)`,
+    `Backups folder: ${paths.backups}`,
+    failed ? `\nLAST BACKUP FAILED ${when(s.lastFailureAt)}: ${s.lastError ?? "unknown error"}` : "",
+    sec ? `\nBackup drive folder: ${sec.dir}\nLast copy there: ${when(sec.lastSuccessAt)}${sec.lastFailureAt && (!sec.lastSuccessAt || sec.lastFailureAt > sec.lastSuccessAt) ? `\nLAST COPY FAILED ${when(sec.lastFailureAt)}: ${sec.lastError ?? "unknown error"}` : ""}` : "\nNo backup drive folder is set up: every backup is on this computer's disk only.",
+  ];
+  await dialog.showMessageBox({ type: failed ? "warning" : "info", title: "Backup status", message: failed ? "The last backup failed" : "Backups", detail: lines.filter(Boolean).join("\n") });
+}
+
+/** The Owner, with a fresh password confirmation, may change where backups go (a copy can leave the building). */
+async function ownerAuthorizedForBackupSettings(): Promise<boolean> {
+  const auth = await authorizeOwner("/api/system/backup-settings-authorization", "backup.settings");
+  if (auth === "authorized") return true;
+  if (auth !== "cancelled") {
+    const detail = auth === "session_ended" ? "Sign in to RESTORA as the Owner on this computer, then try again." : auth === "forbidden" ? "Only the restaurant Owner can change backup settings." : "The password could not be confirmed. Nothing was changed.";
+    await dialog.showMessageBox({ type: "warning", title: "Owner confirmation required", message: "Changing backup settings needs the Owner to confirm their password.", detail });
+  }
+  log.info(`Backup settings change not authorized: ${auth}`);
+  return false;
+}
+
+async function chooseSecondaryFolder() {
+  if (!server) return;
+  if (!(await ownerAuthorizedForBackupSettings())) return;
+  const opts = { title: "Choose the folder on the backup drive", properties: ["openDirectory", "createDirectory"] as const };
+  const pick = mainWindow ? await dialog.showOpenDialog(mainWindow, { ...opts, properties: [...opts.properties] }) : await dialog.showOpenDialog({ ...opts, properties: [...opts.properties] });
+  const dir = pick.filePaths[0];
+  if (pick.canceled || !dir) return;
+  const resolved = path.resolve(dir);
+  const inside = (a: string, b: string) => {
+    const rel = path.relative(b, a);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  };
+  if (inside(resolved, paths.root)) {
+    await dialog.showMessageBox({ type: "warning", title: "Choose another folder", message: "That folder is inside RESTORA's own data folder.", detail: "Choose a folder on a USB drive, an external disk or a network folder." });
+    return;
+  }
+  if (path.parse(resolved).root.toLowerCase() === path.parse(paths.root).root.toLowerCase()) {
+    const a = await dialog.showMessageBox({
+      type: "warning", buttons: ["Choose another folder", "Use it anyway"], defaultId: 0, cancelId: 0, title: "Same drive",
+      message: "This folder is on the same drive as RESTORA's data.",
+      detail: `${resolved}\n\nIf this drive fails or the computer is stolen, the copies are lost with it. A USB drive or an external disk is safer.`,
+    });
+    if (a.response !== 1) return;
+  }
+  config.backup = { ...config.backup, secondaryDir: resolved };
+  saveConfig(paths.config, config);
+  saveBackupStatus(currentBackupStatus());
+  buildMenu();
+  log.info(`Second backup folder set to ${resolved}`);
+  const now = await dialog.showMessageBox({ type: "info", buttons: ["Later", "Back Up Now"], defaultId: 1, cancelId: 0, title: "Backup drive folder set", message: "Every backup will now also be copied and verified here.", detail: `${resolved}\n\nTake a backup now to check that the copy works.` });
+  if (now.response === 1) await backupNow();
+}
+
+async function stopUsingSecondaryFolder() {
+  if (!secondaryDir()) {
+    await dialog.showMessageBox({ type: "info", title: "Backup drive folder", message: "No backup drive folder is set up." });
+    return;
+  }
+  if (!(await ownerAuthorizedForBackupSettings())) return;
+  const was = secondaryDir();
+  config.backup = { ...config.backup, secondaryDir: undefined };
+  saveConfig(paths.config, config);
+  saveBackupStatus(currentBackupStatus());
+  buildMenu();
+  log.info(`Second backup folder removed (was ${was}); copies already there were left in place`);
+  await dialog.showMessageBox({ type: "info", title: "Backup drive folder", message: "Backups are no longer copied to the backup drive.", detail: `Copies already in ${was} were not deleted.` });
+}
+
+async function setBackupInterval(hours: number) {
+  if (!server || hours === backupIntervalHours()) return buildMenu();
+  if (!(await ownerAuthorizedForBackupSettings())) return buildMenu();
+  config.backup = { ...config.backup, intervalHours: hours };
+  saveConfig(paths.config, config);
+  log.info(`Automatic backups now every ${hours} h`);
+  startBackupSchedule();
+  buildMenu();
+}
+
+/** Clean quit: one last backup (after the server has stopped writing) unless one is very recent. Never hangs the quit. */
+async function backupOnQuit() {
+  const run = backupLock.run(async () => {
+    const last = currentBackupStatus().lastSuccessAt;
+    if (last && Date.now() - Date.parse(last) < QUIT_BACKUP_UNLESS_WITHIN_MS) return;
+    await takeBackup("auto");
+  });
+  await Promise.race([run, new Promise((r) => setTimeout(r, QUIT_BACKUP_TIMEOUT_MS))]).catch(() => undefined);
 }
 
 /** Restoring replaces today's data, so it requires an OWNER signed in on this terminal. */
@@ -448,21 +602,22 @@ function askRendererToReauth(scope: string, timeoutMs = 5 * 60_000): Promise<Rea
 
 /**
  * Server-side proof that the signed-in Owner has just re-entered their password
- * (fresh `backup.restore` grant on this terminal's session). The renderer only
- * shows the dialog; the decision is always the server's answer.
+ * (fresh grant for `scope` on this terminal's session): restore, or changing where
+ * backups go. The renderer only shows the dialog; the decision is always the
+ * server's answer.
  */
-async function authorizeRestore(): Promise<RestoreAuthorization | "cancelled"> {
+async function authorizeOwner(apiPath: string, scope: "backup.restore" | "backup.settings"): Promise<RestoreAuthorization | "cancelled"> {
   const call = async (): Promise<RestoreAuthorization> => {
     if (!origin || !server) return "error";
     const [cookie] = await session.defaultSession.cookies.get({ url: origin, name: SESSION_COOKIE });
     if (!cookie?.value) return "session_ended";
-    const res = await fetch(`${server.origin}/api/system/restore-authorization`, { method: "POST", headers: { cookie: `${SESSION_COOKIE}=${cookie.value}` } }).catch(() => null);
+    const res = await fetch(`${server.origin}${apiPath}`, { method: "POST", headers: { cookie: `${SESSION_COOKIE}=${cookie.value}` } }).catch(() => null);
     if (!res) return "error";
     return restoreAuthorizationFrom(res.status, await res.json().catch(() => null));
   };
   const first = await call();
   if (first !== "reauth_required") return first;
-  const outcome = await askRendererToReauth("backup.restore");
+  const outcome = await askRendererToReauth(scope);
   if (outcome === "session_ended") return "session_ended";
   if (outcome !== "granted") return "cancelled";
   return call(); // exactly one retry
@@ -474,7 +629,7 @@ async function restoreFromBackup() {
     await dialog.showMessageBox({ type: "warning", title: "Owner sign-in required", message: "Only the restaurant Owner can restore a backup.", detail: "Sign in to RESTORA as the Owner on this computer, then choose Restore again." });
     return;
   }
-  const auth = await authorizeRestore();
+  const auth = await authorizeOwner("/api/system/restore-authorization", "backup.restore");
   if (auth !== "authorized") {
     if (auth !== "cancelled") {
       const detail = auth === "session_ended" ? "Your session has ended. Sign in again as the Owner, then choose Restore again." : auth === "forbidden" ? "Only the restaurant Owner can restore a backup." : "The password could not be confirmed. Nothing was changed.";
@@ -497,6 +652,19 @@ async function restoreFromBackup() {
     });
     if (answer.response !== 1) return;
 
+    // No scheduled or manual backup may run while the database file is swapped (waits for one already running).
+    const preFile = await backupLock.run(() => restoreLocked(file, owner));
+    log.info("Restore completed");
+    await dialog.showMessageBox({ type: "info", title: "Restore complete", message: "The backup was restored.", detail: `Previous data saved as ${preFile}` });
+  } catch (e) {
+    log.error(`Restore failed: ${(e as Error).message}`);
+    dialog.showErrorBox("Restore failed", (e as Error).message);
+  }
+}
+
+async function restoreLocked(file: string, owner: string): Promise<string> {
+  restoring = true;
+  try {
     // Stop writes first, so the pre-restore backup holds every committed transaction.
     await server?.stop();
     let preFile = "";
@@ -521,11 +689,9 @@ async function restoreFromBackup() {
       await server?.start();
       mainWindow?.loadURL(`${origin}/`);
     }
-    log.info("Restore completed");
-    await dialog.showMessageBox({ type: "info", title: "Restore complete", message: "The backup was restored.", detail: `Previous data saved as ${preFile}` });
-  } catch (e) {
-    log.error(`Restore failed: ${(e as Error).message}`);
-    dialog.showErrorBox("Restore failed", (e as Error).message);
+    return preFile;
+  } finally {
+    restoring = false;
   }
 }
 
@@ -580,8 +746,21 @@ function buildMenu() {
         { label: "About RESTORA", click: () => void dialog.showMessageBox({ type: "info", title: "About RESTORA", message: `RESTORA ${app.getVersion()}`, detail: "The Operating System for Restaurants" }) },
         { type: "separator" },
         { label: "Back Up Now", click: () => void backupNow() },
+        { label: "Backup Status…", click: () => void showBackupStatus() },
         { label: "Restore from Backup…", click: () => void restoreFromBackup() },
         { label: "Open Backups Folder", click: () => void shell.openPath(paths.backups) },
+        {
+          label: "Backup Settings (Owner)",
+          submenu: [
+            { label: "Choose Backup Drive Folder…", click: () => void chooseSecondaryFolder() },
+            { label: "Stop Copying to the Backup Drive", enabled: Boolean(config?.backup?.secondaryDir), click: () => void stopUsingSecondaryFolder() },
+            { type: "separator" },
+            ...INTERVAL_CHOICES.map((h): MenuItemConstructorOptions => ({
+              label: `Automatic Backup Every ${h} Hours`, type: "radio", checked: intervalHours(config?.backup?.intervalHours) === h,
+              click: () => void setBackupInterval(h),
+            })),
+          ],
+        },
         { label: "Open Logs Folder", click: () => void shell.openPath(paths.logs) },
         { type: "separator" },
         // macOS application-menu conventions (⌘H, ⌥⌘H); ⌘Q comes with the quit role.
@@ -623,8 +802,10 @@ app.on("before-quit", (e) => {
   if (quitting || !server) return;
   e.preventDefault();
   quitting = true;
+  scheduler?.stop();
   log?.info("Shutting down");
   void (printAgent?.stop() ?? Promise.resolve())
     .then(() => server?.stop())
+    .then(() => backupOnQuit())
     .finally(() => app.quit());
 });

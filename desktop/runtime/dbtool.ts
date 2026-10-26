@@ -6,7 +6,7 @@
  *   migrate   → verified pre-migration backup (if data exists) → forward migrations
  *   bootstrap → Phase 5A bootstrapOwner (refuses unless the DB is empty), then optionally
  *               the Coders' Cafe starter menu (services/starterMenu.ts) for the new owner
- *   backup    → verified backup + rotation of automatic backups
+ *   backup    → verified backup + rotation of automatic backups (+ a verified copy to an optional second folder)
  *   verify    → verify a backup file (integrity + manifest hash + known migrations)
  *
  * The database file, migrations directory and app version come from the
@@ -20,9 +20,7 @@ import { buildAccessContext } from "@/server/auth/context";
 import { importCodersCafeStarter } from "@/server/services/starterMenu";
 import { inspectMigrations, loadMigrations, MigrationRefusedError } from "./migrator";
 import { upgradeDatabase } from "./upgrade";
-import { createVerifiedBackup, rotateAutoBackups, sqliteUrl, verifyBackupFile, BACKUP_REASONS, type BackupReason, type ClientFactory } from "./backup";
-
-export const AUTO_BACKUPS_KEPT = 14;
+import { AUTO_RETENTION, copyBackupToSecondary, createVerifiedBackup, removeStalePartials, rotateAutoBackups, routineBackupBlocker, sqliteUrl, verifyBackupFile, BACKUP_REASONS, type BackupReason, type ClientFactory } from "./backup";
 
 type Request = { id: number; cmd: string; args?: Record<string, unknown> };
 type Reply = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: { name: string; message: string; fieldErrors?: Record<string, string[]> } };
@@ -86,9 +84,26 @@ async function handle(req: Request): Promise<unknown> {
       const reason = str(req.args, "reason") as BackupReason;
       if (!BACKUP_REASONS.includes(reason)) throw new Error("Invalid argument: reason");
       const backupDir = str(req.args, "backupDir");
+      if (reason === "auto" || reason === "manual") {
+        const blocked = routineBackupBlocker(await inspectMigrations(db(), loadMigrations(MIGRATIONS_DIR)));
+        if (blocked) throw new Error(blocked);
+      }
+      removeStalePartials(backupDir);
       const manifest = await createVerifiedBackup({ db: db(), open, backupDir, reason, appVersion: APP_VERSION });
-      const rotated = reason === "auto" ? rotateAutoBackups(backupDir, AUTO_BACKUPS_KEPT) : [];
-      return { manifest, rotated };
+      const rotated = reason === "auto" ? rotateAutoBackups(backupDir, AUTO_RETENTION) : [];
+      // The second copy never decides the local backup's outcome: its own result is reported beside it.
+      let secondary: { ok: true; dir: string; file: string; rotated: string[] } | { ok: false; dir: string; error: string } | null = null;
+      const secondaryDir = req.args?.secondaryDir;
+      if (typeof secondaryDir === "string" && secondaryDir) {
+        const dir = str(req.args, "secondaryDir");
+        try {
+          removeStalePartials(dir);
+          secondary = { ok: true, dir, ...(await copyBackupToSecondary({ open, backupDir, manifest, secondaryDir: dir })) };
+        } catch (e) {
+          secondary = { ok: false, dir, error: (e as Error).message.split("\n").filter(Boolean).slice(-1)[0] ?? "copy failed" };
+        }
+      }
+      return { manifest, rotated, secondary };
     }
     case "verify": {
       const result = await verifyBackupFile(open, str(req.args, "file"));
