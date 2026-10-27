@@ -91,6 +91,7 @@ async function setUp(app: ElectronApplication, starter: boolean): Promise<Page> 
   await setup.getByRole("button", { name: "Create restaurant" }).click();
   await expect(setup.getByRole("heading", { name: "RESTORA is ready" })).toBeVisible({ timeout: 60_000 });
   await expect(setup.getByRole("alert")).toBeHidden(); // no "menu was not imported" warning
+  await setup.getByLabel(/I have printed or written down these codes/).check(); // recovery codes are shown once
   await setup.getByRole("button", { name: "Open RESTORA" }).click();
   const page = await windowWhere(app, isApp);
   await login(page, OWNER.email, OWNER.password);

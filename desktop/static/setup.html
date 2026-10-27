@@ -87,6 +87,13 @@
       <h2>RESTORA is ready</h2>
     </div>
     <p>Your restaurant has been created on this computer. Sign in with <strong id="owner-email"></strong>.</p>
+    <div id="recovery" class="recovery" hidden>
+      <h3>Your Owner recovery codes</h3>
+      <p>If the Owner password is ever forgotten, one of these codes sets a new one: on the sign-in screen choose <strong>Forgot password?</strong>, then <strong>Owner? Use a recovery code</strong>. Each code works once. They are shown only now: print them or write them down, and keep them where staff cannot reach them.</p>
+      <ol id="recovery-codes" class="codes" aria-label="Recovery codes"></ol>
+      <div class="actions"><button type="button" class="secondary" id="print-codes">Print codes</button></div>
+      <label class="check"><input type="checkbox" id="codes-saved"><span>I have printed or written down these codes and will keep them safe</span></label>
+    </div>
     <div class="actions end"><button type="button" id="finish">Open RESTORA</button></div>
   </section>
 

@@ -107,6 +107,7 @@ async function main() {
     await setup.getByRole("button", { name: "Create restaurant" }).click();
     await setup.getByRole("heading", { name: "RESTORA is ready" }).waitFor();
     await shot(setup, "04-setup-ready");
+    await setup.getByLabel(/I have printed or written down these codes/).check(); // recovery codes are shown once
     await setup.getByRole("button", { name: "Open RESTORA" }).click();
 
     const page = await windowWhere(app, (u) => u.startsWith("http://localhost:"));

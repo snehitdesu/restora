@@ -1,0 +1,101 @@
+# Production hardening — progress record
+
+Development-only pass over the five priorities (payments, security, feature hardening, reliability, UI). Nothing here
+was pushed, merged, deployed, installed or published, and no live database was opened. Read this file and
+`git log feat/four-features..feat/production-hardening` before continuing; never redo a phase marked done.
+
+## Starting point (2026-10-27)
+
+| | |
+|---|---|
+| Worktree | `.claude/worktrees/four-features` (the latest implementation: split billing, reservations, replenishment, RFQ) |
+| Branch | `feat/production-hardening`, created from `feat/four-features` @ `4428e32` (that branch is left at 4428e32 for the MacBook Phase 5 results bundle) |
+| Uncommitted on arrival | 10 `scripts/ops/*.mjs` entries that are CRLF stat noise only (`git diff` empty); left alone, never committed as EOL changes |
+| Machine | 7.7 GB RAM, 0.5–0.7 GB free during the pass; 194 GB disk free |
+| Version | `1.0.0-rc.4` (unchanged) |
+
+Resource rule followed: one vitest invocation at a time, targeted files only, scoped `tsc`, no `next build`, no Electron
+packaging, no Playwright, no PostgreSQL cluster.
+
+## Phase A — audit and baseline
+
+Read: payment, refund, split-share, order repricing / merge / split / cancel paths, guest QR payment, payment recovery,
+cloud mirror, manual sales, RBAC matrix, staff rank guards, router auth, every route file outside `createRouter`,
+cron / metrics / print-agent bearer checks, sessions, re-auth, owner recovery codes, desktop first-run setup.
+
+Baseline (SQLite, this machine): `npx vitest run tests/domain/payment-balance.test.ts tests/domain/split-billing.test.ts tests/domain/idempotency-refunds.test.ts`
+→ **3 files, 51 passed**.
+
+Findings that were checked and are NOT defects (historical leads, verified against current code):
+- Overpayment: the balance is re-checked in the transaction that makes a payment SUCCESS, with a compare-and-set on
+  the status; repricing (discount, quantity, line removal, voided line) refuses a total below what was collected;
+  merge / split refuse bills holding money; cancel refuses an order holding money.
+- Duplicates: idempotency keys on payments (actor + order + request hash) and refunds; equal-share labels held by one
+  collected payment; gateway refund ids unique; webhooks go through the same compare-and-set.
+- Sync: the desktop never decides a payment; cloud payments are mirrored as the cloud verified them.
+- Route perimeter: every route is authenticated unless `public: true` (two device-pairing routes); the 21 route files
+  outside `createRouter` resolve the session themselves or use constant-time bearer secrets that refuse when unset.
+- Sessions: hashed opaque tokens, absolute TTL (7 d), server-side idle revocation (15 min), polls do not extend a
+  session, the access context is rebuilt from the database on every request, deactivation revokes sessions, links and
+  recovery codes, password change revokes the other sessions.
+
+## Phase B — payment correctness (done)
+
+Confirmed defects fixed:
+1. **`scripts/ops/db-verify.mjs` reported a healthy database as corrupt** (PostgreSQL post-restore check):
+   `overpaidOrders` counted REFUNDED payments as collected, but the payment service frees a fully refunded part
+   (refund ₹40 before settlement, then ₹40 + ₹60 settle a ₹100 bill: ₹140 of rows, ₹100 held) — the state
+   `payment-balance.test.ts` itself creates. Now SUCCESS + PARTIAL only. Same fix in `scripts/ops/load-test.mjs`.
+2. **The same check flagged every manual sale** as "PAID but not covered": manual sales are PAID with no payment
+   rows (money declared at day close). Excluded (`source <> 'MANUAL'`).
+
+New:
+- `src/server/services/financialIntegrity.ts` — `findFinancialViolations(db, { organizationId, orderIds? })`, the
+  stored-state invariants in one place, engine-neutral, exact decimals (no database SUM): overpaid, refund_exceeds,
+  refund_status, paid_not_covered, refunded_not_empty, closed_holding, invoice_duplicate, invoice_missing,
+  nonpositive_amount. Each rule is the payment service's own, documented in the file header.
+- `tests/domain/payment-hardening.test.ts` (11 tests): concurrent refunds that together exceed the payment; one
+  refund sent three times with one key; refund key reused on another payment / amount; discount and quantity cut
+  racing a payment confirmation (4 rounds each); discount below collected; kitchen / cashier / manager money
+  permissions; cross-organization pay / verify / refund; the integrity check accepting legitimate states and catching
+  rows written behind the services' back.
+
+Results: `npx vitest run tests/domain/payment-hardening.test.ts` → **11 passed**. Scoped `tsc` over the new files and
+their imports → 0 errors.
+
+Business decisions required (not invented here):
+- **Discount limits per role.** Any role with `order.discount` (CASHIER, MANAGER and up) may discount up to the
+  subtotal; there is no per-role cap or approval. `docs/petpooja-gap-matrix.md` lists this as unknown.
+- **Refund reason.** Optional today (`refundSchema`). Required reasons would change the refund dialog and API.
+- **Gateway refund inside the database transaction** (`refundPayment`): the gateway is called while the transaction
+  is open (verification was moved outside; refunds were not). Cloud-only and no live gateway is enabled; revisit
+  before a live gateway (SBI) is switched on.
+
+Deferred: the race tests interleave for real only on PostgreSQL (SQLite has one writer) — run
+`tests/domain/payment-hardening.test.ts` in the PostgreSQL suite on the 16 GB machine.
+
+## Phase C — owner recovery, sessions, authorization (done)
+
+Confirmed gap fixed:
+- **An offline desktop Owner could start without any recovery factor.** Recovery codes existed but were only
+  suggested on the dashboard; a sole Owner who never generated them and has no working email (the normal desktop
+  case) had no way back in. A local "reset the owner on this computer" button was rejected: counter computers
+  usually share one Windows account with staff, so it would let an ordinary employee reset the Owner. Instead, first
+  run now issues the Owner's 10 recovery codes and the wizard shows them once; "Open RESTORA" stays disabled until
+  the Owner confirms they printed or wrote them down. A failure to issue them never undoes setup (the wizard says so
+  and the dashboard keeps asking). The codes are never logged (the log records the count).
+  - `desktop/runtime/firstRun.ts` (new; the bootstrap + starter menu + codes logic moved out of `dbtool.ts`),
+    `desktop/runtime/dbtool.ts`, `desktop/main/main.ts`, `desktop/static/setup.{html,js}`, `desktop/static/desktop.css`
+    (codes panel; printing prints the codes only).
+  - `tests/desktop/first-run.test.ts` (3 tests, throwaway databases): 10 distinct well-formed codes stored only as
+    owner-bound hashes, audited without the codes; a second first run refused with the codes untouched; a setup code
+    sets a new password, revokes every session, the old password fails, the code never works twice.
+  - Desktop E2E (`desktop/e2e/desktop.spec.ts`, `starter.spec.ts`) and `desktop/scripts/ui-tour.ts` updated to
+    confirm the codes; **not run here** (needs a desktop build).
+  - Bundle check: `dbtool` bundled with esbuild before and after — builds, 98 → 100 inputs, `next/server` was
+    already in the bundle.
+
+Results: `tests/desktop/first-run.test.ts` → **3 passed**; `tests/desktop/edition-boundary.test.ts` +
+`tests/auth/bootstrap.test.ts` → **31 passed**.
+
+External dependency (unchanged): email recovery needs a configured mail provider and a verified owner email.

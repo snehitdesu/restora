@@ -103,6 +103,12 @@ test("first run: setup wizard initializes the local database and owner", async (
     await setup.getByRole("button", { name: "Create restaurant" }).click();
     await expect(setup.getByRole("heading", { name: "RESTORA is ready" })).toBeVisible();
     await expect(setup.getByText(OWNER.email)).toBeVisible();
+    // The Owner's recovery codes are shown once; the app opens only after they are confirmed as kept.
+    const codes = setup.getByRole("list", { name: "Recovery codes" }).getByRole("listitem");
+    await expect(codes).toHaveCount(10);
+    for (const c of await codes.allTextContents()) expect(c).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$/);
+    await expect(setup.getByRole("button", { name: "Open RESTORA" })).toBeDisabled();
+    await setup.getByLabel(/I have printed or written down these codes/).check();
     await setup.getByRole("button", { name: "Open RESTORA" }).click();
 
     const page = await windowWhere(app, isApp);

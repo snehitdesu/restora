@@ -21,6 +21,7 @@ import { agentCaller, PrintAgent } from "./printAgent";
 import { applyOutcome, BackupLock, BackupScheduler, intervalHours, readStatusFile, secondaryStatus, writeStatusFile, type BackupOutcome, type BackupStatusFile } from "./backupSchedule";
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
+import type { FirstRunResult } from "../runtime/firstRun";
 
 const T0 = Date.now();
 /** A clean quit takes a backup unless one succeeded this recently (closing time is the backup that matters most). */
@@ -204,12 +205,20 @@ function runSetupWizard(tool: DbTool): Promise<void> {
       if (!v.ok) return { ok: false, message: "Please check the highlighted fields", fieldErrors: v.fieldErrors };
       creating = true;
       try {
-        const r = await tool.call<{ ownerEmail: string; starter: { items: number; tablesCreated: string[] } | { error: string } | null }>("bootstrap", { input: v.value, starterMenu });
+        const r = await tool.call<FirstRunResult>("bootstrap", { input: v.value, starterMenu });
         done = true;
         log.info(`First-run setup completed for ${r.ownerEmail}`);
         if (r.starter && "error" in r.starter) log.warn(`Coders' Cafe menu not imported: ${r.starter.error}`);
         else if (r.starter) log.info(`Coders' Cafe menu imported: ${r.starter.items} items, tables ${r.starter.tablesCreated.join(", ")}`);
-        return { ok: true, ownerEmail: r.ownerEmail, starterError: r.starter && "error" in r.starter ? r.starter.error : undefined };
+        // The recovery codes go to the wizard only (shown once); the log records how many, never the codes.
+        if ("error" in r.recovery) log.warn(`Owner recovery codes not issued: ${r.recovery.error}`);
+        else log.info(`Owner recovery codes issued: ${r.recovery.codes.length}`);
+        return {
+          ok: true,
+          ownerEmail: r.ownerEmail,
+          starterError: r.starter && "error" in r.starter ? r.starter.error : undefined,
+          recoveryCodes: "codes" in r.recovery ? r.recovery.codes : undefined,
+        };
       } catch (err) {
         const d = err instanceof DbToolError ? err.detail : { name: "Error", message: (err as Error).message };
         log.warn(`Setup rejected: ${d.name}`);

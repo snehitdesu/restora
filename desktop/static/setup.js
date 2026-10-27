@@ -93,8 +93,12 @@ form.addEventListener("submit", async (e) => {
     if (res && res.ok) {
       form.reset();
       $("owner-email").textContent = res.ownerEmail;
+      showRecoveryCodes(res.recoveryCodes);
       showStep(3);
-      if (res.starterError) setError(`The restaurant is ready, but the Coders' Cafe menu was not imported (${res.starterError}). You can import it later from Menu, Items.`);
+      const notes = [];
+      if (res.starterError) notes.push(`The restaurant is ready, but the Coders' Cafe menu was not imported (${res.starterError}). You can import it later from Menu, Items.`);
+      if (!res.recoveryCodes) notes.push("Recovery codes could not be created now. After signing in, open Account security and generate them before anything else.");
+      if (notes.length) setError(notes.join(" "));
       return;
     }
     clearFieldErrors();
@@ -115,7 +119,27 @@ form.addEventListener("submit", async (e) => {
   }
 });
 
-$("finish").addEventListener("click", () => window.aharosSetup.finish());
+// The Owner's recovery codes exist only in this window: "Open RESTORA" waits until they are confirmed as kept.
+function showRecoveryCodes(codes) {
+  const list = $("recovery-codes");
+  list.replaceChildren();
+  if (!Array.isArray(codes) || !codes.length) return;
+  for (const c of codes) {
+    const li = document.createElement("li");
+    li.textContent = c;
+    list.append(li);
+  }
+  $("recovery").hidden = false;
+  $("finish").disabled = true;
+}
+
+$("codes-saved").addEventListener("change", (e) => ($("finish").disabled = !e.target.checked));
+$("print-codes").addEventListener("click", () => window.print());
+$("finish").addEventListener("click", () => {
+  // The codes leave the page with the window; clear them first so nothing lingers in memory for longer than needed.
+  $("recovery-codes").replaceChildren();
+  window.aharosSetup.finish();
+});
 
 window.aharosSetup.defaults().then((d) => {
   form.elements.namedItem("timezone").value = d.timezone;
