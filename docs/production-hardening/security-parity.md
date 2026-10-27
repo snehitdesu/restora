@@ -38,8 +38,10 @@ scope preserved: no multi-outlet feature was added; a second outlet exists only 
 Codes: 16 characters from a 32-letter alphabet (80 bits from `randomBytes`), stored only as salted SHA-256 bound to the
 owner; redemption rate-limited per IP and per email **before** any lookup, a constant-shape lookup for unknown emails,
 compare-and-set one-time use, every session revoked, eligibility re-checked (active organization-wide Owner). Desktop
-first run issues them (Phase C). No master password or local reset exists. Lost codes and no mail provider: support
-procedure in `docs/owner-go-live-checklist.md` (re-issuing needs a signed-in Owner); no bypass was added.
+first run issues them (Phase C). No master password or local reset exists. Lost codes: procedure added to
+`docs/owner-go-live-checklist.md` ("If the Owner is locked out…": a second Owner's password link, email reset, else a
+vendor support case with identity check and a backup first); no bypass was added to the software. The vendor
+maintenance tool named there does not exist yet — EXTERNAL DEPENDENCY / decision.
 `npx vitest run tests/auth/owner-recovery.test.ts tests/desktop/first-run.test.ts` → **25 passed**.
 
 ## 3.4 Financial and reporting reconciliation

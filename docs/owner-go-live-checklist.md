@@ -252,3 +252,20 @@ published.** After the owner approves and commits the review work:
   and labels the sheet *LOCAL INVESTOR DEMO — NOT FOR CUSTOMER USE* and
   *LOCAL TEST — NOT FOR CUSTOMER PRINTING*. Never use
   `scripts/qr/demo-assets.ts` for the demo: its only allowed origin is Production.
+
+## If the Owner is locked out and no recovery code is left
+
+RESTORA has no master password and no "reset the owner on this computer" button (counter computers are shared with
+staff; such a button would let any employee take over). Use, in this order:
+
+1. **Another Owner** of the restaurant signs in and issues a password link for the locked-out Owner (Staff → the
+   person → Password link). Owners can manage other Owners; managers and admins cannot.
+2. **Email reset**, if a mail provider and a verified Owner email were configured.
+3. **Neither available:** this is a support case, not an in-app action. The software vendor's support verifies the
+   Owner's identity against the restaurant's registration documents, then, on the restaurant computer, with the Owner
+   present: takes a verified backup first, and sets a new Owner password directly in the local database with the
+   vendor's maintenance tool. All sessions are revoked by the next sign-in rules; the Owner then generates new recovery
+   codes immediately. Record who did it, when, and why.
+
+Prevention: keep the printed recovery codes somewhere safe away from the counter, and add a second Owner account for a
+trusted partner if there is one.
