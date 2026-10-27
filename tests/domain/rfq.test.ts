@@ -15,7 +15,7 @@ import { type AccessContext, ConflictError, ForbiddenError, NotFoundError, Valid
 import { D, num } from "@/domain/money";
 import {
   createRfq, createRfqFromIndent, updateRfq, inviteRfqSuppliers, removeRfqSupplier, issueRfq, markRfqShared, markRfqDeclined, recordRfqQuote,
-  getRfq, compareRfq, awardRfq, convertRfqToPurchaseOrders, cancelRfq, exportRfqCsv, listRfqs,
+  getRfq, compareRfq, awardRfq, convertRfqToPurchaseOrders, cancelRfq, exportRfqCsv, listRfqs, allocateQuoteCharges, previewRfqConversion,
 } from "@/server/services/rfq";
 import { transitionPurchaseOrder, transitionIndent, createGRN, postGRN } from "@/server/services/procurement";
 import { saveProcurementRules } from "@/server/services/procurementRules";
@@ -366,5 +366,47 @@ describe("X. cancelling, permissions and tenants", () => {
     const after = await getRfq(prisma, storeA, r.id);
     expect(after).toEqual(before);
     expect(num(after.awards[0].rate)).toBe(199.995);
+  });
+});
+
+describe("Q. quotation charges on the purchase orders (hardening 1.4)", () => {
+  async function partlyAwarded(reference: string) {
+    const v = await vendor("Charges");
+    const r = await issued([v]);
+    // Goods 2000 (chicken) + 2000 (cheese) = 4000 quoted, 5 % tax; freight 300 and a 100 discount for the whole quotation.
+    const q = await quote(r, v, [{ m: chicken, qty: 10, price: 200 }, { m: cheese, qty: 5, price: 400 }], { freight: 300, discount: 100, reference });
+    const chickenLine = q.lines.find((l) => l.rfqLineId === lineOf(r, chicken).id)!;
+    await awardRfq(mgrA, r.id, { awards: [{ quoteLineId: chickenLine.id }] }); // only half of the quotation's goods
+    return { r, v };
+  }
+
+  it("Q1 the pure rule: full award as quoted; part award prorated or as quoted only when chosen, otherwise unresolved", () => {
+    const quoteCharges = { freight: D(300), discount: D(100) };
+    expect(allocateQuoteCharges(quoteCharges, D(4000), D(4000))).toMatchObject({ partial: false, basis: "AS_QUOTED", freight: 300, discount: 100, needsDecision: false });
+    expect(allocateQuoteCharges(quoteCharges, D(4000), D(4000), "PRORATED")).toMatchObject({ basis: "AS_QUOTED" }); // a full award is never prorated
+    expect(allocateQuoteCharges(quoteCharges, D(4000), D(2000))).toMatchObject({ partial: true, basis: "UNRESOLVED", freight: null, discount: null, needsDecision: true });
+    expect(allocateQuoteCharges(quoteCharges, D(3000), D(1000), "PRORATED")).toMatchObject({ basis: "PRORATED", freight: 100, discount: 33.33 });
+    expect(allocateQuoteCharges(quoteCharges, D(4000), D(2000), "AS_QUOTED")).toMatchObject({ basis: "AS_QUOTED", freight: 300, discount: 100 });
+    expect(allocateQuoteCharges({ freight: D(0), discount: D(0) }, D(4000), D(2000))).toMatchObject({ basis: "NONE", needsDecision: false });
+  });
+
+  it("Q2 a part award with no decision is raised UNRESOLVED (no invented figure); the preview says a decision is needed", async () => {
+    const { r, v } = await partlyAwarded("QF-1");
+    const preview = await previewRfqConversion(prisma, storeA, r.id);
+    expect(preview.suppliers).toEqual([expect.objectContaining({ vendorId: v, quotedGoods: 4000, awardedGoods: 2000, partial: true, basis: "UNRESOLVED", needsDecision: true, freight: null })]);
+    const [po] = (await convertRfqToPurchaseOrders(storeA, r.id)).purchaseOrders;
+    expect(num(po.total)).toBe(2100); // goods + tax only: the charges are not stock lines
+    expect(po.notes).toMatch(/UNRESOLVED CHARGES: quotation QF-1 has freight ₹300\.00 and a discount of ₹100\.00 for the whole quotation, but only ₹2000\.00 of its ₹4000\.00 was awarded/);
+    expect(po.notes).not.toMatch(/Expected payable/);
+  });
+
+  it("Q3 the buyer's decision: prorated by goods value, stated with the expected payable and audited", async () => {
+    const { r, v } = await partlyAwarded("QF-2");
+    await expect(convertRfqToPurchaseOrders(storeA, r.id, { charges: { "not-awarded": "PRORATED" } })).rejects.toThrow(ValidationError);
+    await expect(convertRfqToPurchaseOrders(storeA, r.id, { charges: { [v]: "HALF" } } as never)).rejects.toThrow();
+    const [po] = (await convertRfqToPurchaseOrders(storeA, r.id, { charges: { [v]: "PRORATED" } })).purchaseOrders;
+    expect(po.notes).toMatch(/prorated to the ₹2000\.00 of ₹4000\.00 awarded: freight ₹150\.00 of ₹300\.00, discount ₹50\.00 of ₹100\.00\. Expected payable ₹2200\.00 \(PO total ₹2100\.00 \+ freight ₹150\.00 − discount ₹50\.00\)/);
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "PurchaseOrder", entityId: po.id, action: "CREATE" } });
+    expect(JSON.parse(audit.after as string)).toMatchObject({ charges: { basis: "PRORATED", partial: true, freight: 150, discount: 50, quotedGoods: 4000, awardedGoods: 2000 } });
   });
 });

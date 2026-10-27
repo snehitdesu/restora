@@ -10,7 +10,7 @@ import { computeReorder, raiseReorderPurchaseOrders, raiseReorderIndent } from "
 import { listReplenishmentAlerts, evaluateReplenishmentNow, snoozeReplenishmentAlert, unsnoozeReplenishmentAlert } from "@/server/services/replenishmentAlerts";
 import {
   listRfqs, getRfq, compareRfq, exportRfqCsv, createRfq, createRfqFromIndent, updateRfq, inviteRfqSuppliers, removeRfqSupplier, issueRfq,
-  markRfqShared, markRfqDeclined, recordRfqQuote, awardRfq, convertRfqToPurchaseOrders, cancelRfq,
+  markRfqShared, markRfqDeclined, recordRfqQuote, awardRfq, convertRfqToPurchaseOrders, previewRfqConversion, cancelRfq,
 } from "@/server/services/rfq";
 import { getProcurementRules, saveProcurementRules } from "@/server/services/procurementRules";
 import { can } from "@/server/auth/rbac";
@@ -54,6 +54,8 @@ export const { GET, POST } = createRouter([
   { method: "GET", path: "rfqs", handler: ({ ctx, query }) => listRfqs(prisma, ctx, query) },
   { method: "GET", path: "rfqs/:id", handler: ({ ctx, params }) => getRfq(prisma, ctx, params.id) },
   { method: "GET", path: "rfqs/:id/compare", handler: ({ ctx, params }) => compareRfq(prisma, ctx, params.id) },
+  // What converting will raise, per supplier, and how each quotation's freight / discount will be treated.
+  { method: "GET", path: "rfqs/:id/conversion", handler: ({ ctx, params }) => previewRfqConversion(prisma, ctx, params.id) },
   {
     method: "GET", path: "rfqs/:id/export", handler: async ({ ctx, params, query }) => {
       const { csv, filename } = await exportRfqCsv(prisma, ctx, params.id, z.object({ vendorId: z.string().min(1).optional() }).parse(query).vendorId);
@@ -78,7 +80,7 @@ export const { GET, POST } = createRouter([
   { method: "POST", path: "rfqs/:id/issue", handler: ({ ctx, params, body }) => issueRfq(ctx, params.id, (body ?? {}) as never) },
   { method: "POST", path: "rfqs/:id/quotes", handler: ({ ctx, params, body, req }) => recordRfqQuote(ctx, params.id, body as never, idemKey(req)) },
   { method: "POST", path: "rfqs/:id/award", handler: ({ ctx, params, body }) => awardRfq(ctx, params.id, body as never) },
-  { method: "POST", path: "rfqs/:id/purchase-orders", handler: ({ ctx, params }) => convertRfqToPurchaseOrders(ctx, params.id) },
+  { method: "POST", path: "rfqs/:id/purchase-orders", handler: ({ ctx, params, body }) => convertRfqToPurchaseOrders(ctx, params.id, (body ?? {}) as never) },
   { method: "POST", path: "rfqs/:id/cancel", handler: ({ ctx, params, body }) => cancelRfq(ctx, params.id, body as never) },
   { method: "POST", path: "rfqs/:id/suppliers/:vendorId/remove", handler: ({ ctx, params }) => removeRfqSupplier(ctx, params.id, params.vendorId) },
   { method: "POST", path: "rfqs/:id/suppliers/:vendorId/shared", handler: ({ ctx, params, body }) => markRfqShared(ctx, params.id, params.vendorId, body as never) },

@@ -416,8 +416,8 @@ describe("order state safety", () => {
     await expect(addOrderItem(cashier, o.id, { menuItemId: naan, qty: 1 })).rejects.toBeInstanceOf(ValidationError);
     await expect(createPayment(cashier, o.id, { method: "CASH", amount: 1 })).rejects.toThrow(/PAID order/); // no overpayment
     // PAID -> REFUNDED only via refunds; once REFUNDED nothing can be edited.
-    await refundPayment(manager, part.id, { amount: 500 });
-    await refundPayment(manager, rest.id, { amount: 25 });
+    await refundPayment(manager, part.id, { reason: "Guest refund (test)", amount: 500 });
+    await refundPayment(manager, rest.id, { reason: "Guest refund (test)", amount: 25 });
     expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("REFUNDED");
     await expect(updateOrderItem(cashier, o.items[0].id, { notes: "x" })).rejects.toThrow(/closed/);
     const bill = await getOrderBill(prisma, cashier, o.id);

@@ -193,7 +193,7 @@ describe("no privilege gain through re-auth", () => {
     await login(ownerId);
     const { paymentId } = await paidOrder();
     await login(cashierId);
-    const refund = await api(`/api/payments/${paymentId}/refund`, { method: "POST", body: { amount: 10 } }).then(unexpected, (e: ApiError) => e);
+    const refund = await api(`/api/payments/${paymentId}/refund`, { method: "POST", body: { amount: 10, reason: "Guest complaint" } }).then(unexpected, (e: ApiError) => e);
     // The cashier's role lacks payment.refund: RBAC answers before or after the gate, never success.
     // The gate asks first; the cashier's own password is accepted, then RBAC refuses the retry.
     expect(refund.status).toBe(403);

@@ -211,17 +211,38 @@ describe("finance", () => {
 
   it("refunds reuse one idempotency key across retries of the same dialog", async () => {
     let attempt = 0;
-    state.routes = { "GET /api/finance/payments": () => ({ items: [payment], nextCursor: null }), "POST /api/payments/p1/refund": () => (++attempt === 1 ? fail(503, "ProviderUnavailable", "Gateway timeout") : {}) };
+    state.routes = { "GET /api/finance/payments": () => ({ items: [payment], nextCursor: null }), "GET /api/payments/gateway-refunds": () => [], "POST /api/payments/p1/refund": () => (++attempt === 1 ? fail(503, "ProviderUnavailable", "Gateway timeout") : {}) };
     renderAs(<PaymentsScreen />, ["finance.view", "payment.refund"]);
     await userEvent.click(await screen.findByRole("button", { name: "Refund" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText(/Amount/)).toHaveValue(400); // server amount − refunded
+    // A reason is required: the form does not submit without one.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Refund" }));
+    expect(posts()).toHaveLength(0);
+    await userEvent.type(within(dialog).getByLabelText(/Reason/), "Cold food");
     await userEvent.click(within(dialog).getByRole("button", { name: "Refund" }));
     await within(dialog).findByRole("alert");
     await userEvent.click(within(dialog).getByRole("button", { name: "Refund" }));
     await waitFor(() => expect(posts()).toHaveLength(2));
     expect(posts()[0].body.idempotencyKey).toBeTruthy();
     expect(posts()[1].body.idempotencyKey).toBe(posts()[0].body.idempotencyKey);
+    expect(posts()[0].body.reason).toBe("Cold food");
+  });
+
+  it("a refund the gateway did not confirm is listed for a check and settled with the gateway's reference", async () => {
+    const unconfirmed = { id: "gr1", paymentId: "p1", provider: "razorpay", amount: 250, reason: "Wrong dish", status: "UNKNOWN", needsCheck: true, providerRef: null, lastError: "Provider did not answer in time", attempts: 1, createdAt: at, requestedBy: "Asha", resolvedBy: null, resolvedAt: null, resolutionNote: null, canRetry: false };
+    state.routes = { "GET /api/finance/payments": () => ({ items: [payment], nextCursor: null }), "GET /api/payments/gateway-refunds": () => [unconfirmed], "POST /api/payments/gateway-refunds/gr1/resolve": () => ({}) };
+    renderAs(<PaymentsScreen />, ["finance.view", "payment.refund"]);
+    const panel = await screen.findByRole("region", { name: /Refunds needing a check/ });
+    expect(within(panel).getByText("Provider did not answer in time")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Ask again" })).not.toBeInTheDocument(); // razorpay: not safe to repeat
+    await userEvent.click(within(panel).getByRole("button", { name: "Settle" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText(/Gateway refund reference/), "rfnd_123");
+    await userEvent.type(within(dialog).getByLabelText(/What you checked/), "Razorpay dashboard shows it processed");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Settle" }));
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/payments/gateway-refunds/gr1/resolve")).toBe(true));
+    expect(posts().find((p) => p.path === "/api/payments/gateway-refunds/gr1/resolve")!.body).toEqual({ outcome: "REFUNDED", providerRef: "rfnd_123", note: "Razorpay dashboard shows it processed" });
   });
 
   it("refund is not offered without payment.refund", async () => {

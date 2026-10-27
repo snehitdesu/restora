@@ -144,7 +144,7 @@ describe("route tables: re-auth cannot be bypassed by duplicates or ordering", (
  * placeholder id) — proving the gate, not RBAC or validation, refused it.
  */
 const SENSITIVE: Array<{ name: string; mod: object; method: string; path: string; scope: keyof typeof REAUTH_SCOPES; body?: unknown; passes?: number[] }> = [
-  { name: "refund", mod: Payments, method: "POST", path: "nope-payment/refund", scope: "payment.refund", body: { amount: 1 } },
+  { name: "refund", mod: Payments, method: "POST", path: "nope-payment/refund", scope: "payment.refund", body: { amount: 1, reason: "Guest complaint" } },
   { name: "order void/cancel", mod: Orders, method: "POST", path: "nope-order/cancel", scope: "order.void", body: { reason: "test void" } },
   { name: "kitchen-voided item off the bill", mod: Orders, method: "POST", path: "items/nope-item/remove-voided", scope: "order.void_item", body: { reason: "kitchen voided", wasted: false } },
   { name: "purchase bill cancel", mod: Procurement, method: "POST", path: "bills/nope-bill/cancel", scope: "finance.void" },
@@ -327,7 +327,7 @@ describe("step-up re-authentication on every sensitive endpoint", () => {
     const { paymentId } = await paidOrder(ownerToken);
     const token = await login(cashierId);
     expect((await reauth(token, "payment.refund")).status).toBe(200);
-    const res = await call(Payments, "POST", `${paymentId}/refund`, { token, body: { amount: 10 } });
+    const res = await call(Payments, "POST", `${paymentId}/refund`, { token, body: { amount: 10, reason: "Guest complaint" } });
     expect(res.status).toBe(403);
     expect(res.json.error.code).toBe("ForbiddenError");
     expect(await prisma.refund.count({ where: { paymentId } })).toBe(0);
@@ -355,7 +355,7 @@ describe("step-up re-authentication on every sensitive endpoint", () => {
     const orderId = await openOrder(ownerToken);
     const token = await login(foreignOwnerId);
     await reauth(token, "payment.refund");
-    expect((await call(Payments, "POST", `${paymentId}/refund`, { token, body: { amount: 10 } })).status).toBe(404);
+    expect((await call(Payments, "POST", `${paymentId}/refund`, { token, body: { amount: 10, reason: "Guest complaint" } })).status).toBe(404);
     await reauth(token, "order.void");
     expect((await call(Orders, "POST", `${orderId}/cancel`, { token, body: { reason: "cross tenant" } })).status).toBe(404);
     expect(await prisma.refund.count({ where: { paymentId } })).toBe(0);

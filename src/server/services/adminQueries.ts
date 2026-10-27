@@ -267,7 +267,10 @@ export async function listRefunds(db: PrismaClient, ctx: AccessContext, input: z
     ...cursorArgs(f.cursor),
     include: { payment: { select: { method: true, orderId: true, order: { select: { invoiceNo: true } } } } },
   });
-  return paged(rows.map(({ idempotencyKey: _k, ...r }) => ({ ...r, amount: num(r.amount) })), f.take);
+  // Who issued each refund (null: the system, e.g. a gateway webhook or an aggregator cancellation).
+  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } });
+  const name = new Map(users.map((u) => [u.id, u.name]));
+  return paged(rows.map(({ idempotencyKey: _k, ...r }) => ({ ...r, amount: num(r.amount), actorName: r.actorId ? name.get(r.actorId) ?? null : null })), f.take);
 }
 
 const pettyQ = pageInput.merge(range).extend({ outletId: z.string().min(1) });

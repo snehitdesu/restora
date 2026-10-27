@@ -1221,6 +1221,49 @@ model Refund {
   @@index([organizationId, outletId])
 }
 
+/// A refund asked of a payment gateway (payment.ts refundPayment). Recorded, in its own transaction, BEFORE the gateway is
+/// called; the gateway is called with no database transaction open; the Refund row (the books) is written only once the
+/// gateway's answer is a success. Until then the row reserves its amount, so no other refund of the payment can exceed it.
+/// PENDING  = being asked now (or the process stopped mid-call: treated as UNKNOWN once older than the call deadline)
+/// SUCCEEDED = the gateway refunded; refundId is the Refund row
+/// FAILED   = the gateway refused it (no money moved); the reservation is released
+/// UNKNOWN  = the gateway may or may not have refunded (timeout, lost answer, crash). Never assumed either way: retried
+///            only for a provider that dedupes refunds by key, otherwise settled by staff against the gateway's records.
+model GatewayRefund {
+  id             String    @id @default(cuid())
+  organizationId String
+  outletId       String
+  paymentId      String
+  provider       String
+  amount         Decimal
+  reason         String
+  /// Client Idempotency-Key of the refund request (a retried submit finds this row).
+  idempotencyKey String?
+  /// The key sent to the gateway: one per refund, reused by every retry of it.
+  gatewayKey     String
+  status         String    @default("PENDING") // PENDING | SUCCEEDED | FAILED | UNKNOWN
+  /// The gateway's refund id, once known.
+  providerRef    String?
+  /// The Refund row written when it succeeded.
+  refundId       String?
+  /// Why the last attempt failed or is unknown (secret-free, from IntegrationError).
+  lastError      String?
+  attempts       Int       @default(0)
+  attemptedAt    DateTime?
+  actorId        String?
+  /// Staff who settled an UNKNOWN refund by hand, and what they saw at the gateway.
+  resolvedById   String?
+  resolvedAt     DateTime?
+  resolutionNote String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([organizationId, idempotencyKey])
+  @@unique([organizationId, gatewayKey])
+  @@index([paymentId])
+  @@index([organizationId, outletId, status])
+}
+
 // ============================================================
 // KOT / KDS
 // ============================================================
@@ -2895,6 +2938,22 @@ model CampaignRecipient {
 
   @@unique([campaignId, customerId])
   @@index([organizationId, customerId])
+}
+
+/// Staff discount limits, per organization (orderDiscountPolicy.ts). Not enforced until the Owner turns `enforced` on:
+/// with no row, or enforced = false, any holder of order.discount may discount up to the bill, as before. When enforced,
+/// the staff discount on a bill (line + order discounts, less an applied coupon) as a percentage of its value before
+/// discounts may not rise above the highest limit of the roles the person holds at that outlet; a larger discount is
+/// applied by someone whose limit covers it. Owners are never limited.
+model DiscountPolicy {
+  organizationId String   @id
+  enforced       Boolean  @default(false)
+  cashierMaxPct  Decimal  @default(5)
+  managerMaxPct  Decimal  @default(20)
+  /// ADMIN and AREA_MANAGER.
+  adminMaxPct    Decimal  @default(100)
+  updatedById    String?
+  updatedAt      DateTime @updatedAt
 }
 
 /// Approval rules for purchase orders, per organization (audit PP-07). Both limits are optional; with neither set every

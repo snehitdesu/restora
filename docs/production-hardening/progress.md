@@ -236,3 +236,22 @@ RC.5 version decision before any desktop build.
 
 d17c5d3 payments · cffb583 desktop first-run recovery codes · 43c92a5 reservations · bef38c1 durable backups ·
 c6418ff POS / KDS · (this record + docs/security.md: next commit).
+
+---
+
+# Second pass — Batches 1–5 (2026-10-27, continued)
+
+Same worktree and branch; starting HEAD `3576cc9` (the 7 commits above present). Uncommitted on arrival: the same
+`scripts/ops/*.mjs` CRLF stat noise (left alone). Machine: 7.7 GB RAM, 0.7–0.9 GB free; 195 GB disk free. Same
+resource rule (one sequential vitest run at a time, scoped `tsc`, no build / Playwright / Electron / PostgreSQL).
+
+## Batch 1 — financial integrity (done; details in `financial-integrity.md`)
+
+| Item | Finding | Status |
+|---|---|---|
+| 1.1 gateway refund inside the DB transaction | CONFIRMED BUG | fixed: GatewayRefund request → gateway outside any tx → books; UNKNOWN / FAILED / retry-when-idempotent / settle-by-hand; VERIFIED (SQLite) |
+| 1.2 refund reason | decision default applied | required (3–500 chars) on every refund, shown with who refunded; VERIFIED (SQLite + jsdom) |
+| 1.3 per-role discount limits | BUSINESS DECISION REQUIRED | framework + Owner settings API, NOT enforced by default; VERIFIED (SQLite) |
+| 1.4 RFQ freight / discount on part awards | CONFIRMED DESIGN RISK | explicit AS_QUOTED / PRORATED / UNRESOLVED; VERIFIED (SQLite); charge columns on POs / bills DEFERRED (decision) |
+| 1.5 reconciliation | — | two new integrity rules for gateway refund requests; VERIFIED (SQLite) |
+| PostgreSQL migration + suite for the above | — | IMPLEMENTED / NOT VERIFIED on PostgreSQL |

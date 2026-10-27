@@ -85,7 +85,7 @@ describe("gateway refunds", () => {
 
   it("a locally initiated refund executes at the gateway and its webhook is not applied twice", async () => {
     const p = await gatewayPayment("gw1");
-    const { refund } = await refundPayment(ctx, p.id, { amount: 200, idempotencyKey: `rk-${RUN}-1` });
+    const { refund } = await refundPayment(ctx, p.id, { reason: "Guest refund (test)", amount: 200, idempotencyKey: `rk-${RUN}-1` });
     expect(refund.providerRef).toMatch(/^mockrf_/);
     const res = await refundEvent("re1", "gw1", refund.providerRef!, 200);
     expect(res.status).toBe("DUPLICATE");
@@ -131,7 +131,7 @@ describe("gateway refunds", () => {
 
   it("cash refunds never touch the gateway", async () => {
     const p = await gatewayPayment("cash1", 300, "CASH");
-    const { refund } = await refundPayment(ctx, p.id, { amount: 100 });
+    const { refund } = await refundPayment(ctx, p.id, { reason: "Guest refund (test)", amount: 100 });
     expect(refund.providerRef).toBeNull();
   });
 });

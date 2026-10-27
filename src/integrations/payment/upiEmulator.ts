@@ -36,6 +36,8 @@ export const upiReference = (paymentId: string) => `RST${paymentId}`.slice(0, 35
 export class UpiEmulatorPaymentProvider implements PaymentProvider {
   readonly name = "upi_emulator";
   readonly mode: IntegrationMode = "MOCK";
+  /** The emulated bank returns the earlier refund for a repeated refundKey (tests/support/upiBankEmulator.ts). */
+  readonly refundIdempotent = true;
   private readonly base?: string;
   private readonly apiKey?: string;
   private readonly merchantId?: string;

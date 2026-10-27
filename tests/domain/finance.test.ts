@@ -128,21 +128,21 @@ describe("refunds", () => {
     const { orderId, paymentId } = await paidOrder(outletB, 1000, "UPI");
     const ledgerBefore = await prisma.inventoryLedger.count({ where: { outletId: outletB } });
 
-    const r1 = await refundPayment(ctx, paymentId, { amount: 300, idempotencyKey: `rf-1-${RUN}` });
+    const r1 = await refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 300, idempotencyKey: `rf-1-${RUN}` });
     expect(r1.payment.status).toBe("PARTIAL");
-    const replay = await refundPayment(ctx, paymentId, { amount: 300, idempotencyKey: `rf-1-${RUN}` });
+    const replay = await refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 300, idempotencyKey: `rf-1-${RUN}` });
     expect(replay).toMatchObject({ duplicate: true });
     expect(replay.refund.id).toBe(r1.refund.id);
-    await expect(refundPayment(ctx, paymentId, { amount: 50, idempotencyKey: `rf-1-${RUN}` })).rejects.toBeInstanceOf(ValidationError);
+    await expect(refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 50, idempotencyKey: `rf-1-${RUN}` })).rejects.toBeInstanceOf(ValidationError);
 
-    await refundPayment(ctx, paymentId, { amount: 300, idempotencyKey: `rf-2-${RUN}` });
-    await expect(refundPayment(ctx, paymentId, { amount: 400.01 })).rejects.toBeInstanceOf(ValidationError); // 400 left
+    await refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 300, idempotencyKey: `rf-2-${RUN}` });
+    await expect(refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 400.01 })).rejects.toBeInstanceOf(ValidationError); // 400 left
     expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe("PAID"); // partial refunds keep it PAID
 
-    const last = await refundPayment(ctx, paymentId, { amount: 400 });
+    const last = await refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 400 });
     expect(last.payment.status).toBe("REFUNDED");
     expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe("REFUNDED");
-    await expect(refundPayment(ctx, paymentId, { amount: 1 })).rejects.toBeInstanceOf(ValidationError);
+    await expect(refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 1 })).rejects.toBeInstanceOf(ValidationError);
 
     expect(await prisma.refund.count({ where: { paymentId } })).toBe(3);
     expect(await prisma.auditLog.count({ where: { entityType: "Payment", entityId: paymentId, action: "REFUND" } })).toBe(3);
@@ -151,9 +151,9 @@ describe("refunds", () => {
 
   it("refund permissions and scope", async () => {
     const { paymentId } = await paidOrder(outletA, 200);
-    await expect(refundPayment(mgrB, paymentId, { amount: 10 })).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(refundPayment(member("CASHIER", outletA), paymentId, { amount: 10 })).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(refundPayment(org2, paymentId, { amount: 10 })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(refundPayment(mgrB, paymentId, { reason: "Guest refund (test)", amount: 10 })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(refundPayment(member("CASHIER", outletA), paymentId, { reason: "Guest refund (test)", amount: 10 })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(refundPayment(org2, paymentId, { reason: "Guest refund (test)", amount: 10 })).rejects.toBeInstanceOf(NotFoundError);
   });
 });
 
@@ -163,7 +163,7 @@ describe("cash drawer and daily closing", () => {
     await expect(openCashDrawer(ctx, { outletId: outletC, openingFloat: 0 })).rejects.toBeInstanceOf(ValidationError);
     const { paymentId } = await paidOrder(outletC, 800);
     await paidOrder(outletC, 450, "UPI"); // not cash
-    await refundPayment(ctx, paymentId, { amount: 100 });
+    await refundPayment(ctx, paymentId, { reason: "Guest refund (test)", amount: 100 });
     const closed = await closeCashDrawer(ctx, session.id, 2700);
     expect(closed).toMatchObject({ expectedCash: 2700, variance: 0 });
     expect(await prisma.anomaly.count({ where: { entityType: "CashDrawerSession", entityId: session.id } })).toBe(0);

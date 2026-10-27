@@ -56,7 +56,7 @@ describe("PH1. refunds racing each other", () => {
   it("two refunds that each fit but together exceed the payment: one is applied, the other refused, one credit note", async () => {
     const o = await order();
     const p = await paid(o.id, 100);
-    const results = await Promise.allSettled([refundPayment(manager, p.id, { amount: 60, reason: "a" }), refundPayment(manager, p.id, { amount: 60, reason: "b" })]);
+    const results = await Promise.allSettled([refundPayment(manager, p.id, { amount: 60, reason: "Refund a" }), refundPayment(manager, p.id, { amount: 60, reason: "Refund b" })]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
     expect(refused.reason).toBeInstanceOf(ValidationError);
@@ -71,7 +71,7 @@ describe("PH1. refunds racing each other", () => {
     const o = await order();
     const p = await paid(o.id, 100);
     const key = `rf-same-${RUN}`;
-    const results = await Promise.all([1, 2, 3].map(() => refundPayment(manager, p.id, { amount: 25, idempotencyKey: key })));
+    const results = await Promise.all([1, 2, 3].map(() => refundPayment(manager, p.id, { reason: "Guest refund (test)", amount: 25, idempotencyKey: key })));
     expect(new Set(results.map((r) => r.refund.id)).size).toBe(1);
     expect(results.filter((r) => !r.duplicate)).toHaveLength(1);
     expect(await prisma.refund.count({ where: { paymentId: p.id } })).toBe(1);
@@ -84,9 +84,9 @@ describe("PH1. refunds racing each other", () => {
     const pa = await paid(a.id, 100);
     const pb = await paid(b.id, 100);
     const key = `rf-reuse-${RUN}`;
-    await refundPayment(manager, pa.id, { amount: 10, idempotencyKey: key });
-    await expect(refundPayment(manager, pb.id, { amount: 10, idempotencyKey: key })).rejects.toThrow(/already used for a different refund/);
-    await expect(refundPayment(manager, pa.id, { amount: 11, idempotencyKey: key })).rejects.toThrow(/already used for a different refund/);
+    await refundPayment(manager, pa.id, { reason: "Guest refund (test)", amount: 10, idempotencyKey: key });
+    await expect(refundPayment(manager, pb.id, { reason: "Guest refund (test)", amount: 10, idempotencyKey: key })).rejects.toThrow(/already used for a different refund/);
+    await expect(refundPayment(manager, pa.id, { reason: "Guest refund (test)", amount: 11, idempotencyKey: key })).rejects.toThrow(/already used for a different refund/);
     expect(await prisma.refund.count({ where: { paymentId: pb.id } })).toBe(0);
     await clean([a.id, b.id]);
   });
@@ -134,9 +134,9 @@ describe("PH3. who may move money", () => {
     const p = await createPayment(cashier, o.id, { method: "CASH", amount: 100 });
     await expect(verifyPayment(kitchen, p.id)).rejects.toBeInstanceOf(ForbiddenError);
     await verifyPayment(cashier, p.id);
-    await expect(refundPayment(cashier, p.id, { amount: 10 })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(refundPayment(cashier, p.id, { reason: "Guest refund (test)", amount: 10 })).rejects.toBeInstanceOf(ForbiddenError);
     expect(await prisma.refund.count({ where: { paymentId: p.id } })).toBe(0);
-    await refundPayment(manager, p.id, { amount: 10 });
+    await refundPayment(manager, p.id, { reason: "Guest refund (test)", amount: 10 });
     await clean([o.id]);
   });
 
@@ -148,7 +148,7 @@ describe("PH3. who may move money", () => {
     const p = await paid(o.id, 40);
     await expect(createPayment(outsider, o.id, { method: "CASH", amount: 10 })).rejects.toThrow(/Order not found/);
     await expect(verifyPayment(outsider, p.id)).rejects.toThrow(/Payment not found/);
-    await expect(refundPayment(outsider, p.id, { amount: 10 })).rejects.toThrow(/Payment not found/);
+    await expect(refundPayment(outsider, p.id, { reason: "Guest refund (test)", amount: 10 })).rejects.toThrow(/Payment not found/);
     expect(await prisma.refund.count({ where: { paymentId: p.id } })).toBe(0);
   });
 });
@@ -158,7 +158,7 @@ describe("PH4. the stored-state check (financialIntegrity)", () => {
     // A ₹40 part refunded in full frees its share: ₹40 + ₹60 then settle the ₹100 bill (₹140 of payment rows, ₹100 held).
     const a = await order();
     const part = await paid(a.id, 40);
-    await refundPayment(manager, part.id, { amount: 40 });
+    await refundPayment(manager, part.id, { reason: "Guest refund (test)", amount: 40 });
     await paid(a.id, 40, "CARD");
     await paid(a.id, 60, "UPI");
     expect((await prisma.order.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("PAID");
@@ -166,7 +166,7 @@ describe("PH4. the stored-state check (financialIntegrity)", () => {
     const b = await order();
     const first = await paid(b.id, 50);
     await paid(b.id, 50, "UPI");
-    await refundPayment(manager, first.id, { amount: 50 });
+    await refundPayment(manager, first.id, { reason: "Guest refund (test)", amount: 50 });
     expect((await prisma.order.findUniqueOrThrow({ where: { id: b.id } })).status).toBe("PAID");
     await clean([a.id, b.id]);
   });
@@ -198,10 +198,10 @@ describe("PH5. the order list says what is collected", () => {
     const o = await order(100);
     for (let i = 0; i < 2; i++) await paid(o.id, 33.33);
     const third = await paid(o.id, 10);
-    await refundPayment(manager, third.id, { amount: 10 }); // REFUNDED: holds nothing
+    await refundPayment(manager, third.id, { reason: "Guest refund (test)", amount: 10 }); // REFUNDED: holds nothing
     await createPayment(ctx, o.id, { method: "UPI", amount: 20 }); // PENDING: holds nothing yet
     const partial = await paid(o.id, 5);
-    await refundPayment(manager, partial.id, { amount: 2 }); // PARTIAL: counted at full amount (the balance rule)
+    await refundPayment(manager, partial.id, { reason: "Guest refund (test)", amount: 2 }); // PARTIAL: counted at full amount (the balance rule)
     const { items } = await listOrders(prisma, ctx, { outletId, active: true, take: 200 });
     const row = items.find((r) => r.id === o.id)!;
     expect(row.paid).toBe("71.66");

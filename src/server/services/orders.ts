@@ -24,6 +24,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan } from "@/server/auth/rbac";
 import { repriceAppliedCoupon } from "@/server/services/couponPricing";
 import { writeAudit } from "@/server/audit/log";
+import { discountGuardTx } from "@/server/services/orderDiscountPolicy";
 import { D, dMul, dDiv, money, moneyAmount } from "@/domain/money";
 import { priceMenuSelection } from "@/server/services/menu";
 import { createKOTsForOrder } from "@/server/services/kot";
@@ -442,6 +443,7 @@ export function updateOrderItem(
     if (patch.qty !== undefined && !D(patch.qty).eq(D(item.qty)) && item.kotItems.some((k) => k.kot.status !== "CANCELLED")) {
       throw new ValidationError("This item was already sent to the kitchen; its quantity cannot be changed");
     }
+    const guard = await discountGuardTx(tx, ctx, item.orderId, item.outletId);
     await tx.orderItem.update({
       where: { id: orderItemId },
       data: {
@@ -452,8 +454,9 @@ export function updateOrderItem(
     });
     const updated = await recomputeTotals(tx, item.orderId);
     await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
+    const policy = await guard.check();
     if (discountChanges) {
-      await writeAudit(tx, ctx, { action: "UPDATE", entityType: "OrderItem", entityId: orderItemId, outletId: item.outletId, before: { orderId: item.orderId, name: item.name, discount: money(item.discount).toFixed(2) }, after: { discount: money(patch.discount!).toFixed(2), total: money(updated.total).toFixed(2) } });
+      await writeAudit(tx, ctx, { action: "UPDATE", entityType: "OrderItem", entityId: orderItemId, outletId: item.outletId, before: { orderId: item.orderId, name: item.name, discount: money(item.discount).toFixed(2) }, after: { discount: money(patch.discount!).toFixed(2), total: money(updated.total).toFixed(2), ...(policy ? { policy } : {}) } });
     }
     return updated;
   });
@@ -474,10 +477,12 @@ export function applyDiscount(ctx: AccessContext, orderId: string, amount: numbe
       if (!coupon.coupon.stackable && D(amount).gt(D(coupon.amount))) throw new ValidationError(`Coupon ${coupon.coupon.code} does not combine with another discount; remove the coupon first`);
       if (D(amount).lt(D(coupon.amount))) throw new ValidationError(`The discount cannot be lower than coupon ${coupon.coupon.code}'s ${money(coupon.amount).toString()}; remove the coupon to take it off`);
     }
+    const guard = await discountGuardTx(tx, ctx, orderId, order.outletId);
     await tx.order.update({ where: { id: orderId }, data: { discount: money(amount) } });
     const updated = await recomputeTotals(tx, orderId);
     await assertTotalCoversPaymentsTx(tx, orderId, D(updated.total));
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { discount: money(order.discount).toFixed(2), total: money(order.total).toFixed(2) }, after: { discount: money(amount).toFixed(2), total: money(updated.total).toFixed(2) } });
+    const policy = await guard.check();
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { discount: money(order.discount).toFixed(2), total: money(order.total).toFixed(2) }, after: { discount: money(amount).toFixed(2), total: money(updated.total).toFixed(2), ...(policy ? { policy } : {}) } });
     return updated;
   });
 }
@@ -610,9 +615,11 @@ export function removeOrderItem(ctx: AccessContext, orderItemId: string, db: Cli
     assertCan(ctx, "order.modify", item.outletId);
     if (!["OPEN", "SENT", "PREPARING"].includes(item.order.status)) throw new ValidationError(`Cannot remove items from a ${item.order.status} order`);
     if (item.kotItems.length) throw new ValidationError("This item was already sent to the kitchen; it cannot be removed here");
+    const guard = await discountGuardTx(tx, ctx, item.orderId, item.outletId);
     await tx.orderItem.delete({ where: { id: orderItemId } });
     const updated = await recomputeTotals(tx, item.orderId);
     await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
+    await guard.check();
     await writeAudit(tx, ctx, { action: "VOID", entityType: "OrderItem", entityId: orderItemId, outletId: item.outletId, before: { orderId: item.orderId, name: item.name, qty: D(item.qty).toString(), lineTotal: money(item.lineTotal).toFixed(2) } });
     return updated;
   });

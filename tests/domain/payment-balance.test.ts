@@ -202,7 +202,7 @@ describe("payment balance invariant", () => {
     expect(await statusOf(part.id)).toBe("SUCCESS");
     expect(await successfulTotal(o.id)).toBe(40);
 
-    await refundPayment(ctx, part.id, { amount: 40 });
+    await refundPayment(ctx, part.id, { reason: "Guest refund (test)", amount: 40 });
     await cancelOrder(ctx, o.id, "guest left");
     expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("CANCELLED");
     expect(await successfulTotal(o.id)).toBe(0);
@@ -214,11 +214,11 @@ describe("payment balance invariant", () => {
     const o = await order();
     const a = await createPayment(ctx, o.id, { method: "CASH", amount: 100 });
     await verifyPayment(ctx, a.id);
-    const partial = await refundPayment(ctx, a.id, { amount: 30 });
+    const partial = await refundPayment(ctx, a.id, { reason: "Guest refund (test)", amount: 30 });
     expect(partial.payment.status).toBe("PARTIAL");
     expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("PAID");
     await expect(createPayment(ctx, o.id, { method: "CASH", amount: 30 })).rejects.toBeInstanceOf(ValidationError);
-    await refundPayment(ctx, a.id, { amount: 70 });
+    await refundPayment(ctx, a.id, { reason: "Guest refund (test)", amount: 70 });
     expect(await statusOf(a.id)).toBe("REFUNDED");
     expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("REFUNDED");
     await expect(createPayment(ctx, o.id, { method: "CASH", amount: 100 })).rejects.toThrow(/REFUNDED order/);
@@ -228,7 +228,7 @@ describe("payment balance invariant", () => {
     const part = await createPayment(ctx, s.id, { method: "CASH", amount: 40 });
     await verifyPayment(ctx, part.id);
     const pending60 = await createPayment(ctx, s.id, { method: "UPI", amount: 60 });
-    await refundPayment(ctx, part.id, { amount: 40 });
+    await refundPayment(ctx, part.id, { reason: "Guest refund (test)", amount: 40 });
     expect(await statusOf(part.id)).toBe("REFUNDED");
     const redo = await createPayment(ctx, s.id, { method: "CARD", amount: 40 });
     const settled = await Promise.all([verifyPayment(ctx, pending60.id), verifyPayment(ctx, redo.id)]);
@@ -243,7 +243,7 @@ describe("payment balance invariant", () => {
     const o = await order();
     const first = await createPayment(ctx, o.id, { method: "CASH", amount: 40 });
     await verifyPayment(ctx, first.id);
-    expect((await refundPayment(ctx, first.id, { amount: 10 })).payment.status).toBe("PARTIAL");
+    expect((await refundPayment(ctx, first.id, { reason: "Guest refund (test)", amount: 10 })).payment.status).toBe("PARTIAL");
     await expect(createPayment(ctx, o.id, { method: "CASH", amount: 61 })).rejects.toBeInstanceOf(ValidationError); // 60 outstanding
     const rest = await createPayment(ctx, o.id, { method: "UPI", amount: 60 });
     expect((await verifyPayment(ctx, rest.id)).orderSettled).toBe(true);

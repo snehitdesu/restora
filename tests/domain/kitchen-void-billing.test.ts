@@ -154,7 +154,7 @@ describe("kitchen-voided items and the bill", () => {
     expect((await orderOf(o.id)).items).toHaveLength(2); // refused without effect
     expect(await prisma.auditLog.count({ where: { entityType: "OrderItem", entityId: bowlLine.id } })).toBe(0);
 
-    await refundPayment(sys, p.id, { amount: 300 });
+    await refundPayment(sys, p.id, { reason: "Guest refund (test)", amount: 300 });
     await removeVoidedItem(manager, bowlLine.id, { reason: "not made", wasted: false });
     expect(num((await orderOf(o.id)).total)).toBe(105);
     await payInFull(o.id);

@@ -33,6 +33,8 @@ export function signPaymentPayload(rawBody: string, secret = process.env.PAYMENT
 export class MockPaymentProvider implements PaymentProvider {
   readonly name = "mock";
   readonly mode: IntegrationMode = "MOCK";
+  /** refund() is deterministic per key. */
+  readonly refundIdempotent = true;
   /** Tests/dev inject the settlement report the "gateway" would return. */
   constructor(private readonly settlements: PaymentSettlementRow[] = []) {}
   async getSettlements(range: { from: Date; to: Date }): Promise<PaymentSettlementRow[]> {

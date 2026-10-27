@@ -80,6 +80,8 @@ export const DECIMAL_FIELDS = {
   OrderItemModifier: { priceDelta: "MONEY" },
   Payment: { amount: "MONEY", tendered: "MONEY" },
   Refund: { amount: "MONEY" },
+  GatewayRefund: { amount: "MONEY" },
+  DiscountPolicy: { cashierMaxPct: "PCT", managerMaxPct: "PCT", adminMaxPct: "PCT" },
   KotItem: { qty: "QTY" },
   PurchaseIndentLine: { qty: "QTY" },
   PurchaseOrder: { subtotal: "MONEY", tax: "MONEY", total: "MONEY" },

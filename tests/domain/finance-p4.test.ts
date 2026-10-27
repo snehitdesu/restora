@@ -197,7 +197,7 @@ describe("invoices and credit notes", () => {
     expect(cn.number).toMatch(/^FINA\/\d{4}C\/\d{5}$/);
     expect(cn).toMatchObject({ originalInvoiceId: inv.id, reason: "Half the order was cold" });
     expect([num(cn.total), num(cn.taxableValue), num(cn.totalTax), num(cn.cgst), num(cn.sgst)]).toEqual([105, 100, 5, 2.5, 2.5]);
-    await refundPayment(sys, o.paymentId, { amount: 105 });
+    await refundPayment(sys, o.paymentId, { reason: "Guest refund (test)", amount: 105 });
     docs = await getOrderInvoices(prisma, o.orderId);
     const notes = docs.filter((d) => d.kind === "CREDIT_NOTE");
     expect(notes).toHaveLength(2);
@@ -207,7 +207,7 @@ describe("invoices and credit notes", () => {
     // A series ending in "C" (e.g. derived from HYDCEN): credit note 1 must not collide with invoice 1.
     const cSeries = (await prisma.outlet.create({ data: { organizationId: orgId, code: `FC${RUN}`, name: "Fin C", gstin: GSTIN_TS, invoiceSeries: "HYDC" } })).id;
     const cOrder = await paidOrder(cSeries, [{ menuItemId: dosa, qty: 1 }], 0, "UPI");
-    await refundPayment(sys, cOrder.paymentId, { amount: 105 });
+    await refundPayment(sys, cOrder.paymentId, { reason: "Guest refund (test)", amount: 105 });
     const cDocs = await getOrderInvoices(prisma, cOrder.orderId);
     expect(cDocs.map((d) => d.number.replace(/\/\d{4}/, "/FY"))).toEqual(["HYDC/FY/00001", "HYDC/FYC/00001"]);
 

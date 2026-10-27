@@ -89,6 +89,12 @@ export interface PaymentProvider {
   healthCheck(): Promise<boolean>;
   /** Execute a refund at the gateway; returns the gateway refund id. Optional capability. */
   refund?(input: RefundRequest): Promise<{ refundRef: string }>;
+  /**
+   * True only when the provider itself guarantees that a refund sent again with the same idempotency key is the same
+   * refund (never a second one). Then a refund whose answer was lost may be asked again; otherwise it is settled by staff
+   * against the provider's records (payment.ts). Absent = not guaranteed.
+   */
+  readonly refundIdempotent?: boolean;
   /** Settlement report for reconciliation. Optional: not every gateway exposes one. */
   getSettlements?(range: { from: Date; to: Date }): Promise<PaymentSettlementRow[]>;
 }

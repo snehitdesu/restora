@@ -461,7 +461,7 @@ describe("recipe consumption: variants and stock-consuming modifiers", () => {
     const r = await placeOrder(sys, { outletId: A, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: bowl, qty: 1 }] });
     const pid = await pay(r.id);
     const riceAfterSale = await qty(A, rice);
-    await refundPayment(sys, pid, { amount: num((await prisma.order.findUniqueOrThrow({ where: { id: r.id } })).total) });
+    await refundPayment(sys, pid, { reason: "Guest refund (test)", amount: num((await prisma.order.findUniqueOrThrow({ where: { id: r.id } })).total) });
     expect((await prisma.order.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("REFUNDED");
     expect(await qty(A, rice)).toBe(riceAfterSale);
     expect(await consumed(r.id, rice)).toBeCloseTo(-0.2, 6);

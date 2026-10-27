@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
 import { getPaymentAck } from "@/server/services/bill";
-import { createPayment, verifyPayment, refundPayment, declineCounterPayment, getNextShare } from "@/server/services/payment";
+import { createPayment, verifyPayment, refundPayment, declineCounterPayment, getNextShare, listGatewayRefunds, retryGatewayRefund, resolveGatewayRefund } from "@/server/services/payment";
 
 export const runtime = "nodejs";
 
@@ -20,6 +20,12 @@ export const { GET, POST } = createRouter(
     },
     // The next equal share of an order split `count` ways ("Share 2 of 4" and its amount); charged as an ordinary payment with `share`.
     { method: "GET", path: "next-share", handler: ({ ctx, query }) => getNextShare(ctx, z.string().min(1).parse(query.orderId), { count: query.count }) },
+    // Gateway refunds: the requests sent to a payment gateway, those it did not confirm first.
+    { method: "GET", path: "gateway-refunds", handler: ({ ctx, query }) => listGatewayRefunds(ctx, query) },
+    // Ask again — only for a gateway that guarantees a repeated refund key is the same refund.
+    { method: "POST", path: "gateway-refunds/:id/retry", reauth: "payment.refund", handler: ({ ctx, params }) => retryGatewayRefund(ctx, params.id) },
+    // Settle an unconfirmed refund from the gateway's own records (REFUNDED with its reference, or NOT_REFUNDED).
+    { method: "POST", path: "gateway-refunds/:id/resolve", reauth: "payment.refund", handler: ({ ctx, params, body }) => resolveGatewayRefund(ctx, params.id, body as never) },
     // Acknowledgment of one confirmed payment (amount received, method, balance still due); not a bill or invoice.
     { method: "GET", path: ":id/acknowledgment", handler: ({ ctx, params }) => getPaymentAck(prisma, ctx, params.id) },
     { method: "POST", path: ":id/verify", handler: ({ ctx, params, body }) => verifyPayment(ctx, params.id, z.object({ providerRef: z.string().optional() }).parse(body)) },

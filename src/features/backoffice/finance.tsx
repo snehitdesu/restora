@@ -29,7 +29,9 @@ type SalesSummary = { orders: number; covers: number; grossSales: number; discou
 type Closing = { outletId: string; businessDate: string; sales: SalesSummary; collections: Array<{ method: string; expected: number }>; expenses: number; pettyCashNet: number; unsettledOrders: number; openDrawers: number; reconciliationStatus: string | null; readyToClose: boolean; blockers: string[] };
 type PnL = { revenue: number; grossSales: number; discounts: number; taxes: number; refunds: number; netSales: number; theoreticalFoodCost: number; wastage: number; countVariance: number; expenses: number; purchases: number; grossMargin: number; marginPct: number; netProfit: number; payments: Array<{ method: string; amount: number; count: number }> };
 export type PaymentRow = { id: string; outletId: string; orderId: string; method: string; status: string; amount: number; refunded: number; provider: string | null; providerRef: string | null; createdAt: string; order?: { invoiceNo: string | null; channel: string } | null };
-type RefundRow = { id: string; paymentId: string; amount: number; reason: string | null; providerRef: string | null; createdAt: string; payment?: { method: string; orderId: string; order?: { invoiceNo: string | null } | null } };
+type RefundRow = { id: string; paymentId: string; amount: number; reason: string | null; providerRef: string | null; actorName: string | null; createdAt: string; payment?: { method: string; orderId: string; order?: { invoiceNo: string | null } | null } };
+/** A refund sent to a payment gateway (payment.ts GatewayRefund); `needsCheck` = the gateway did not confirm it. */
+type GatewayRefundRow = { id: string; paymentId: string; provider: string; amount: number; reason: string; status: string; needsCheck: boolean; providerRef: string | null; lastError: string | null; attempts: number; createdAt: string; requestedBy: string | null; resolvedBy: string | null; resolvedAt: string | null; resolutionNote: string | null; canRetry: boolean };
 type Expense = { id: string; category: string; amount: string; description: string | null; paidVia: string; spentAt: string };
 type PettyRow = { id: string; type: string; amount: number; category: string | null; reason: string | null; createdAt: string };
 type DrawerRow = { id: string; status: string; openingFloat: number; closingCount: number | null; openedAt: string; closedAt: string | null; openedByName: string | null; expectedCash?: number | null; variance?: number | null };
@@ -151,10 +153,10 @@ function RefundDialog({ payment, onClose, onDone }: { payment: PaymentRow; onClo
   const [key] = useState(() => newIdempotencyKey("refund"));
   return (
     <FormDialog open onClose={onClose} title={`Refund ${humanize(payment.method)} payment`} submitLabel="Refund" danger
-      description={`Paid ${formatMoney(payment.amount)} · already refunded ${formatMoney(payment.refunded)}. Gateway payments are refunded at the provider.`}
-      onSubmit={() => api(`/api/payments/${payment.id}/refund`, { method: "POST", body: { amount: Number(amount), reason: opt(reason), idempotencyKey: key } })} onDone={onDone}>
+      description={`Paid ${formatMoney(payment.amount)} · already refunded ${formatMoney(payment.refunded)}. Gateway payments are refunded at the provider; if it does not confirm, the refund is listed for a check instead of being repeated.`}
+      onSubmit={() => api(`/api/payments/${payment.id}/refund`, { method: "POST", body: { amount: Number(amount), reason: reason.trim(), idempotencyKey: key } })} onDone={onDone}>
       <Field label="Amount" name="amount" required hint={`Up to ${formatMoney(refundable)}`}><Input type="number" inputMode="decimal" step="0.01" min="0.01" max={refundable} required value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
-      <Field label="Reason" name="reason"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} /></Field>
+      <Field label="Reason" name="reason" required hint="Kept on the refund, the credit note and the audit log; it cannot be edited later"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} maxLength={500} /></Field>
     </FormDialog>
   );
 }
@@ -174,6 +176,7 @@ export function PaymentsScreen() {
       <PageHeader title="Payments & refunds" subtitle="Customer payments at this outlet" />
       <FinanceNav />
       <Tabs label="Payments or refunds" value={tab} onChange={setTab} options={[{ value: "payments", label: "Payments" }, { value: "refunds", label: "Refunds" }]} />
+      <GatewayRefundChecks outletId={outletId} canSettle={can("payment.refund")} tz={tz} onSettled={() => { payments.reload(); refunds.reload(); }} />
       <FilterBar>
         {tab === "payments" && <SelectFilter label="Method" value={method} onChange={setMethod} options={PaymentMethod.values} />}
         {tab === "payments" && <SelectFilter label="Status" value={status} onChange={setStatus} options={PaymentStatus.values} />}
@@ -202,6 +205,7 @@ export function PaymentsScreen() {
               { key: "o", header: "Order", cell: (r) => r.payment?.order?.invoiceNo ?? (r.payment ? `#${shortRef(r.payment.orderId)}` : "—") },
               { key: "m", header: "Method", cell: (r) => humanize(r.payment?.method) },
               { key: "r", header: "Reason", cell: (r) => r.reason ?? "—" },
+              { key: "b", header: "By", cell: (r) => r.actorName ?? <span className="text-ink-500">System</span> },
               { key: "p", header: "Provider ref", cell: (r) => <span className="text-ink-500">{r.providerRef ?? "—"}</span> },
               { key: "a", header: "Amount", numeric: true, cell: (r) => formatMoney(r.amount) },
             ]} />
@@ -210,6 +214,62 @@ export function PaymentsScreen() {
       )}
       {refunding && <RefundDialog payment={refunding} onClose={() => setRefunding(null)} onDone={payments.reload} />}
     </>
+  );
+}
+
+/**
+ * Refunds a payment gateway did not confirm (timeout, lost answer). The money may or may not have gone back to the guest,
+ * so they are never repeated blindly: staff check the gateway's own records and settle each one here. "Ask again" is only
+ * offered for a gateway that guarantees a repeated request is the same refund.
+ */
+function GatewayRefundChecks({ outletId, canSettle, tz, onSettled }: { outletId: string | null; canSettle: boolean; tz?: string; onSettled: () => void }) {
+  const q = useQuery<GatewayRefundRow[]>(outletId ? "/api/payments/gateway-refunds" : null, { outletId: outletId ?? undefined });
+  const [settling, setSettling] = useState<GatewayRefundRow | null>(null);
+  const open = (q.data ?? []).filter((r) => r.needsCheck);
+  if (q.error) return <div className="mb-3"><ErrorState error={q.error} onRetry={q.reload} /></div>;
+  if (!open.length) return null;
+  const done = () => { q.reload(); onSettled(); };
+  return (
+    <section className="mb-4 rounded-md border border-warn-100 bg-warn-50 p-3" aria-labelledby="refund-checks-title">
+      <h2 id="refund-checks-title" className="text-sm font-semibold text-warn-700">Refunds needing a check ({open.length})</h2>
+      <p className="mb-2 text-xs text-warn-700">The gateway did not confirm these refunds. The guest may or may not have been refunded: do not refund again. Look each one up in the gateway&apos;s records, then settle it.</p>
+      <DataTable label="Refunds needing a check" rows={open} rowKey={(r) => r.id} empty="Nothing to check"
+        columns={[
+          { key: "d", header: "Sent", cell: (r) => formatDateTime(r.createdAt, tz) },
+          { key: "p", header: "Payment", cell: (r) => `#${shortRef(r.paymentId)} · ${r.provider}` },
+          { key: "a", header: "Amount", numeric: true, cell: (r) => formatMoney(r.amount) },
+          { key: "r", header: "Reason", cell: (r) => r.reason },
+          { key: "b", header: "By", cell: (r) => r.requestedBy ?? "System" },
+          { key: "e", header: "What happened", cell: (r) => <span className="text-ink-500">{r.lastError ?? "No answer (the app stopped mid-request)"}</span> },
+          { key: "x", header: "", cell: (r) => canSettle ? (
+            <div className="flex flex-wrap gap-1">
+              {r.canRetry && <ActionButton size="sm" action={() => api(`/api/payments/gateway-refunds/${r.id}/retry`, { method: "POST" })} success="The gateway answered" onDone={done}>Ask again</ActionButton>}
+              <Button size="sm" variant="secondary" onClick={() => setSettling(r)}>Settle</Button>
+            </div>
+          ) : null },
+        ]} />
+      {settling && <SettleRefundDialog row={settling} onClose={() => setSettling(null)} onDone={() => { setSettling(null); done(); }} />}
+    </section>
+  );
+}
+
+function SettleRefundDialog({ row, onClose, onDone }: { row: GatewayRefundRow; onClose: () => void; onDone: () => void }) {
+  const [outcome, setOutcome] = useState<"REFUNDED" | "NOT_REFUNDED">("REFUNDED");
+  const [providerRef, setProviderRef] = useState(row.providerRef ?? "");
+  const [note, setNote] = useState("");
+  return (
+    <FormDialog open onClose={onClose} title="Settle an unconfirmed refund" submitLabel="Settle" danger
+      description={`${formatMoney(row.amount)} on payment #${shortRef(row.paymentId)} (${row.provider}). Settle it from what the gateway's records show.`}
+      onSubmit={() => api(`/api/payments/gateway-refunds/${row.id}/resolve`, { method: "POST", body: outcome === "REFUNDED" ? { outcome, providerRef: providerRef.trim(), note: note.trim() } : { outcome, note: note.trim() } })} onDone={onDone}>
+      <Field label="The gateway's records show" name="outcome" required>
+        <Select value={outcome} onChange={(e) => setOutcome(e.target.value as "REFUNDED" | "NOT_REFUNDED")}>
+          <option value="REFUNDED">The refund was made — record it</option>
+          <option value="NOT_REFUNDED">No refund was made — close it, nothing moved</option>
+        </Select>
+      </Field>
+      {outcome === "REFUNDED" && <Field label="Gateway refund reference" name="providerRef" required hint="The refund id shown by the gateway"><Input value={providerRef} onChange={(e) => setProviderRef(e.target.value)} required minLength={3} maxLength={100} /></Field>}
+      <Field label="What you checked" name="note" required hint="e.g. where you looked and what it showed"><Textarea value={note} onChange={(e) => setNote(e.target.value)} required minLength={5} maxLength={500} /></Field>
+    </FormDialog>
   );
 }
 

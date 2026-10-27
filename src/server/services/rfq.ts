@@ -578,14 +578,109 @@ export async function awardRfq(ctx: AccessContext, id: string, input: AwardInput
   });
 }
 
+// ============================================================
+// Quotation-level charges on the purchase orders (production hardening, Batch 1.4)
+// ============================================================
+
+/**
+ * How a quotation's own freight and fixed discount (RfqQuote.freight / discount, rupees, for the whole quotation) reach the
+ * purchase order raised from its award:
+ *  - NONE       the quotation has neither;
+ *  - AS_QUOTED  taken whole — always for a full award (every line at the quantity offered), and for a part award when the
+ *               buyer confirms the supplier still applies them whole;
+ *  - PRORATED   for a part award, by the share of the quotation's goods value awarded (rounded to the paisa), when the buyer
+ *               chooses it;
+ *  - UNRESOLVED a part award with no decision: no figure is invented; the PO says the charges must be agreed with the
+ *               supplier before the bill is accepted.
+ * Purchase orders and supplier bills are priced from their stock lines (goods + line tax); the charges are not stock cost
+ * lines, so the PO states them and the expected payable (PO total + freight − discount) in its notes for the person entering
+ * the supplier's bill. Freight is taken as the supplier quoted it (RESTORA adds no tax to it). The comparison screen shares
+ * the charges across lines by value only to compare landed costs; that estimate is never written to a PO.
+ */
+export const ChargeBasis = ["AS_QUOTED", "PRORATED", "UNRESOLVED"] as const;
+export type ChargeBasis = (typeof ChargeBasis)[number];
+export type SupplierCharges = {
+  vendorId: string; quoteId: string; reference: string | null; quotedGoods: number; awardedGoods: number; partial: boolean;
+  quoteFreight: number; quoteDiscount: number; basis: "NONE" | ChargeBasis; freight: number | null; discount: number | null; needsDecision: boolean;
+};
+
+const lineNet = (qty: Dec, price: Dec, discountPct: Dec = D(0)) => D(qty).times(price).times(D(100).minus(discountPct)).div(100);
+
+/** One supplier's charges for its award (pure: the figures come from the quotation and the awards). */
+export function allocateQuoteCharges(
+  quote: { freight: Dec; discount: Dec },
+  quotedGoods: Dec, awardedGoods: Dec, chosen?: ChargeBasis,
+): Pick<SupplierCharges, "partial" | "basis" | "freight" | "discount" | "needsDecision"> {
+  const partial = awardedGoods.lt(money(quotedGoods));
+  if (D(quote.freight).eq(0) && D(quote.discount).eq(0)) return { partial, basis: "NONE", freight: 0, discount: 0, needsDecision: false };
+  const basis: ChargeBasis = !partial ? "AS_QUOTED" : chosen ?? "UNRESOLVED";
+  if (basis === "AS_QUOTED") return { partial, basis, freight: num(money(quote.freight)), discount: num(money(quote.discount)), needsDecision: false };
+  if (basis === "PRORATED") {
+    const share = quotedGoods.gt(0) ? awardedGoods.div(quotedGoods) : D(0);
+    return { partial, basis, freight: num(money(D(quote.freight).times(share))), discount: num(money(D(quote.discount).times(share))), needsDecision: false };
+  }
+  return { partial, basis, freight: null, discount: null, needsDecision: true };
+}
+
+async function supplierChargesTx(tx: Tx | PrismaClient, rfqId: string, chosen: Record<string, ChargeBasis> = {}): Promise<SupplierCharges[]> {
+  const awards = await tx.rfqAward.findMany({ where: { rfqId }, include: { quoteLine: { include: { quote: { include: { lines: true } } } } } });
+  const vendors = [...new Set(awards.map((a) => a.vendorId))].sort();
+  return vendors.map((vendorId) => {
+    const mine = awards.filter((a) => a.vendorId === vendorId);
+    const quote = mine[0].quoteLine.quote;
+    const quotedGoods = quote.lines.reduce((sum, l) => sum.plus(lineNet(l.qty, l.unitPrice, l.discountPct)), D(0));
+    const awardedGoods = money(mine.reduce((sum, a) => sum.plus(D(a.qty).times(a.rate)), D(0)));
+    return {
+      vendorId, quoteId: quote.id, reference: quote.reference, quotedGoods: num(money(quotedGoods)), awardedGoods: num(awardedGoods),
+      quoteFreight: num(money(quote.freight)), quoteDiscount: num(money(quote.discount)),
+      ...allocateQuoteCharges(quote, quotedGoods, awardedGoods, chosen[vendorId]),
+    };
+  });
+}
+
+function chargesNote(c: SupplierCharges, poTotal: Dec): string | null {
+  const r = (v: number) => `₹${v.toFixed(2)}`;
+  const payable = (f: number, d: number) => `Expected payable ${r(num(money(D(poTotal).plus(f).minus(d))))} (PO total ${r(num(money(poTotal)))} + freight ${r(f)} − discount ${r(d)})`;
+  const of = c.reference ? `quotation ${c.reference}` : "the quotation";
+  switch (c.basis) {
+    case "NONE": return null;
+    case "AS_QUOTED": return `Charges on ${of} taken as quoted${c.partial ? " (confirmed with the supplier for this part order)" : ""}: freight ${r(c.freight!)}, discount ${r(c.discount!)}. ${payable(c.freight!, c.discount!)}`;
+    case "PRORATED": return `Charges on ${of} prorated to the ${r(c.awardedGoods)} of ${r(c.quotedGoods)} awarded: freight ${r(c.freight!)} of ${r(c.quoteFreight)}, discount ${r(c.discount!)} of ${r(c.quoteDiscount)}. ${payable(c.freight!, c.discount!)}`;
+    case "UNRESOLVED": return `UNRESOLVED CHARGES: ${of} has freight ${r(c.quoteFreight)} and a discount of ${r(c.quoteDiscount)} for the whole quotation, but only ${r(c.awardedGoods)} of its ${r(c.quotedGoods)} was awarded. Agree the charges with the supplier before accepting the bill`;
+  }
+}
+
+/** What converting will raise: per supplier, the goods awarded and how the quotation's charges will be treated. */
+export async function previewRfqConversion(db: PrismaClient, ctx: AccessContext, id: string) {
+  const rfq = await loadRfq(db, ctx, id, "purchase.view");
+  const charges = await supplierChargesTx(db, id);
+  const names = new Map((await db.vendor.findMany({ where: { id: { in: charges.map((c) => c.vendorId) }, organizationId: ctx.organizationId }, select: { id: true, name: true } })).map((v) => [v.id, v.name]));
+  return { status: rfq.status, suppliers: charges.map((c) => ({ ...c, vendorName: names.get(c.vendorId) ?? c.vendorId })) };
+}
+
+/** The PO total the PO service will compute for these awards: procurement.ts poTotals (goods + line tax, rounded once). */
+function poTotalOf(awards: Array<{ qty: Dec; rate: Dec; taxPct: Dec }>): Dec {
+  let subtotal = D(0), tax = D(0);
+  for (const a of awards) {
+    const net = D(a.qty).times(a.rate);
+    subtotal = subtotal.plus(net);
+    tax = tax.plus(net.times(D(a.taxPct).div(100)));
+  }
+  return money(subtotal.plus(tax));
+}
+
+const convertSchema = z.object({ charges: z.record(z.string().min(1), z.enum(ChargeBasis)).optional() }).strict();
+
 /**
  * AWARDED -> CLOSED: one DRAFT purchase order per awarded supplier, through the normal PO service (vendor gate, unit check,
  * numbering, audit), all in one transaction. Each PO carries the key "rfq:<id>:<vendor>", so repeating the conversion (a
  * retry, a double click, two people at once) returns the same purchase orders and never raises another. Quote-level freight
- * and discount are written on the PO's notes for the supplier bill (they are not stock cost lines). A request made from a
- * purchase request closes it; if that purchase request was cancelled or ordered meanwhile, nothing is raised.
+ * and discount follow allocateQuoteCharges (`input.charges` = the buyer's decision per supplier for a part award) and are
+ * written on the PO's notes and its audit row. A request made from a purchase request closes it; if that purchase request
+ * was cancelled or ordered meanwhile, nothing is raised.
  */
-export async function convertRfqToPurchaseOrders(ctx: AccessContext, id: string, db: Client = prisma) {
+export async function convertRfqToPurchaseOrders(ctx: AccessContext, id: string, input: z.input<typeof convertSchema> = {}, db: Client = prisma) {
+  const { charges: chosen = {} } = convertSchema.parse(input ?? {});
   const replay = async () => {
     const r = await prisma.rfq.findUnique({ where: { id } });
     if (!r || r.status !== "CLOSED") return null;
@@ -607,20 +702,24 @@ export async function convertRfqToPurchaseOrders(ctx: AccessContext, id: string,
       const awards = await tx.rfqAward.findMany({ where: { rfqId: id }, include: { quoteLine: { include: { quote: true } }, rfqLine: true } });
       if (!awards.length) throw new ValidationError("Nothing was awarded");
       const vendors = [...new Set(awards.map((a) => a.vendorId))].sort();
+      const unknown = Object.keys(chosen).filter((v) => !vendors.includes(v));
+      if (unknown.length) throw new ValidationError("A charge decision names a supplier that was not awarded");
+      const charges = new Map((await supplierChargesTx(tx, id, chosen)).map((c) => [c.vendorId, c]));
       const created = [];
       for (const vendorId of vendors) {
         const mine = awards.filter((a) => a.vendorId === vendorId);
         const quote = mine[0].quoteLine.quote;
-        const extra = [D(quote.freight).gt(0) ? `freight ₹${money(quote.freight).toFixed(2)}` : null, D(quote.discount).gt(0) ? `discount ₹${money(quote.discount).toFixed(2)}` : null].filter(Boolean).join(", ");
+        const charge = charges.get(vendorId)!;
+        const poTotal = poTotalOf(mine);
         const expectedDate = quote.leadTimeDays !== null ? new Date(Date.now() + quote.leadTimeDays * 86_400_000) : rfq.expectedDelivery ?? undefined;
         const po = await createPurchaseOrderInTx(
           tx, ctx,
           parsePurchaseOrderInput({
             outletId: rfq.outletId, vendorId, expectedDate,
-            notes: [`From ${rfq.number}${quote.reference ? `, quotation ${quote.reference}` : ""}`, extra ? `Quotation also had ${extra} (to be billed as quoted)` : null, quote.paymentTerms ? `Payment: ${quote.paymentTerms}` : null].filter(Boolean).join(". "),
+            notes: [`From ${rfq.number}${quote.reference ? `, quotation ${quote.reference}` : ""}`, chargesNote(charge, poTotal), quote.paymentTerms ? `Payment: ${quote.paymentTerms}` : null].filter(Boolean).join(". "),
             lines: mine.map((a) => ({ materialId: a.rfqLine.materialId, qty: num(a.qty), rate: num(a.rate), taxPct: num(a.taxPct), unitId: a.unitId ?? undefined })),
           }),
-          { idempotencyKey: `rfq:${id}:${vendorId}`, source: "RFQ", audit: { source: "RFQ", rfqId: id, rfqNumber: rfq.number, awards: mine.map((a) => a.id) } },
+          { idempotencyKey: `rfq:${id}:${vendorId}`, source: "RFQ", audit: { source: "RFQ", rfqId: id, rfqNumber: rfq.number, awards: mine.map((a) => a.id), charges: { basis: charge.basis, partial: charge.partial, freight: charge.freight, discount: charge.discount, quotedGoods: charge.quotedGoods, awardedGoods: charge.awardedGoods } } },
         );
         await tx.purchaseOrder.update({ where: { id: po.id }, data: { rfqId: id } });
         await tx.rfqAward.updateMany({ where: { id: { in: mine.map((a) => a.id) } }, data: { poId: po.id } });
