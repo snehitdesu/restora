@@ -123,3 +123,32 @@ export function ticketLabel(t: KdsTicket): string {
   if (t.order.channel === "QR") return t.order.table ? `Table ${t.order.table.code} · QR` : `QR · ${NO_TABLE_YET}`;
   return t.order.channel.replace("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 }
+
+/** How long a ticket that arrived while the board was open is highlighted as just in. */
+export const ARRIVAL_HIGHLIGHT_MS = 60_000;
+
+/** The board's memory of which tickets it has shown, and when the ones that arrived while it was open first appeared. */
+export type Arrivals = { seen: Set<string>; arrivedAt: Map<string, number> };
+
+/**
+ * Track arrivals across polls. The first load is what was already on the board: nothing is highlighted. After that a
+ * ticket not seen before arrived now, and stays highlighted for ARRIVAL_HIGHLIGHT_MS or until it leaves NEW (someone
+ * accepted it). Presentation only: the ticket's status and lifecycle are the server's.
+ */
+export function trackArrivals(prev: Arrivals | null, tickets: KdsTicket[], now: number): Arrivals {
+  if (!prev) return { seen: new Set(tickets.map((t) => t.id)), arrivedAt: new Map() };
+  const seen = new Set(prev.seen);
+  const arrivedAt = new Map<string, number>();
+  for (const t of tickets) {
+    const at = prev.seen.has(t.id) ? prev.arrivedAt.get(t.id) : now;
+    seen.add(t.id);
+    if (at !== undefined && t.status === "NEW" && now - at < ARRIVAL_HIGHLIGHT_MS) arrivedAt.set(t.id, at);
+  }
+  return { seen, arrivedAt };
+}
+
+/** Is the ticket still highlighted as just in at `now`? */
+export function isJustIn(a: Arrivals | null, ticket: KdsTicket, now: number): boolean {
+  const at = a?.arrivedAt.get(ticket.id);
+  return at !== undefined && ticket.status === "NEW" && now - at < ARRIVAL_HIGHLIGHT_MS;
+}

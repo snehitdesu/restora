@@ -10,7 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { type AccessContext, ForbiddenError, ValidationError } from "@/server/db/scope";
-import { createOrder, addOrderItem, applyDiscount, updateOrderItem } from "@/server/services/orders";
+import { createOrder, addOrderItem, applyDiscount, updateOrderItem, listOrders } from "@/server/services/orders";
 import { createPayment, verifyPayment, refundPayment, getNextShare } from "@/server/services/payment";
 import { findFinancialViolations } from "@/server/services/financialIntegrity";
 import { D } from "@/domain/money";
@@ -190,5 +190,22 @@ describe("PH4. the stored-state check (financialIntegrity)", () => {
     const found = await findFinancialViolations(prisma, { organizationId: orgId, orderIds: [c.id, n.id] });
     expect(found.filter((v) => v.orderId === c.id).map((v) => v.kind)).toEqual(["closed_holding"]);
     expect(found.filter((v) => v.orderId === n.id).map((v) => v.kind).sort()).toEqual(["invoice_missing", "paid_not_covered"]);
+  });
+});
+
+describe("PH5. the order list says what is collected", () => {
+  it("paid = SUCCESS + PARTIAL at full amount, added exactly; pending, failed and refunded money is not counted", async () => {
+    const o = await order(100);
+    for (let i = 0; i < 2; i++) await paid(o.id, 33.33);
+    const third = await paid(o.id, 10);
+    await refundPayment(manager, third.id, { amount: 10 }); // REFUNDED: holds nothing
+    await createPayment(ctx, o.id, { method: "UPI", amount: 20 }); // PENDING: holds nothing yet
+    const partial = await paid(o.id, 5);
+    await refundPayment(manager, partial.id, { amount: 2 }); // PARTIAL: counted at full amount (the balance rule)
+    const { items } = await listOrders(prisma, ctx, { outletId, active: true, take: 200 });
+    const row = items.find((r) => r.id === o.id)!;
+    expect(row.paid).toBe("71.66");
+    expect("payments" in row).toBe(false); // the figure, not the payment rows
+    await clean([o.id]);
   });
 });

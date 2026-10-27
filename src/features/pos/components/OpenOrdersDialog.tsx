@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
-import { formatMoney, formatElapsed } from "@/lib/format";
+import { formatMoney, formatElapsed, toNumber } from "@/lib/format";
 import { fulfilmentStage, FULFILMENT_LABEL } from "@/domain/orderProgress";
 import { Dialog } from "@/components/ui/Dialog";
 import { Badge } from "@/components/ui/Badge";
@@ -11,7 +11,7 @@ import type { TableDTO } from "@/features/pos/types";
 import { NO_TABLE_YET } from "@/features/kitchen/kds";
 import { QrTablesPanel } from "./QrTablesPanel";
 
-export type OpenOrder = { id: string; channel: string; source: string; status: string; total: string | number; createdAt: string; tableId: string | null; table?: { code: string } | null; customer?: { name: string } | null; kots?: Array<{ status: string }>; holdLabel?: string | null; heldAt?: string | null; heldForReview?: boolean };
+export type OpenOrder = { id: string; channel: string; source: string; status: string; total: string | number; createdAt: string; tableId: string | null; table?: { code: string } | null; customer?: { name: string } | null; kots?: Array<{ status: string }>; holdLabel?: string | null; heldAt?: string | null; heldForReview?: boolean; /** Money collected so far (GET /api/orders). */ paid?: string | number };
 
 /**
  * A guest's QR order not in the kitchen yet: it is waiting for the guest's online payment, and the server
@@ -27,6 +27,8 @@ export const isPaidLateQr = (o: { source?: string; status: string; heldForReview
 
 /** A bill saved at the counter and not sent to the kitchen (the hold list). */
 export const isHeld = (o: Pick<OpenOrder, "status" | "heldAt">) => o.status === "OPEN" && Boolean(o.heldAt);
+/** A running bill with some money already collected (equal shares or part payments): the rest is still due. */
+export const isPartPaid = (o: Pick<OpenOrder, "status" | "paid" | "total">) => !["PAID", "CANCELLED", "REFUNDED"].includes(o.status) && toNumber(o.paid) > 0 && toNumber(o.paid) < toNumber(o.total);
 /** A held bill nobody came back for this long is flagged: the guest has probably left. */
 export const STALE_HOLD_MINUTES = 120;
 const heldMinutes = (o: Pick<OpenOrder, "heldAt">, now = Date.now()) => (o.heldAt ? Math.max(0, Math.floor((now - new Date(o.heldAt).getTime()) / 60000)) : 0);
@@ -98,7 +100,8 @@ export function OpenOrdersDialog({ outletId, tableCode, tables = [], onOpen, onC
                 <button type="button" disabled={closed} onClick={() => onOpen(o.id)} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-2 py-2.5 text-left text-sm hover:bg-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-default disabled:hover:bg-transparent">
                   <span className="font-mono text-ink-500">#{o.id.slice(-6).toUpperCase()}</span>
                   <span className="font-medium">{where(o, tableCode)}{o.customer?.name ? ` · ${o.customer.name}` : ""}</span>
-                  {isIncomingQr(o) ? <Badge tone="warn">New QR order · awaiting online payment</Badge> : isPaidLateQr(o) ? <Badge tone="bad">QR · paid late · send or refund</Badge> : o.source === "QR" ? <Badge tone="neutral">{closed ? "QR" : "QR · unpaid"}</Badge> : null}
+                  {isIncomingQr(o) ? <Badge tone="warn">New QR order · awaiting online payment</Badge> : isPaidLateQr(o) ? <Badge tone="bad">QR · paid late · send or refund</Badge> : o.source === "QR" ? <Badge tone="neutral">{closed ? "QR" : isPartPaid(o) ? "QR" : "QR · unpaid"}</Badge> : null}
+                  {isPartPaid(o) && <Badge tone="warn">Part-paid · {formatMoney(toNumber(o.total) - toNumber(o.paid))} due</Badge>}
                   {isHeld(o) && <Badge tone={heldMinutes(o) >= STALE_HOLD_MINUTES ? "warn" : "neutral"}>Held{o.holdLabel ? ` · ${o.holdLabel}` : ""}{heldMinutes(o) >= STALE_HOLD_MINUTES ? " · old" : ""}</Badge>}
                   <Badge tone={o.status === "PAID" ? "ok" : o.status === "CANCELLED" ? "bad" : "info"}>{o.status}</Badge>
                   {stage && stage !== "AWAITING_ACCEPTANCE" && <span className="text-xs text-ink-600">{FULFILMENT_LABEL[stage]}</span>}

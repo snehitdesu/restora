@@ -786,12 +786,21 @@ export async function listOrders(db: PrismaClient, ctx: AccessContext, input: z.
     },
     orderBy: f.held ? [{ heldAt: "asc" }, { id: "asc" }] : [{ createdAt: "desc" }, { id: "desc" }],
     take: f.take + 1,
-    include: { customer: customerSelect, table: { select: { code: true } }, items: { select: { id: true, name: true, qty: true, lineTotal: true } }, kots: { select: { status: true } } },
+    include: {
+      customer: customerSelect, table: { select: { code: true } }, items: { select: { id: true, name: true, qty: true, lineTotal: true } }, kots: { select: { status: true } },
+      payments: { where: { status: { in: ["SUCCESS", "PARTIAL"] } }, select: { amount: true } },
+    },
     ...(f.cursor ? { cursor: { id: f.cursor }, skip: 1 } : {}),
   });
   const page = rows.slice(0, f.take);
+  // `paid`: money collected on the order by the payment service's balance rule (SUCCESS + PARTIAL at full amount), added
+  // exactly, so the order list can tell an untouched bill from a part-paid one. The payment rows themselves stay here.
   // A guest QR order that is paid but was held (late payment) waits for a staff decision, not for the guest.
-  const items = await Promise.all(page.map(async (o) => ({ ...o, heldForReview: await isHeldForReviewTx(db, o) })));
+  const items = await Promise.all(page.map(async ({ payments, ...o }) => ({
+    ...o,
+    paid: money(payments.reduce((a, p) => a.plus(D(p.amount)), D(0))).toFixed(2),
+    heldForReview: await isHeldForReviewTx(db, o),
+  })));
   return { items, nextCursor: rows.length > f.take ? items[items.length - 1].id : null };
 }
 

@@ -164,3 +164,33 @@ Results: `tests/desktop/durable.test.ts` + `backup.test.ts` + `upgrade-restore.t
 
 Deferred: an actual power-cut drill on the installed app (hardware acceptance), and the macOS directory flush path
 (runs on the MacBook).
+
+## Phase F — UI/UX (done for what could be confirmed and tested here)
+
+Confirmed issues fixed:
+1. **A part-paid QR bill was labelled "QR · unpaid"** in the POS open-orders list (every running QR order was), even with
+   two of three guests' shares paid from their phones. `listOrders` now returns `paid` (the payment service's balance
+   rule, added exactly; the payment rows themselves are not sent), and the list shows **"Part-paid · ₹X due"** for
+   any running bill with money on it. The running order's header at the POS shows the same mark (from the order's own
+   payments via the existing `amountDue`). `src/server/services/orders.ts`, `OpenOrdersDialog.tsx`, `CartPanel.tsx`.
+2. **The KDS had no new-ticket indicator.** A ticket that arrives while the board is open is now marked "Just in" (and
+   counted in a "N new tickets just in" status) until it is accepted or a minute passes; the tickets already there when
+   the board opens, or when the station changes, are not. Pure tracker `trackArrivals` / `isJustIn` in
+   `src/features/kitchen/kds.ts`; presentation only, the ticket lifecycle is untouched.
+3. **A KDS that lost the server said so in a small corner note** and dropped the time it last updated. It now shows a
+   full-width "Connection lost" alert (role=alert): the tickets may be out of date, when it last updated, that new
+   orders will not appear, the retry interval, and a **Retry now** button; the toolbar keeps "Last updated HH:MM:SS".
+
+Tests: `tests/ui/kitchen-board.test.tsx` (3 new: arrival rules, just-in on a real poll, connection lost → retry),
+`tests/ui/pos-open-orders.test.tsx` (+1), `tests/ui/pos-voided-item.test.tsx` (+2), `tests/domain/payment-hardening.test.ts`
+(+1, PH5: `paid` exact, pending / failed / refunded excluded, PARTIAL at full amount, no payment rows in the list).
+Results: kitchen-board + kitchen-timing → **13 passed**; pos-open-orders + common-qr-ui + pos-voided-item +
+payment-hardening → **25 passed**; pos-voided-item after the cart tests → **5 passed**.
+
+Static checks over every file changed on this branch (25 TypeScript files + 2 ops scripts + setup.js): scoped `tsc`
+→ **exit 0**; `eslint --no-eslintrc -c .eslintrc.json` → **exit 0**.
+
+Deferred (needs a browser and a person looking at it; not attempted, to avoid unverified cosmetic regressions):
+broader visual polish of inventory, procurement (RFQ comparison), reservations calendar, staff / permissions, settings,
+backup screens and reports; keyboard-only and screen-reader passes; the new KDS / POS marks seen on a real kitchen
+monitor and counter screen.

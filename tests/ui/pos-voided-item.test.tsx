@@ -64,3 +64,25 @@ describe("kitchen-voided items at the POS", () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+describe("the running order's payment state at the POS", () => {
+  const withPayments = (payments: NonNullable<OrderDTO["payments"]>, status = "SENT") =>
+    render(<CartPanel state={emptyCart("TAKEAWAY")} dispatch={vi.fn()} tables={[]} running={{ ...order, status, payments }} onPickTable={vi.fn()} onPickCustomer={vi.fn()} canUseCustomers={false} />);
+
+  it("a part-paid bill says what is still due; pending and failed payments do not count", () => {
+    withPayments([
+      { id: "p1", method: "CASH", status: "SUCCESS", amount: "105.00", shareIndex: 1, shareCount: 3 },
+      { id: "p2", method: "UPI", status: "PENDING", amount: "105.00" },
+      { id: "p3", method: "CARD", status: "FAILED", amount: "105.00" },
+    ]);
+    expect(screen.getByText("Part-paid · ₹210.00 due")).toBeInTheDocument();
+  });
+
+  it("nothing paid yet, or a fully paid bill: no part-paid mark", () => {
+    withPayments([{ id: "p2", method: "UPI", status: "PENDING", amount: "315.00" }]);
+    expect(screen.queryByText(/Part-paid/)).toBeNull();
+    cleanup();
+    withPayments([{ id: "p1", method: "CASH", status: "SUCCESS", amount: "315.00" }], "PAID");
+    expect(screen.queryByText(/Part-paid/)).toBeNull();
+  });
+});

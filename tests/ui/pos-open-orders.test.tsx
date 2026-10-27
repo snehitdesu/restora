@@ -46,6 +46,26 @@ describe("POS open orders and QR visibility", () => {
     expect(state.calls[0].query.get("active")).toBe("true");
   });
 
+  // 2026-10-27: every running QR order read "QR · unpaid", even with two of three guests' shares paid from their phones.
+  it("a part-paid bill says how much is still due (a QR one is no longer called unpaid); untouched and paid bills say nothing", async () => {
+    state.routes = {
+      "GET /api/orders": () => ({
+        items: [
+          { id: "cm-qr-shares-000005", channel: "QR", source: "QR", status: "SENT", total: "136.50", paid: "91.00", createdAt: at(4), tableId: "t4", table: { code: "T04" }, kots: [{ status: "PREPARING" }] },
+          { id: "cm-pos-part-0000006", channel: "DINE_IN", source: "POS", status: "BILLED", total: "100.00", paid: "33.33", createdAt: at(6), tableId: "t5", table: { code: "T05" }, kots: [{ status: "SERVED" }] },
+          { id: "cm-pos-none-0000007", channel: "DINE_IN", source: "POS", status: "BILLED", total: "80.00", paid: "0.00", createdAt: at(7), tableId: "t6", table: { code: "T06" }, kots: [{ status: "SERVED" }] },
+        ],
+      }),
+    };
+    render(<OpenOrdersDialog outletId="out-a" tableCode={() => null} onOpen={vi.fn()} onClose={vi.fn()} />);
+    const rows = await screen.findAllByRole("listitem");
+    const row = (code: string) => rows.find((r) => r.textContent?.includes(`Table ${code}`))!;
+    expect(row("T04")).toHaveTextContent(/Part-paid · ₹45\.50 due/);
+    expect(within(row("T04")).queryByText("QR · unpaid")).toBeNull();
+    expect(row("T05")).toHaveTextContent(/Part-paid · ₹66\.67 due/);
+    expect(row("T06")).not.toHaveTextContent(/Part-paid/);
+  });
+
   it("filters to QR orders and back", async () => {
     const user = userEvent.setup();
     render(<OpenOrdersDialog outletId="out-a" tableCode={() => null} onOpen={vi.fn()} onClose={vi.fn()} />);

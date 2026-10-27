@@ -3,11 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
 import { createPoller, type Poller } from "@/lib/polling";
-import { KDS_COLUMNS, NO_EXPECTATIONS, expectationsFrom, groupTickets, lateSummary, type KdsTicket, type PrepExpectations } from "@/features/kitchen/kds";
+import { KDS_COLUMNS, NO_EXPECTATIONS, expectationsFrom, groupTickets, isJustIn, lateSummary, trackArrivals, type Arrivals, type KdsTicket, type PrepExpectations } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { TicketCard } from "@/features/kitchen/components/TicketCard";
 import { BACKGROUND_HEADER } from "@/constants/auth";
 import { LoadingState, ErrorState } from "@/components/ui/States";
+import { Button } from "@/components/ui/Button";
+import { formatElapsed } from "@/lib/format";
 import { useToast } from "@/components/ui/Toast";
 
 type Station = { id: string; name: string; kind: string };
@@ -30,6 +32,8 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(() => Date.now());
   const [expectations, setExpectations] = useState<PrepExpectations>(NO_EXPECTATIONS);
+  // Which tickets arrived while the board was open (highlighted as just in; presentation only).
+  const [arrivals, setArrivals] = useState<Arrivals | null>(null);
   const poller = useRef<Poller | null>(null);
 
   useEffect(() => {
@@ -51,12 +55,14 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
 
   useEffect(() => {
     setTickets(null);
+    setArrivals(null); // another station's board starts again: what is on it now is not "just in"
     const p = createPoller<KdsTicket[]>({
       intervalMs: intervalSec * 1000,
       // Background for everyone; the server alone grants the kitchen-display idle exemption (kitchen-only accounts).
       fetch: (signal) => api<KdsTicket[]>("/api/kitchen/kots", { query: { outletId, stationId: stationId === "all" ? undefined : stationId }, signal, headers: { [BACKGROUND_HEADER]: "1" } }),
       onData: (data) => {
         setTickets(data);
+        setArrivals((prev) => trackArrivals(prev, data, Date.now()));
         setError(null);
         setLastUpdated(Date.now());
       },
@@ -97,6 +103,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   }
 
   const stale = error !== null && tickets !== null;
+  const justIn = (tickets ?? []).filter((t) => isJustIn(arrivals, t, now)).length;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -125,10 +132,25 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
             {lateness.due > 0 ? `${lateness.due} at their usual time` : null}
           </p>
         )}
+        {justIn > 0 && (
+          <p role="status" aria-live="polite" data-testid="kds-just-in" className="rounded-md bg-brand-600 px-2.5 py-1 text-sm font-bold text-white">
+            {justIn} new {justIn === 1 ? "ticket" : "tickets"} just in
+          </p>
+        )}
         <p className="ml-auto text-xs text-ink-500" aria-live="polite">
-          {stale ? <span className="font-semibold text-bad-500">Connection problem — showing last known tickets. {describeError(error)}</span> : lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}` : "Connecting…"}
+          {lastUpdated ? `${stale ? "Last updated" : "Updated"} ${new Date(lastUpdated).toLocaleTimeString()}` : "Connecting…"}
         </p>
       </div>
+      {/* Seen from across the kitchen: a board that cannot reach the server says so in full, and when it last could. */}
+      {stale && (
+        <div role="alert" data-testid="kds-connection-lost" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-2 border-bad-500 bg-bad-50 px-3 py-2 text-sm text-bad-700">
+          <span className="font-bold uppercase tracking-wide">Connection lost</span>
+          <span>
+            These tickets may be out of date{lastUpdated ? ` (last updated ${formatElapsed(new Date(lastUpdated), now)} ago)` : ""}. New orders will not appear until it is back. Retrying every {intervalSec}s. {describeError(error)}
+          </span>
+          <Button size="sm" variant="secondary" className="ml-auto" onClick={() => void poller.current?.refresh()}>Retry now</Button>
+        </div>
+      )}
 
       {tickets === null ? (
         error ? <ErrorState error={error} onRetry={() => void poller.current?.refresh()} /> : <LoadingState label="Loading tickets…" />
@@ -144,7 +166,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
                 {columns[col.id].length === 0 ? (
                   <p className="p-4 text-center text-sm text-ink-500">No tickets</p>
                 ) : (
-                  columns[col.id].map((t) => <TicketCard key={t.id} ticket={t} now={now} expectations={expectations} pending={pending.has(t.id)} canUpdate={canUpdate} onAction={(to) => void act(t, to)} />)
+                  columns[col.id].map((t) => <TicketCard key={t.id} ticket={t} now={now} expectations={expectations} pending={pending.has(t.id)} canUpdate={canUpdate} justIn={isJustIn(arrivals, t, now)} onAction={(to) => void act(t, to)} />)
                 )}
               </div>
             </section>

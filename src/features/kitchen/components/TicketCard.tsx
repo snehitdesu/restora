@@ -14,16 +14,19 @@ const URGENCY: Record<"normal" | "warn" | "late", string> = {
   late: "border-bad-500 ring-2 ring-bad-500/30",
 };
 
-/** One kitchen ticket: large type for monitors; actions follow the backend lifecycle. */
-export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectations = NO_EXPECTATIONS }: { ticket: KdsTicket; now: number; pending: boolean; canUpdate: boolean; onAction: (to: KOTStatus) => void; expectations?: PrepExpectations }) {
+/** One kitchen ticket: large type for monitors; actions follow the backend lifecycle. `justIn`: arrived while the board was open. */
+export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectations = NO_EXPECTATIONS, justIn = false }: { ticket: KdsTicket; now: number; pending: boolean; canUpdate: boolean; onAction: (to: KOTStatus) => void; expectations?: PrepExpectations; justIn?: boolean }) {
   const action = primaryAction(ticket.status);
   const { level, expected } = ticketLateness(ticket, now, expectations);
   const [confirmVoid, setConfirmVoid] = useState(false);
   return (
-    <article aria-label={`KOT ${ticket.number}, ${ticketLabel(ticket)}`} className={`flex flex-col rounded-xl border-2 bg-paper shadow-xs ${URGENCY[level]}`}>
+    <article aria-label={`KOT ${ticket.number}, ${ticketLabel(ticket)}`} className={`flex flex-col rounded-xl border-2 bg-paper shadow-xs ${justIn && level === "normal" ? "border-brand-500 ring-2 ring-brand-500/40" : URGENCY[level]}`}>
       <header className="flex items-start justify-between gap-2 border-b border-ink-100 px-3 py-2">
         <div>
-          <p className="text-lg font-bold leading-tight">KOT {ticket.number}</p>
+          <p className="text-lg font-bold leading-tight">
+            KOT {ticket.number}
+            {justIn && <span data-testid="kot-just-in" className="ml-2 inline-block rounded-md bg-brand-600 px-1.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-wide text-white motion-safe:animate-pulse">Just in</span>}
+          </p>
           <p className="text-sm font-semibold text-ink-700">{ticketLabel(ticket)}{ticket.order?.covers ? ` · ${ticket.order.covers} pax` : ""}</p>
           {needsTable(ticket) && <p data-testid="kot-no-table" className="mt-1 inline-block rounded-md bg-warn-50 px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide text-warn-700">No table yet — ask the counter</p>}
           <p className="font-mono text-xs text-ink-500">Order #{shortRef(ticket.orderId)}{ticket.station ? ` · ${ticket.station.name}` : ""}</p>

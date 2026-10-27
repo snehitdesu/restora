@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { CartAction, CartState } from "@/features/pos/cart";
 import { POS_ORDER_TYPES } from "@/features/pos/cart";
 import { estimateTotals } from "@/features/pos/estimate";
+import { amountDue } from "@/features/pos/paymentMath";
 import type { OrderDTO, TableDTO } from "@/features/pos/types";
 import { formatMoney, formatQty, toNumber } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
@@ -52,6 +53,9 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
   const voided = voidedLineIds(running);
   const estimate = estimateTotals(state.lines);
   const locked = Boolean(running); // order type/table are fixed once the order exists
+  // Some money already collected (shares or part payments) and some still due: said here, not only in the payment dialog.
+  const due = running ? amountDue(toNumber(running.total), running.payments) : 0;
+  const partDue = running && !["PAID", "CANCELLED", "REFUNDED"].includes(running.status) && due > 0 && due < toNumber(running.total) ? due : null;
   // In-app dialog (Electron does not implement window.prompt).
   const [noteFor, setNoteFor] = useState<{ key: string; name: string; text: string } | null>(null);
   const saveNote = () => {
@@ -99,6 +103,7 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
         {running && (
           <p className="flex items-center gap-2 text-xs text-ink-500">
             Running order <span className="font-mono">#{running.id.slice(-6).toUpperCase()}</span> <Badge tone="info">{running.status}</Badge>
+            {partDue !== null && <Badge tone="warn">Part-paid · {formatMoney(partDue)} due</Badge>}
             {running.source === "QR" && <Badge tone={running.status === "OPEN" ? "warn" : "neutral"}>{running.status === "OPEN" ? "QR · awaiting acceptance" : "QR"}</Badge>}
             {running.sync?.state === "QUEUED" && <Badge tone="warn">Waiting for cloud</Badge>}
             {running.sync?.state === "CONFLICT" && <Badge tone="bad">Cloud conflict</Badge>}
