@@ -60,8 +60,8 @@ New:
   permissions; cross-organization pay / verify / refund; the integrity check accepting legitimate states and catching
   rows written behind the services' back.
 
-Results: `npx vitest run tests/domain/payment-hardening.test.ts` → **11 passed**. Scoped `tsc` over the new files and
-their imports → 0 errors.
+Results: `npx vitest run tests/domain/payment-hardening.test.ts` → **11 passed**. A first scoped `tsc` run was stopped by the
+system for low memory (no result); the Phase F scoped `tsc`, which covers these files, exited 0.
 
 Business decisions required (not invented here):
 - **Discount limits per role.** Any role with `order.discount` (CASHIER, MANAGER and up) may discount up to the
