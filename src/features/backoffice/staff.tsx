@@ -212,8 +212,8 @@ export function TeamScreen() {
 type DiscountPolicy = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; updatedAt: string | null };
 
 /**
- * The Owner's staff discount limits (orderDiscountPolicy.ts). Off until the Owner turns them on; the figures shown before
- * that are only the proposed starting values. Measured on the whole bill (order + line discounts, a coupon excluded).
+ * The Owner's staff discount limits (orderDiscountPolicy.ts). Enforced at the approved 5 / 20 / 100 % until the Owner
+ * saves other limits or switches them off. Measured on the whole bill (order + line discounts, a coupon excluded).
  */
 function DiscountLimitsCard() {
   const q = useQuery<DiscountPolicy>("/api/staff/discount-policy");
@@ -224,7 +224,7 @@ function DiscountLimitsCard() {
       {q.error ? <ErrorState error={q.error} onRetry={q.reload} /> : !p ? null : (
         <div className="space-y-2 text-sm">
           <p role="status" className={p.enforced ? "text-ok-700" : "text-warn-700"}>
-            {p.enforced ? "Enforced: staff cannot give a bill more discount than their role allows." : "Not enforced: anyone who may give discounts can discount up to the whole bill. The figures below are proposed limits only."}
+            {p.enforced ? "Enforced: staff cannot give a bill more discount than their role allows." : "Not enforced: anyone who may give discounts can discount up to the whole bill. The figures below apply only once enforced."}
           </p>
           <dl className="grid grid-cols-3 gap-2">
             <div><dt className="text-ink-500">Cashier</dt><dd className="font-medium">{p.cashierMaxPct}%</dd></div>

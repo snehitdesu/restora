@@ -304,3 +304,49 @@ passed. Scoped `tsc` exit 0 and eslint exit 0 over every changed file of each ba
 Decisions still open: enforce the discount limits (and their values); in-place manager PIN approval at the POS;
 charge columns on POs / supplier bills; SBI refund idempotency (before `refundIdempotent` is set for `sbi_upi`); the
 vendor maintenance tool for a locked-out sole Owner; RC.5 version.
+
+---
+
+# Discount limits enabled (2026-10-27, continued)
+
+Same worktree and branch; starting HEAD `d72b454`. Uncommitted on arrival: the same `scripts/ops/*.mjs` CRLF stat
+noise (left alone). Machine: about 1.1 GB RAM free. Resource rule as before (one bounded vitest run at a time, at most 2
+workers; scoped `tsc`; no build / Playwright / Electron / PostgreSQL). Installed app, live databases, production
+configuration and backups untouched; version unchanged (`1.0.0-rc.4`).
+
+Approved limits: **cashier 5 %, manager 20 %, Owner 100 %** (Owner never limited). Admin / area manager keep the 100 %
+that was already proposed (not part of the approval).
+
+| Requirement | What was done | Status |
+|---|---|---|
+| Enable the existing policy | `orderDiscountPolicy.ts`: no saved row = enforced at `APPROVED_DISCOUNT_LIMITS` (5 / 20 / 100). No migration, no data change; an Owner's saved row still wins | VERIFIED (SQLite) |
+| Server-side enforcement / direct API | unchanged guard in the services; `tests/api/discount-policy-routes.test.ts` drives the HTTP routes (403 above the limit, nothing changed) | VERIFIED (SQLite) |
+| Stacking, quantity, removal | already guarded (order + line discounts measured together); tests extended to several line discounts and both roles' boundaries | VERIFIED (SQLite) |
+| Split billing | **CONFIRMED BYPASS, fixed**: a cashier could move a discounted line onto its own bill (12.5 %) and give the rest a fresh 5 %. A split may not leave either bill above max(source bill's %, person's limit), one paisa of rounding per rounded share | VERIFIED; test fails on the old code |
+| Kitchen-voided line removal | **CONFIRMED GAP, fixed**: `removeVoidedItem` did not run the guard (a manager could lift a bill past 20 %) | VERIFIED; test fails on the old code |
+| Negative open items | **CONFIRMED BYPASS, fixed**: an open item whose price with add-ons is below zero was a discount without `order.discount` (a captain could add one); refused | VERIFIED; test fails on the old code |
+| Concurrent line + order discount | `updateOrderItem` / `removeOrderItem` now take the order's lock like `applyDiscount` | test passes, but SQLite serializes writers anyway: the race this closes is PostgreSQL-only and NOT VERIFIED there |
+| Existing orders / history | enabling changes no order, discount or total (snapshot test); a discount above the limit given before stays and may be lowered, not raised | VERIFIED (SQLite) |
+| Persists after restart | saved policy read back through a new database client; the default lives in code | VERIFIED (SQLite) |
+| Cashier / manager cannot change limits | service: ForbiddenError for cashier, manager and admin (raising their own, or switching off), no row or audit written; route: refused | VERIFIED (SQLite) |
+| Higher-approval mechanism | none exists (no manager PIN); nothing enabled. A larger discount is given by a person whose own login covers it | unchanged |
+| Owner card | wording: enforced at the approved limits until the Owner changes them | jsdom suites pass; not visually reviewed |
+
+Tests changed to respect the limits (intent kept): `order-ops` T3 (split by a manager), T6 (cashier line discount 12 =
+5 %); `qr-transaction` repricing (discount by a manager); `sync/desktop-sync` counter sale (4.50 = 5 % of 90);
+`e2e/analytics.spec.ts` ANA-001 and `e2e/finance.spec.ts` FIN-P4-002 (discount by the manager session; E2E NOT RUN).
+
+Results (SQLite, bounded, sequential):
+- `discount-policy` + `discount-policy-routes`: 25 passed (20 + 5).
+- Related suites, five runs: 10 files 133 passed + 2 failed (the T3 / T6 limit cases above, fixed); 10 files 204 passed +
+  2 failed (qr-transaction, split-billing rounding — the rounding allowance was added); rerun of those plus the new files
+  4 files 75 passed; 8 files 103 passed + 1 failed (desktop-sync counter sale, fixed; rerun 38 passed); 8 files 99
+  passed; 9 files 109 passed. Every failure was fixed and its file re-run green.
+- Scoped `tsc` over every changed file: exit 0 (full-project `tsc` ran out of memory at 2 GB, no result).
+- `eslint --no-eslintrc -c .eslintrc.json` over every changed file: exit 0 (the plain run fails on the duplicate
+  `@next/next` plugin from the parent checkout's config, a worktree artefact).
+
+Not run here: full SQLite suite, PostgreSQL suite (gate 15 now lists the new files), `next build`, web / desktop E2E.
+Remaining limitations: external POS imports record the source system's discount as sent; coupons (configured
+promotions) are outside the staff limit; an open item's free-entered price has no reference price; no in-place
+manager-PIN approval at the POS.

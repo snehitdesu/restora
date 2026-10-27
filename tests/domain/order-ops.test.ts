@@ -267,7 +267,8 @@ describe("T3. splitting a bill", () => {
   it("T3 part of a line can be moved (2 of 3): quantities, the kitchen's counts and the money all agree", async () => {
     const o = await openAt(await table(), [["Idli", 3], "Filter Coffee"], { fire: true });
     await prisma.orderItem.update({ where: { id: o.itemIds[0] }, data: { discount: 10 } });
-    const r = await splitOrder(captain, o.id, { lines: [{ orderItemId: o.itemIds[0], qty: 2 }] }, `split-${uniq()}-cccc`);
+    // A manager splits: the moved bill's discount (6.67 / 120) is above the source bill's, which a captain may not cause.
+    const r = await splitOrder(env.manager, o.id, { lines: [{ orderItemId: o.itemIds[0], qty: 2 }] }, `split-${uniq()}-cccc`);
     const kept = r.original.items.find((i) => i.name === "Idli")!;
     const moved = r.order.items.find((i) => i.name === "Idli")!;
     expect([num(kept.qty), num(moved.qty)]).toEqual([1, 2]);
@@ -410,11 +411,11 @@ describe("T6. a line discount", () => {
 
     const cashier = member(env.orgId, "CASHIER", env.outletA);
     await expect(updateOrderItem(cashier, line, { discount: 240.01 })).rejects.toThrow(/cannot exceed/);
-    const updated = await updateOrderItem(cashier, line, { discount: 40 });
-    expect(num(updated.subtotal)).toBe(200);
+    const updated = await updateOrderItem(cashier, line, { discount: 12 }); // 5% of 240: the cashier's limit
+    expect(num(updated.subtotal)).toBe(228);
     const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "OrderItem", entityId: line, action: "UPDATE" }, orderBy: { createdAt: "desc" } });
     expect(JSON.parse(audit.before!)).toMatchObject({ discount: "0.00" });
-    expect(JSON.parse(audit.after!)).toMatchObject({ discount: "40.00" });
+    expect(JSON.parse(audit.after!)).toMatchObject({ discount: "12.00" });
     // Taking it off is also a discount change.
     await expect(updateOrderItem(captain, line, { discount: 0 })).rejects.toBeInstanceOf(ForbiddenError);
     await updateOrderItem(cashier, line, { discount: 0 });

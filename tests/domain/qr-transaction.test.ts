@@ -406,7 +406,7 @@ describe("order state safety", () => {
     const part = await createPayment(cashier, o.id, { method: "CASH", amount: 500 });
     await verifyPayment(cashier, part.id);
     await expect(applyDiscount(cashier, o.id, 100)).rejects.toThrow(/below the 500.* already paid/);
-    await applyDiscount(cashier, o.id, 50); // tax after discount: 550 - 50 = 500 taxable, + 25 tax = 525 >= 500
+    await applyDiscount(manager, o.id, 50); // 9.1%: a manager's discount (cashier limit 5%). Tax after discount: 550 - 50 = 500 taxable, + 25 tax = 525 >= 500
     expect(num((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).total)).toBe(525);
     expect(await prisma.auditLog.count({ where: { entityType: "Order", entityId: o.id, after: { contains: "\"discount\":\"50.00\"" } } })).toBe(1);
     const rest = await createPayment(cashier, o.id, { method: "CARD", amount: 25 });

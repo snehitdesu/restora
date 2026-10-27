@@ -52,11 +52,13 @@ update path for a refund (append-only), so a reason cannot be changed later. Leg
 "—". The refunds list now shows **By** (the staff member; "System" for webhooks / aggregator cancellations). The dialog
 marks Reason required.
 
-## 1.3 Discount authorization — framework implemented, NOT enforced (BUSINESS DECISION REQUIRED)
+## 1.3 Discount authorization — ENFORCED since 2026-10-27 (approved limits)
 
 `src/server/services/orderDiscountPolicy.ts`, table `DiscountPolicy` (one row per organization).
-- Default (no row / `enforced: false`): behaviour unchanged — any `order.discount` holder may discount up to the bill.
-- Proposed limits pre-filled: cashier 5 %, manager 20 %, admin / area manager 100 %; Owner never limited.
+- Approved 2026-10-27: cashier 5 %, manager 20 %, Owner 100 % (never limited); admin / area manager keep the 100 %
+  already proposed (not part of the approval; the Owner can lower it).
+- Default (no row): **enforced** at those limits (`APPROVED_DISCOUNT_LIMITS`). No migration and no data change: the
+  default is in code, and a saved Owner row (including `enforced: false`) still wins.
 - Only the Owner (`org.manage`, route `PATCH /api/staff/discount-policy` with `settings.manage` re-auth) can change or
   enforce them; audited before / after; limits must not fall with seniority.
 - When enforced: staff discount = Σ line discounts + order discount − applied coupon, as % of value before discounts,
@@ -67,8 +69,13 @@ marks Reason required.
   second-person PIN approval was not built (needs a product decision on the counter flow).
 - Not a bypass: split bills share the order discount by value and move line discounts with their lines (total
   discount unchanged); merges refuse discounted bills; repeated / stepped discounts are measured as the bill total.
-- Not covered: `removeVoidedItem` (manager-only, kitchen void) does not run the guard; external POS imports (`pos.ts`)
-  record the external system's discount as sent.
+- Closed 2026-10-27 (enablement pass): a split may not leave either bill above the larger of the source bill's
+  percentage and the person's limit (one paisa of rounding allowed per rounded share), so a cashier cannot move a
+  discounted line onto its own bill and top up the rest; `removeVoidedItem` now runs the guard; line edits and line
+  removal take the order's lock like the order discount (concurrent line + order discount on PostgreSQL); an open item
+  whose price with add-ons is negative is refused (it was a discount without `order.discount`).
+- Not covered: external POS imports (`pos.ts`) record the external system's discount as sent; a coupon (configured
+  promotion) is outside the staff limit; an open item's free-entered price has no reference price to measure against.
 
 ## 1.4 RFQ partial awards — CONFIRMED DESIGN RISK, explicit rules implemented
 

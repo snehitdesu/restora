@@ -56,7 +56,8 @@ test.describe("finance (Phase 4)", () => {
     const placed = await apiCall<{ id: string }>(cashier, "POST", "/api/orders", { outletId: outlet.id, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: tikka.id, qty: 2 }] }, { "idempotency-key": `e2e-fin-${RUN}` });
     expect(placed.status, JSON.stringify(placed.body?.error)).toBe(200);
     const orderId = placed.body!.data.id;
-    expect((await apiCall(cashier, "POST", `/api/orders/${orderId}/discount`, { amount: 60 })).status).toBe(200);
+    // 60 of 560 is 10.7%: above the cashier's 5% discount limit, so the manager (this page's session) gives it.
+    expect((await apiCall(page.request, "POST", `/api/orders/${orderId}/discount`, { amount: 60 })).status).toBe(200);
     const order = await apiData<{ subtotal: string; tax: string; total: string }>(cashier, `/api/orders/${orderId}`);
     expect([Number(order.subtotal), Number(order.tax), Number(order.total)]).toEqual([560, 25, 525]); // (560 - 60) × 5% = 25
     const pay = await apiCall<{ id: string }>(cashier, "POST", "/api/payments", { orderId, method: "CASH", amount: 525 }, { "idempotency-key": `e2e-fin-pay-${RUN}` });

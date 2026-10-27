@@ -285,6 +285,11 @@ const NEW_ORDER_TX = { isolation: "readCommitted" } as const;
  * instead of aborting each other (keyedLock.ts).
  */
 const orderTx = <T>(db: Client, orderId: string, fn: (tx: Tx) => Promise<T>) => runInTx(db, fn, { lockKey: `order:${orderId}` });
+/** orderTx for a change to one line (the line's order is looked up first; a missing line is the caller's 404). */
+const lineTx = async <T>(db: Client, orderItemId: string, fn: (tx: Tx) => Promise<T>) => {
+  const head = await db.orderItem.findUnique({ where: { id: orderItemId }, select: { orderId: true } });
+  return head ? orderTx(db, head.orderId, fn) : runInTx(db, fn);
+};
 
 function createOrderTx(ctx: AccessContext, data: z.infer<typeof createOrderSchema>, hash: string | null, db: Client) {
   return runInTx(db, async (tx) => {
@@ -389,6 +394,9 @@ export function addOrderItem(
       taxPct = D(data.taxPct ?? 0);
       station = data.station ?? "KITCHEN";
       modifiers = (data.modifiers ?? []).map((m) => ({ name: m.name, priceDelta: D(m.priceDelta) }));
+      // A line worth less than nothing would take money off the other lines: a discount without the discount permission
+      // or limit. Discounts go through applyDiscount / a line discount.
+      if (unitPrice.plus(modifiers.reduce((a, m) => a.plus(m.priceDelta), D(0))).lt(0)) throw new ValidationError("An item's price with its add-ons cannot be negative; give a discount instead");
     }
 
     const modsPerUnit = modifiers.reduce((a, m) => a.plus(m.priceDelta), D(0));
@@ -422,7 +430,9 @@ export function updateOrderItem(
   patch: { qty?: number; discount?: number; notes?: string },
   db: Client = prisma
 ) {
-  return runInTx(db, async (tx) => {
+  // Under the order's lock, like the order discount: a line discount and an order discount sent together are measured
+  // one after the other against the limit, never both against the bill as it was.
+  return lineTx(db, orderItemId, async (tx) => {
     const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, modifiers: true, kotItems: { include: { kot: { select: { status: true } } } } } });
     if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
     assertOutletAccess(ctx, item.outletId);
@@ -608,7 +618,7 @@ export async function addOrderRound(ctx: AccessContext, orderId: string, input: 
  * KDS / by cancelling, never silently deleted here.
  */
 export function removeOrderItem(ctx: AccessContext, orderItemId: string, db: Client = prisma) {
-  return runInTx(db, async (tx) => {
+  return lineTx(db, orderItemId, async (tx) => {
     const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, kotItems: { select: { id: true } } } });
     if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
     assertOutletAccess(ctx, item.outletId);
@@ -658,6 +668,7 @@ export async function removeVoidedItem(ctx: AccessContext, orderItemId: string, 
       throw new ValidationError("Only an item the kitchen has voided can be removed from the bill here");
     }
 
+    const guard = await discountGuardTx(tx, ctx, item.orderId, item.outletId);
     let wastageId: string | null = null;
     if (data.wasted) {
       const line = await explodeOrderLine(tx, ctx, item);
@@ -676,13 +687,14 @@ export async function removeVoidedItem(ctx: AccessContext, orderItemId: string, 
     await tx.orderItem.delete({ where: { id: orderItemId } });
     const updated = await recomputeTotals(tx, item.orderId);
     await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
+    const policy = await guard.check();
     await writeAudit(tx, ctx, {
       action: "VOID",
       entityType: "OrderItem",
       entityId: orderItemId,
       outletId: item.outletId,
       before: { orderId: item.orderId, name: item.name, qty: D(item.qty).toString(), lineTotal: money(item.lineTotal).toFixed(2), kots: item.kotItems.map((k) => k.kot.number) },
-      after: { removedFromBill: true, reason: data.reason, approvedById: ctx.userId, wasted: data.wasted, wastageId, newTotal: money(updated.total).toFixed(2) },
+      after: { removedFromBill: true, reason: data.reason, approvedById: ctx.userId, wasted: data.wasted, wastageId, newTotal: money(updated.total).toFixed(2), ...(policy ? { policy } : {}) },
     });
     return { order: updated, wastageId };
   });

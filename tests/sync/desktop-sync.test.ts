@@ -443,7 +443,7 @@ suite("payments and cancellations (scenarios 14, 15)", () => {
     // a counter sale made on this desktop is not a mirror and works as ever
     const counter = await call(Orders, "POST", "", { session: deskCashier.session, body: { outletId: desk.outletId, items: [{ menuItemId: desk.brownie, qty: 1 }] } });
     expect(counter.status).toBe(200);
-    expect((await call(Orders, "POST", `${counter.json.data.id}/discount`, { session: deskCashier.session, body: { amount: 5 } })).status).toBe(200);
+    expect((await call(Orders, "POST", `${counter.json.data.id}/discount`, { session: deskCashier.session, body: { amount: 4.5 } })).status).toBe(200); // 5% of 90: the cashier's limit
   });
 });
 

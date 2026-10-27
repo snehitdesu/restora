@@ -26,6 +26,7 @@ import { nextKotNumber } from "@/server/services/kot";
 import { assertNoTableConflict, lockSlots, releaseSlots } from "@/server/services/reservations";
 import { requestHashOf } from "@/server/services/idempotency";
 import { lockTableQrCaps, MAX_WAITING_GUEST_ORDERS, maxUnpaidGuestOrders, tableQrLoad } from "@/server/services/guestOrdering";
+import { assertSplitWithinLimitTx, splitDiscountBaselineTx } from "@/server/services/orderDiscountPolicy";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -323,6 +324,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
   const source = await loadRunning(tx, ctx, orderId);
   await assertNoPayments(tx, orderId, "Cannot split");
   await assertNoCoupon(tx, orderId, "Cannot split");
+  const discountBaseline = await splitDiscountBaselineTx(tx, ctx, orderId);
   const items = await tx.orderItem.findMany({ where: { orderId }, include: { modifiers: true, kotItems: { include: { kot: { select: { status: true } } } } } });
   const byId = new Map(items.map((i) => [i.id, i]));
 
@@ -408,8 +410,9 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
   const before = { subtotal: money(source.subtotal).toFixed(2), tax: money(source.tax).toFixed(2), total: money(source.total).toFixed(2) };
   const kept = await recomputeTotals(tx, orderId);
   const created = await recomputeTotals(tx, newOrder.id);
+  const policy = await assertSplitWithinLimitTx(tx, ctx, source.outletId, discountBaseline, [orderId, newOrder.id]);
 
-  await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: source.outletId, before, after: { splitTo: newOrder.id, lines: plan.map((p) => ({ name: p.item.name, qty: p.qty.toString() })), total: money(kept.total).toFixed(2) } });
+  await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: source.outletId, before, after: { splitTo: newOrder.id, lines: plan.map((p) => ({ name: p.item.name, qty: p.qty.toString() })), total: money(kept.total).toFixed(2), ...(policy ? { policy } : {}) } });
   await writeAudit(tx, ctx, { action: "CREATE", entityType: "Order", entityId: newOrder.id, outletId: source.outletId, after: { splitFrom: orderId, total: money(created.total).toFixed(2) } });
   return newOrder.id;
 }

@@ -1,9 +1,10 @@
 /**
  * Staff discount limits (production hardening, Batch 1.3).
  *
- * The limits are the Owner's to set (DiscountPolicy, one row per organization) and are NOT enforced until the Owner
- * turns them on: with no row, or `enforced` off, any holder of order.discount may discount up to the bill, as before.
- * The proposed limits (cashier 5 %, manager 20 %, admin / area manager 100 %) are only the starting values shown.
+ * The limits are the Owner's to set (DiscountPolicy, one row per organization). Enabled 2026-10-27 with the approved
+ * limits (cashier 5 %, manager 20 %, admin / area manager 100 %, Owner unlimited): an organization with no row is
+ * enforced at those limits. Only an Owner's saved row can change them or switch them off (`enforced` false: any holder
+ * of order.discount may discount up to the bill, as before 2026-10-27).
  *
  * When enforced, a bill's staff discount is measured as a whole, so it cannot be split into steps or moved around:
  *   value before discounts = Σ qty × (unit price + add-ons)            (every line on the bill)
@@ -15,7 +16,12 @@
  * covers it: that person's name and limit are on the audit row. Owners are never limited.
  *
  * Split bills share the order discount by value and move line discounts with their lines, so the total discount never
- * grows; merges refuse a discounted bill (orderOps.ts).
+ * grows; a split may still not leave either bill above the larger of the source bill's percentage and the person's
+ * limit (`assertSplitWithinLimitTx`), so discounts cannot be gathered onto one bill and topped up on the other. Merges
+ * refuse a bill with an order discount (orderOps.ts); a merged bill's percentage is the value-weighted average of two
+ * bills that were each within someone's limit, so it never exceeds the higher of them.
+ *
+ * There is no in-place approval (manager PIN) step: a larger discount is applied by a person whose own login covers it.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -28,13 +34,14 @@ import { D, dMul, num } from "@/domain/money";
 
 type Tx = Prisma.TransactionClient;
 
-export const PROPOSED_DISCOUNT_LIMITS = { cashierMaxPct: 5, managerMaxPct: 20, adminMaxPct: 100 } as const;
+/** Approved 2026-10-27; the limits in force for an organization that has not saved its own. */
+export const APPROVED_DISCOUNT_LIMITS = { cashierMaxPct: 5, managerMaxPct: 20, adminMaxPct: 100 } as const;
 
 export type DiscountPolicyView = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; updatedAt: Date | null; updatedById: string | null };
 
 async function readPolicy(db: PrismaClient | Tx, organizationId: string): Promise<DiscountPolicyView> {
   const row = await db.discountPolicy.findUnique({ where: { organizationId } });
-  if (!row) return { enforced: false, ...PROPOSED_DISCOUNT_LIMITS, updatedAt: null, updatedById: null };
+  if (!row) return { enforced: true, ...APPROVED_DISCOUNT_LIMITS, updatedAt: null, updatedById: null };
   return { enforced: row.enforced, cashierMaxPct: num(row.cashierMaxPct), managerMaxPct: num(row.managerMaxPct), adminMaxPct: num(row.adminMaxPct), updatedAt: row.updatedAt, updatedById: row.updatedById };
 }
 
@@ -86,7 +93,7 @@ export async function staffDiscountTx(tx: Tx, orderId: string) {
   const manual = D(order.discount).minus(coupon ? D(coupon.amount) : 0);
   const staff = lines.plus(manual.lt(0) ? D(0) : manual);
   const percent = gross.gt(0) ? staff.div(gross).times(100) : D(0);
-  return { gross, staff, percent };
+  return { gross, staff, percent, lines: order.items.length };
 }
 
 /**
@@ -107,4 +114,32 @@ export async function discountGuardTx(tx: Tx, ctx: AccessContext, orderId: strin
       return { discountPct: after.percent.toDecimalPlaces(2).toString(), limitPct: limit };
     },
   };
+}
+
+/**
+ * After a split (same transaction): neither bill may end above the larger of the source bill's percentage before the
+ * split and the person's limit. Line discounts travel with their lines, so without this a cashier could move a
+ * discounted line onto its own bill and give the rest of the bill a fresh discount of their own.
+ */
+export async function assertSplitWithinLimitTx(tx: Tx, ctx: AccessContext, outletId: string, sourcePercent: Prisma.Decimal | null, orderIds: string[]) {
+  if (sourcePercent === null) return null;
+  const policy = await readPolicy(tx, ctx.organizationId);
+  const limit = discountLimitPct(ctx, outletId, policy);
+  if (limit === null) return null;
+  const ceiling = sourcePercent.gt(limit) ? sourcePercent : D(limit);
+  for (const id of orderIds) {
+    const { gross, staff, percent, lines } = await staffDiscountTx(tx, id);
+    // The shares are rounded to the paisa (the order discount's and each divided line's), so a bill may end that much
+    // above an even share: allow one paisa per rounded amount, never more.
+    if (staff.gt(gross.times(ceiling).div(100).plus(D("0.01").times(lines + 1)))) {
+      throw new ForbiddenError(`This split leaves one bill with a ${percent.toDecimalPlaces(2).toString()}% discount, above your limit of ${limit}%. Move the discounted lines differently, or ask someone whose limit covers it (a manager or the owner) to split the bill.`);
+    }
+  }
+  return { limitPct: limit };
+}
+
+/** The source bill's percentage before a split, or null when the policy is off (nothing to check). */
+export async function splitDiscountBaselineTx(tx: Tx, ctx: AccessContext, orderId: string) {
+  const policy = await readPolicy(tx, ctx.organizationId);
+  return policy.enforced ? (await staffDiscountTx(tx, orderId)).percent : null;
 }
