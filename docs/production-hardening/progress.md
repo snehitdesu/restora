@@ -265,3 +265,12 @@ resource rule (one sequential vitest run at a time, scoped `tsc`, no build / Pla
 | 2.3 backup durability | CONFIRMED BUG: orphan copy when the manifest write fails (disk full) | fixed (local + second copy); VERIFIED, test fails on old code |
 | 2.4 desktop stability | CONFIRMED GAP: renderer crash left a blank till; main-process rejections unlogged | fixed; guard unit-tested; Electron runtime NOT VERIFIED |
 | 2.5 performance | no evidence-backed bottleneck found here | DEFERRED (measure on the stronger machine) |
+
+## Batch 3 — security and data integrity (done; details in `security-parity.md`)
+
+| Item | Status |
+|---|---|
+| 3.1 PG / SQLite parity | static review; SQLite drift clean; PostgreSQL migration, drift and suite NOT VERIFIED (pending stronger machine) |
+| 3.2 authorization of the new endpoints | VERIFIED (tenant / sister-outlet tests); perimeter audit from Phase A stands |
+| 3.3 Owner recovery | VERIFIED (25 tests); no bypass added |
+| 3.4 reporting reconciliation | reports read confirmed refunds only; PG `db-verify` NOT re-run |

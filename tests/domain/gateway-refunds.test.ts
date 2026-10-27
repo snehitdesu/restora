@@ -237,3 +237,24 @@ describe("financial integrity with gateway refund requests", () => {
     expect(found.map((v) => v.kind).sort()).toEqual(["gateway_refund_overheld", "gateway_refund_unlinked"]);
   });
 });
+
+describe("tenant and outlet boundaries of the refund-check endpoints (hardening 3.2)", () => {
+  it("another organization, or staff of another outlet, can neither list, retry nor settle a request", async () => {
+    const p = await gatewayPayment();
+    gw.answer = timeout;
+    await expect(refundPayment(ctx, p.id, { amount: 50, reason: "Boundary test", idempotencyKey: key("tenant") })).rejects.toThrow(ConflictError);
+    const request = await requestOf(p.id);
+    const otherOrg = (await prisma.organization.create({ data: { name: `Other ${RUN}` } })).id;
+    const otherOutlet = (await prisma.outlet.create({ data: { organizationId: otherOrg, code: `OT${RUN}`, name: "Other" } })).id;
+    const outsider: AccessContext = { userId: `owner-other-${RUN}`, organizationId: otherOrg, outletIds: [otherOutlet], roles: ["OWNER"], outletRoles: {}, orgRoles: ["OWNER"], isOrgWide: true, isSuperAdmin: false };
+    const sisterOutlet = (await prisma.outlet.create({ data: { organizationId: orgId, code: `SO${RUN}`, name: "Sister" } })).id;
+    const sisterManager: AccessContext = { userId: `mgr-sister-${RUN}`, organizationId: orgId, outletIds: [sisterOutlet], roles: ["MANAGER"], outletRoles: { [sisterOutlet]: ["MANAGER"] }, orgRoles: [], isOrgWide: false, isSuperAdmin: false };
+    expect((await listGatewayRefunds(outsider, { outletId: otherOutlet })).map((r) => r.id)).not.toContain(request.id);
+    expect(await listGatewayRefunds(outsider, { outletId })).toEqual([]); // org-scoped: another tenant sees nothing
+    await expect(listGatewayRefunds(sisterManager, { outletId })).rejects.toThrow(ForbiddenError);
+    await expect(resolveGatewayRefund(outsider, request.id, { outcome: "NOT_REFUNDED", note: "Not mine to settle" })).rejects.toThrow(/not found/);
+    await expect(retryGatewayRefund(outsider, request.id)).rejects.toThrow(/not found/);
+    await expect(resolveGatewayRefund(sisterManager, request.id, { outcome: "NOT_REFUNDED", note: "Wrong outlet here" })).rejects.toThrow(ForbiddenError);
+    expect((await requestOf(p.id)).status).toBe("UNKNOWN");
+  });
+});
