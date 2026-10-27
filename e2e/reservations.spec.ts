@@ -76,7 +76,8 @@ test.describe("reservations at the counter", () => {
     const made = await apiCall<{ id: string }>(page.request, "POST", "/api/reservations", { outletId: outlet.id, partySize: 2, reservedAt: new Date(Date.now() - 25 * 60_000).toISOString(), guestName: guest });
     expect(made.status).toBe(200);
     await page.goto("/reservations");
-    await expect(page.getByRole("alert")).toContainText(guest);
+    // The late-guest banner (the only alert that names late guests; Next.js also renders a route-announcer alert).
+    await expect(page.getByRole("alert").filter({ hasText: /guests? (is|are) late/ })).toContainText(guest);
     await expect(page.getByTestId(`late-${made.body!.data.id}`)).toContainText(/Late \d+ min/);
     const one = async () => (await apiData<{ items: Row[] }>(page.request, `/api/reservations?outletId=${outlet.id}&from=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}`)).items.find((r) => r.id === made.body!.data.id)!;
     expect((await one()).status).toBe("BOOKED");

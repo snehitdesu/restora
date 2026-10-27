@@ -107,12 +107,14 @@ test.describe("payment", () => {
     const afterFailure = await order(page.request, orderId);
     expect(afterFailure.payments).toHaveLength(1); // the server did record it
 
-    await dlg.getByRole("button", { name: /^Charge ₹168\.00$|^Retry confirmation$/ }).click();
+    // The outcome is unknown, so the dialog refuses another charge and asks staff to confirm the payment already started.
+    await expect(dlg.getByRole("button", { name: "Charge ₹168.00" })).toBeDisabled();
+    await expect(dlg.getByText("Do not charge the guest again")).toBeVisible();
+    await dlg.getByRole("button", { name: "Received — confirm" }).click();
     await expect(dlg.getByText("Paid in full")).toBeVisible();
     await page.unroute("**/api/payments");
 
-    expect(keys.length).toBeGreaterThanOrEqual(1);
-    if (keys.length === 2) expect(keys[1]).toBe(keys[0]);
+    expect(keys).toHaveLength(1); // confirming settles the started payment; no second create request was sent
     const paid = await order(page.request, orderId);
     expect(paid.status).toBe("PAID");
     expect(paid.payments!.map((p) => [p.status, Number(p.amount)])).toEqual([["SUCCESS", 168]]); // one payment, no orphan

@@ -35,11 +35,22 @@ test.describe("money desk (group 3)", () => {
     }
 
     // Yesterday had no trading in this dataset: declare it, count it, bank it and close it from the screen.
+    // The seed completes (locks) the business day it ran on. A run that crosses midnight makes that day "yesterday", so
+    // take the most recent OPEN day instead. A completed day is never edited: its lock is left as it is.
     const [y, m, dd] = today.businessDate.split("-").map(Number);
-    const yesterday = new Date(Date.UTC(y, m - 1, dd - 1)).toISOString().slice(0, 10);
-    await dateInput.fill(yesterday);
-    const day = await deskOf(yesterday);
+    let found: { date: string; desk: Desk } | undefined;
+    for (let back = 1; back <= 7 && !found; back++) {
+      const candidate = new Date(Date.UTC(y, m - 1, dd - back)).toISOString().slice(0, 10);
+      const desk = await deskOf(candidate);
+      if (desk.status === "OPEN") found = { date: candidate, desk };
+    }
+    expect(found, "an OPEN business day in the last week").toBeDefined();
+    const { date: yesterday, desk: day } = found!;
     expect(day.status).toBe("OPEN");
+    // Count the channel inputs only once the page has loaded the chosen day: before that the table still shows the previous date.
+    const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/finance/money-desk" && new URL(r.url()).searchParams.get("businessDate") === yesterday);
+    await dateInput.fill(yesterday);
+    await loaded;
     const declared = page.getByRole("table", { name: "Revenue by channel" }).getByLabel(/^Declared /);
     await expect(declared.first()).toBeVisible();
     const channelInputs = await declared.count();
@@ -96,8 +107,10 @@ test.describe("dish worksheet (group 3)", () => {
 
   test("G3-KP-001 the kitchen records prepared and wasted portions and sees no costs", async ({ page }) => {
     await page.goto("/inventory/worksheet");
+    // The table is always rendered, with its headers. Today may already carry sales from the seed, so the empty state is not asserted.
     const table = page.getByRole("table", { name: "Dish production worksheet" });
-    await expect(table.or(page.getByText("Nothing prepared, sold or wasted on this day"))).toBeVisible();
+    await expect(table).toBeVisible();
+    await expect(page.getByRole("paragraph").filter({ hasText: /^Prepared$/ })).toBeVisible();
     const add = page.getByLabel("Add a dish to the worksheet");
     const dish = (await add.locator("option").nth(1).innerText()).trim();
     await add.selectOption({ label: dish });

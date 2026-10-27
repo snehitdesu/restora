@@ -61,11 +61,19 @@ test.describe("order lifecycle", () => {
     await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
     await page.getByRole("button", { name: "Discount" }).click();
     const disc = page.getByRole("dialog", { name: "Order discount" });
+    // A cashier's limit is 5% of the item value: ₹20 (5.56% here) is refused, and the bill does not change.
     await disc.getByLabel("Discount amount (₹)").fill("20");
+    await disc.getByRole("button", { name: "Apply" }).click();
+    await expect(disc.getByRole("alert").filter({ hasText: "above your limit of 5%" })).toBeVisible();
+    expect(Number((await order(page.request, orderId) as unknown as { discount: string }).discount)).toBe(0);
+    // 4% of the item value is inside the cashier's limit.
+    const gross = o.items.reduce((a, i) => a + Number(i.lineTotal), 0);
+    const allowed = Math.floor(gross * 4) / 100;
+    await disc.getByLabel("Discount amount (₹)").fill(String(allowed));
     await disc.getByRole("button", { name: "Apply" }).click();
     await expect(toast(page, "Discount applied")).toBeVisible();
     o = await order(page.request, orderId);
-    expect(Number((o as unknown as { discount: string }).discount)).toBe(20);
+    expect(Number((o as unknown as { discount: string }).discount)).toBe(allowed);
     expect(Number(o.total)).toBeLessThan(totalBeforeDiscount);
 
     // 4. KDS: the kitchen takes the Paneer Tikka ticket through its lifecycle.
