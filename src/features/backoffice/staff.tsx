@@ -156,7 +156,7 @@ export function AccessDialog({ user, roles, onClose, onChanged }: { user: StaffR
 }
 
 export function TeamScreen() {
-  const { outletId, user: me } = useShell();
+  const { outletId, user: me, can } = useShell();
   const outletLabel = useOutletLabel();
   const [scope, setScope] = useState<"outlet" | "all">("outlet");
   const [open, setOpen] = useState(false);
@@ -204,7 +204,60 @@ export function TeamScreen() {
       {roles.data && <NewStaffDialog open={open} onClose={() => setOpen(false)} onDone={(l, invite) => { setShown({ link: l, invite }); list.reload(); }} roles={roles.data.roles} />}
       {shown && <PasswordLinkDialog link={shown.link} invite={shown.invite} onClose={() => setShown(null)} />}
       {managed && roles.data && <AccessDialog user={managed} roles={roles.data.roles} onClose={() => setManaging(null)} onChanged={list.reload} />}
+      {can("org.manage") && <DiscountLimitsCard />}
     </>
+  );
+}
+
+type DiscountPolicy = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; updatedAt: string | null };
+
+/**
+ * The Owner's staff discount limits (orderDiscountPolicy.ts). Off until the Owner turns them on; the figures shown before
+ * that are only the proposed starting values. Measured on the whole bill (order + line discounts, a coupon excluded).
+ */
+function DiscountLimitsCard() {
+  const q = useQuery<DiscountPolicy>("/api/staff/discount-policy");
+  const [editing, setEditing] = useState(false);
+  const p = q.data;
+  return (
+    <Card className="mt-6" title="Discount limits" actions={p && <Button size="sm" onClick={() => setEditing(true)}>Change</Button>}>
+      {q.error ? <ErrorState error={q.error} onRetry={q.reload} /> : !p ? null : (
+        <div className="space-y-2 text-sm">
+          <p role="status" className={p.enforced ? "text-ok-700" : "text-warn-700"}>
+            {p.enforced ? "Enforced: staff cannot give a bill more discount than their role allows." : "Not enforced: anyone who may give discounts can discount up to the whole bill. The figures below are proposed limits only."}
+          </p>
+          <dl className="grid grid-cols-3 gap-2">
+            <div><dt className="text-ink-500">Cashier</dt><dd className="font-medium">{p.cashierMaxPct}%</dd></div>
+            <div><dt className="text-ink-500">Manager</dt><dd className="font-medium">{p.managerMaxPct}%</dd></div>
+            <div><dt className="text-ink-500">Admin / area manager</dt><dd className="font-medium">{p.adminMaxPct}%</dd></div>
+          </dl>
+          <p className="text-xs text-ink-500">Owners are never limited. A larger discount is applied by someone whose limit covers it; their name is kept on the bill&apos;s history.</p>
+        </div>
+      )}
+      {editing && p && <DiscountLimitsDialog policy={p} onClose={() => setEditing(false)} onDone={() => { setEditing(false); q.reload(); }} />}
+    </Card>
+  );
+}
+
+function DiscountLimitsDialog({ policy, onClose, onDone }: { policy: DiscountPolicy; onClose: () => void; onDone: () => void }) {
+  const [enforced, setEnforced] = useState(policy.enforced);
+  const [cashier, setCashier] = useState(String(policy.cashierMaxPct));
+  const [manager, setManager] = useState(String(policy.managerMaxPct));
+  const [admin, setAdmin] = useState(String(policy.adminMaxPct));
+  const pct = (label: string, value: string, set: (v: string) => void) => (
+    <Field label={label} name={label}><Input type="number" inputMode="decimal" min="0" max="100" step="0.01" required value={value} onChange={(e) => set(e.target.value)} /></Field>
+  );
+  return (
+    <FormDialog open onClose={onClose} title="Discount limits" submitLabel="Save limits"
+      description="The most discount each role may give one bill, as a percentage of its value before discounts. Limits may not fall with seniority."
+      onSubmit={() => api("/api/staff/discount-policy", { method: "PATCH", body: { enforced, cashierMaxPct: Number(cashier), managerMaxPct: Number(manager), adminMaxPct: Number(admin) } })} onDone={onDone}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {pct("Cashier %", cashier, setCashier)}
+        {pct("Manager %", manager, setManager)}
+        {pct("Admin / area manager %", admin, setAdmin)}
+      </div>
+      <Checkbox name="enforced" label="Enforce these limits" checked={enforced} onChange={setEnforced} />
+    </FormDialog>
   );
 }
 

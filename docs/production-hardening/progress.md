@@ -274,3 +274,9 @@ resource rule (one sequential vitest run at a time, scoped `tsc`, no build / Pla
 | 3.2 authorization of the new endpoints | VERIFIED (tenant / sister-outlet tests); perimeter audit from Phase A stands |
 | 3.3 Owner recovery | VERIFIED (25 tests); no bypass added |
 | 3.4 reporting reconciliation | reports read confirmed refunds only; PG `db-verify` NOT re-run |
+
+## Batch 4 — product completeness and UI (partly done; details in `ui-ux-review.md`)
+
+Built (jsdom-verified, NOT visually verified): refund reason / By / refunds-needing-a-check panel; RFQ "Raise purchase
+orders" confirmation with per-supplier charge decisions; Owner discount-limits card. Deferred: inventory, reservations,
+reports drill-down, keyboard / screen-reader / tablet passes, on-screen review.

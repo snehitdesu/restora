@@ -282,6 +282,54 @@ function ComparePanel({ rfq, mayAward, onAwarded }: { rfq: RfqDetailData; mayAwa
   );
 }
 
+/** GET /api/procurement/rfqs/:id/conversion — per supplier, what the purchase order will carry (rfq.ts allocateQuoteCharges). */
+type ConversionSupplier = {
+  vendorId: string; vendorName: string; reference: string | null; quotedGoods: number; awardedGoods: number; partial: boolean;
+  quoteFreight: number; quoteDiscount: number; basis: "NONE" | "AS_QUOTED" | "PRORATED" | "UNRESOLVED"; freight: number | null; discount: number | null; needsDecision: boolean;
+};
+type ChargeChoice = "UNRESOLVED" | "PRORATED" | "AS_QUOTED";
+
+/**
+ * Before any purchase order is raised: one line per supplier with the goods awarded and what happens to the quotation's
+ * own freight and discount. A part award never gets a figure the buyer did not choose: agree later (the PO says the
+ * charges are unresolved), prorate by value, or take them whole because the supplier confirmed it.
+ */
+function ConvertDialog({ rfqId, onClose, onDone }: { rfqId: string; onClose: () => void; onDone: (res: { purchaseOrders: Array<{ id: string; number: string }> }) => void }) {
+  const preview = useQuery<{ suppliers: ConversionSupplier[] }>(`/api/procurement/rfqs/${rfqId}/conversion`);
+  const [choice, setChoice] = useState<Record<string, ChargeChoice>>({});
+  const suppliers = preview.data?.suppliers ?? [];
+  const charges = Object.fromEntries(Object.entries(choice).filter(([, c]) => c !== "UNRESOLVED"));
+  const share = (s: ConversionSupplier) => (s.quotedGoods > 0 ? s.awardedGoods / s.quotedGoods : 0);
+  return (
+    <FormDialog open onClose={onClose} title="Raise purchase orders" submitLabel="Raise draft purchase orders" size="lg"
+      description="One DRAFT purchase order per supplier, with the awarded lines. Nothing is sent to suppliers; submit and approve the orders in Purchase orders."
+      onSubmit={() => api<{ purchaseOrders: Array<{ id: string; number: string }> }>(`/api/procurement/rfqs/${rfqId}/purchase-orders`, { method: "POST", body: Object.keys(charges).length ? { charges } : {} })} onDone={onDone}>
+      {preview.error ? <ErrorState error={preview.error} onRetry={preview.reload} /> : !preview.data ? <LoadingState /> : (
+        <ul className="space-y-3" aria-label="Purchase orders to raise">
+          {suppliers.map((s) => (
+            <li key={s.vendorId} className="rounded-md border border-ink-100 p-3 text-sm">
+              <p className="font-medium text-ink-900">{s.vendorName}{s.reference ? ` · quotation ${s.reference}` : ""}</p>
+              <p className="text-ink-600">Goods awarded {formatMoney(s.awardedGoods)}{s.partial ? ` of ${formatMoney(s.quotedGoods)} quoted (part award)` : " (the whole quotation)"}</p>
+              {s.basis === "NONE" && <p className="text-ink-500">No freight or quotation discount.</p>}
+              {s.basis === "AS_QUOTED" && !s.needsDecision && <p className="text-ink-600">Freight {formatMoney(s.freight ?? 0)} and discount {formatMoney(s.discount ?? 0)} as quoted.</p>}
+              {s.needsDecision && (
+                <Field label={`Freight ${formatMoney(s.quoteFreight)} and discount ${formatMoney(s.quoteDiscount)} are for the whole quotation`} name={`charges-${s.vendorId}`}
+                  hint="Purchase orders hold goods and tax; the charges are written on the order for whoever enters the supplier's bill.">
+                  <Select value={choice[s.vendorId] ?? "UNRESOLVED"} onChange={(e) => setChoice((c) => ({ ...c, [s.vendorId]: e.target.value as ChargeChoice }))}>
+                    <option value="UNRESOLVED">Agree with the supplier later (marked unresolved)</option>
+                    <option value="PRORATED">Prorate by value: freight {formatMoney(Math.round(s.quoteFreight * share(s) * 100) / 100)}, discount {formatMoney(Math.round(s.quoteDiscount * share(s) * 100) / 100)}</option>
+                    <option value="AS_QUOTED">Supplier confirmed: whole freight and discount apply</option>
+                  </Select>
+                </Field>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </FormDialog>
+  );
+}
+
 export function RfqDetail({ id }: { id: string }) {
   const { can } = useShell();
   const toast = useToast();
@@ -310,18 +358,10 @@ export function RfqDetail({ id }: { id: string }) {
       toast.show(describeError(e), "bad");
     }
   };
-  const convert = async () => {
-    if (converting) return;
-    setConverting(true);
-    try {
-      const res = await api<{ purchaseOrders: Array<{ id: string; number: string }> }>(`/api/procurement/rfqs/${r.id}/purchase-orders`, { method: "POST", body: {} });
-      toast.show(`${res.purchaseOrders.length} draft purchase order${res.purchaseOrders.length === 1 ? "" : "s"}: ${res.purchaseOrders.map((p) => p.number).join(", ")}`, "ok");
-      q.reload();
-    } catch (e) {
-      toast.show(describeError(e), "bad");
-    } finally {
-      setConverting(false);
-    }
+  const converted = (res: { purchaseOrders: Array<{ id: string; number: string }> }) => {
+    setConverting(false);
+    toast.show(`${res.purchaseOrders.length} draft purchase order${res.purchaseOrders.length === 1 ? "" : "s"}: ${res.purchaseOrders.map((p) => p.number).join(", ")}`, "ok");
+    q.reload();
   };
   const open = ["ISSUED", "QUOTING"].includes(r.status);
   return (
@@ -332,13 +372,14 @@ export function RfqDetail({ id }: { id: string }) {
             {r.status === "DRAFT" && mayCreate && <ActionButton variant="primary" action={post("issue", { expectedUpdatedAt: r.updatedAt })} success="Issued: print or export it for the suppliers" onDone={q.reload}>Issue</ActionButton>}
             {r.status !== "DRAFT" && r.status !== "CANCELLED" && <Button onClick={() => window.print()}><Icon name="receipt" /> Print</Button>}
             {r.status !== "DRAFT" && r.status !== "CANCELLED" && <Button onClick={() => void download()}><Icon name="download" /> Export CSV</Button>}
-            {r.status === "AWARDED" && mayCreate && <Button variant="primary" onClick={() => void convert()} loading={converting}>Raise purchase orders</Button>}
+            {r.status === "AWARDED" && mayCreate && <Button variant="primary" onClick={() => setConverting(true)}>Raise purchase orders</Button>}
             {["DRAFT", "ISSUED", "QUOTING", "AWARDED"].includes(r.status) && (r.status === "AWARDED" ? mayApprove : mayCreate) && (
               <ActionButton variant="danger" action={(reason) => post("cancel", { reason, expectedUpdatedAt: r.updatedAt })()} confirm={{ title: "Cancel this request?", message: "Suppliers' quotations stay on record. Purchase orders already raised are not touched.", danger: true, requireNote: true, noteLabel: "Reason", confirmLabel: "Cancel request" }} success="Request cancelled" onDone={q.reload}>Cancel</ActionButton>
             )}
           </div>
         } />
       <ProcureNav />
+      {converting && <ConvertDialog rfqId={r.id} onClose={() => setConverting(false)} onDone={converted} />}
       {r.status === "CANCELLED" && <div role="note" className="mb-3 rounded-lg border border-bad-100 bg-bad-50 px-3 py-2 text-sm text-bad-700">Cancelled: {r.cancelReason}</div>}
       {r.purchaseOrders.length > 0 && (
         <div role="status" className="mb-3 rounded-lg border border-ok-100 bg-ok-50 px-3 py-2 text-sm text-ok-700">

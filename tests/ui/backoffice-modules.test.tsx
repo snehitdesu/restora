@@ -158,6 +158,28 @@ describe("reservations", () => {
 describe("staff", () => {
   const roles = { permissions: [], roles: [{ role: "OWNER", rank: 100, permissions: [], grantable: false }, { role: "MANAGER", rank: 60, permissions: [], grantable: true }, { role: "CASHIER", rank: 20, permissions: [], grantable: true }] };
 
+  it("team: the Owner sees the discount limits as not enforced, and turning them on sends the limits", async () => {
+    state.routes = {
+      "GET /api/staff/roles": () => roles,
+      "GET /api/staff": () => ({ items: [], nextCursor: null }),
+      "GET /api/staff/discount-policy": () => ({ enforced: false, cashierMaxPct: 5, managerMaxPct: 20, adminMaxPct: 100, updatedAt: null, myLimitPct: null }),
+      "PATCH /api/staff/discount-policy": () => ({}),
+    };
+    const view = renderAs(<TeamScreen />, ["staff.manage", "org.manage"]);
+    const card = (await screen.findByRole("heading", { name: "Discount limits" })).closest("section")!;
+    expect(await within(card).findByText(/Not enforced/)).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole("button", { name: "Change" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discount limits" });
+    await userEvent.click(within(dialog).getByLabelText("Enforce these limits"));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save limits" }));
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/staff/discount-policy")).toBe(true));
+    expect(posts().find((p) => p.path === "/api/staff/discount-policy")).toMatchObject({ method: "PATCH", body: { enforced: true, cashierMaxPct: 5, managerMaxPct: 20, adminMaxPct: 100 } });
+    view.unmount();
+    renderAs(<TeamScreen />, ["staff.manage"]);
+    await screen.findByRole("table", { name: "Staff" });
+    expect(screen.queryByRole("heading", { name: "Discount limits" })).not.toBeInTheDocument(); // the Owner's only
+  });
+
   it("team: only grantable roles are offered; you cannot act on yourself; revoke is one DELETE", async () => {
     state.routes = {
       "GET /api/staff/roles": () => roles,
