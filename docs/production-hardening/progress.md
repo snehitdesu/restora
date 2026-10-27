@@ -280,3 +280,9 @@ resource rule (one sequential vitest run at a time, scoped `tsc`, no build / Pla
 Built (jsdom-verified, NOT visually verified): refund reason / By / refunds-needing-a-check panel; RFQ "Raise purchase
 orders" confirmation with per-supplier charge decisions; Owner discount-limits card. Deferred: inventory, reservations,
 reports drill-down, keyboard / screen-reader / tablet passes, on-screen review.
+
+## Batch 5 — release verification (prepared, NOT executed; `release-readiness.md`)
+
+Exact gate commands (from package.json / ci.yml), the RC.4 → new-schema upgrade rehearsal, Windows and hardware
+acceptance procedures, and the readiness matrix. Verdict: not production-ready on this evidence (full suites, PostgreSQL,
+builds, E2E, upgrade rehearsal, clean install and hardware all pending).
