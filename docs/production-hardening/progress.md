@@ -194,3 +194,45 @@ Deferred (needs a browser and a person looking at it; not attempted, to avoid un
 broader visual polish of inventory, procurement (RFQ comparison), reservations calendar, staff / permissions, settings,
 backup screens and reports; keyboard-only and screen-reader passes; the new KDS / POS marks seen on a real kitchen
 monitor and counter screen.
+
+## Phase G — final development review (2026-10-27)
+
+Full diff `4428e32..feat/production-hardening` reviewed: no change to the release version, no migration, no schema
+change, no production configuration; nothing pushed, merged, deployed, installed or published; `%APPDATA%\Aharos`
+never opened. `docs/security.md` gained the desktop first-run row.
+
+Final bounded regression (one sequential vitest run, SQLite, this laptop), 26 files:
+payment-balance, split-billing, idempotency-refunds, payment-hardening, reservation-concurrency,
+reservation-lifecycle, order-ops, guest-journey, reservation-routes, split-billing-routes, mobile-routes, routes,
+first-run, edition-boundary, bootstrap, owner-recovery, session-security, durable, backup, upgrade-restore,
+backup-schedule, kitchen-board, kitchen-timing, pos-open-orders, common-qr-ui, pos-voided-item
+→ **26 files, 320 passed, 0 failed**.
+
+### Status
+
+| Item | Status |
+|---|---|
+| Financial invariant check + payment race / abuse tests; ops integrity false positives | IMPLEMENTED, VERIFIED (SQLite); PostgreSQL run DEFERRED |
+| Desktop first run issues Owner recovery codes | IMPLEMENTED, PARTIALLY VERIFIED (service + bundle; desktop E2E DEFERRED) |
+| Reservation slot rule (touching bookings) | IMPLEMENTED, VERIFIED (SQLite, fails on old code); PostgreSQL run DEFERRED |
+| Durable backups / second copy / restore | IMPLEMENTED, VERIFIED (call order on Windows); power-cut drill and macOS DEFERRED |
+| POS part-paid marks; KDS just-in and connection-lost | IMPLEMENTED, VERIFIED (jsdom); on-screen review DEFERRED |
+| Broad visual polish (inventory, procurement, reservations, admin, reports) | DEFERRED |
+| Full SQLite suite, PostgreSQL suite, `next build`, web E2E, desktop build + E2E, installer, hardware | DEFERRED to the 16 GB / MacBook machine — not run here, not passes |
+
+### Business decisions required
+
+1. Per-role discount limits / approval (today any `order.discount` holder may discount up to the subtotal).
+2. Whether a refund reason is mandatory.
+3. Gateway refunds are called inside the database transaction; move out before a live gateway (SBI) is enabled.
+4. RFQ: quote-level freight and fixed discounts go onto the PO notes whole even for a partial award.
+
+### External dependencies (unchanged)
+
+Mail provider + verified owner email for email recovery; SBI UPI merchant onboarding; code-signing certificates;
+RC.5 version decision before any desktop build.
+
+### Commits (local only, branch `feat/production-hardening`, base `4428e32`)
+
+d17c5d3 payments · cffb583 desktop first-run recovery codes · 43c92a5 reservations · bef38c1 durable backups ·
+c6418ff POS / KDS · (this record + docs/security.md: next commit).
