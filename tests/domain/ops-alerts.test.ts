@@ -83,7 +83,7 @@ describe("A1. the morning check", () => {
     expect(result.opsAlerts).not.toBeNull();
     expect(result.replenishment).not.toBeNull();
     expect(result.posRepull).toBeDefined();
-  });
+  }, 60_000); // runs every scheduled job, not only the one it checks: 1.6 s alone, over the 20 s default under a full-suite load
 });
 
 describe("A2. who sees them", () => {

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Integrity check of a RESTORA PostgreSQL database (after a restore, before
 // switching traffic to it, or any time). Read-only.
 //

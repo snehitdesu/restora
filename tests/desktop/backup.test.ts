@@ -29,11 +29,12 @@ beforeAll(async () => {
   await db.$queryRawUnsafe("PRAGMA journal_mode = WAL");
   await applyMigrations(db, loadMigrations(path.join(process.cwd(), "prisma", "migrations")));
   await db.organization.create({ data: { name: "Backup Test Org" } });
-});
+}, 120_000); // applying all migrations to a fresh file exceeds the 30 s default on a loaded Windows machine
 afterAll(async () => {
   await Promise.all(clients.map((c) => c.$disconnect().catch(() => undefined)));
-  fs.rmSync(tmp, { recursive: true, force: true });
-});
+  // Windows releases a SQLite file handle a moment after $disconnect: retry instead of failing with EPERM.
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}, 60_000);
 
 describe.skipIf(pg)("createVerifiedBackup", () => {
   it("writes a consistent, verified snapshot (including WAL content) with a manifest", async () => {

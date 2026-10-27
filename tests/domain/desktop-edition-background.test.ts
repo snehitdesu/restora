@@ -55,6 +55,8 @@ afterAll(async () => { await prisma.$disconnect(); });
 
 const ctx = () => systemContext(orgId, [outletId]);
 const tx = () => prisma as never;
+/** The spy calls made for one delivery id (the worker retries every due delivery, of every organization). */
+const deliveryRetries = (deliveryId: string) => (spy.deliverItem.mock.calls as unknown[][]).filter(([, id]) => id === deliveryId);
 
 describe.each([
   ["RESTORA Desktop", desktop, false],
@@ -81,7 +83,9 @@ describe.each([
     const d = await prisma.integrationDelivery.create({ data: { organizationId: orgId, outletId, kind: "AGGREGATOR_ITEM", provider: "mock", mode: "MOCK", idempotencyKey: `eb-${RUN}-${servesDeferred}`, payload: "{}", status: "FAILED", attempts: 1, nextAttemptAt: due } });
     await runWorkerTick(prisma, new Date(), { housekeeping: false });
     expect(spy.recheck).toHaveBeenCalledTimes(servesDeferred ? 1 : 0);
-    expect(spy.deliverItem).toHaveBeenCalledTimes(servesDeferred ? 1 : 0);
+    // The sweep covers every organization's due deliveries, and other test files may leave due rows in a shared
+    // PostgreSQL database. Count only this delivery's retries (deliverItemAvailability(ctx, deliveryId, db)).
+    expect(deliveryRetries(d.id)).toHaveLength(servesDeferred ? 1 : 0);
     const after = await prisma.integrationDelivery.findUniqueOrThrow({ where: { id: d.id } });
     // The worker scans every due delivery, so drop this one before the other edition's run sees it.
     await prisma.integrationDelivery.delete({ where: { id: d.id } });
@@ -94,5 +98,19 @@ describe.each([
     expect(spy.campaigns).toHaveBeenCalledTimes(servesDeferred ? 1 : 0);
     expect(spy.runFeedback).toHaveBeenCalledTimes(servesDeferred ? 1 : 0);
     expect(r.booking).toEqual({ confirmations: expect.any(Number), reminders: expect.any(Number) });
+  });
+});
+
+describe("the worker's sweep retries each delivery under its own organization", () => {
+  it("a due delivery of another organization is retried with that organization's context, never this one's", async () => {
+    hosted();
+    const otherOrgId = (await prisma.organization.create({ data: { name: `Edition bg other ${RUN}`, timezone: "Asia/Kolkata" } })).id;
+    const otherOutletId = (await prisma.outlet.create({ data: { organizationId: otherOrgId, code: `EBO${RUN}`, name: "Edition Background Other" } })).id;
+    const d = await prisma.integrationDelivery.create({ data: { organizationId: otherOrgId, outletId: otherOutletId, kind: "AGGREGATOR_ITEM", provider: "mock", mode: "MOCK", idempotencyKey: `eb-other-${RUN}`, payload: "{}", status: "FAILED", attempts: 1, nextAttemptAt: new Date(Date.now() - 60_000) } });
+    await runWorkerTick(prisma, new Date(), { housekeeping: false });
+    const calls = deliveryRetries(d.id);
+    expect(calls).toHaveLength(1);
+    expect((calls[0][0] as { organizationId: string }).organizationId).toBe(otherOrgId);
+    await prisma.integrationDelivery.delete({ where: { id: d.id } });
   });
 });

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Restore a RESTORA PostgreSQL backup into a target database, then verify it.
 //
 //   BACKUP_ENCRYPTION_KEY=... node scripts/ops/pg-restore.mjs \
