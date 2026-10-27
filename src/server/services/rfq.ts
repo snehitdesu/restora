@@ -24,7 +24,7 @@ import { RFQ_TRANSITIONS, RfqShareVia, type RfqStatus } from "@/constants/enums"
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
-import { assertCan, can } from "@/server/auth/rbac";
+import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx, assertTransition, lockInTx, nextNumber } from "@/server/services/_workflow";
 import { idempotencyKeySchema, requestHashOf } from "@/server/services/idempotency";
@@ -689,9 +689,4 @@ export async function exportRfqCsv(db: PrismaClient, ctx: AccessContext, id: str
   ], { bom: true });
   await runInTx(prisma, (tx) => writeAudit(tx, ctx, { action: "EXPORT", entityType: "Rfq", entityId: id, outletId: r.outletId, after: { vendorId: vendorId ?? null, lines: rows.length } }));
   return { csv, filename: `${r.number}${supplier ? `-${supplier.vendorName.replace(/[^\w-]+/g, "_").slice(0, 40)}` : ""}.csv` };
-}
-
-/** Who may do what on a request, for the screen (the server re-checks every action). */
-export function rfqAbilities(ctx: AccessContext, outletId: string) {
-  return { create: can(ctx, "purchase.create", outletId), approve: can(ctx, "purchase.approve", outletId) };
 }

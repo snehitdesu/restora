@@ -116,3 +116,77 @@ Status words: PASS / FAIL / BLOCKED / NOT RUN.
   tests/ui/rfq.test.tsx 4. Procurement / nav / auth / sync regression batch 53 files: 1131 pass, 6 skip, 0 fail.
   Two test expectations corrected (not service bugs): the lowest PRICE was not the lowest LANDED cost (tax + freight),
   and re-posting a GRN is a no-op rather than an error (stock checked not doubled).
+- Committed `e12f53c` (local).
+
+## Phase 5 — integration and release verification (IN PROGRESS, 2026-10-27)
+
+- Full SQLite regression (4 serial shards, `--max-old-space-size=1536`): shards 1–3 PASS — 177 files, 2,268 tests
+  passed, 10 skipped, 0 failed. Shard 4: NOT RUN TO COMPLETION — the background run was stopped by Claude Code's
+  memory-pressure guard (~0.6 GB free on the machine). Not restarted automatically; needs a go-ahead / more free RAM.
+  Command: `bash <scratchpad>/fullsqlite.sh` (vitest run --shard=N/4, one at a time).
+- Written, NOT YET RUN: tests/integration/restaurant-day.test.ts (steps 1–34: RFQ purchase → GRN → reservation →
+  order → KOT → equal shares + ack print (simulated printer) → one invoice → stock once → partial refund + credit note
+  → SALES_VS_PAYMENTS reconciliation → wastage → replenishment alert once → daily closing → verified backup → restart
+  → restore into a separate folder: integrity, foreign keys, identical footprint).
+- Written, NOT YET RUN: scripts/ops/rc5-upgrade-rehearsal.ts — RC.4 → RC.5 upgrade on a COPY of the Phase 0 live-DB
+  scratch copy (refuses %APPDATA%\Aharos sources; prints counts only).
+- Uncommitted: removal of an unused helper in rfq.ts; the two files above.
+- Reviewed (5.8): every new exported service checks permissions (directly or via its loader); new POSTs go through the
+  router's CSRF origin check; no new log line carries guest / supplier data; RFQ CSV via domain/csv (formula guard),
+  filename sanitised; worker tick (alerts, late guests) runs on desktop via startWorker().
+- BLOCKED on this machine (needs ~3 GB free RAM): next build, browser E2E (SPLIT-001..003, RES-001..004 + full suite),
+  desktop build / package / desktop E2E, RC.5 packaging. Clean-Windows acceptance: BLOCKED (no VM). Epson USB paper and
+  cash drawer: HARDWARE NOT TESTED.
+- Remaining after the above: full PostgreSQL regression (sharded, fresh DB per shard), final readiness report.
+
+### Phase 5 resume (2026-10-27, second session)
+
+Start: ~790 MB free, no test workers / PostgreSQL left running. Every job ran alone under a guard (abort once if free
+RAM < 200 MB for 15 s; never retried).
+
+1. SQLite shard 4: PASS — 58 files, 560 passed, 1 skipped, 0 failed (min free 549 MB).
+   Shard coverage check: tests/integration/restaurant-day.test.ts was created while shards 1–2 were already running,
+   so shards 1–2 were cut from a 234-file list and shards 3–4 from 235 (vitest shards by sha1 of the path).
+   Reconstructed and confirmed from the logs: tests/desktop/print-agent.test.ts (7 tests) ran in shards 2 AND 3; the new
+   integration file ran in none (run separately below); every other file ran once.
+   Full SQLite regression, unique: 234 files, 2,821 passed, 11 skipped, 0 failed (+ the integration file: 235 files).
+   (The shard-3 "restaurant-day" line is the older tests/qa/restaurant-day.test.ts.)
+2. Restaurant-day integration (SQLite): PASS 7/7. Five implied claims made explicit and re-run (PASS 7/7, with
+   tests/qa/restaurant-day 3/3): booking SEATED then COMPLETED, KOT SERVED, the share-1 acknowledgment is one RECEIPT
+   print job, cash share recorded ₹600 tendered for its exact amount (change ₹75), exactly one REPLENISHMENT
+   notification. Not run on PostgreSQL (shard 4 below did not reach it).
+3. RC.4 → new schema rehearsal: PASS. Source: a further copy of the Phase 0 scratch copy (sha256 c5ef772d…,
+   integrity ok, WAL, 33/33 migrations, head 20261027100000_windows_printing). Result: 4 pending → applied
+   (split_bill_shares, reservation_lifecycle, replenishment_alerts, supplier_rfq); verified pre-migration backup;
+   every table's row count unchanged; integrity ok; 0 foreign-key problems; 7 new tables; outlet defaults 90 / 15 on
+   1/1 outlet; second start applies nothing and takes no backup; 37 applied, 0 pending; backup verifies (33 migrations,
+   1 organization); reservations / reorder / RFQ / alerts services read the upgraded copy; source unchanged.
+   Limitation: that database has 0 reservations and 0 vendor-material links, so the new column defaults on existing
+   booking / supplier rows were not exercised by real data (the SQL defaults are covered by the migration tests).
+4. Full PostgreSQL regression (scratch cluster, port 55521, fresh DB per shard): INCOMPLETE.
+   - Shard 1 PASS: 57 files + 2 skipped, 577 passed, 50 skipped, 0 failed.
+   - Shard 2 PASS: 59 files, 1,007 passed, 1 skipped, 0 failed.
+   - Shard 3 PASS: 58 files + 1 skipped, 623 passed, 20 skipped, 0 failed.
+   - Shard 4 NOT COMPLETED: at 07:49:23 a PostgreSQL backend died with Windows status 0xC0000142 (process could not
+     initialise — memory pressure); the postmaster reset and then shut down ("startup process failure"); the running
+     test (ops-alerts A4) failed on "connection forcibly closed" (10054) — environmental, not an assertion; Claude Code's
+     memory-pressure guard then stopped the job. 25 files had reported before the crash. Not retried.
+   - SQLite Prisma client restored afterwards (provider sqlite); no postgres / vitest processes left.
+5. Static checks: `tsc --noEmit` first found 1 error in the new integration test (`method` string vs the payment
+   method union in saveDailyReconciliation) → cast, then exit 0 (re-run after the last edit: exit 0). ESLint
+   (`--no-eslintrc -c .eslintrc.json` over src, tests/integration, the rehearsal script): exit 0, no findings.
+   Drift: SQLite `migrate diff` empty; PostgreSQL `migrate diff` (scratch cluster shadow DB) empty; regenerated
+   prisma/postgres/schema.prisma identical to the committed one; EXPECTED_MIGRATION = head = 20261031100000_supplier_rfq.
+   Memory: during tsc free RAM fell to 11 MB (guard did not trip: no 3 consecutive samples under 200 MB).
+6. Review before commit: rfqAbilities had no callers (removed). Rehearsal script now also refuses a work dir inside
+   %APPDATA%\Aharos; both refusals checked with non-existent paths (exit 2; live folder listing unchanged).
+   Integration + RFQ suites re-run after the edits: 22/22 PASS. The 10 scripts/ops/*.mjs LF conversions stay
+   uncommitted (local vite CRLF workaround, `git diff --ignore-cr-at-eol` empty).
+
+Build / E2E decision: NOT RUN — BLOCKED. Free RAM stayed 0.1–1.0 GB all session (7.9 GB total), tsc alone drove it to
+11 MB and the PostgreSQL shard crashed from memory pressure; `next build` needs ~3 GB. Running it would only produce a
+memory failure. Procedure for a 16 GB machine: docs/four-features/verification-procedure.md.
+
+Release readiness: NOT READY. Outstanding: PostgreSQL shard 4 (incl. the integration day on PG), web build, browser
+E2E (SPLIT-001..003, RES-001..004 + full), desktop build / verify / E2E, RC.5 version decision + packaging, rehearsal on
+an RC.4 copy with bookings and supplier links, clean-Windows install, Epson printer + cash drawer.
