@@ -255,3 +255,13 @@ resource rule (one sequential vitest run at a time, scoped `tsc`, no build / Pla
 | 1.4 RFQ freight / discount on part awards | CONFIRMED DESIGN RISK | explicit AS_QUOTED / PRORATED / UNRESOLVED; VERIFIED (SQLite); charge columns on POs / bills DEFERRED (decision) |
 | 1.5 reconciliation | — | two new integrity rules for gateway refund requests; VERIFIED (SQLite) |
 | PostgreSQL migration + suite for the above | — | IMPLEMENTED / NOT VERIFIED on PostgreSQL |
+
+## Batch 2 — operational reliability (done; details in `reliability-findings.md`)
+
+| Item | Finding | Status |
+|---|---|---|
+| 2.1 QR-order latency / timeout | fixed earlier (073c98a, 2fb5ae2) | VERIFIED (code + 68 tests) |
+| 2.2 offline sync | no new defect | VERIFIED by the existing suite (SQLite) |
+| 2.3 backup durability | CONFIRMED BUG: orphan copy when the manifest write fails (disk full) | fixed (local + second copy); VERIFIED, test fails on old code |
+| 2.4 desktop stability | CONFIRMED GAP: renderer crash left a blank till; main-process rejections unlogged | fixed; guard unit-tested; Electron runtime NOT VERIFIED |
+| 2.5 performance | no evidence-backed bottleneck found here | DEFERRED (measure on the stronger machine) |

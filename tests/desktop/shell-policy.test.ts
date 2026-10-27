@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, parseReauthReply, restoreAuthorizationFrom, splitStarterChoice, validatePrinterName, validateSetupInput } from "../../desktop/main/policy";
+import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, mayReloadAfterCrash, parseReauthReply, restoreAuthorizationFrom, RENDERER_CRASH_WINDOW_MS, splitStarterChoice, validatePrinterName, validateSetupInput } from "../../desktop/main/policy";
 import { dataPaths, loadOrCreateConfig, prismaEngineFile, readOrRecoverSecret, readSecret, type SecretCodec } from "../../desktop/main/config";
 import { sqliteUrl } from "../../desktop/runtime/backup";
 
@@ -177,5 +177,16 @@ describe("restore step-up re-authentication", () => {
     expect(restoreAuthorizationFrom(403, { ok: false, error: { code: "ForbiddenError" } })).toBe("forbidden");
     expect(restoreAuthorizationFrom(401, null)).toBe("session_ended");
     expect(restoreAuthorizationFrom(500, null)).toBe("error");
+  });
+});
+
+describe("a crashed window page (hardening 2.4)", () => {
+  it("is reloaded up to three times in five minutes; a fourth crash in that window is a crash loop", () => {
+    const t = 1_000_000;
+    expect(mayReloadAfterCrash([], t)).toBe(true);
+    expect(mayReloadAfterCrash([t - 1000, t - 500], t)).toBe(true);
+    expect(mayReloadAfterCrash([t - 3000, t - 2000, t - 1000], t)).toBe(false);
+    // Old crashes age out.
+    expect(mayReloadAfterCrash([t - RENDERER_CRASH_WINDOW_MS - 1, t - 2000, t - 1000], t)).toBe(true);
   });
 });

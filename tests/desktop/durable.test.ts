@@ -131,3 +131,52 @@ describe.skipIf(pg)("backups and restores reach the disk before they count", () 
     expect((await verifyDatabaseFile(open, target)).ok).toBe(true);
   });
 });
+
+describe.skipIf(pg)("backups under disk faults (hardening 2.3)", () => {
+  const enospc = () => Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+
+  it("the disk filling up while the manifest is written: the backup fails and leaves no unlisted copy behind", async () => {
+    const backupDir = path.join(tmp, "full-manifest");
+    const writeFileSync = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (String(file).endsWith(".json.partial")) throw enospc();
+      return (writeFileSync as (...a: unknown[]) => void)(file, ...rest);
+    }) as typeof fs.writeFileSync);
+    await expect(createVerifiedBackup({ db, open, backupDir, reason: "manual", appVersion: "9.9.9" })).rejects.toThrow(/ENOSPC/);
+    vi.restoreAllMocks();
+    expect(fs.readdirSync(backupDir)).toEqual([]);
+    expect(listBackups(backupDir)).toEqual([]);
+    // The next attempt, with space again, works normally.
+    const m = await createVerifiedBackup({ db, open, backupDir, reason: "manual", appVersion: "9.9.9" });
+    expect(listBackups(backupDir).map((b) => b.file)).toEqual([m.file]);
+  });
+
+  it("a backup copy that cannot be written at all (VACUUM fails) leaves nothing and keeps earlier backups", async () => {
+    const backupDir = path.join(tmp, "full-vacuum");
+    const first = await createVerifiedBackup({ db, open, backupDir, reason: "manual", appVersion: "9.9.9" });
+    const failing = { $executeRawUnsafe: async () => { throw enospc(); } } as unknown as PrismaClient;
+    await expect(createVerifiedBackup({ db: failing, open, backupDir, reason: "manual", appVersion: "9.9.9" })).rejects.toThrow(/ENOSPC/);
+    expect(listBackups(backupDir).map((b) => b.file)).toEqual([first.file]);
+    expect(fs.readdirSync(backupDir).sort()).toEqual([first.file, first.file.replace(/\.db$/, ".json")].sort());
+  });
+});
+
+describe.skipIf(pg)("second copy under disk faults (hardening 2.3)", () => {
+  it("a full backup drive: the copy fails, leaves no unlisted file on the drive, and the local backup stands", async () => {
+    const backupDir = path.join(tmp, "sc-local");
+    const drive = path.join(tmp, "sc-drive");
+    fs.mkdirSync(drive, { recursive: true });
+    const m = await createVerifiedBackup({ db, open, backupDir, reason: "manual", appVersion: "9.9.9" });
+    const writeFileSync = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (String(file).startsWith(drive) && String(file).endsWith(".json.partial")) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      return (writeFileSync as (...a: unknown[]) => void)(file, ...rest);
+    }) as typeof fs.writeFileSync);
+    await expect(copyBackupToSecondary({ open, backupDir, manifest: m, secondaryDir: drive })).rejects.toThrow(/ENOSPC/);
+    vi.restoreAllMocks();
+    expect(fs.readdirSync(drive)).toEqual([]);
+    expect(listBackups(backupDir).map((b) => b.file)).toEqual([m.file]);
+    await copyBackupToSecondary({ open, backupDir, manifest: m, secondaryDir: drive });
+    expect(listBackups(drive).map((b) => b.file)).toEqual([m.file]);
+  });
+});

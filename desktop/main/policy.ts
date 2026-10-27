@@ -157,3 +157,16 @@ export function restoreAuthorizationFrom(status: number, body: unknown): Restore
   if (status === 403) return "forbidden";
   return "error";
 }
+
+/** A crashed page is reloaded at most this many times in RENDERER_CRASH_WINDOW_MS; past that the person is told. */
+export const RENDERER_CRASH_RELOADS = 3;
+export const RENDERER_CRASH_WINDOW_MS = 5 * 60_000;
+
+/**
+ * After the window's page process dies (out of memory, GPU fault), may it simply be reloaded? Yes unless it already
+ * crashed RENDERER_CRASH_RELOADS times in the last RENDERER_CRASH_WINDOW_MS (a crash loop: tell the person instead).
+ * `recent` holds the earlier crash times; the caller records this one when a reload is allowed.
+ */
+export function mayReloadAfterCrash(recent: number[], now: number): boolean {
+  return recent.filter((t) => now - t < RENDERER_CRASH_WINDOW_MS).length < RENDERER_CRASH_RELOADS;
+}

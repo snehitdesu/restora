@@ -105,6 +105,7 @@ export async function createVerifiedBackup(opts: {
   const temp = path.join(opts.backupDir, `${base}.partial`);
   if (fs.existsSync(temp)) fs.rmSync(temp);
 
+  let renamed = false;
   try {
     await opts.db.$executeRawUnsafe("VACUUM INTO ?", path.resolve(temp));
     const verified = await verifyDatabaseFile(opts.open, temp);
@@ -121,10 +122,14 @@ export async function createVerifiedBackup(opts: {
     };
     // On the disk before it counts: a power cut after this never leaves an empty file or half a manifest (durable.ts).
     renameDurably(temp, final);
+    renamed = true;
     writeFileDurably(path.join(opts.backupDir, `${base}.json`), JSON.stringify(manifest, null, 2));
     return manifest;
   } catch (e) {
     for (const f of [temp, `${temp}-journal`, `${temp}-wal`, `${temp}-shm`]) if (fs.existsSync(f)) fs.rmSync(f, { force: true });
+    // A copy whose manifest could not be written (disk full) is listed nowhere and never rotated: remove it, or every
+    // failed attempt on a full disk would leave another whole database behind.
+    if (renamed) fs.rmSync(final, { force: true });
     throw e;
   }
 }
@@ -227,6 +232,8 @@ export async function copyBackupToSecondary(opts: { open: ClientFactory; backupD
   const { manifest } = opts;
   const final = path.join(dir, manifest.file);
   const temp = path.join(dir, manifest.file.replace(/\.db$/, ".partial"));
+  const manifestPath = path.join(dir, manifest.file.replace(/\.db$/, ".json"));
+  let renamed = false;
   try {
     fs.rmSync(temp, { force: true });
     fs.copyFileSync(path.join(opts.backupDir, manifest.file), temp);
@@ -236,9 +243,12 @@ export async function copyBackupToSecondary(opts: { open: ClientFactory; backupD
     if (!verified.ok) throw new Error(`The copy on the second backup folder failed verification: ${verified.error}`);
     // A USB drive can be pulled the moment the copy is reported: flushed before it is renamed and counted.
     renameDurably(temp, final);
-    writeFileDurably(path.join(dir, manifest.file.replace(/\.db$/, ".json")), JSON.stringify(manifest, null, 2));
+    renamed = true;
+    writeFileDurably(manifestPath, JSON.stringify(manifest, null, 2));
   } catch (e) {
     for (const f of [temp, `${temp}-journal`, `${temp}-wal`, `${temp}-shm`]) fs.rmSync(f, { force: true });
+    // A copy left without a manifest is listed nowhere and never rotated (an earlier copy of the same backup keeps its own).
+    if (renamed && !fs.existsSync(manifestPath)) fs.rmSync(final, { force: true });
     throw e;
   }
   return { file: manifest.file, rotated: manifest.reason === "auto" ? rotateAutoBackups(dir, opts.policy) : [] };

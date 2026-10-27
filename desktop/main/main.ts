@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { SESSION_COOKIE } from "@/constants/auth";
 import { dataPaths, ensureDirs, loadOrCreateConfig, prismaEngineFile, readOrRecoverSecret, saveConfig, type DataPaths, type DesktopConfig, type SecretCodec } from "./config";
 import { createLogger, type Logger } from "./log";
-import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, parseReauthReply, restoreAuthorizationFrom, splitStarterChoice, validatePrinterName, validateSetupInput, type ReauthOutcome, type RestoreAuthorization } from "./policy";
+import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, mayReloadAfterCrash, parseReauthReply, restoreAuthorizationFrom, splitStarterChoice, validatePrinterName, validateSetupInput, type ReauthOutcome, type RestoreAuthorization } from "./policy";
 import { AharosServer, anyFreePort, DbTool, DbToolError, portFree } from "./processes";
 import { listPrinters, MockPrinterDriver, SystemPrinterDriver, testPage, type PrinterDriver } from "./hardware";
 import { agentCaller, PrintAgent } from "./printAgent";
@@ -280,6 +280,19 @@ function createMainWindow() {
     config.window = { x: r.x, y: r.y, width: r.width, height: r.height, maximized: max };
     saveConfig(paths.config, config);
   });
+  // A page process that dies (out of memory, GPU fault) would leave a blank till: reload it, unless it keeps crashing.
+  const crashes: number[] = [];
+  win.webContents.on("render-process-gone", (_e, details) => {
+    log.error(`The RESTORA window's page stopped: ${details.reason} (exit code ${details.exitCode})`);
+    if (details.reason === "clean-exit" || win.isDestroyed()) return;
+    const now = Date.now();
+    if (mayReloadAfterCrash(crashes, now)) {
+      crashes.push(now);
+      win.webContents.reload();
+      return;
+    }
+    dialog.showErrorBox("RESTORA's screen keeps stopping", "The screen stopped several times in a few minutes. Close RESTORA and open it again; if it happens again, restart the computer. Orders and payments already saved are kept by RESTORA's local server, not by the screen.");
+  });
   win.on("closed", () => (mainWindow = null));
   void win.loadURL(`${origin}/`);
 }
@@ -290,6 +303,8 @@ async function boot() {
   paths = dataPaths(app.getPath("userData"));
   ensureDirs(paths);
   log = createLogger(paths.logs, !app.isPackaged);
+  // A promise nobody awaited that fails is otherwise only a console warning nobody sees: keep it in the log file.
+  process.on("unhandledRejection", (reason) => log.error(`Unhandled rejection in the main process: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`));
   log.info(`Aharos ${app.getVersion()} starting (packaged=${app.isPackaged}, electron=${process.versions.electron}, ${process.platform}-${process.arch})`);
   // A packaged macOS app takes its Dock icon from the bundle (icon.icns); the unpacked dev build would show Electron's.
   if (isMac && !app.isPackaged) app.dock?.setIcon(iconPath);
