@@ -8,6 +8,8 @@ The branch travels as a Git bundle with a `README-TRANSFER.md` next to it (bundl
 HEAD). This document and that README describe the same steps in the same order; the commands below were checked
 against `package.json` scripts, `.github/workflows/ci.yml`, `vitest.config.ts`, `vitest.global-setup.ts`,
 `playwright*.config.ts`, `electron-builder.yml` and `desktop/scripts/verify-package.ts`. Commands are PowerShell.
+On an Apple Silicon Mac use [verification-procedure-macos.md](verification-procedure-macos.md) instead (zsh; the
+Windows-only steps stay pending there).
 
 ## Machine
 
