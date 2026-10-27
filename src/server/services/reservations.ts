@@ -12,9 +12,9 @@
  *   cancelled or marked no-show automatically: a person decides.
  *
  * Concurrency: the overlap check above is read-then-write, so it is backed by ReservationSlot locks — each reservation
- * holding a table claims every 15-minute slot its occupancy touches, under a unique (tableId, slot) constraint. Two
- * concurrent bookings (or edits) of the same table/time cannot both commit on SQLite or PostgreSQL. Slot rounding makes the
- * DB guard up to one slot more conservative than the exact check. Slots are released on cancel / no-show / completion and
+ * holding a table claims the 15-minute slots whose midpoint its occupancy covers (occupancySlots), under a unique
+ * (tableId, slot) constraint. Two concurrent bookings (or edits) of the same table/time cannot both commit on SQLite or
+ * PostgreSQL, and bookings that only touch end to start never refuse each other. Slots are released on cancel / no-show / completion and
  * moved on reassignment, rescheduling and seating. Reservations created before slots existed are still covered by the
  * exact check. Edits may carry the version the screen showed (updatedAt): a second person editing the same booking from
  * an older screen is told to reload instead of overwriting.
@@ -71,12 +71,21 @@ async function loadTable(tx: Tx, ctx: AccessContext, tableId: string, outletId: 
   return table;
 }
 
-/** 15-minute slot starts covered by an occupancy starting at `at` that lasts `durationMins`. */
+/**
+ * The 15-minute slots an occupancy [at, at + durationMins) claims: those whose MIDPOINT (slot start + 7.5 min) it
+ * contains. Two occupancies that claim the same slot both contain its midpoint, so they really overlap: back-to-back
+ * bookings at any minute never refuse each other (claiming every slot an occupancy touched did: a party seated at 19:07
+ * for 90 minutes held 20:30, and a booking at 20:40 was refused with the table free). Every occupancy is at least one
+ * slot long, so it claims at least one slot, and occupancies overlapping by a slot or more always share one. A shorter
+ * overlap is refused by the exact check (assertNoTableConflict), which runs in the same SERIALIZABLE transaction.
+ * Slots written by earlier builds (every slot touched) are a superset of these, so they still never miss a clash.
+ */
 export function occupancySlots(at: Date, durationMins = DEFAULT_DURATION_MINUTES): Date[] {
   const step = SLOT_MINUTES * 60000;
+  const half = step / 2;
   const end = at.getTime() + minutes(durationMins);
   const slots: Date[] = [];
-  for (let t = Math.floor(at.getTime() / step) * step; t < end; t += step) slots.push(new Date(t));
+  for (let t = Math.ceil((at.getTime() - half) / step) * step; t + half < end; t += step) slots.push(new Date(t));
   return slots;
 }
 

@@ -99,3 +99,38 @@ Results: `tests/desktop/first-run.test.ts` → **3 passed**; `tests/desktop/edit
 `tests/auth/bootstrap.test.ts` → **31 passed**.
 
 External dependency (unchanged): email recovery needs a configured mail provider and a verified owner email.
+
+## Phase D — reservations, forecasting, RFQ (done)
+
+Confirmed defect fixed:
+- **Back-to-back bookings were refused with the table free.** Each booking claimed every 15-minute slot its window
+  touched, so two windows meeting end to start inside one slot collided on the unique `(tableId, slot)` lock even
+  though the exact overlap check passed. Realistic: a party seated at 19:07 for 90 minutes held slot 20:30, and a
+  booking for 20:40 was refused ("double-booking prevented") while the schedule showed the table free; the booking
+  form takes any minute and seating always starts at an arbitrary instant. A window now claims the slots whose
+  midpoint it contains (`occupancySlots`): windows that share a slot really overlap, so touching windows never
+  collide; every window (at least 15 minutes) still claims a slot, and overlaps of a slot or more always share one.
+  Shorter overlaps are refused by the exact check in the same SERIALIZABLE transaction (SQLite: one writer;
+  PostgreSQL: SSI). Slots written by earlier builds are a superset, so they never miss a clash.
+  - `src/server/services/reservations.ts`; `tests/domain/reservation-concurrency.test.ts` (slot math pinned to the new
+    rule, every start minute 19:00-19:59 checked; touching bookings accepted, 1-minute overlap refused; a sub-slot
+    overlap raced at once → exactly one booking). The touching-bookings test **fails on the old code** (checked by
+    restoring the previous file) and passes on the new.
+
+Checked, no defect: seating refuses an occupied table or one with a running order; walk-ins and waitlist parties take
+slot locks; late flagging never cancels; versioned edits. Forecasting: negative stock clamped and flagged, censored /
+short history never raises the reorder point, pack and unit factors must be > 0, supplier MOQ / multiples only when the
+order unit converts, ABOVE_PAR shown, drafts only behind an Idempotency-Key. RFQ: one quotation per supplier (a
+revision replaces its lines, so an award from a stale screen is refused), awards capped by the offer and the requested
+quantity unless a reasoned override, ACTIVE suppliers only, one idempotent DRAFT PO per supplier, cancel refuses live POs.
+
+Results: `tests/domain/reservation-concurrency.test.ts` + `reservation-lifecycle.test.ts` → **30 passed**;
+`tests/domain/order-ops.test.ts` + `tests/e2e/guest-journey.test.ts` + `tests/api/reservation-routes.test.ts` →
+**35 passed**.
+
+Business notes: quote-level freight and fixed discounts go onto the PO notes whole, even when only part of that
+supplier's quotation is awarded (billing then decides); `durationMins` accepts any minute count (the form offers fixed
+choices), which the new slot rule now handles.
+
+Deferred: the reservation races interleave for real only on PostgreSQL — run `reservation-concurrency` and
+`reservation-lifecycle` in the PostgreSQL suite.
