@@ -406,7 +406,7 @@ async function main() {
   const outbox = Object.fromEntries((await psql(DB, `SELECT kind || ':' || status, count(*) FROM "IntegrationDelivery" GROUP BY 1 ORDER BY 1`)).map(([k, v]) => [k, +v]));
   const prints = Object.fromEntries((await psql(DB, `SELECT kind || ':' || status, count(*) FROM "PrintJob" GROUP BY 1 ORDER BY 1`)).map(([k, v]) => [k, +v]));
   const checks = {
-    overpaidOrders: +(await psql(DB, `SELECT count(*) FROM "Order" o JOIN (SELECT "orderId", sum(amount) s FROM "Payment" WHERE status IN ('SUCCESS','PARTIAL','REFUNDED') GROUP BY 1) p ON p."orderId" = o.id WHERE p.s > o.total`))[0][0],
+    overpaidOrders: +(await psql(DB, `SELECT count(*) FROM "Order" o JOIN (SELECT "orderId", sum(amount) s FROM "Payment" WHERE status IN ('SUCCESS','PARTIAL') GROUP BY 1) p ON p."orderId" = o.id WHERE p.s > o.total`))[0][0],
     raceOrdersWithMoreThanOneSuccess: +(await psql(DB, `SELECT count(*) FROM (SELECT "orderId" FROM "Payment" WHERE status = 'SUCCESS' AND "orderId" IN (${raceOrders.map((o) => `'${o.id}'`).join(",") || "''"}) GROUP BY 1 HAVING count(*) > 1) x`))[0][0],
     raceOrdersPaid: +(await psql(DB, `SELECT count(*) FROM "Order" WHERE status = 'PAID' AND id IN (${raceOrders.map((o) => `'${o.id}'`).join(",") || "''"})`))[0][0],
     raceOrders: raceOrders.length,

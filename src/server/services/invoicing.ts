@@ -33,7 +33,7 @@ import { D, money, num } from "@/domain/money";
 import { defaultSeries, fiscalYearOf, formatInvoiceNumber, splitTax, supplyTypeOf, validateGstin, type SupplyType } from "@/domain/gst";
 
 /** Sources whose invoices are issued by the external platform, not by us. */
-const EXTERNALLY_INVOICED = new Set(["PETPOOJA", "ZOMATO", "SWIGGY"]);
+export const EXTERNALLY_INVOICED = new Set(["PETPOOJA", "ZOMATO", "SWIGGY"]);
 
 const actor = (ctx: AccessContext) => (ctx.userId === "system" ? null : ctx.userId);
 

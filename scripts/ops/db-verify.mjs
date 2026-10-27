@@ -44,8 +44,11 @@ export async function verifyDatabase(url, { fingerprint = false, expectMigration
   // --- business invariants ---
   const inv = {
     refundsBeyondPayment: `SELECT count(*) FROM "Payment" p JOIN (SELECT "paymentId", sum(amount) s FROM "Refund" GROUP BY 1) r ON r."paymentId" = p.id WHERE r.s > p.amount`,
-    overpaidOrders: `SELECT count(*) FROM "Order" o JOIN (SELECT "orderId", sum(amount) s FROM "Payment" WHERE status IN ('SUCCESS','PARTIAL','REFUNDED') GROUP BY 1) p ON p."orderId" = o.id WHERE p.s > o.total`,
-    paidOrdersNotCovered: `SELECT count(*) FROM "Order" o LEFT JOIN (SELECT "orderId", sum(amount) s FROM "Payment" WHERE status IN ('SUCCESS','PARTIAL','REFUNDED') GROUP BY 1) p ON p."orderId" = o.id WHERE o.status = 'PAID' AND o.total > 0 AND coalesce(p.s, 0) < o.total`,
+    // The payment service's rules (src/server/services/financialIntegrity.ts): a REFUNDED payment holds nothing, so a part
+    // refunded before settlement and paid again is not an overpayment; a refunded share keeps a split bill PAID, so
+    // REFUNDED does count towards covering a PAID order. Manual sales carry no payment rows (declared at day close).
+    overpaidOrders: `SELECT count(*) FROM "Order" o JOIN (SELECT "orderId", sum(amount) s FROM "Payment" WHERE status IN ('SUCCESS','PARTIAL') GROUP BY 1) p ON p."orderId" = o.id WHERE p.s > o.total`,
+    paidOrdersNotCovered: `SELECT count(*) FROM "Order" o LEFT JOIN (SELECT "orderId", sum(amount) s FROM "Payment" WHERE status IN ('SUCCESS','PARTIAL','REFUNDED') GROUP BY 1) p ON p."orderId" = o.id WHERE o.status = 'PAID' AND o.source <> 'MANUAL' AND o.total > 0 AND coalesce(p.s, 0) < o.total`,
     orphanAuditRows: `SELECT count(*) FROM "AuditLog" a WHERE NOT EXISTS (SELECT 1 FROM "Organization" g WHERE g.id = a."organizationId")`,
     orphanLedgerRows: `SELECT count(*) FROM "InventoryLedger" l WHERE NOT EXISTS (SELECT 1 FROM "Organization" g WHERE g.id = l."organizationId")`,
   };
