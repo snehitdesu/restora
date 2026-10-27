@@ -264,8 +264,9 @@ staff; such a button would let any employee take over). Use, in this order:
 3. **Neither available:** this is a support case, not an in-app action. The software vendor's support verifies the
    Owner's identity against the restaurant's registration documents, then, on the restaurant computer, with the Owner
    present: takes a verified backup first, and sets a new Owner password directly in the local database with the
-   vendor's maintenance tool. All sessions are revoked by the next sign-in rules; the Owner then generates new recovery
-   codes immediately. Record who did it, when, and why.
+   vendor's maintenance tool, revoking all of that Owner's sessions in the same step (a password written directly to the
+   database does not revoke them by itself). The Owner then generates new recovery codes immediately. Record who did it,
+   when, and why. (The maintenance tool does not exist yet: until it does, this step cannot be done safely.)
 
 Prevention: keep the printed recovery codes somewhere safe away from the counter, and add a second Owner account for a
 trusted partner if there is one.
