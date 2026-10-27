@@ -286,3 +286,21 @@ reports drill-down, keyboard / screen-reader / tablet passes, on-screen review.
 Exact gate commands (from package.json / ci.yml), the RC.4 → new-schema upgrade rehearsal, Windows and hardware
 acceptance procedures, and the readiness matrix. Verdict: not production-ready on this evidence (full suites, PostgreSQL,
 builds, E2E, upgrade rehearsal, clean install and hardware all pending).
+
+## Second pass — closing record
+
+Commits on `feat/production-hardening` after `3576cc9` (local only; nothing pushed, merged, deployed, installed or
+published; `%APPDATA%\Aharos`, installed RC.1 / RC.4, Vercel, Neon, QR tokens and the release version untouched):
+62f9e2a Batch 1 payments / refunds / discount policy / RFQ charges (+ migration) · e74f7f3 Batch 2 backup orphan,
+renderer crash reload, rejection logging · fa4984f Batch 3 boundary tests + record · 6265314, 447105a lost-codes
+procedure · 63a1f24 Batch 4 RFQ confirmation + discount-limits card · 64fea63 Batch 5 readiness · (this record: next).
+
+Final bounded regression (SQLite, sequential): gateway-refunds, discount-policy, rfq, payment-hardening, ui/rfq,
+ui/backoffice-modules, desktop/durable, desktop/shell-policy, auth/session-security, db/decimal-precision →
+**10 files, 168 passed, 7 skipped (PostgreSQL-only), 0 failed**. Earlier in the pass: 34 regression files (231 + 253
+passed; the 2 failures found were fixed and re-run 48/48), sync + guest 68 passed, backup suites 42 passed, recovery 25
+passed. Scoped `tsc` exit 0 and eslint exit 0 over every changed file of each batch.
+
+Decisions still open: enforce the discount limits (and their values); in-place manager PIN approval at the POS;
+charge columns on POs / supplier bills; SBI refund idempotency (before `refundIdempotent` is set for `sbi_upi`); the
+vendor maintenance tool for a locked-out sole Owner; RC.5 version.

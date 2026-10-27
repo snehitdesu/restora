@@ -94,6 +94,6 @@ RESTORA is **not** production-ready on this evidence: gates 7–20 and 5.2–5.4
 
 1. Bundle: `git bundle create restora-hardening.bundle feat/production-hardening` (from this worktree), copy it over,
    `git clone restora-hardening.bundle restora && cd restora && git checkout feat/production-hardening`.
-2. Check the HEAD matches the hash recorded in `progress.md` (final section).
+2. Check the HEAD matches the hash in `README-HARDENING-TRANSFER.md` next to the bundle (`git rev-parse HEAD`).
 3. Run gates 1–20 in order; then 5.2; record each command, exit code and counts in a new dated section of
    `progress.md`. Never mark a gate passed from an empty output or an interrupted run.
