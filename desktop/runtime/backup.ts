@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { SqlClient } from "./migrator";
+import { renameDurably, writeFileDurably } from "./durable";
 
 export type BackupReason = "auto" | "manual" | "pre-migration" | "pre-restore";
 export const BACKUP_REASONS: readonly BackupReason[] = ["auto", "manual", "pre-migration", "pre-restore"];
@@ -118,8 +119,9 @@ export async function createVerifiedBackup(opts: {
       migrations: verified.migrations,
       integrity: "ok",
     };
-    fs.renameSync(temp, final);
-    fs.writeFileSync(path.join(opts.backupDir, `${base}.json`), JSON.stringify(manifest, null, 2));
+    // On the disk before it counts: a power cut after this never leaves an empty file or half a manifest (durable.ts).
+    renameDurably(temp, final);
+    writeFileDurably(path.join(opts.backupDir, `${base}.json`), JSON.stringify(manifest, null, 2));
     return manifest;
   } catch (e) {
     for (const f of [temp, `${temp}-journal`, `${temp}-wal`, `${temp}-shm`]) if (fs.existsSync(f)) fs.rmSync(f, { force: true });
@@ -232,8 +234,9 @@ export async function copyBackupToSecondary(opts: { open: ClientFactory; backupD
     if (hash !== manifest.sha256) throw new Error("The copy on the second backup folder does not match the backup (SHA-256 mismatch)");
     const verified = await verifyDatabaseFile(opts.open, temp);
     if (!verified.ok) throw new Error(`The copy on the second backup folder failed verification: ${verified.error}`);
-    fs.renameSync(temp, final);
-    fs.writeFileSync(path.join(dir, manifest.file.replace(/\.db$/, ".json")), JSON.stringify(manifest, null, 2));
+    // A USB drive can be pulled the moment the copy is reported: flushed before it is renamed and counted.
+    renameDurably(temp, final);
+    writeFileDurably(path.join(dir, manifest.file.replace(/\.db$/, ".json")), JSON.stringify(manifest, null, 2));
   } catch (e) {
     for (const f of [temp, `${temp}-journal`, `${temp}-wal`, `${temp}-shm`]) fs.rmSync(f, { force: true });
     throw e;

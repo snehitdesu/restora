@@ -134,3 +134,33 @@ choices), which the new slot rule now handles.
 
 Deferred: the reservation races interleave for real only on PostgreSQL — run `reservation-concurrency` and
 `reservation-lifecycle` in the PostgreSQL suite.
+
+## Phase E — reliability (done)
+
+Confirmed defect fixed:
+- **Backups and restores were not on the disk when they were declared good.** A backup was VACUUMed into a
+  `.partial`, verified, renamed and given a manifest with no flush; the second copy (USB drive) likewise; and a restore
+  renamed a freshly copied file over the live database with no flush. Verification reads come from the OS cache, so
+  a power cut right after (routine at a restaurant; this laptop lost power mid-run on 2026-10-21) could leave an empty
+  or torn file under the final name — including in place of the live database, or of the pre-restore backup meant to
+  protect it. A torn manifest also hid its backup from the list (`listBackups` skips unparsable JSON).
+  - `desktop/runtime/durable.ts` (new): `flushFile` (fsync / FlushFileBuffers), `flushDir` (POSIX only; Windows cannot
+    open a directory and NTFS journals the rename), `writeFileDurably` (temp `*.partial`, flush, rename — the existing
+    stale-partial sweep reclaims a cut-off one), `renameDurably`.
+  - `desktop/runtime/backup.ts` (local backup and second copy), `desktop/runtime/restore.ts` (restored copy and
+    roll-back copy before they replace the live database).
+  - `tests/desktop/durable.test.ts` (6 tests): fsync of each file strictly before its rename for the backup, its
+    manifest, the second copy and the restore; failed rename keeps the old file and leaves no temp; a cut-off manifest
+    is never listed and is swept.
+
+Checked, no defect: API errors (`api/respond.ts`) never return stacks or 5xx internals, transient conflicts / busy /
+unavailable answer 503 with Retry-After; logging is structured JSON with a request id per API request, deep
+credential redaction, PII masking and stacks only server-side; backups verify integrity, migrations and SHA-256,
+rotate by a recent + daily policy, refuse a routine backup on an unknown schema, and a restore verifies the copy,
+removes stale WAL/SHM and rolls back a failed upgrade; the setup IPC checks the sender frame.
+
+Results: `tests/desktop/durable.test.ts` + `backup.test.ts` + `upgrade-restore.test.ts` + `backup-schedule.test.ts`
+→ **40 passed**.
+
+Deferred: an actual power-cut drill on the installed app (hardware acceptance), and the macOS directory flush path
+(runs on the MacBook).

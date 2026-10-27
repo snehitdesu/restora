@@ -8,11 +8,13 @@
  *     original could change after it was checked); a failure leaves the live
  *     database untouched;
  *  2. replace the live file (stale -wal/-shm/-journal removed first, so SQLite
- *     never replays another database's journal);
+ *     never replays another database's journal), the copy flushed to the disk
+ *     before it takes the live name (durable.ts);
  *  3. migrate it to this app version. If that fails, the pre-restore backup is
  *     put back, so the app never runs on a half-upgraded restored database.
  */
 import fs from "node:fs";
+import { renameDurably } from "./durable";
 
 export type VerifyFn = (file: string) => Promise<{ ok: boolean; error?: string }>;
 
@@ -25,9 +27,10 @@ export class RestoreRolledBackError extends Error {
 
 const SIDECARS = ["-wal", "-shm", "-journal"];
 
+/** `src` (already verified) becomes the live database: flushed to the disk first, so a power cut never leaves a torn one. */
 function replaceDatabaseFile(src: string, dbFile: string) {
   for (const s of SIDECARS) fs.rmSync(dbFile + s, { force: true });
-  fs.renameSync(src, dbFile);
+  renameDurably(src, dbFile);
 }
 
 async function verifyCopy(verify: VerifyFn, file: string) {
