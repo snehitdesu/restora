@@ -92,6 +92,10 @@ test.describe("customer storefront", () => {
       await g.getByRole("button", { name: "Add Paneer Tikka" }).click();
       await g.getByRole("link", { name: /^View cart/ }).click();
       await expect(g.getByTestId("cart-total")).toHaveText(money(336)); // (40 + 280) × 1.05
+      // The total above may still be the page's own estimate: wait until the server has priced
+      // this cart, or its first check can see the new price and re-price before the reload.
+      await expect(g.getByText("Prices and GST confirmed by the café just now.")).toBeVisible();
+      await expect(g.getByTestId("cart-total")).toHaveText(money(336));
 
       // The café changes the chai price and runs out of paneer tikka at this outlet.
       expect((await apiCall(manager, "POST", `/api/menu/outlets/${outlet.id}/items/${chai.id}`, { price: 45 })).status).toBe(200);

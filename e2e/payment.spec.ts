@@ -103,7 +103,8 @@ test.describe("payment", () => {
     });
 
     await dlg.getByRole("button", { name: "Charge ₹168.00" }).click();
-    await expect(dlg.getByRole("alert")).toContainText("Network error");
+    // The dialog may also show the "payment was started but not confirmed" alert by now: target the network error.
+    await expect(dlg.getByRole("alert").filter({ hasText: "Network error" })).toBeVisible();
     const afterFailure = await order(page.request, orderId);
     expect(afterFailure.payments).toHaveLength(1); // the server did record it
 
