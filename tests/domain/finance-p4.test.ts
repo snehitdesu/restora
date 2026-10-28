@@ -11,7 +11,7 @@
  *    advances, aging, statement
  *  - cash + online payment reconciliation, finance reports, RBAC, tenant / outlet isolation
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { ZodError } from "zod";
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
@@ -382,6 +382,22 @@ describe("vendor payables", () => {
     await expect(vendorStatement(prisma, foreign, { vendorId: vendor })).rejects.toBeInstanceOf(NotFoundError);
     const rep = await getReport(prisma, owner, "VENDOR_AGING", { outletId: A });
     expect(rep.rows.find((r) => r.vendor === `Veg Co ${RUN}`)).toMatchObject({ netPayable: after.netPayable });
+  });
+
+  it("an advance is in the aging read straight after it is recorded (paidAt and 'as of now' from one clock)", async () => {
+    // The Prisma engine's clock runs ahead of Date.now() on Windows by a few ms; hold the JavaScript clock 5 s behind
+    // so a paidAt taken from the engine would deterministically fall after vendorAging's default asOf.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 5_000);
+    try {
+      const before = (await vendorAging(prisma, owner, { outletId: A, vendorId: vendor }))[0];
+      const p = await payVendor(owner, { outletId: A, vendorId: vendor, amount: 70, method: "CASH" });
+      expect(p.paidAt.getTime()).toBeLessThanOrEqual(Date.now());
+      const after = (await vendorAging(prisma, owner, { outletId: A, vendorId: vendor }))[0];
+      expect(after.advances - (before?.advances ?? 0)).toBe(70);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

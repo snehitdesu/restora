@@ -10,7 +10,7 @@
  *  I  recommendation -> PO / indent -> approval -> GRN -> stock, end to end
  * (The genuinely concurrent raise test is tests/db/reorder-concurrency.test.ts.)
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ConflictError, ForbiddenError, ValidationError } from "@/server/db/scope";
 import { D } from "@/domain/money";
@@ -18,7 +18,7 @@ import {
   planLine, compareRows, chooseVendor, parseAsOf, computeReorder, raiseReorderPurchaseOrders, raiseReorderIndent,
   BadRequestError, REORDER, type PlanInput, type ReorderRow,
 } from "@/server/services/reorder";
-import { transitionPurchaseOrder, transitionIndent, createPurchaseOrder, createGRN, postGRN } from "@/server/services/procurement";
+import { transitionPurchaseOrder, transitionIndent, createIndent, createPurchaseOrder, createGRN, postGRN } from "@/server/services/procurement";
 import { setVendorStatus, createMaterial, updateMaterial } from "@/server/services/masterData";
 
 const RUN = Date.now().toString(36);
@@ -42,14 +42,16 @@ const link = (vendorId: string, materialId: string, lastRate: number, leadTimeDa
 const ledger = (materialId: string, qty: number, txnType: string, daysAgo: number, opts: { outletId?: string; departmentId?: string } = {}) =>
   prisma.inventoryLedger.create({ data: { organizationId: orgId, outletId: opts.outletId ?? A, departmentId: opts.departmentId, materialId, txnType, qty, createdAt: new Date(Date.now() - daysAgo * DAY) } });
 const cost = (materialId: string, avgCost: number, lastCost = avgCost) => prisma.outletMaterialCost.create({ data: { organizationId: orgId, outletId: A, materialId, avgCost, lastCost } });
+// The document helpers stamp createdAt from the JavaScript clock, as createPurchaseOrderInTx / createIndentInTx /
+// createGRN do: the engine's @default(now()) runs a few ms ahead of computeReorder's "now" on Windows.
 async function po(vendorId: string, status: string, lines: Array<{ materialId: string; qty: number; receivedQty?: number; unitId?: string }>, outletId = A) {
-  return prisma.purchaseOrder.create({ data: { organizationId: orgId, outletId, number: `PO-T-${++n}`, vendorId, status, lines: { create: lines.map((l) => ({ organizationId: orgId, materialId: l.materialId, qty: l.qty, rate: 1, receivedQty: l.receivedQty ?? 0, unitId: l.unitId })) } } });
+  return prisma.purchaseOrder.create({ data: { organizationId: orgId, outletId, number: `PO-T-${++n}`, vendorId, status, createdAt: new Date(), lines: { create: lines.map((l) => ({ organizationId: orgId, materialId: l.materialId, qty: l.qty, rate: 1, receivedQty: l.receivedQty ?? 0, unitId: l.unitId })) } } });
 }
 async function indent(status: string, materialId: string, qty: number) {
-  return prisma.purchaseIndent.create({ data: { organizationId: orgId, outletId: A, number: `IND-T-${++n}`, status, lines: { create: [{ organizationId: orgId, materialId, qty }] } } });
+  return prisma.purchaseIndent.create({ data: { organizationId: orgId, outletId: A, number: `IND-T-${++n}`, status, createdAt: new Date(), lines: { create: [{ organizationId: orgId, materialId, qty }] } } });
 }
 async function grn(vendorId: string, status: string, materialId: string, qty: number, opts: { damagedQty?: number; poId?: string } = {}) {
-  return prisma.goodsReceipt.create({ data: { organizationId: orgId, outletId: A, number: `GRN-T-${++n}`, vendorId, status, poId: opts.poId, lines: { create: [{ organizationId: orgId, materialId, qty, rate: 1, damagedQty: opts.damagedQty ?? 0 }] } } });
+  return prisma.goodsReceipt.create({ data: { organizationId: orgId, outletId: A, number: `GRN-T-${++n}`, vendorId, status, poId: opts.poId, createdAt: new Date(), lines: { create: [{ organizationId: orgId, materialId, qty, rate: 1, damagedQty: opts.damagedQty ?? 0 }] } } });
 }
 async function rowsFor(ctx: AccessContext = mgrA, query: Record<string, unknown> = {}) {
   return computeReorder(prisma, ctx, { outletId: A, ...query });
@@ -377,6 +379,29 @@ describe("C. open documents protect against ordering twice", () => {
     // Once the PO is submitted it is a real commitment, no longer "draft-only" cover.
     await prisma.purchaseOrder.update({ where: { id: d.id }, data: { status: "SUBMITTED" } });
     expect((await rowsFor()).coveredByDrafts.find((c) => c.materialId === m)).toBeUndefined();
+  });
+
+  it("C5c a PO, indent or draft GRN just created by the services already counts as incoming (createdAt and 'now' from one clock)", async () => {
+    // Hold the JavaScript clock 5 s behind the Prisma engine's: a createdAt from @default(now()) would then fall
+    // after computeReorder's default asOf and the document would be left out (demand shown as uncovered).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 5_000);
+    try {
+      const v = await vendor("Same clock vendor");
+      const viaPo = await material("Same clock PO", { reorderLevel: 10, parLevel: 20 });
+      const viaIndent = await material("Same clock indent", { reorderLevel: 10, parLevel: 20 });
+      const viaGrn = await material("Same clock GRN", { reorderLevel: 10, parLevel: 20 });
+      await createPurchaseOrder(mgrA, { outletId: A, vendorId: v, lines: [{ materialId: viaPo, qty: 15, rate: 1 }] }, undefined, key());
+      await createIndent(mgrA, { outletId: A, lines: [{ materialId: viaIndent, qty: 15 }] });
+      await createGRN(storeA, { outletId: A, vendorId: v, lines: [{ materialId: viaGrn, qty: 15, rate: 1 }] }, undefined, key());
+      const res = await rowsFor();
+      for (const m of [viaPo, viaIndent, viaGrn]) {
+        expect(row(res, m)).toBeUndefined();
+        expect(res.coveredByDrafts.find((c) => c.materialId === m)).toMatchObject({ incoming: 15, draftIncoming: 15 });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("C6-C7 raising removes the row on reload; a stale screen is a 409 and creates nothing", async () => {

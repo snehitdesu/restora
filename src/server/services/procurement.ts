@@ -72,7 +72,8 @@ export async function createIndentInTx(tx: Tx, ctx: AccessContext, data: IndentI
   const number = data.number ?? (await nextNumber(tx, tx.purchaseIndent, { outletId: data.outletId }, "IND"));
   const indent = await tx.purchaseIndent.create({
     data: {
-      organizationId: ctx.organizationId, outletId: data.outletId, number, departmentId: data.departmentId, status: "DRAFT",
+      // createdAt from the clock computeReorder's "as of now" uses (see createPurchaseOrderInTx).
+      organizationId: ctx.organizationId, outletId: data.outletId, number, departmentId: data.departmentId, status: "DRAFT", createdAt: new Date(),
       notes: meta.notes ?? undefined, source: meta.source ?? undefined, idempotencyKey: meta.idempotencyKey ?? undefined, requestHash: meta.requestHash ?? undefined,
       createdById: actor(ctx),
       lines: { create: data.lines.map((l) => ({ organizationId: ctx.organizationId, materialId: l.materialId, qty: l.qty, unitId: l.unitId })) },
@@ -161,7 +162,10 @@ export async function createPurchaseOrderInTx(tx: Tx, ctx: AccessContext, data: 
   const totals = poTotals(data.lines.map((l) => ({ qty: l.qty, rate: l.rate, taxPct: l.taxPct ?? 0 })));
   const po = await tx.purchaseOrder.create({
     data: {
-      organizationId: ctx.organizationId, outletId: data.outletId, number, vendorId: data.vendorId, status: "DRAFT", indentId: data.indentId,
+      // createdAt from the JavaScript clock, not the Prisma engine's @default(now()): computeReorder counts documents
+      // with createdAt <= a JavaScript "now", and on Windows the engine clock runs a few ms ahead, so a PO just raised
+      // would not yet count as incoming.
+      organizationId: ctx.organizationId, outletId: data.outletId, number, vendorId: data.vendorId, status: "DRAFT", indentId: data.indentId, createdAt: new Date(),
       idempotencyKey: meta.idempotencyKey ?? null, requestHash: meta.requestHash ?? null, source: meta.source ?? undefined,
       expectedDate: data.expectedDate, notes: data.notes, subtotal: totals.subtotal, tax: totals.tax, total: totals.total, createdById: actor(ctx),
       lines: { create: data.lines.map((l) => ({ organizationId: ctx.organizationId, materialId: l.materialId, qty: l.qty, rate: l.rate, taxPct: l.taxPct ?? 0, unitId: l.unitId })) },
@@ -376,7 +380,8 @@ export async function createGRN(ctx: AccessContext, input: z.input<typeof grnSch
       const number = data.number ?? (await nextNumber(tx, tx.goodsReceipt, { outletId: data.outletId }, "GRN"));
       const grn = await tx.goodsReceipt.create({
         data: {
-          organizationId: ctx.organizationId, outletId: data.outletId, number, poId: data.poId, vendorId: data.vendorId, status: "DRAFT", notes: data.notes, createdById: actor(ctx), idempotencyKey: key, requestHash: hash,
+          // createdAt from the clock computeReorder's "as of now" uses (see createPurchaseOrderInTx).
+          organizationId: ctx.organizationId, outletId: data.outletId, number, poId: data.poId, vendorId: data.vendorId, status: "DRAFT", createdAt: new Date(), notes: data.notes, createdById: actor(ctx), idempotencyKey: key, requestHash: hash,
           lines: { create: data.lines.map((l) => ({ organizationId: ctx.organizationId, materialId: l.materialId, qty: l.qty, rate: l.rate, damagedQty: l.damagedQty ?? 0, batchNo: l.batchNo, expiryDate: l.expiryDate, fssaiLot: l.fssaiLot, unitId: l.unitId })) },
         },
       });
@@ -604,8 +609,10 @@ export async function payVendor(ctx: AccessContext, input: z.input<typeof vendor
       if (billStatus !== bill.status) assertTransition(PURCHASE_BILL_TRANSITIONS, bill.status as PurchaseBillStatus, billStatus, "bill");
       await tx.purchaseBill.update({ where: { id: data.billId }, data: { paidAmount: money(newPaid), status: billStatus } });
     }
+    // paidAt from the JavaScript clock, not the Prisma engine's @default(now()): vendorAging counts payments with
+    // paidAt <= a JavaScript "now", and on Windows the engine clock runs a few ms ahead of it.
     const payment = await tx.vendorPayment.create({
-      data: { organizationId: ctx.organizationId, outletId: data.outletId, vendorId: data.vendorId, billId: data.billId, amount: money(data.amount), method: data.method, reference: data.reference, idempotencyKey: data.idempotencyKey, actorId: actor(ctx) },
+      data: { organizationId: ctx.organizationId, outletId: data.outletId, vendorId: data.vendorId, billId: data.billId, paidAt: new Date(), amount: money(data.amount), method: data.method, reference: data.reference, idempotencyKey: data.idempotencyKey, actorId: actor(ctx) },
     });
     await writeAudit(tx, ctx, { action: "PAYMENT", entityType: "VendorPayment", entityId: payment.id, outletId: data.outletId, after: { amount: data.amount, billStatus } });
     return payment;
