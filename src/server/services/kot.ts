@@ -63,6 +63,10 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   for (const [stationName, items] of byStation) {
     const stationRec = await tx.kitchenStation.findFirst({ where: { outletId: order.outletId, name: stationName } });
     const number = await nextKotNumber(tx, order.outletId);
+    // createdAt from the same clock as the lifecycle stamps (updateKOTStatus), not the Prisma
+    // engine's @default(now()): on Windows the two differ by milliseconds and a ticket could
+    // look accepted before it was created.
+    const now = new Date();
     const kot = await tx.kot.create({
       data: {
         organizationId: ctx.organizationId,
@@ -71,7 +75,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
         stationId: stationRec?.id,
         number,
         status: "NEW",
-        printedAt: new Date(),
+        createdAt: now,
+        printedAt: now,
         items: { create: items.map((it) => ({ orderItemId: it.id, name: it.name, qty: it.qty, status: "NEW" })) },
       },
     });

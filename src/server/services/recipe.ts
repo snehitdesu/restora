@@ -334,7 +334,8 @@ export async function createRecipe(ctx: AccessContext, input: Omit<z.input<typeo
     }
     const recipe = await tx.recipe.create({ data: { organizationId: ctx.organizationId, name: data.name, outputType: data.outputType, menuItemId: data.menuItemId, outputMaterialId: data.outputMaterialId, stocked: data.stocked, createdById: actor(ctx) } });
     const version = await tx.recipeVersion.create({
-      data: { organizationId: ctx.organizationId, recipeId: recipe.id, version: 1, status: "DRAFT", yieldQty: D(data.yieldQty), yieldUnitId: data.yieldUnitId, servingSize: D(data.servingSize), overheadPct: D(data.overheadPct), estimated: data.estimated, notes: data.notes, createdById: actor(ctx) },
+      // effectiveFrom from the clock getActiveVersion compares it with (see createRecipeVersion).
+      data: { organizationId: ctx.organizationId, recipeId: recipe.id, version: 1, status: "DRAFT", yieldQty: D(data.yieldQty), yieldUnitId: data.yieldUnitId, servingSize: D(data.servingSize), overheadPct: D(data.overheadPct), estimated: data.estimated, notes: data.notes, effectiveFrom: new Date(), createdById: actor(ctx) },
     });
     for (const line of data.lines) await insertLine(tx, ctx, version, line as RecipeLineInput);
     await writeAudit(tx, ctx, { action: "RECIPE_CHANGE", entityType: "Recipe", entityId: recipe.id, after: { name: data.name, outputType: data.outputType, stocked: data.stocked, versionId: version.id, estimated: data.estimated } });
@@ -399,7 +400,10 @@ export async function createRecipeVersion(ctx: AccessContext, recipeId: string, 
         overheadPct: data.overheadPct !== undefined ? D(data.overheadPct) : source?.overheadPct ?? D(0),
         // Copied lines keep their provenance: estimates stay estimates until confirmed.
         estimated: data.estimated ?? source?.estimated ?? false,
-        notes: data.notes, ...(data.effectiveFrom ? { effectiveFrom: data.effectiveFrom } : {}), createdById: actor(ctx),
+        // Default from the JavaScript clock that getActiveVersion's `at` uses, not the Prisma engine's
+        // @default(now()): on Windows the engine runs milliseconds ahead, so a just-approved version
+        // could be "not yet effective" for a sale mapped straight after.
+        notes: data.notes, effectiveFrom: data.effectiveFrom ?? new Date(), createdById: actor(ctx),
       },
     });
     for (const l of source?.lines ?? []) {

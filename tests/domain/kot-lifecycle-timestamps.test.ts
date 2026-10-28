@@ -4,7 +4,7 @@
  * status, never by a refused, repeated, rolled-back or losing concurrent request.
  * Real services on the isolated test database.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { fail } from "@/server/api/respond";
 import { prisma } from "@/server/db/client";
@@ -66,6 +66,23 @@ describe("KOT lifecycle timestamps", () => {
     const s = await stamps(k.id);
     expect(s.status).toBe("NEW");
     for (const f of STAMPS) expect(s[f]).toBeNull();
+  });
+
+  it("createdAt comes from the clock the lifecycle stamps use: a ticket accepted at once is never accepted before it was created", async () => {
+    // Regression: createdAt came from the Prisma engine's @default(now()), which on Windows runs
+    // milliseconds ahead of the JavaScript clock that stamps the transitions. Hold the JavaScript
+    // clock 5 s behind the engine's so the gap is the same on every machine.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 5_000);
+    try {
+      const [k] = await freshKots();
+      expect(k.createdAt.getTime()).toBe(k.printedAt!.getTime()); // one stamp at creation
+      expect(k.createdAt.getTime()).toBeLessThanOrEqual(Date.now());
+      const accepted = await updateKOTStatus(kitchen, k.id, "ACCEPTED");
+      expect(k.createdAt.getTime()).toBeLessThanOrEqual(accepted.acceptedAt!.getTime());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("each valid transition sets its own stamp from the server clock and keeps the earlier ones", async () => {

@@ -3,7 +3,7 @@
  * history preservation, nesting, cycle rejection, costing, and which version
  * consumption actually uses. Costs come from real GRN postings.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { type AccessContext, ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
@@ -121,6 +121,27 @@ describe("versioning and history", () => {
     await approveRecipeVersion(ctx, v3.id);
     expect((await getActiveVersion(prisma, ctx, biryaniRecipe)).id).toBe(v2);
     expect((await getActiveVersion(prisma, ctx, biryaniRecipe, new Date(future.getTime() + 1000))).id).toBe(v3.id);
+  });
+
+  it("a version approved straight after it is created is already in effect (effectiveFrom and 'now' from one clock)", async () => {
+    // Regression: effectiveFrom came from the Prisma engine's @default(now()), which on Windows runs
+    // milliseconds ahead of the JavaScript clock getActiveVersion compares it with. Hold the
+    // JavaScript clock 5 s behind the engine's so the gap is the same on every machine.
+    const item = (await createMenuItem(ctx, { name: `Instant Dish ${RUN}`, price: 50, taxPct: 0 })).id;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 5_000);
+    try {
+      const r = await createRecipe(ctx, { name: "Instant Dish", outputType: "MENU_ITEM", menuItemId: item, lines: [{ componentType: "MATERIAL", materialId: mRice, qty: 0.1 }] });
+      expect(r.version.effectiveFrom.getTime()).toBeLessThanOrEqual(Date.now());
+      await approveRecipeVersion(ctx, r.version.id);
+      expect((await getActiveVersion(prisma, ctx, r.recipe.id)).id).toBe(r.version.id);
+      const next = await createRecipeVersion(ctx, r.recipe.id, { notes: "v2" });
+      expect(next.effectiveFrom.getTime()).toBeLessThanOrEqual(Date.now());
+      await approveRecipeVersion(ctx, next.id);
+      expect((await getActiveVersion(prisma, ctx, r.recipe.id)).id).toBe(next.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
