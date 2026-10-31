@@ -25,6 +25,7 @@ import { requireFreshAuth } from "@/server/auth/reauth";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/server/db/scope";
 import { ok, fail } from "@/server/api/respond";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { clientIp, enforceRateLimit, type RatePolicy } from "@/server/api/rateLimit";
 import { applyTimingHeaders, logSlowRequest, newRequestId } from "@/server/observability/timing";
 import { withRequestContext, currentRequestContext } from "@/server/observability/log";
@@ -227,6 +228,7 @@ export function createRouter(routes: Route[], opts: { resource?: string; feature
           } catch {
             throw new ValidationError("Request body must be valid JSON");
           }
+          assertJsonBounds(body);
         }
       }
       const query = Object.fromEntries(req.nextUrl.searchParams.entries());

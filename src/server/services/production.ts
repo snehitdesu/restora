@@ -110,7 +110,7 @@ export async function startProductionBatch(ctx: AccessContext, batchId: string, 
 const completeSchema = z.object({
   actualQty: z.number().positive().max(1_000_000),
   /** Actual quantities used, if different from the plan (materials must be planned inputs). */
-  consumed: z.array(z.object({ materialId: z.string(), qty: z.number().nonnegative() })).optional(),
+  consumed: z.array(z.object({ materialId: z.string(), qty: z.number().nonnegative() })).max(200).optional(),
 });
 
 /**

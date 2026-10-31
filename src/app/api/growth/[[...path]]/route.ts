@@ -35,7 +35,7 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "POST", path: "orders/:orderId/coupon/remove", handler: ({ ctx, params }) => removeCoupon(ctx, params.orderId) },
 
   { method: "GET", path: "customers/:id/consent", handler: ({ ctx, params }) => getConsent(prisma, ctx, params.id) },
-  { method: "POST", path: "customers/:id/consent", handler: ({ ctx, params, body }) => setConsent(ctx, params.id, z.array(z.unknown()).parse((body as { channels?: unknown }).channels) as never) },
+  { method: "POST", path: "customers/:id/consent", handler: ({ ctx, params, body }) => setConsent(ctx, params.id, z.array(z.unknown()).max(3).parse((body as { channels?: unknown }).channels) as never) },
   { method: "GET", path: "customers/:id/loyalty", handler: ({ ctx, params }) => loyaltySummary(prisma, ctx, params.id) },
   { method: "GET", path: "customers/:id/referrals", handler: ({ ctx, params }) => customerReferrals(prisma, ctx, params.id) },
   { method: "POST", path: "customers/:id/referral-code", handler: ({ ctx, params }) => getOrCreateReferralCode(ctx, params.id) },

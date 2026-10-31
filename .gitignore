@@ -19,10 +19,16 @@ next-env.d.ts
 .env.local-backup
 .env*.backup
 
-# database (local sqlite)
+# database (local sqlite). Nested too: Prisma resolves file:./prisma/foo.db
+# relative to the schema directory, which lands a scratch file at prisma/prisma/.
 /prisma/*.db
 /prisma/*.db-journal
+/prisma/**/*.db
+/prisma/**/*.db-journal
+/prisma/**/*.db-wal
+/prisma/**/*.db-shm
 /prisma/dev.db*
+/prisma/pin-accept-run.json
 
 # misc
 .DS_Store

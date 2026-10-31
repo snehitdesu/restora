@@ -12,6 +12,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { NotFoundError, ValidationError } from "@/server/db/scope";
 import { ok, fail } from "@/server/api/respond";
 import { assertSameOrigin, assertUnambiguousRoutes } from "@/server/api/router";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { RATE_POLICIES, clientIp, enforceRateLimit, type RatePolicy } from "@/server/api/rateLimit";
 import { applyTimingHeaders, logSlowRequest, newRequestId } from "@/server/observability/timing";
 import { isFeatureEnabled } from "@/server/config/edition";
@@ -85,6 +86,7 @@ export function createGuestRouter(routes: GuestRoute[], opts: { feature?: Featur
           } catch {
             throw new ValidationError("Request body must be valid JSON");
           }
+          assertJsonBounds(body);
         }
       }
       const args: GuestHandlerArgs = { params: hit.params!, query: Object.fromEntries(req.nextUrl.searchParams.entries()), body, req, ip };

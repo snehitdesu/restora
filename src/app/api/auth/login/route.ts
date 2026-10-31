@@ -6,6 +6,7 @@ import { ok, fail } from "@/server/api/respond";
 import { assertSameOrigin } from "@/server/api/router";
 import { clientIp, enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
 import { ValidationError } from "@/server/db/scope";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { applyTimingHeaders, logSlowRequest, newRequestId } from "@/server/observability/timing";
 import { log, withRequestContext } from "@/server/observability/log";
 import { recordAuthFailure } from "@/server/observability/alerts";
@@ -27,6 +28,7 @@ async function login(req: NextRequest, requestId: string) {
     if (text.length > 10_000) throw new ValidationError("Payload too large");
     let body: unknown = {};
     try { body = text ? JSON.parse(text) : {}; } catch { throw new ValidationError("Request body must be valid JSON"); }
+    assertJsonBounds(body);
     const ip = clientIp(req);
     // Per-IP and per-account throttling (the account limit cannot be bypassed by spoofing IPs).
     await enforceRateLimit(RATE_POLICIES.loginPerIp, ip);

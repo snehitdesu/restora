@@ -6,6 +6,7 @@
 import type { NextRequest } from "next/server";
 import { assertSameOrigin } from "@/server/api/router";
 import { ValidationError } from "@/server/db/scope";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 
 export async function readAuthJson(req: NextRequest, maxChars = 10_000): Promise<Record<string, unknown>> {
   assertSameOrigin(req);
@@ -14,5 +15,6 @@ export async function readAuthJson(req: NextRequest, maxChars = 10_000): Promise
   let body: unknown = {};
   try { body = text ? JSON.parse(text) : {}; } catch { throw new ValidationError("Request body must be valid JSON"); }
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new ValidationError("Request body must be a JSON object");
+  assertJsonBounds(body);
   return body as Record<string, unknown>;
 }

@@ -7,6 +7,7 @@
  */
 import { createHmac } from "node:crypto";
 import { hmacMatches, stringAt } from "@/integrations/hmac";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { assertMockAllowed } from "@/integrations/policy";
 import { z } from "zod";
 import { OrderSource, PaymentMethod } from "@/constants/enums";
@@ -77,7 +78,7 @@ const payloadSchema = z.object({
     posItemCode: z.string(), name: z.string(), qty: z.number().positive(), unitPrice: z.number().nonnegative(), taxPct: z.number().nonnegative().optional(),
     /** Add-ons as billed by the platform (per unit); kept as order-line modifiers. */
     modifiers: z.array(z.object({ name: z.string().min(1).max(80), priceDelta: z.number().nonnegative().default(0) })).max(20).optional(),
-  })).min(1),
+  })).min(1).max(200),
   discount: z.number().nonnegative().default(0),
   taxAmount: z.number().nonnegative().default(0),
   platformFee: z.number().nonnegative().default(0),
@@ -104,6 +105,7 @@ export class MockAggregatorProvider implements AggregatorProvider {
     return e === "order.placed" ? "ORDER" : e === "order.cancelled" ? "CANCEL" : "UNKNOWN";
   }
   parseCancellation(payload: unknown): AggregatorCancellation {
+    assertJsonBounds(payload);
     const p = cancelSchema.parse(payload);
     return { eventId: p.eventId, externalId: p.externalId, reason: p.reason, outletId: p.outletId };
   }
@@ -130,6 +132,7 @@ export class MockAggregatorProvider implements AggregatorProvider {
   }
 
   normalizeOrder(payload: unknown): NormalizedAggregatorOrder {
+    assertJsonBounds(payload);
     const p = payloadSchema.parse(payload);
     const gross = p.items.reduce((s, i) => s + i.qty * (i.unitPrice + (i.modifiers ?? []).reduce((m, x) => m + x.priceDelta, 0)), 0);
     const payable = Math.round((gross - p.discount + p.taxAmount) * 100) / 100;

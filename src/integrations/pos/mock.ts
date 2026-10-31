@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { hmacMatches, stringAt } from "@/integrations/hmac";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { z } from "zod";
 import { OrderChannel, OrderSource, PaymentMethod } from "@/constants/enums";
 import type { NormalizedOrder, POSProvider } from "./types";
@@ -23,9 +24,9 @@ const payloadSchema = z.object({
       qty: z.number().positive(),
       unitPrice: z.number().nonnegative(),
       taxPct: z.number().nonnegative().optional(),
-      modifiers: z.array(z.object({ name: z.string(), priceDelta: z.number() })).optional(),
+      modifiers: z.array(z.object({ name: z.string(), priceDelta: z.number() })).max(20).optional(),
     })
-  ),
+  ).max(200),
   discount: z.number().nonnegative().optional(),
   total: z.number().optional(),
   payments: z
@@ -60,6 +61,7 @@ export class MockPOSProvider implements POSProvider {
   }
 
   normalizeOrder(payload: unknown): NormalizedOrder {
+    assertJsonBounds(payload);
     const p = payloadSchema.parse(payload);
     return {
       eventId: p.eventId,

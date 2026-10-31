@@ -24,6 +24,7 @@ import { type AccessContext, assertOutletAccess, ForbiddenError, NotFoundError, 
 import { can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { maskEmail, maskPhone, normalizeEmail, normalizePhone, parseResendEvent, verifyResendWebhook, type MessageChannel } from "@/integrations/messaging";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { IntegrationError, nextAttemptAt, safeMessage } from "@/integrations/http";
 import { effectiveMode, messagingFor, recordHealth } from "@/server/services/integrations";
 import { mayMessage, setConsent, type Purpose } from "@/server/services/consent";
@@ -168,8 +169,10 @@ export async function handleEmailWebhook(db: PrismaClient, rawBody: string, head
   let payload: unknown;
   try {
     payload = JSON.parse(rawBody);
-  } catch {
-    return { httpStatus: 400, status: "MALFORMED" };
+    assertJsonBounds(payload);
+  } catch (e) {
+    if (e instanceof ValidationError || e instanceof SyntaxError) return { httpStatus: 400, status: "MALFORMED" };
+    throw e;
   }
   const update = parseResendEvent(payload);
   if (!update) return { httpStatus: 200, status: "IGNORED" };

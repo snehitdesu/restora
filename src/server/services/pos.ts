@@ -19,6 +19,7 @@ import { consumeInventoryForOrder } from "@/server/services/orderConsumption";
 import { afterOrderPaidTx } from "@/server/services/growthHooks";
 import { calculateOrderTotals } from "@/server/services/orders";
 import { authenticateWebhook, outletMismatch, rejectForTenant, tenantEventId } from "@/server/services/webhookTenant";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { D, money } from "@/domain/money";
 import { runInTx } from "@/server/services/_workflow";
 import { raiseAnomaly } from "@/server/services/anomaly";
@@ -36,6 +37,7 @@ export type WebhookResult = {
 };
 
 export function normalizePOSOrder(provider: POSProvider, payload: unknown): NormalizedOrder {
+  assertJsonBounds(payload);
   return provider.normalizeOrder(payload);
 }
 

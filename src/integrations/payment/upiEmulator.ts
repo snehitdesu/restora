@@ -18,6 +18,7 @@
  */
 import { z } from "zod";
 import { hmacMatches, stringAt } from "@/integrations/hmac";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { IntegrationError, requestJson, type FetchLike } from "@/integrations/http";
 import { ProviderUnavailableError } from "@/integrations/policy";
 import { decideUpiTxn, paiseOf, UPI_CURRENCY, type UpiStatusVocabulary } from "./upiStatus";
@@ -117,6 +118,7 @@ export class UpiEmulatorPaymentProvider implements PaymentProvider {
 
   /** A callback only says "look again": the payment service re-asks the bank before anything is paid. */
   parseWebhookEvent(payload: unknown): PaymentWebhookEvent {
+    assertJsonBounds(payload);
     const c = callback.parse(payload);
     const st = c.status.toUpperCase();
     const type = st === "SUCCESS" ? "payment.captured" : VOCAB.failure.includes(st) ? "payment.failed" : "unknown";

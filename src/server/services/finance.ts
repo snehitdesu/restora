@@ -398,7 +398,7 @@ export async function computeDailyExpected(db: PrismaClient, ctx: AccessContext,
 const reconcileSchema = z.object({
   outletId: z.string(),
   businessDate: businessDateInput,
-  actuals: z.array(z.object({ method: z.union([PaymentMethod.zod, z.literal("BANK")]), actual: z.number(), note: z.string().optional() })),
+  actuals: z.array(z.object({ method: z.union([PaymentMethod.zod, z.literal("BANK")]), actual: z.number(), note: z.string().optional() })).max(20),
   notes: z.string().optional(),
   /** Lock the reconciliation as COMPLETED in the same call. */
   finalize: z.boolean().default(false),

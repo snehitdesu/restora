@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { hmacMatches, stringAt } from "@/integrations/hmac";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { assertMockAllowed, ProviderUnavailableError, unknownProvider } from "@/integrations/policy";
 import { basicAuth, IntegrationError, requestJson, type FetchLike } from "@/integrations/http";
 import { z } from "zod";
@@ -57,6 +58,7 @@ export class MockPaymentProvider implements PaymentProvider {
     return { verified: true, providerRef: input.providerRef ?? `mock_${input.orderId}_${Date.now()}` };
   }
   parseWebhookEvent(payload: unknown): PaymentWebhookEvent {
+    assertJsonBounds(payload);
     const p = webhookSchema.parse(payload);
     const type = (KNOWN_EVENTS as readonly string[]).includes(p.event) ? (p.event as PaymentWebhookEvent["type"]) : "unknown";
     return { eventId: p.eventId, type, providerRef: p.providerRef, amount: p.amount, refundRef: p.refundRef };
@@ -88,11 +90,11 @@ const rupees = (p: number) => Math.round(p) / 100;
 
 export type RazorpayConfig = { keyId?: string; keySecret?: string; webhookSecret?: string; fetch?: FetchLike; timeoutMs?: number; backoffMs?: number };
 
-const rzpPayment = z.object({ id: z.string(), amount: z.number(), currency: z.string().optional(), status: z.string(), order_id: z.string().nullish(), notes: z.union([z.record(z.unknown()), z.array(z.unknown())]).nullish(), created_at: z.number().optional() });
+const rzpPayment = z.object({ id: z.string(), amount: z.number(), currency: z.string().optional(), status: z.string(), order_id: z.string().nullish(), notes: z.union([z.record(z.unknown()), z.array(z.unknown()).max(50)]).nullish(), created_at: z.number().optional() });
 const rzpOrder = z.object({ id: z.string(), amount: z.number(), amount_paid: z.number().default(0), currency: z.string().optional(), status: z.string() });
 /** RESTORA creates every checkout in INR (guestOrdering.startGuestPayment); a payment in anything else is not ours. */
 const CHECKOUT_CURRENCY = "INR";
-const rzpList = <T extends z.ZodTypeAny>(item: T) => z.object({ items: z.array(item), count: z.number().optional() });
+const rzpList = <T extends z.ZodTypeAny>(item: T) => z.object({ items: z.array(item).max(100), count: z.number().optional() });
 const rzpWebhook = z.object({
   account_id: z.string().optional(),
   event: z.string(),
@@ -215,6 +217,7 @@ export class RazorpayPaymentProvider implements PaymentProvider {
    * entity id so a redelivery dedupes.
    */
   parseWebhookEvent(payload: unknown): PaymentWebhookEvent {
+    assertJsonBounds(payload);
     const w = rzpWebhook.parse(payload);
     const pay = w.payload.payment?.entity;
     if (w.event === "refund.processed") {

@@ -313,7 +313,7 @@ const createRecipeSchema = z.object({
   /** Quantities are estimates, not the kitchen's verified weights: version 1 cannot be approved until they are confirmed. */
   estimated: z.boolean().default(false),
   notes: z.string().optional(),
-  lines: z.array(z.unknown()).default([]),
+  lines: z.array(z.unknown()).max(200).default([]),
 });
 
 /** Create a recipe with version 1 as a DRAFT (optionally with lines). */
