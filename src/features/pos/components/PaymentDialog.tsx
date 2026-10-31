@@ -53,6 +53,8 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [received, setReceived] = useState<Received | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
+  /** UPI: the charge the cashier confirmed seeing in the café's merchant app (amount + bill state); any change asks again. */
+  const [upiSeenFor, setUpiSeenFor] = useState<string | null>(null);
   const inFlight = useRef(false);
   /** Charge is disabled for a moment after a part payment: the second click of a double click never takes the rest. */
   const [coolingDown, setCoolingDown] = useState(false);
@@ -119,6 +121,9 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
   const pending = unconfirmedCounterPayments(payments).filter((p) => !(phase.kind === "failed" && p.id === phase.retryVerifyId));
   const settled = phase.kind === "settled";
   const collected = payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL");
+  // Counter UPI is paid to the café's own merchant account, which RESTORA cannot see: staff check the merchant app first.
+  const upiKey = `${plan.amount}|${collectedKey}|${next?.index ?? "-"}`;
+  const needsUpiCheck = method === "UPI" && upiSeenFor !== upiKey;
 
   async function verify(paymentId: string) {
     const res = await api<{ payment: PaymentDTO; orderSettled: boolean }>(`/api/payments/${paymentId}/verify`, { method: "POST", body: {} });
@@ -214,7 +219,7 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
         ) : retrying && phase.kind === "failed" ? (
           <Button variant="primary" size="lg" onClick={() => submit(phase.retryVerifyId)}>Retry confirmation</Button>
         ) : (
-          <Button variant="success" size="xl" onClick={() => submit()} disabled={Boolean(planError) || due <= 0 || pending.length > 0 || resolving !== null || coolingDown} loading={phase.kind === "submitting"}>
+          <Button variant="success" size="xl" onClick={() => submit()} disabled={Boolean(planError) || due <= 0 || pending.length > 0 || resolving !== null || coolingDown || needsUpiCheck} loading={phase.kind === "submitting"}>
             Charge {formatMoney(plan.amount || 0)}{mode === "shares" && next ? ` · Share ${next.index} of ${next.count}` : ""}
           </Button>
         )
@@ -351,6 +356,13 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
             </div>
           )}
           <p id="pay-hint" className={`text-sm ${planError ? "text-bad-500" : "text-ink-700"}`}>{hint}</p>
+
+          {method === "UPI" && !planError && plan.amount > 0 && (
+            <label className="flex items-start gap-2 rounded-md border border-warn-100 bg-warn-50 px-3 py-2 text-sm">
+              <input type="checkbox" className="mt-0.5 h-4 w-4" checked={upiSeenFor === upiKey} onChange={(e) => setUpiSeenFor(e.target.checked ? upiKey : null)} />
+              <span>I checked the café&apos;s merchant app: <strong className="tabular-nums">{formatMoney(plan.amount)}</strong> was received. Do not record UPI before it shows there.</span>
+            </label>
+          )}
 
           {collected.length > 0 && (
             <ul className="space-y-0.5 border-t border-ink-200 pt-2 text-sm" aria-label="Payments received">
