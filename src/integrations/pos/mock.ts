@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { hmacMatches, stringAt } from "@/integrations/hmac";
+import { devWebhookSecret, hmacMatches, stringAt } from "@/integrations/hmac";
 import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { z } from "zod";
 import { OrderChannel, OrderSource, PaymentMethod } from "@/constants/enums";
@@ -35,6 +35,9 @@ const payloadSchema = z.object({
   settled: z.boolean().optional(),
 });
 
+/** Empty or blank counts as unset (devWebhookSecret), so sign and verify always agree. */
+const envSecret = () => devWebhookSecret("PETPOOJA_WEBHOOK_SECRET");
+
 /**
  * Local development POS provider. Signature = HMAC-SHA256 of the raw body with
  * PETPOOJA_WEBHOOK_SECRET (falls back to a dev secret). `getSettledOrders` reads
@@ -45,10 +48,10 @@ export class MockPOSProvider implements POSProvider {
   constructor(private readonly settledStore: NormalizedOrder[] = []) {}
 
   private secret() {
-    return process.env.PETPOOJA_WEBHOOK_SECRET ?? "dev-webhook-secret";
+    return envSecret();
   }
 
-  static sign(rawBody: string, secret = process.env.PETPOOJA_WEBHOOK_SECRET ?? "dev-webhook-secret") {
+  static sign(rawBody: string, secret = envSecret()) {
     return createHmac("sha256", secret).update(rawBody).digest("hex");
   }
 

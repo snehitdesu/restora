@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { hmacMatches, stringAt } from "@/integrations/hmac";
+import { devWebhookSecret, hmacMatches, stringAt } from "@/integrations/hmac";
 import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { assertMockAllowed, ProviderUnavailableError, unknownProvider } from "@/integrations/policy";
 import { basicAuth, IntegrationError, requestJson, type FetchLike } from "@/integrations/http";
@@ -21,7 +21,7 @@ const webhookSchema = z
   })
   .refine((e) => e.event !== "refund.processed" || Boolean(e.refundRef), "refund.processed requires refundRef");
 
-export function signPaymentPayload(rawBody: string, secret = process.env.PAYMENT_WEBHOOK_SECRET ?? "dev-webhook-secret") {
+export function signPaymentPayload(rawBody: string, secret = devWebhookSecret("PAYMENT_WEBHOOK_SECRET")) {
   return createHmac("sha256", secret).update(rawBody).digest("hex");
 }
 
@@ -70,7 +70,7 @@ export class MockPaymentProvider implements PaymentProvider {
     return { refundRef: `mockrf_${createHash("sha256").update(seed).digest("hex").slice(0, 20)}` };
   }
   verifyWebhook(rawBody: string, signature: string | undefined, secret?: string): boolean {
-    return hmacMatches(rawBody, signature, secret ?? process.env.PAYMENT_WEBHOOK_SECRET ?? "dev-webhook-secret");
+    return hmacMatches(rawBody, signature, secret ?? devWebhookSecret("PAYMENT_WEBHOOK_SECRET"));
   }
   accountRef(payload: unknown): string | undefined {
     return stringAt(payload, "accountId");

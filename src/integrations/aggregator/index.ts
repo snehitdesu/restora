@@ -6,7 +6,7 @@
  * payload exactly like a real adapter would.
  */
 import { createHmac } from "node:crypto";
-import { hmacMatches, stringAt } from "@/integrations/hmac";
+import { devWebhookSecret, hmacMatches, stringAt } from "@/integrations/hmac";
 import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { assertMockAllowed } from "@/integrations/policy";
 import { z } from "zod";
@@ -85,7 +85,7 @@ const payloadSchema = z.object({
   paymentMethod: PaymentMethod.zod.default("ONLINE"),
 });
 
-export function signAggregatorPayload(rawBody: string, secret = process.env.AGGREGATOR_WEBHOOK_SECRET ?? "dev-webhook-secret") {
+export function signAggregatorPayload(rawBody: string, secret = devWebhookSecret("AGGREGATOR_WEBHOOK_SECRET")) {
   return createHmac("sha256", secret).update(rawBody).digest("hex");
 }
 
@@ -124,7 +124,7 @@ export class MockAggregatorProvider implements AggregatorProvider {
   ) {}
 
   verifyWebhook(rawBody: string, signature: string | undefined, secret?: string): boolean {
-    return hmacMatches(rawBody, signature, secret ?? process.env.AGGREGATOR_WEBHOOK_SECRET ?? "dev-webhook-secret");
+    return hmacMatches(rawBody, signature, secret ?? devWebhookSecret("AGGREGATOR_WEBHOOK_SECRET"));
   }
 
   accountRef(payload: unknown): string | undefined {
