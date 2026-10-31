@@ -97,9 +97,17 @@ test.describe("customer storefront", () => {
       await expect(g.getByText("Prices and GST confirmed by the café just now.")).toBeVisible();
       await expect(g.getByTestId("cart-total")).toHaveText(money(336));
 
+      // Wait for the quote response to ensure the guest page is in sync before we change the menu.
+      // This prevents a race where the price change happens and reloads immediately before the page
+      // fetches a new quote, so it never detects the price difference.
+      const quoteResponse = g.waitForResponse((r) => r.url().endsWith("/quote") && r.ok());
+
       // The café changes the chai price and runs out of paneer tikka at this outlet.
       expect((await apiCall(manager, "POST", `/api/menu/outlets/${outlet.id}/items/${chai.id}`, { price: 45 })).status).toBe(200);
       expect((await apiCall(manager, "POST", `/api/menu/outlets/${outlet.id}/items/${tikka.id}`, { soldOut: true })).status).toBe(200);
+
+      // Ensure there is a new quote being fetched before reloading.
+      await quoteResponse;
       await g.reload();
       await expect(g.getByText(/The café changed the price of Masala Chai/)).toBeVisible();
       await expect(g.getByRole("alert").filter({ hasText: "isn't available" })).toBeVisible();
