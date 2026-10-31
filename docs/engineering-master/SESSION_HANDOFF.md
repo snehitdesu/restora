@@ -45,7 +45,7 @@ E-21 is a user-performed pass, not an automated test. See `TEST_EVIDENCE.md`. `p
 
 ## Not done
 
-Commits (author name and email still not supplied). Lockout, locked protected-route, and cross-browser revoke were not observed. PostgreSQL apply (tooling absent). E-13 load/latency, packaged desktop, merge, Zod 4.
+PostgreSQL apply (`psql` missing; plan in `IMPLEMENTATION_PLAN.md`). Browser repeats of lockout, a locked `/pos` with the cookie still stored, and a second browser after revoke. E-22 covers those three on SQLite through the route handlers. E-13 load/latency, packaged desktop, merge, Zod 4. React #418 remains unresolved; no new reproduction in this worktree.
 
 ## Commands that last passed
 

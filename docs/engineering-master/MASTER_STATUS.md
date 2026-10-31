@@ -36,7 +36,7 @@ _Updated 2026-10-30. Branch `engineering/mega`, worktree `restora-worktrees/mega
 - Local commits are not created. The supplied author name and email are still placeholders. Staged files are the PIN batch only.
 - E-19: `next build` exit 0 on Next 15.5.28 with the SQLite Prisma client. PostCSS 8.4.31 is not installed as a nested copy; Next resolves 8.5.32. Zod 3.25.76 remains.
 - PostgreSQL apply is BLOCKED: no `psql`, `pg_ctl`, `initdb`, Docker, or Program Files PostgreSQL. Nothing was installed.
-- E-21 records the user's manual pass (enrollment, wrong PIN, correct PIN, switch with the order kept, disabled staff, revoked Test Till 1). Lockout thresholds, a locked protected route, and a second-browser session were not observed. The acceptance server was stopped. `prisma/pin-accept.db` was kept.
+- E-21 records the user's manual pass. E-22 re-ran the staff-PIN file (19 passed, including S-06, S-11, and new S-18). Those are not browser results. `next lint` and `tsc --noEmit` exited 0 after that test. `prisma/pin-accept.db` was kept. The acceptance server stays stopped.
 - Zod GHSA-mrhx-c7xc-m3w5 remains until a Zod 4 migration is approved (`ZOD4_MIGRATION.md`, R-10). Not treated as a hosted-request release blocker given 32 KB / 1 MB body caps.
 - Live SBI UPI, live gateway, email delivery, production backup drill, hardware printers, Windows code-signing — all still blocked (see `BLOCKERS.md`).
 - PIN records do **not** sync between a paired desktop and hosted (documented in `docs/staff-pin-login.md`).

@@ -69,6 +69,26 @@ Not reported, and therefore not treated as passed: lockout after repeated wrong 
 
 Server scenarios already covered by `tests/auth/staff-pin.test.ts` (S-01–S-14, S-16, S-17) and jsdom `tests/ui/pin-lock.test.tsx` are not a substitute for steps 4–7 in a real browser.
 
+## PostgreSQL (blocked until tools exist)
+
+Checked once on 2026-10-31: `psql` is not on PATH. Do not install from this batch.
+
+When an owner approves installation, the scope is PostgreSQL 16 on this machine only, data directory `C:\Users\cheta\Documents\restora-worktrees\mega-engineering\.pg-pin-accept` (gitignored), listen `127.0.0.1` on an unused port, database name `restora_pin_accept_20261031_mega`. No production role or password in the repo.
+
+Then, and only then:
+
+```
+initdb -D .pg-pin-accept -U pinaccept --auth=trust --encoding=UTF8
+pg_ctl -D .pg-pin-accept -o "-h 127.0.0.1 -p <free-port>" start
+createdb -h 127.0.0.1 -p <free-port> -U pinaccept restora_pin_accept_20261031_mega
+$env:DATABASE_URL = "postgresql://pinaccept@127.0.0.1:<free-port>/restora_pin_accept_20261031_mega"
+npx prisma migrate deploy --schema prisma/postgres/schema.prisma
+$env:TEST_DATABASE_URL = $env:DATABASE_URL
+node node_modules/vitest/vitest.mjs run tests/auth/staff-pin.test.ts
+```
+
+Confirm the vitest log says the PostgreSQL migrations ran, not the SQLite file. Afterward regenerate the SQLite client with `node scripts/prisma-generate-for-target.mjs` and `npx prisma validate` is not required. Stop that `pg_ctl` only. Expected evidence: migrate exit 0, staff-PIN tests green, client restored to SQLite.
+
 ## Next approval-gated batch (do not run yet)
 
 **Production-build compatibility, not the E-15 load check.** On this worktree only, with no other vitest running: `npx next build`, then confirm the build did not nest `postcss@8.4.31`. Delete `.next` afterwards if it should not remain. Success is a exit 0 build plus the resolved PostCSS version. It does not clear the Zod advisory.
