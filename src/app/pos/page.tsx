@@ -5,6 +5,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { ReauthProvider } from "@/components/auth/ReauthProvider";
 import { PosScreen } from "@/features/pos/components/PosScreen";
 import { CloudSyncBadge } from "@/features/pos/components/CloudSyncBadge";
+import { LockTerminalButton } from "@/features/pos/components/LockTerminalButton";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "POS — RESTORA" };
@@ -16,7 +17,10 @@ export default async function PosPage() {
     <ToastProvider>
       <ReauthProvider>
       <div className="flex h-screen flex-col overflow-hidden bg-ink-100">
-        <OperatorBar shell={shell} title="POS">{shell.desktop && shell.features.includes("cloudSync") ? <CloudSyncBadge /> : null}</OperatorBar>
+        <OperatorBar shell={shell} title="POS">
+          {shell.desktop && shell.features.includes("cloudSync") ? <CloudSyncBadge /> : null}
+          <LockTerminalButton />
+        </OperatorBar>
         {!shell.outletId ? (
           <ForbiddenPage title="No outlet" reason="You don't have access to any active outlet." />
         ) : !has.has("order.create") ? (

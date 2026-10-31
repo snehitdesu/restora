@@ -41,7 +41,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: ":id/invoice", handler: ({ ctx, params }) => issueInvoice(ctx, params.id) },
   { method: "POST", path: ":id/items", handler: ({ ctx, params, body }) => addOrderItem(ctx, params.id, body as never) },
   { method: "PATCH", path: "items/:itemId", handler: ({ ctx, params, body }) => updateOrderItem(ctx, params.itemId, itemPatch.parse(body)) },
-  { method: "POST", path: ":id/discount", handler: ({ ctx, params, body }) => applyDiscount(ctx, params.id, z.object({ amount: z.number().nonnegative() }).parse(body).amount) },
+  // `approvalToken`: a one-shot PIN approval from a manager at the terminal for a discount above the caller's limit (server/auth/staffPin.ts).
+  { method: "POST", path: ":id/discount", handler: ({ ctx, params, body }) => { const b = z.object({ amount: z.number().nonnegative(), approvalToken: z.string().min(1).max(200).optional() }).parse(body); return applyDiscount(ctx, params.id, b.amount, undefined, { approvalToken: b.approvalToken }); } },
   // A round of menu items (+ send to kitchen) in one transaction; Idempotency-Key makes a retry return the original round.
   { method: "POST", path: ":id/rounds", handler: ({ ctx, params, body, req }) => addOrderRound(ctx, params.id, body as never, req.headers.get("idempotency-key") ?? undefined).then((r) => (r.round.fired && !r.round.replayed ? kotsCreated(ctx, params.id, r) : r)) },
   // Remove a line that was never sent to the kitchen.

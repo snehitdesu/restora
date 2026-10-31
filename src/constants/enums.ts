@@ -309,6 +309,19 @@ export const AuditAction = makeEnum([
   "DRAWER_OPEN",
   "MESSAGE_SEND",
   "INTEGRATION_SYNC",
+  // Shared-terminal staff PIN sign-in (server/auth/staffPin.ts). PIN rows never carry the PIN.
+  "PIN_SET",
+  "PIN_RESET",
+  "PIN_REVOKED",
+  "PIN_LOGIN",
+  "PIN_FAILED",
+  "PIN_LOCKED",
+  "PIN_APPROVAL_GRANTED",
+  "PIN_APPROVAL_FAILED",
+  "PIN_APPROVAL_USED",
+  "TERMINAL_ENROLLED",
+  "TERMINAL_REVOKED",
+  "TERMINAL_LOCKED",
 ] as const);
 export type AuditAction = (typeof AuditAction.values)[number];
 

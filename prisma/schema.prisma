@@ -86,6 +86,7 @@ model Outlet {
   departments Department[]
   floors      Floor[]
   memberships Membership[]
+  terminals   Terminal[]
 
   @@unique([organizationId, code])
   @@index([organizationId, active])
@@ -132,6 +133,7 @@ model User {
   sessions       Session[]
   passwordTokens PasswordToken[]
   recoveryCodes  RecoveryCode[]
+  staffPin       StaffPin?
 
   @@unique([email])
   @@index([organizationId, active])
@@ -174,9 +176,15 @@ model Session {
   // Step-up re-authentication grant: one scope, short-lived, bound to this session.
   reauthScope     String?
   reauthExpiresAt DateTime?
+  // Shared-terminal staff sign-in (server/auth/staffPin.ts): how this session was opened
+  // (PASSWORD | PIN) and, for a PIN session, the enrolled terminal it was opened from.
+  // Revoking a terminal ends every session opened from it.
+  authMethod      String    @default("PASSWORD")
+  terminalId      String?
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([terminalId])
 }
 
 // One-time password setup (new staff) / reset links. Only the SHA-256 of the
@@ -211,6 +219,76 @@ model RecoveryCode {
   createdAt      DateTime  @default(now())
 
   @@index([userId, usedAt])
+}
+
+// ============================================================
+// SHARED-TERMINAL STAFF PIN SIGN-IN (server/auth/staffPin.ts)
+// ============================================================
+
+/// One PIN per staff member. Only bcrypt(userId + ":" + pin) is stored: the PIN itself never
+/// touches the database, logs or audit rows. Online guessing is bounded here (failedAttempts →
+/// lockedUntil, then disabledAt until a manager resets it); the PIN only works from an enrolled
+/// Terminal, so it is a second, convenience factor on a device already trusted by the Owner.
+model StaffPin {
+  userId         String    @id
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String
+  pinHash        String
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  /// Set after too many failures or by a manager's revoke; cleared only by a reset.
+  disabledAt     DateTime?
+  /// Who set it (the user, or the manager / owner who reset it).
+  setById        String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId])
+}
+
+/// A shared device (counter PC, kitchen screen) enrolled by an Owner / Manager with a password
+/// step-up. The browser holds an opaque token (httpOnly cookie); only its SHA-256 is stored.
+/// PIN sign-in, switching and in-place approvals are only accepted from an enrolled, unrevoked
+/// terminal, and revoking one ends every PIN session opened from it (lost-device recovery).
+model Terminal {
+  id             String    @id @default(cuid())
+  organizationId String
+  outletId       String
+  outlet         Outlet    @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  name           String
+  tokenHash      String    @unique
+  enrolledById   String
+  lastSeenAt     DateTime?
+  revokedAt      DateTime?
+  revokedById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organizationId, outletId])
+}
+
+/// A one-shot, in-place approval given by a senior staff member's PIN at a terminal for ONE
+/// action on ONE record (e.g. a discount above the cashier's limit on one order). The requesting
+/// session presents the token; the service consumes it in the same transaction as the action,
+/// re-checks the approver's own authority then, and records both people on the audit row.
+model PinApproval {
+  id             String    @id @default(cuid())
+  organizationId String
+  outletId       String
+  terminalId     String
+  approverId     String
+  requesterId    String
+  /// What the approval is for: "order.discount" (more scopes are added as consumers are wired).
+  scope          String
+  /// The record the approval is bound to (an order id).
+  targetId       String
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([targetId, scope])
+  @@index([expiresAt])
 }
 
 // ============================================================

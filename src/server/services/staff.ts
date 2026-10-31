@@ -28,6 +28,7 @@ import { TASK_TRANSITIONS } from "@/constants/enums";
 import { writeAudit } from "@/server/audit/log";
 import { hashPassword } from "@/server/auth/password";
 import { revokeAllForUser } from "@/server/auth/session";
+import { dropPinOnAccessLoss } from "@/server/auth/staffPin";
 import { issuePasswordToken, retireUserTokens } from "@/server/auth/passwordTokens";
 import { type Client, type Tx, runInTx, assertTransition } from "@/server/services/_workflow";
 
@@ -187,6 +188,9 @@ export async function revokeMembership(ctx: AccessContext, membershipId: string,
     const updated = await tx.membership.update({ where: { id: membershipId }, data: { active: false } });
     // A former owner's recovery codes are destroyed, so re-granting OWNER later never revives them.
     const codes = m.role === "OWNER" && m.outletId === null ? (await tx.recoveryCode.deleteMany({ where: { userId: m.userId } })).count : 0;
+    // The staff PIN goes with the access it was set under (re-granting a role never revives it); PIN sessions end now.
+    const remaining = await tx.membership.count({ where: { userId: m.userId, active: true, id: { not: membershipId } } });
+    if (remaining === 0) await dropPinOnAccessLoss(tx, m.userId);
     await writeAudit(tx, ctx, { action: "ROLE_CHANGE", entityType: "Membership", entityId: membershipId, outletId: m.outletId, before: { active: true }, after: { active: false, role: m.role, ...(codes ? { recoveryCodesDeleted: codes } : {}) } });
     return updated;
   });
@@ -203,6 +207,7 @@ export async function setUserActive(ctx: AccessContext, userId: string, active: 
       await revokeAllForUser(tx, userId); // deactivating kills active sessions
       await retireUserTokens(tx, userId); // and outstanding setup/reset links
       await tx.recoveryCode.deleteMany({ where: { userId } }); // and owner recovery codes (reactivation does not revive them)
+      await dropPinOnAccessLoss(tx, userId); // and the staff PIN (reactivation does not revive it either)
     }
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "User", entityId: userId, before: { active: user.active }, after: { active } });
     return { id: updated.id, active: updated.active };

@@ -338,7 +338,7 @@ function createOrderTx(ctx: AccessContext, data: z.infer<typeof createOrderSchem
 const addItemSchema = z.object({
   menuItemId: z.string().optional(),
   variantId: z.string().optional(),
-  modifierOptionIds: z.array(z.string()).optional(),
+  modifierOptionIds: z.array(z.string()).max(20).optional(),
   posItemCode: z.string().optional(),
   name: z.string().optional(),
   qty: z.number().positive().default(1),
@@ -346,7 +346,7 @@ const addItemSchema = z.object({
   taxPct: z.number().nonnegative().optional(),
   station: z.string().optional(),
   notes: z.string().optional(),
-  modifiers: z.array(z.object({ name: z.string(), priceDelta: z.number().default(0) })).optional(),
+  modifiers: z.array(z.object({ name: z.string(), priceDelta: z.number().default(0) })).max(20).optional(),
 });
 export type AddItemInput = z.input<typeof addItemSchema>;
 
@@ -472,7 +472,11 @@ export function updateOrderItem(
   });
 }
 
-export function applyDiscount(ctx: AccessContext, orderId: string, amount: number, db: Client = prisma) {
+/**
+ * `opts.approvalToken`: a one-shot PIN approval (server/auth/staffPin.ts) for a discount above the caller's own
+ * limit; consumed in this transaction only if the limit would otherwise refuse the change.
+ */
+export function applyDiscount(ctx: AccessContext, orderId: string, amount: number, db: Client = prisma, opts: { approvalToken?: string } = {}) {
   return orderTx(db, orderId, async (tx) => {
     const order = await tx.order.findUnique({ where: { id: orderId } });
     if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
@@ -487,7 +491,7 @@ export function applyDiscount(ctx: AccessContext, orderId: string, amount: numbe
       if (!coupon.coupon.stackable && D(amount).gt(D(coupon.amount))) throw new ValidationError(`Coupon ${coupon.coupon.code} does not combine with another discount; remove the coupon first`);
       if (D(amount).lt(D(coupon.amount))) throw new ValidationError(`The discount cannot be lower than coupon ${coupon.coupon.code}'s ${money(coupon.amount).toString()}; remove the coupon to take it off`);
     }
-    const guard = await discountGuardTx(tx, ctx, orderId, order.outletId);
+    const guard = await discountGuardTx(tx, ctx, orderId, order.outletId, opts.approvalToken);
     await tx.order.update({ where: { id: orderId }, data: { discount: money(amount) } });
     const updated = await recomputeTotals(tx, orderId);
     await assertTotalCoversPaymentsTx(tx, orderId, D(updated.total));

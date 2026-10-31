@@ -37,16 +37,20 @@ export function hashToken(token: string): string {
 
 export type CreatedSession = { token: string; sessionId: string; expiresAt: Date };
 
+/** How a session was opened: with the account password, or with a staff PIN at an enrolled terminal. */
+export type AuthMethod = "PASSWORD" | "PIN";
+
 /** Create a session and return the RAW token (only time it exists un-hashed). */
 export async function createSession(
   db: Client,
   userId: string,
-  meta: { ip?: string; userAgent?: string } = {}
+  meta: { ip?: string; userAgent?: string } = {},
+  opts: { authMethod?: AuthMethod; terminalId?: string | null } = {}
 ): Promise<CreatedSession> {
   const token = generateToken();
   const expiresAt = new Date(Date.now() + sessionTtlSeconds() * 1000);
   const session = await db.session.create({
-    data: { userId, tokenHash: hashToken(token), ip: meta.ip, userAgent: meta.userAgent, expiresAt, lastActivityAt: new Date() },
+    data: { userId, tokenHash: hashToken(token), ip: meta.ip, userAgent: meta.userAgent, expiresAt, lastActivityAt: new Date(), authMethod: opts.authMethod ?? "PASSWORD", terminalId: opts.terminalId ?? null },
   });
   return { token, sessionId: session.id, expiresAt };
 }
@@ -59,6 +63,10 @@ export type ActiveSession = {
   reauthExpiresAt: Date | null;
   /** The persisted start of the idle window as of this request (lets recordSessionActivity skip a write it does not need). */
   lastActivityAt?: Date;
+  /** PASSWORD (default) or PIN (opened with a staff PIN at an enrolled terminal). */
+  authMethod?: AuthMethod;
+  /** The enrolled terminal a PIN session was opened from (null for password sessions). */
+  terminalId?: string | null;
 };
 
 /**
@@ -80,10 +88,15 @@ export async function validateSession(
   const session = await db.session.findUnique({ where: { tokenHash: hashToken(token) } });
   if (!session || session.revokedAt) return null;
   const now = opts.now ?? new Date();
-  if (session.expiresAt.getTime() <= now.getTime()) return null;
+  // Absolute expiry is observed once and the row is revoked, so a clock that later
+  // steps backwards cannot revive the session (tests/auth/clock-skew.test.ts).
+  if (session.expiresAt.getTime() <= now.getTime()) {
+    await expireSession(db, session.id, session.userId, now, "absolute");
+    return null;
+  }
   const last = (session.lastActivityAt ?? session.createdAt).getTime();
   if (now.getTime() - last >= sessionIdleTimeoutSeconds() * 1000) {
-    await expireIdleSession(db, session.id, session.userId, now);
+    await expireSession(db, session.id, session.userId, now, "idle");
     return null;
   }
   let lastActivityAt = new Date(last);
@@ -91,7 +104,7 @@ export async function validateSession(
     await db.session.updateMany({ where: { id: session.id, revokedAt: null }, data: { lastActivityAt: now } });
     lastActivityAt = now;
   }
-  return { id: session.id, userId: session.userId, reauthScope: session.reauthScope, reauthExpiresAt: session.reauthExpiresAt, lastActivityAt };
+  return { id: session.id, userId: session.userId, reauthScope: session.reauthScope, reauthExpiresAt: session.reauthExpiresAt, lastActivityAt, authMethod: session.authMethod as AuthMethod, terminalId: session.terminalId };
 }
 
 /**
@@ -111,12 +124,15 @@ export async function recordSessionActivity(db: Client, session: Pick<ActiveSess
   await db.session.updateMany({ where: { id: session.id, revokedAt: null, OR: [{ lastActivityAt: null }, { lastActivityAt: { lte: stale } }] }, data: { lastActivityAt: now } });
 }
 
-async function expireIdleSession(db: Client, sessionId: string, userId: string, now: Date) {
+async function expireSession(db: Client, sessionId: string, userId: string, now: Date, reason: "idle" | "absolute") {
   const res = await db.session.updateMany({ where: { id: sessionId, revokedAt: null }, data: { revokedAt: now, reauthScope: null, reauthExpiresAt: null } });
   if (res.count !== 1) return; // a concurrent request already expired it
   const user = await db.user.findUnique({ where: { id: userId }, select: { organizationId: true } });
   if (user) {
-    await db.auditLog.create({ data: { organizationId: user.organizationId, actorId: userId, action: "SESSION_EXPIRED", entityType: "Session", entityId: sessionId, after: JSON.stringify({ reason: "idle", idleTimeoutSeconds: sessionIdleTimeoutSeconds() }) } });
+    const after = reason === "idle"
+      ? { reason, idleTimeoutSeconds: sessionIdleTimeoutSeconds() }
+      : { reason };
+    await db.auditLog.create({ data: { organizationId: user.organizationId, actorId: userId, action: "SESSION_EXPIRED", entityType: "Session", entityId: sessionId, after: JSON.stringify(after) } });
   }
 }
 

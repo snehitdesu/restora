@@ -82,13 +82,23 @@ export async function requireFreshAuth(
   db: Client,
   current: { session: ActiveSession; organizationId: string },
   scope: ReauthScope,
-  meta: Meta & { method?: string; path?: string } = {}
+  meta: Meta & { method?: string; path?: string } = {},
+  now = new Date()
 ): Promise<void> {
-  if (!hasFreshAuth(current.session, scope)) throw new ReauthRequiredError(scope);
-  await db.auditLog.create({
-    data: {
-      organizationId: current.organizationId, actorId: current.session.userId, action: "REAUTH_USED", entityType: "Session", entityId: current.session.id,
-      after: JSON.stringify({ scope, method: meta.method, path: meta.path }), ip: meta.ip, userAgent: meta.userAgent,
-    },
-  });
+  if (hasFreshAuth(current.session, scope, now)) {
+    await db.auditLog.create({
+      data: {
+        organizationId: current.organizationId, actorId: current.session.userId, action: "REAUTH_USED", entityType: "Session", entityId: current.session.id,
+        after: JSON.stringify({ scope, method: meta.method, path: meta.path }), ip: meta.ip, userAgent: meta.userAgent,
+      },
+    });
+    return;
+  }
+  // An expired grant is wiped so a clock that later steps backwards cannot revive it.
+  if (current.session.reauthExpiresAt && current.session.reauthExpiresAt.getTime() <= now.getTime()) {
+    await db.session.updateMany({ where: { id: current.session.id, revokedAt: null }, data: { reauthScope: null, reauthExpiresAt: null } });
+    current.session.reauthScope = null;
+    current.session.reauthExpiresAt = null;
+  }
+  throw new ReauthRequiredError(scope);
 }

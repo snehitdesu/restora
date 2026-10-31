@@ -41,7 +41,7 @@ describe("navigation", () => {
 
   it("every core desktop screen stays in the menu", () => {
     const onDesktop = new Set(visibleNav(ALL, NAV_ITEMS, desktop).map((i) => i.href));
-    for (const href of ["/dashboard", "/pos", "/kitchen", "/tables", "/menu", "/recipes", "/inventory", "/inventory/ledger", "/procurement/purchase-orders", "/procurement/grns", "/master/vendors", "/customers", "/staff", "/finance/money-desk", "/finance", "/finance/payments", "/finance/drawer", "/analytics", "/analytics/menu-engineering", "/reports", "/exports", "/audit", "/settings/printers", "/settings/integrations"]) {
+    for (const href of ["/dashboard", "/pos", "/kitchen", "/tables", "/menu", "/recipes", "/inventory", "/inventory/ledger", "/procurement/purchase-orders", "/procurement/grns", "/master/vendors", "/customers", "/staff", "/finance/money-desk", "/finance", "/finance/payments", "/finance/drawer", "/analytics", "/analytics/menu-engineering", "/reports", "/exports", "/audit", "/settings/printers", "/settings/integrations", "/settings/terminals"]) {
       expect(onDesktop.has(href), href).toBe(true);
     }
   });

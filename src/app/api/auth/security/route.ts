@@ -14,9 +14,13 @@ export async function GET(req: NextRequest) {
   try {
     const current = await resolveFromToken(req.cookies.get(SESSION_COOKIE)?.value);
     if (!current) throw new UnauthorizedError();
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: current.user.id }, select: { email: true, emailVerifiedAt: true } });
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: current.user.id }, select: { email: true, emailVerifiedAt: true, staffPin: { select: { updatedAt: true, lockedUntil: true, disabledAt: true } } } });
     const recovery = await recoveryStatus(prisma, current.user.id);
-    return ok({ email: user.email, emailVerifiedAt: user.emailVerifiedAt, emailDelivery: emailDeliveryStatus(), recovery }, { headers: { "Cache-Control": "no-store" } });
+    // Till PIN (docs/staff-pin-login.md): whether one is set, never the PIN or its hash.
+    const pin = user.staffPin
+      ? { set: true, updatedAt: user.staffPin.updatedAt, locked: !!user.staffPin.lockedUntil && user.staffPin.lockedUntil.getTime() > Date.now(), disabled: !!user.staffPin.disabledAt }
+      : { set: false, updatedAt: null, locked: false, disabled: false };
+    return ok({ email: user.email, emailVerifiedAt: user.emailVerifiedAt, emailDelivery: emailDeliveryStatus(), recovery, pin, authMethod: current.session.authMethod ?? "PASSWORD" }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     return fail(e);
   }

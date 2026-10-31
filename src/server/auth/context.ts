@@ -3,14 +3,15 @@
  * service authorizes against. It is derived server-side from the database —
  * never from anything the client sends.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { Role } from "@/constants/enums";
 import type { AccessContext } from "@/server/db/scope";
 import { NotFoundError } from "@/server/db/scope";
 
 export const ORG_WIDE_ROLES: Role[] = ["SUPER_ADMIN", "OWNER", "ADMIN", "AREA_MANAGER"];
 
-export async function buildAccessContext(db: PrismaClient, userId: string): Promise<AccessContext> {
+/** Also usable inside a transaction (an approver's authority is re-read in the acting service's own transaction). */
+export async function buildAccessContext(db: PrismaClient | Prisma.TransactionClient, userId: string): Promise<AccessContext> {
   const user = await db.user.findUnique({
     where: { id: userId },
     include: { memberships: { where: { active: true } } },

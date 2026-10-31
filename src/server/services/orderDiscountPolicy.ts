@@ -21,13 +21,17 @@
  * refuse a bill with an order discount (orderOps.ts); a merged bill's percentage is the value-weighted average of two
  * bills that were each within someone's limit, so it never exceeds the higher of them.
  *
- * There is no in-place approval (manager PIN) step: a larger discount is applied by a person whose own login covers it.
+ * In-place approval (WS07, server/auth/staffPin.ts): a larger discount is applied either by a person whose own login
+ * covers it, or by the cashier with a one-shot PIN approval from someone whose limit covers it (a manager or the
+ * owner at the terminal). The approval is consumed in the same transaction as the discount, the approver's limit is
+ * re-read then, and the audit row names both people.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ForbiddenError } from "@/server/db/scope";
 import { assertCan, can } from "@/server/auth/rbac";
+import { consumePinApprovalTx } from "@/server/auth/staffPin";
 import { writeAudit } from "@/server/audit/log";
 import { runInTx } from "@/server/services/_workflow";
 import { D, dMul, num } from "@/domain/money";
@@ -96,11 +100,24 @@ export async function staffDiscountTx(tx: Tx, orderId: string) {
   return { gross, staff, percent, lines: order.items.length };
 }
 
+/** Thrown when the discount is above the person's limit: the client may offer the in-place PIN approval. */
+export class DiscountLimitError extends ForbiddenError {
+  details: { code: "DISCOUNT_LIMIT"; discountPct: string; limitPct: number; approvalScope: "order.discount"; targetId: string };
+  constructor(discountPct: string, limitPct: number, orderId: string) {
+    super(`This makes the bill's discount ${discountPct}%, above your limit of ${limitPct}%. Ask a manager or the owner to approve it with their PIN, or to apply it themselves.`);
+    this.name = "DiscountLimitError";
+    this.details = { code: "DISCOUNT_LIMIT", discountPct, limitPct, approvalScope: "order.discount", targetId: orderId };
+  }
+}
+
 /**
  * Call before a change that can raise a bill's discount percentage; call `check()` after it (same transaction). With the
  * policy off this costs one read and checks nothing. `check()` returns what the audit row should record.
+ *
+ * `approvalToken`: a one-shot PIN approval for `order.discount` on this order. It is consumed only when the change
+ * would otherwise be refused, and only passes when the approver's OWN limit (re-read now) covers the result.
  */
-export async function discountGuardTx(tx: Tx, ctx: AccessContext, orderId: string, outletId: string) {
+export async function discountGuardTx(tx: Tx, ctx: AccessContext, orderId: string, outletId: string, approvalToken?: string) {
   const policy = await readPolicy(tx, ctx.organizationId);
   if (!policy.enforced) return { check: async () => null };
   const before = await staffDiscountTx(tx, orderId);
@@ -108,10 +125,17 @@ export async function discountGuardTx(tx: Tx, ctx: AccessContext, orderId: strin
     check: async () => {
       const after = await staffDiscountTx(tx, orderId);
       const limit = discountLimitPct(ctx, outletId, policy);
+      const pct = after.percent.toDecimalPlaces(2).toString();
       if (limit !== null && after.percent.gt(limit) && after.percent.gt(before.percent)) {
-        throw new ForbiddenError(`This makes the bill's discount ${after.percent.toDecimalPlaces(2).toString()}%, above your limit of ${limit}%. Ask someone whose limit covers it (a manager or the owner) to apply it.`);
+        if (!approvalToken) throw new DiscountLimitError(pct, limit, orderId);
+        const approval = await consumePinApprovalTx(tx, { token: approvalToken, scope: "order.discount", targetId: orderId, outletId, requester: ctx });
+        const approverLimit = discountLimitPct(approval.approverCtx, outletId, policy);
+        if (approverLimit !== null && after.percent.gt(approverLimit)) {
+          throw new ForbiddenError(`This makes the bill's discount ${pct}%, above the approver's limit of ${approverLimit}%. Ask someone whose limit covers it.`);
+        }
+        return { discountPct: pct, limitPct: limit, approvedById: approval.approverId, approvalId: approval.approvalId, approverLimitPct: approverLimit };
       }
-      return { discountPct: after.percent.toDecimalPlaces(2).toString(), limitPct: limit };
+      return { discountPct: pct, limitPct: limit };
     },
   };
 }

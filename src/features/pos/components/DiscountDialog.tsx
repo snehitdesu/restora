@@ -4,24 +4,41 @@
  * Order discount at the till: a coupon code the guest gives (the server prices it, checks every rule and counts the
  * use) and/or a manual amount. The manual amount is the order's TOTAL discount, including any coupon on it.
  * `coupons` false (RESTORA Desktop: Growth is deferred, lib/edition.ts): the manual amount only.
+ *
+ * Above the cashier's limit (orderDiscountPolicy.ts) the server answers DISCOUNT_LIMIT. On an enrolled terminal a
+ * manager then approves in place with their PIN (docs/staff-pin-login.md): one-shot token for exactly this order,
+ * used in the retried request and audited under both names. Elsewhere the cashier is told to call a manager.
  */
 import { useCallback, useEffect, useState } from "react";
-import { api, describeError } from "@/lib/api/client";
-import { formatMoney, toNumber } from "@/lib/format";
+import { api, ApiError, describeError } from "@/lib/api/client";
+import { formatMoney, humanize, toNumber } from "@/lib/format";
 import type { OrderDTO } from "@/features/pos/types";
+import { PinPad, type PinProfile } from "@/features/pos/components/PinLockScreen";
+import { PIN_MIN_LENGTH } from "@/constants/auth";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
 
 type AppliedCoupon = { code: string; name: string; amount: number; stackable: boolean } | null;
+type LimitDetails = { code: "DISCOUNT_LIMIT"; discountPct: string; limitPct: number; approvalScope: "order.discount"; targetId: string };
+
+const limitDetails = (e: unknown): LimitDetails | null => {
+  const d = e instanceof ApiError && e.status === 403 ? (e.details as Partial<LimitDetails> | undefined) : undefined;
+  return d?.code === "DISCOUNT_LIMIT" && typeof d.targetId === "string" ? (d as LimitDetails) : null;
+};
 
 export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { order: OrderDTO; onClose: () => void; onChanged: () => Promise<unknown>; coupons?: boolean }) {
   const toast = useToast();
   const [coupon, setCoupon] = useState<AppliedCoupon | undefined>(undefined);
   const [code, setCode] = useState("");
   const [amount, setAmount] = useState(String(toNumber(order.discount) || ""));
-  const [busy, setBusy] = useState<"apply" | "remove" | "amount" | null>(null);
+  const [busy, setBusy] = useState<"apply" | "remove" | "amount" | "approve" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Manager approval in place: the limit the server reported, the approvers this terminal lists, the chosen one.
+  const [limit, setLimit] = useState<LimitDetails | null>(null);
+  const [approvers, setApprovers] = useState<PinProfile[] | null | undefined>(undefined); // undefined: not asked; null: not a terminal
+  const [approver, setApprover] = useState<PinProfile | null>(null);
+  const [pin, setPin] = useState("");
 
   const load = useCallback(async () => {
     if (!coupons) return setCoupon(null);
@@ -57,13 +74,90 @@ export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { 
   const removeCode = async () => {
     if (await run("remove", () => api(`/api/growth/orders/${order.id}/coupon/remove`, { method: "POST", body: {} }), "Coupon removed")) await load();
   };
-  const applyAmount = async () => {
-    if (await run("amount", () => api(`/api/orders/${order.id}/discount`, { method: "POST", body: { amount: Number(amount) || 0 } }), "Discount applied")) onClose();
+  const applyAmount = async (approvalToken?: string) => {
+    setBusy("amount");
+    setError(null);
+    try {
+      await api(`/api/orders/${order.id}/discount`, { method: "POST", body: { amount: Number(amount) || 0, ...(approvalToken ? { approvalToken } : {}) } });
+      await onChanged();
+      toast.show(approvalToken ? "Discount applied with approval" : "Discount applied", "ok");
+      onClose();
+    } catch (e) {
+      const d = limitDetails(e);
+      if (d && !approvalToken) {
+        setLimit(d);
+        if (approvers === undefined) {
+          try {
+            setApprovers((await api<{ profiles: PinProfile[] }>("/api/auth/pin/profiles")).profiles);
+          } catch {
+            setApprovers(null); // not an enrolled terminal: no in-place approval here
+          }
+        }
+      } else {
+        setError(describeError(e));
+      }
+    } finally {
+      setBusy(null);
+    }
   };
 
+  const approve = async () => {
+    if (!limit || !approver || pin.length < PIN_MIN_LENGTH || busy) return;
+    const secret = pin;
+    setPin("");
+    setBusy("approve");
+    setError(null);
+    try {
+      const grant = await api<{ token: string }>("/api/auth/pin/approve", { method: "POST", body: { approverId: approver.id, pin: secret, scope: limit.approvalScope, targetId: limit.targetId } });
+      setBusy(null);
+      await applyAmount(grant.token);
+    } catch (e) {
+      setBusy(null);
+      if (e instanceof ApiError && e.status === 429) setError(`Too many attempts. Try again in ${e.retryAfterSeconds ?? 60}s.`);
+      else if (e instanceof ApiError && e.status === 401) setError(e.message || "PIN incorrect"); // a wrong PIN is not a dead session
+      else setError(describeError(e));
+    }
+  };
+
+  const limitNotice = limit && (
+    <p role="alert" className="rounded-md border border-warn-100 bg-warn-50 px-3 py-2 text-sm text-warn-700" data-testid="discount-limit">
+      {Number(limit.discountPct).toFixed(1)}% is above your limit of {limit.limitPct}%. {approvers?.length ? "A manager can approve it here with their PIN." : approvers === null ? "Ask a manager to apply it from their own sign-in." : approvers === undefined ? "Checking whether a manager can approve here…" : "Nobody with a PIN can approve at this terminal; ask a manager to apply it from their own sign-in."}
+    </p>
+  );
+
   return (
-    <Dialog open onClose={onClose} title="Order discount" size="sm" footer={<Button variant="primary" onClick={applyAmount} loading={busy === "amount"} disabled={busy !== null && busy !== "amount"}>Apply</Button>}>
+    <Dialog open onClose={onClose} title={limit && approvers?.length ? "Manager approval" : "Order discount"} size="sm"
+      footer={limit && approvers?.length
+        ? <Button onClick={() => { setLimit(null); setApprover(null); setPin(""); setError(null); }} disabled={busy !== null}>Back</Button>
+        : <Button variant="primary" onClick={() => void applyAmount()} loading={busy === "amount"} disabled={busy !== null && busy !== "amount"}>Apply</Button>}>
+      {limit && approvers?.length ? (
+        <div className="space-y-4" data-testid="discount-approval">
+          {limitNotice}
+          {error && <p role="alert" className="rounded-md border border-bad-100 bg-bad-50 px-3 py-2 text-sm text-bad-700">{error}</p>}
+          {!approver ? (
+            <ul className="grid grid-cols-1 gap-2" aria-label="Approvers">
+              {approvers.map((p) => (
+                <li key={p.id}>
+                  <button type="button" onClick={() => setApprover(p)} className="flex w-full items-center justify-between rounded-md border border-ink-200 bg-paper px-3 py-2 text-left text-sm hover:border-brand-400 hover:bg-brand-50">
+                    <span className="font-medium text-ink-900">{p.name}</span>
+                    <span className="text-xs text-ink-500">{p.roles.map(humanize).join(", ")}{p.locked && " · locked"}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <form onSubmit={(e) => { e.preventDefault(); void approve(); }} noValidate className="space-y-3">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-ink-600">Approving as <span className="font-medium text-ink-900">{approver.name}</span></span>
+                <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => { setApprover(null); setPin(""); }}>Change</button>
+              </div>
+              <PinPad value={pin} onChange={setPin} onSubmit={() => void approve()} busy={busy === "approve" || busy === "amount"} label={`${approver.name}'s PIN`} />
+            </form>
+          )}
+        </div>
+      ) : (
       <div className="space-y-4">
+        {limitNotice}
         {error && <p role="alert" className="rounded-md border border-bad-100 bg-bad-50 px-3 py-2 text-sm text-bad-700">{error}</p>}
         {coupons && <section aria-label="Coupon">
           <h3 className="text-sm font-medium text-ink-700">Coupon</h3>
@@ -86,6 +180,7 @@ export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { 
           <span id="discount-amount-hint" className="mt-1 block text-xs text-ink-500">{coupon ? "The order's total discount, including the coupon above." : "A manual amount off the whole order."}</span>
         </div>
       </div>
+      )}
     </Dialog>
   );
 }

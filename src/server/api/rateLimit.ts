@@ -64,6 +64,11 @@ export const RATE_POLICIES = {
   passwordCompletePerIp: { name: "pwcomplete-ip", limit: 20, windowMs: 15 * 60_000 },
   passwordChangePerUser: { name: "pwchange-user", limit: 10, windowMs: 15 * 60_000 },
   reauthPerUser: { name: "reauth-user", limit: 30, windowMs: 15 * 60_000 },
+  // Staff PIN sign-in / switching / in-place approvals at an enrolled terminal (server/auth/staffPin.ts). Each PIN also
+  // locks itself after a few wrong tries; these bound a device cycling through every profile, and anonymous callers.
+  pinPerTerminal: { name: "pin-terminal", limit: 120, windowMs: 15 * 60_000 },
+  pinPerIp: { name: "pin-ip", limit: 200, windowMs: 60_000 },
+  pinSetPerUser: { name: "pin-set-user", limit: 10, windowMs: 15 * 60_000 },
   // Owner recovery codes: redeeming is anonymous (email + code), so it is held far below what a guess needs.
   recoveryRedeemPerIp: { name: "recovery-ip", limit: 10, windowMs: 15 * 60_000 },
   recoveryRedeemPerEmail: { name: "recovery-email", limit: 5, windowMs: 60 * 60_000 },

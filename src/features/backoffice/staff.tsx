@@ -161,6 +161,7 @@ export function TeamScreen() {
   const [scope, setScope] = useState<"outlet" | "all">("outlet");
   const [open, setOpen] = useState(false);
   const [managing, setManaging] = useState<string | null>(null);
+  const [pinFor, setPinFor] = useState<StaffRow | null>(null);
   const [shown, setShown] = useState<{ link: PasswordLink; invite?: InviteOutcome } | null>(null);
   const roles = useQuery<RoleMatrix>("/api/staff/roles");
   const list = usePaged<StaffRow>("/api/staff", { outletId: scope === "outlet" ? outletId ?? undefined : undefined });
@@ -187,6 +188,7 @@ export function TeamScreen() {
                       Password link
                     </ActionButton>
                   )}
+                  {r.active && <Button size="sm" onClick={() => setPinFor(r)} aria-label={`Till PIN for ${r.name}`}>PIN</Button>}
                   {r.active && (
                     <ActionButton size="sm" aria-label={`E-mail an invitation to ${r.name}`} action={async () => { const r2 = await api<{ link: PasswordLink; invite: InviteOutcome }>(`/api/staff/users/${r.id}/invite`, { method: "POST" }); setShown({ link: r2.link, invite: r2.invite }); }}
                       confirm={{ title: `E-mail an invitation to ${r.name}?`, message: "Sends a one-time link to set a password to their address and cancels any earlier link. Needs an e-mail provider connected under Integrations.", confirmLabel: "Send invitation" }}>
@@ -204,8 +206,49 @@ export function TeamScreen() {
       {roles.data && <NewStaffDialog open={open} onClose={() => setOpen(false)} onDone={(l, invite) => { setShown({ link: l, invite }); list.reload(); }} roles={roles.data.roles} />}
       {shown && <PasswordLinkDialog link={shown.link} invite={shown.invite} onClose={() => setShown(null)} />}
       {managed && roles.data && <AccessDialog user={managed} roles={roles.data.roles} onClose={() => setManaging(null)} onChanged={list.reload} />}
+      {pinFor && <StaffPinDialog user={pinFor} onClose={() => setPinFor(null)} />}
       {can("org.manage") && <DiscountLimitsCard />}
     </>
+  );
+}
+
+/**
+ * A manager's till-PIN controls for someone below them (docs/staff-pin-login.md): set a new PIN (the person forgot
+ * theirs, or it was disabled after ten wrong tries) or remove it. Both need a fresh password step-up (`api()` prompts);
+ * the server refuses equal or higher roles and weak PINs. The new PIN is told to the person in person, never written down here.
+ */
+function StaffPinDialog({ user, onClose }: { user: StaffRow; onClose: () => void }) {
+  const [pin, setPin] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [mode, setMode] = useState<"reset" | "revoke">("reset");
+  return (
+    <FormDialog
+      open
+      onClose={onClose}
+      title={mode === "reset" ? `Set a till PIN for ${user.name}` : `Remove ${user.name}'s till PIN`}
+      description={mode === "reset" ? "Replaces their PIN and clears any lockout. Tell them the new PIN in person and ask them to change it under Account → Security." : "They can no longer take over a till by PIN until a new one is set. Their password keeps working."}
+      submitLabel={mode === "reset" ? "Set PIN" : "Remove PIN"}
+      danger={mode === "revoke"}
+      size="sm"
+      onSubmit={async () => {
+        if (mode === "revoke") return api("/api/auth/pin/revoke", { method: "POST", body: { userId: user.id } });
+        if (pin !== confirm) throw new Error("The two PINs do not match.");
+        return api("/api/auth/pin/reset", { method: "POST", body: { userId: user.id, pin } });
+      }}
+      onDone={onClose}
+    >
+      <Tabs label="Action" value={mode} onChange={setMode} options={[{ value: "reset", label: "Set new PIN" }, { value: "revoke", label: "Remove PIN" }]} />
+      {mode === "reset" && (
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="New PIN" name="pin" required hint="4 to 8 digits; not 1234, repeated digits or a run">
+            <Input name="pin" type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required />
+          </Field>
+          <Field label="Repeat PIN" name="pin-confirm" required>
+            <Input name="pin-confirm" type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={confirm} onChange={(e) => setConfirm(e.target.value.replace(/\D/g, ""))} required />
+          </Field>
+        </div>
+      )}
+    </FormDialog>
   );
 }
 

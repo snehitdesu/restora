@@ -1,16 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { api, describeError } from "@/lib/api/client";
+import { PIN_MAX_LENGTH, PIN_MIN_LENGTH } from "@/constants/auth";
 import { Button } from "@/components/ui/Button";
-import { FormAlert } from "@/components/auth/PasswordFields";
+import { FormAlert, inputClass, passwordErrorMessage } from "@/components/auth/PasswordFields";
 
 type Status = {
   email: string;
   emailVerifiedAt: string | null;
   emailDelivery: { configured: boolean; problems: string[] };
   recovery: { eligible: boolean; remaining: number; total: number; generatedAt: string | null; activeOwners: number };
+  pin?: { set: boolean; updatedAt: string | null; locked: boolean; disabled: boolean };
+  authMethod?: "PASSWORD" | "PIN";
 };
 type Generated = { codes: string[]; generatedAt: string; notice: "sent" | "not_verified" | "not_configured" };
 
@@ -29,6 +32,76 @@ function codesText(email: string, g: Generated): string {
     ...g.codes.map((c, i) => `${String(i + 1).padStart(2, " ")}. ${c}`),
     "",
   ].join("\n");
+}
+
+/**
+ * Set / change the till PIN (docs/staff-pin-login.md). The account password confirms it is the account holder; the
+ * server refuses weak PINs (1234, 0000, 1111…), stores a bcrypt hash and audits the change without the PIN. Both
+ * fields are read at submit and cleared straight after.
+ */
+function PinForm({ hasPin, onSaved }: { hasPin: boolean; onSaved: () => Promise<void> | void }) {
+  const [open, setOpen] = useState(!hasPin);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const form = e.currentTarget;
+    const entered = new FormData(form);
+    const pin = String(entered.get("pin") ?? "");
+    const confirm = String(entered.get("pin-confirm") ?? "");
+    const password = String(entered.get("pin-password") ?? "");
+    if (!/^\d+$/.test(pin) || pin.length < PIN_MIN_LENGTH || pin.length > PIN_MAX_LENGTH) return setMsg({ tone: "error", text: `The PIN is ${PIN_MIN_LENGTH} to ${PIN_MAX_LENGTH} digits.` });
+    if (pin !== confirm) return setMsg({ tone: "error", text: "The two PINs do not match." });
+    if (!password) return setMsg({ tone: "error", text: "Enter your password to confirm." });
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api("/api/auth/pin/set", { method: "POST", body: { pin, password } });
+      form.reset();
+      setMsg({ tone: "success", text: hasPin ? "PIN changed." : "PIN set. You can now take over an enrolled till with it." });
+      setOpen(false);
+      await onSaved();
+    } catch (err) {
+      setMsg({ tone: "error", text: passwordErrorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <div className="space-y-2.5">
+        {msg && <FormAlert tone={msg.tone}>{msg.text}</FormAlert>}
+        <Button type="button" variant="secondary" onClick={() => { setOpen(true); setMsg(null); }}>Change PIN</Button>
+      </div>
+    );
+  }
+  return (
+    <form method="post" onSubmit={submit} className="space-y-3" noValidate autoComplete="off" data-testid="pin-form">
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label htmlFor="pin" className="block text-sm font-medium text-ink-700">New PIN</label>
+          <input id="pin" name="pin" type="password" inputMode="numeric" autoComplete="off" maxLength={PIN_MAX_LENGTH} required aria-describedby="pin-hint" className={inputClass} />
+        </div>
+        <div>
+          <label htmlFor="pin-confirm" className="block text-sm font-medium text-ink-700">Repeat PIN</label>
+          <input id="pin-confirm" name="pin-confirm" type="password" inputMode="numeric" autoComplete="off" maxLength={PIN_MAX_LENGTH} required className={inputClass} />
+        </div>
+      </div>
+      <p id="pin-hint" className="text-xs text-ink-500">{PIN_MIN_LENGTH} to {PIN_MAX_LENGTH} digits. Not 1234, repeated digits, a run, or your phone number. It only works at tills the owner has enrolled.</p>
+      <div>
+        <label htmlFor="pin-password" className="block text-sm font-medium text-ink-700">Your password</label>
+        <input id="pin-password" name="pin-password" type="password" autoComplete="current-password" required className={inputClass} />
+      </div>
+      {msg && <FormAlert tone={msg.tone}>{msg.text}</FormAlert>}
+      <div className="flex gap-2">
+        <Button type="submit" variant="primary" loading={busy}>{hasPin ? "Change PIN" : "Set PIN"}</Button>
+        {hasPin && <Button type="button" variant="secondary" onClick={() => { setOpen(false); setMsg(null); }} disabled={busy}>Cancel</Button>}
+      </div>
+    </form>
+  );
 }
 
 export function SecurityPanel() {
@@ -124,6 +197,7 @@ export function SecurityPanel() {
   if (loadError) return <FormAlert>{loadError}</FormAlert>;
   if (!status) return <p className="text-sm text-ink-500">Loading…</p>;
   const { recovery, emailDelivery } = status;
+  const pin = status.pin ?? { set: false, updatedAt: null, locked: false, disabled: false };
 
   if (generated) {
     return (
@@ -176,6 +250,24 @@ export function SecurityPanel() {
           </>
         )}
         {emailMsg && <FormAlert tone={emailMsg.tone}>{emailMsg.text}</FormAlert>}
+      </section>
+
+      <section aria-labelledby="sec-pin" className="space-y-2.5">
+        <h2 id="sec-pin" className="text-sm font-semibold text-ink-900">Till PIN</h2>
+        {status.authMethod === "PIN" ? (
+          <p className="text-sm text-ink-600">You are signed in with your PIN at a shared till. To set or change the PIN, sign in with your password first.</p>
+        ) : (
+          <>
+            <p className="text-sm text-ink-600">
+              {pin.disabled
+                ? "Your PIN was disabled after too many wrong tries. Set a new one here, or ask a manager to reset it."
+                : pin.set
+                  ? `PIN set${pin.updatedAt ? ` ${fmt(pin.updatedAt)}` : ""}.${pin.locked ? " Locked for a few minutes after wrong tries." : ""} On a till the owner has enrolled, you pick your name and enter it to take over.`
+                  : "No PIN yet. With one, you take over an enrolled till by picking your name and entering it, instead of typing your password in front of guests."}
+            </p>
+            <PinForm hasPin={pin.set && !pin.disabled} onSaved={load} />
+          </>
+        )}
       </section>
 
       <section aria-labelledby="sec-codes" className="space-y-2.5">
