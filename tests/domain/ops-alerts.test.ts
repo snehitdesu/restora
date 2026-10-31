@@ -9,7 +9,9 @@
  *  A3 purchase orders: a submitted order waits for an approver (and the second of two); a small order that approves itself does not
  *  A4 a new reservation reaches the people who manage reservations, with the party and the time on the outlet's clock
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+// Runs the worker tick over every tenant in its database: its own fresh database keeps that cost independent of earlier files (tests/support/ownDatabase.ts).
+await vi.hoisted(async () => { (await import("../support/ownDatabase")).useOwnSqliteDatabase(); });
 import { prisma } from "@/server/db/client";
 import type { AccessContext } from "@/server/db/scope";
 import { OPS_ALERTS, runOperationsAlerts, runScheduledJobs } from "@/server/ops/scheduled";

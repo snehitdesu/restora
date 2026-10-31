@@ -9,6 +9,8 @@
  * MOCK adapter. Classification: LOCAL tests.
  */
 import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
+// Runs the worker tick over every tenant in its database: its own fresh database keeps that cost independent of earlier files (tests/support/ownDatabase.ts).
+await vi.hoisted(async () => { (await import("../support/ownDatabase")).useOwnSqliteDatabase(); });
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import type { AccessContext } from "@/server/db/scope";

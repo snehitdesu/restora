@@ -8,7 +8,9 @@
  *  - outbox worker: due retries (claimed once under concurrency), bounded give-up, stuck work recovery,
  *    housekeeping; webhook claims abandoned by a crash are re-processed exactly once
  */
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+// Runs the worker tick over every tenant in its database: its own fresh database keeps that cost independent of earlier files (tests/support/ownDatabase.ts).
+await vi.hoisted(async () => { (await import("../support/ownDatabase")).useOwnSqliteDatabase(); });
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";

@@ -8,6 +8,8 @@
  *  - the hosted edition runs every one of them, exactly as before.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+// Runs the worker tick over every tenant in its database: its own fresh database keeps that cost independent of earlier files (tests/support/ownDatabase.ts).
+await vi.hoisted(async () => { (await import("../support/ownDatabase")).useOwnSqliteDatabase(); });
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 

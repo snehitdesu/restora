@@ -9,7 +9,9 @@
  *  J4 a provider failure is recorded, retried later, bounded; recovery completes the day
  *  J5 the worker tick runs the schedule; other organizations' outlets are never mixed
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+// Runs the worker tick over every tenant in its database: its own fresh database keeps that cost independent of earlier files (tests/support/ownDatabase.ts).
+await vi.hoisted(async () => { (await import("../support/ownDatabase")).useOwnSqliteDatabase(); });
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { claimJobRun, pastRepullTime, POS_REPULL, runNightlyPosRepull } from "@/server/ops/scheduled";
