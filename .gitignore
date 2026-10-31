@@ -29,6 +29,7 @@ next-env.d.ts
 /prisma/**/*.db-shm
 /prisma/dev.db*
 /prisma/pin-accept-run.json
+/prisma/*.credentials.json
 
 # misc
 .DS_Store
@@ -64,6 +65,9 @@ npm-debug.log*
 
 # Backup / DR drill output (encrypted dumps) — never commit
 /drill-backups/
+
+# disposable local Postgres for an approved PIN migration check
+/.pg-pin-accept/
 *.dump
 *.dump.enc
 *.dump.partial

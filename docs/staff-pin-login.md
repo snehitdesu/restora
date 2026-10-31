@@ -100,3 +100,15 @@ RESTORA Desktop is a local Next.js on loopback with its own SQLite. A till PIN o
 4. Confirm: Lock on the POS → pick a name → PIN → the open bill is still there → a refund still asks for the **password**.
 5. Confirm: a cashier's 10 % discount on an enrolled till offers manager PIN approval; the same discount off that till does not.
 6. Write the lost-device steps next to the till. Practice a revoke once on a spare browser, not on the live till during service.
+
+## Repeating the disposable acceptance seed
+
+`scripts/pin-accept-seed.ts` creates three synthetic people in whatever SQLite file `DATABASE_URL` names. It refuses a non-file URL, a path outside this worktree, `pin-accept.db` (the E-21 evidence file), `dev.db`, and `build-scratch.db`. The random password is written only to a gitignored `*.credentials.json` beside that database. The script prints `seeded`.
+
+```
+$env:DATABASE_URL = "file:C:/absolute/path/to/this/worktree/prisma/pin-manual.db"
+npx prisma migrate deploy
+npx tsx scripts/pin-accept-seed.ts
+```
+
+Do not point it at `prisma/pin-accept.db`.

@@ -12,6 +12,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { NextRequest } from "next/server";
+import { middleware } from "@/middleware";
+import { resolveFromToken } from "@/server/auth/current-user";
 import { prisma } from "@/server/db/client";
 import { createSession, hashToken } from "@/server/auth/session";
 import { hashPassword } from "@/server/auth/password";
@@ -316,6 +318,28 @@ describe("switching at a terminal", () => {
     expect((await audits("TERMINAL_LOCKED")).length).toBeGreaterThan(0);
     // The terminal is still enrolled: the lock screen can list profiles and sign the next person in.
     expect((await call(Pin, "GET", "profiles", { terminal: cookie })).status).toBe(200);
+  });
+
+  it("S-18 locking through the till route ends the session even if the browser keeps the cookie", async () => {
+    const owner = await login(ownerId);
+    const { cookie } = await enrol(owner, outletA);
+    const c1 = cookieValue((await call(Pin, "POST", "switch", { terminal: cookie, body: { userId: cashier1Id, pin: "7391" } })).setCookie, SESSION_COOKIE)!;
+    const orderId = await openOrder(c1);
+    const lock = await call(Pin, "POST", "lock", { token: c1, terminal: cookie });
+    expect(lock.status).toBe(200);
+    expect(lock.json.data).toEqual({ locked: true });
+    expect(lock.setCookie).toMatch(/Max-Age=0/i);
+    expect(await resolveFromToken(c1)).toBeNull();
+    expect((await call(Orders, "GET", orderId, { token: c1 })).status).toBe(401);
+    expect((await call(Orders, "POST", `${orderId}/items`, { token: c1, body: { name: "Extra", qty: 1, unitPrice: 10 } })).status).toBe(401);
+    const stale = new NextRequest("http://localhost/pos", { headers: { cookie: `${SESSION_COOKIE}=${c1}` } });
+    expect(middleware(stale).headers.get("location")).toBeNull();
+    const cleared = middleware(new NextRequest("http://localhost/pos"));
+    expect(cleared.status).toBe(307);
+    expect(cleared.headers.get("location")).toBe("http://localhost/login?next=%2Fpos");
+    const again = cookieValue((await call(Pin, "POST", "switch", { terminal: cookie, body: { userId: cashier1Id, pin: "7391" } })).setCookie, SESSION_COOKIE)!;
+    expect(await resolveFromToken(again)).not.toBeNull();
+    expect((await call(Orders, "GET", orderId, { token: again })).status).toBe(200);
   });
 
   it("S-07 a PIN session never satisfies a password step-up: the refund route still demands the password", async () => {
