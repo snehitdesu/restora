@@ -1,6 +1,7 @@
 # RESTORA — Windows install, upgrade and recovery report (Phase 3)
 
-Status: **IN PROGRESS. Preflight and isolation assessment complete; installer execution AWAITING CHECKPOINT A.**
+Status (2026-10-31): **DEFERRED by owner decision.** Preflight and isolation assessment are complete. Checkpoint A
+(VM) and all installer, upgrade, restore and uninstall checks are deferred, **not passed** (see §4).
 Prepared 2026-10-28 on Prashanth's laptop. Nothing in this file was installed, upgraded, restored or interrupted unless a
 result is written next to it.
 
@@ -158,10 +159,17 @@ The owner accepted the ISO verification on 2026-10-28.
 |---|---|---|
 | VirtualBox 7.2.22 | **INSTALLED** | `winget install --id Oracle.VirtualBox --exact --version 7.2.22 --source winget`, exit 0, "Successfully verified installer hash" (manifest SHA-256 `afd0ff1656cbe04ed88ce619594ae021419d97cce89fa9bdc443e9a963f1713f`, URL `download.virtualbox.org/virtualbox/7.2.22/VirtualBox-7.2.22-175245-Win.exe`). winget also pulled its declared dependency `Microsoft.VCRedist.2015+.x64`. `VBoxManage --version` = `7.2.22r175245`; Authenticode **Valid**, `CN="Oracle America, Inc."`; service `vboxsup` running. The installer added a **host-only adapter** ("Ethernet 2"); the test VM does not use it (NAT only) |
 | Windows Hypervisor Platform | **ENABLED, REBOOT PENDING** | `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All -NoRestart` (elevated via UAC), exit 0, `RestartNeeded: True`; `Win32_OptionalFeature` InstallState 1. Needed because VBS/HVCI keep Hyper-V running: VirtualBox runs on it through the Windows Hypervisor Platform API |
-| Reboot | **NOT DONE: waiting for the owner's local confirmation** | Must wait until the final regression run has finished (a reboot would kill it) and Chrome / Cursor work is saved |
-| VM creation | NOT RUN (after the reboot) | Script `C:\Users\cheta\RestoraTestVM\tools\create-vm.ps1` (below) |
-| Windows install + clean snapshot + restore drill | NOT RUN (after the reboot) | Script `C:\Users\cheta\RestoraTestVM\tools\baseline-snapshot.ps1` (guest password passed by file, not on the command line) |
-| Isolation verification | NOT RUN (after the snapshot) | Read-only script `C:\Users\cheta\RestoraTestVM\tools\verify-vm-isolation.ps1`. Host side: memory, CPUs, NAT only, no port forwards, no shared folders, clipboard / drag-and-drop disabled, no USB controller or filter, audio and VRDE off, files and snapshots inside `RestoraTestVM\vms`, only the VM disk and verified ISO attached. Guest side: no `\\VBOXSVR` shares, no mapped drives, no app or provider credential variables, no RESTORA install or data. Steps: `C:\Users\cheta\RestoraTestVM\POST-REBOOT.md` |
+| Reboot | **NOT DONE: VM work stopped** | On 2026-10-29 00:00 the reboot was reported as completed, but the host had not restarted. Evidence: `LastBootUpTime` 2026-10-24 11:52 (uptime 4 d 12 h); CBS `RebootPending` and `PendingFileRenameOperations` still set; no shutdown or boot events since; Cursor, Word, Settings and other windows still running from 27–28 Oct; this session continued without a break. Fast Startup is on (`HiberbootEnabled=1`), so **Shut down does not reset the kernel: Start → Power → Restart is needed**. No VM was created. RC.1 data rechecked: 10/10 identical |
+| Reboot (retry) | **DONE** | Start → Power → Restart. `LastBootUpTime` 2026-10-29 00:04:51; CBS `RebootPending`, WU `RebootRequired` and `PendingFileRenameOperations` clear; HypervisorPlatform InstallState 1; `vboxsup` running; RC.1 data 10/10 identical |
+| RAM gate | **PASS on second check** | First check 4.48 GB free (FAIL, stopped); after the owner closed apps, 10.97 GB free |
+| VM creation | **DONE** 2026-10-29 00:38 | `create-vm.ps1`: UUID `b07ce19d-d33e-48a3-a2e9-c2bdc97d6497`; settings as below; ISO hash check passed. The create log printed the synthetic guest password, so the log is restricted to the owner account and SYSTEM, and a redacted copy is `evidence\checkpointA-create-vm-20261029.redacted.log` |
+| 2 vCPUs: EFI hang (2 runs) | **FAIL** | Both boots stopped in firmware at `EFI: debug point DXE_AP` right after `PciHostBridgeDxe.efi`, with both vCPUs inside `CpuDxe.efi` (rip `0xde109522` / `0xde1092e1`). No display (0x0), disk stayed at 2 MB, one host core busy. Run 1 ran for 90 min; run 2 was a single approved restart, watched for 10 min. VirtualBox runs on Windows Hypervisor Platform (NEM; "VT-x is not available" because VBS/HVCI are on). This matches open VirtualBox issue gh-799 (2 vCPUs hang under WHPX; no fix in 7.2.22, the latest release). Evidence: `evidence\checkpointA-hang1-20261029\`, `evidence\checkpointA-hang2-20261029\` (SHA256SUMS) |
+| 1 vCPU diagnostic (approved) | **FAIL (Windows 11 requirement)** | Firmware and display OK, booted the DVD, but Setup stopped: "The processor needs to have two or more cores." Not bypassed. Evidence: `evidence\checkpointA-1cpu-20261029\` |
+| **4 vCPUs (approved 2026-10-29)** | **Windows installed; NOT accepted as baseline** | Only `cpus` changed (2 → 4); EFI, Secure Boot, TPM 2.0, 4,096 MB, disk, NAT and isolation unchanged (config diffs in `evidence\checkpointA-4cpu-20261029\`). Boot 13:46: firmware passed the stall point, Setup passed the requirements check and wrote to the disk within 2 min; 3 guest resets during setup; desktop as `RESTORA Test` by 14:39 (screenshot). **Blockers:** (1) the desktop watermark reads "Windows 11 Enterprise Evaluation, **Windows License is expired**, Build 26100.ge_release.240331-1435", unexpected for a freshly installed 26300.9457 evaluation; not yet explained; (2) **Guest Additions never reported** (no `/VirtualBox/GuestAdd/Version`, guestcontrol unavailable), so `baseline-snapshot.ps1` and the guest-side isolation checks cannot run; (3) the install monitor was killed by host memory pressure at 15:16; the host then slept (VM auto-paused `HostSuspend`, resumed 2026-10-30 08:58). VM left running, untouched |
+| Re-audit 2026-10-30 14:20 IST (read-only: `VBox.log`, `showvminfo`, unattended files) | **Corrects the row above** | (a) **Guest Additions did install.** `VBox.log`, 14:36 IST on 29 Oct: `VBoxGuest: 7.2.22 r175245 Windows version 10.0, build 26300`; `Guest Additions information report: Version 7.2.22`; the WDDM driver loaded. The missing piece is the `/VirtualBox/GuestAdd/Version` property, which VBoxService sets, so VBoxService or guestcontrol is unconfirmed, not the Additions themselves. (b) **The guest powered itself off.** 2026-10-30 09:00:15 IST, 90 s after the host resumed: `Guest requests the VM to be turned off` (no host-side power-off). An expired Windows evaluation shuts down about once an hour, so "License is expired" is a real defect of this guest, not just a watermark: such a guest cannot hold a multi-hour install / upgrade session. (c) The kernel reports **build 26300**; `26100.ge_release.240331-1435` is probably the base BuildLab string kept under the 26H2 enablement package (to confirm in the guest with `winver` / `slmgr /dlv`). (d) No product key in `autounattend.xml` (empty `<Key>`), image index 1 (Enterprise Evaluation), so the answer file did not convert the edition; cause of the expiry still **unexplained** (next step: `slmgr /dlv`, `slmgr /xpr`, guest date / time). (e) Current state: **powered off**, 4 vCPU / 4,096 MB, NAT only, clipboard / drag-and-drop disabled, USB / audio / VRDE off, no snapshots. (f) Host free RAM 4.01 GB at 14:26, below the 6 GB start gate, so the VM was **not** started. (g) **Credential hygiene:** the VirtualBox-generated `Unattended-…-autounattend.xml` holds the synthetic guest password in plain text, and a diagnostic `grep` during this audit printed it to the session transcript. It is a disposable test-VM account only, but it must be **rotated inside the guest before `clean-baseline` is taken**, and the file restricted like the create log |
+| Windows install + clean snapshot + restore drill | **NOT RUN** (blocked, see the row above) | Script `C:\Users\cheta\RestoraTestVM\tools\baseline-snapshot.ps1` (guest password passed by file, not on the command line) |
+| Isolation verification | **NOT RUN** (blocked) | Read-only script `C:\Users\cheta\RestoraTestVM\tools\verify-vm-isolation.ps1`. Its CPU check was changed from `cpus 2` to `cpus 4 (approved)` (original kept as `evidence\checkpointA-4cpu-20261029\verify-vm-isolation.ps1.orig`); no other assertion changed. Host side: memory, CPUs, NAT only, no port forwards, no shared folders, clipboard / drag-and-drop disabled, no USB controller or filter, audio and VRDE off, files and snapshots inside `RestoraTestVM\vms`, only the VM disk and verified ISO attached. Guest side: no `\\VBOXSVR` shares, no mapped drives, no app or provider credential variables, no RESTORA install or data. Steps: `C:\Users\cheta\RestoraTestVM\POST-REBOOT.md` |
+| Fallback | PREPARED, NOT APPROVED | `C:\Users\cheta\RestoraTestVM\VMWARE-ALTERNATIVE-PLAN.md` (VMware Workstation Pro 26H1u1 on WHP, free licence, Broadcom portal download) |
 
 VM definition (`create-vm.ps1`). The script refuses to run if any of these fail: WHP enabled, VM name unused, 6 GB or
 more RAM free, ISO hash equal to Microsoft's.
@@ -170,7 +178,7 @@ more RAM free, ISO hash equal to Microsoft's.
 |---|---|
 | Name / type | `RESTORA-Test-Win11` / `Windows11_64` |
 | Folder (disk, config, snapshots) | `C:\Users\cheta\RestoraTestVM\vms\RESTORA-Test-Win11\` |
-| RAM / CPUs / video | 4,096 MB / 2 / 128 MB VBoxSVGA |
+| RAM / CPUs / video | 4,096 MB / **4** (changed from 2 with owner approval on 2026-10-29: 2 hang in EFI (gh-799), 1 fails Windows 11 Setup) / 128 MB VBoxSVGA |
 | Firmware | EFI, Secure Boot (Microsoft keys enrolled), TPM 2.0 (Windows 11 requirements) |
 | Disk | 64 GB dynamic VDI on SATA; ISO on the SATA DVD drive |
 | Network | NIC 1 NAT (cable can be disconnected with `controlvm … setlinkstate1 off`); NICs 2–4 none; no host-only or bridged adapter |
@@ -214,6 +222,11 @@ On **this laptop**:
 7. Only then copy the verified installer **into the VM** (a read-only transfer, for example an ISO or a one-time copy,
    not a persistent shared folder).
 
+**Search 2026-10-30 (read-only):** all of `C:\` (the only fixed drive; 213,367 `.exe` / `.blockmap` / `SHA256SUMS*`
+files outside `node_modules` and `.git`) has **no file with an RC.4 name and no file whose size equals any of the three
+manifest sizes**. `verify-rc4.ps1` on `rc4-incoming\`: 3 × MISSING, `RESULT: REJECTED`. The only RESTORA installers on
+the machine are RC.1 (`Downloads\restora-main\restora-main\dist-desktop\`).
+
 The authentic RC.4 installer (SHA-256 `1d54e2731c2fd171231a48233f8568a9801945959117f5e7f0ef949206bd8a70`) is not on this
 machine. Options, in order of preference:
 1. Copy `dist-desktop/rc4/` (installer, portable, blockmap, `SHA256SUMS.txt`) and `artifacts/rc4-verification/` from the
@@ -255,10 +268,28 @@ migrations), not by the app version. A test version therefore changes no data be
 
 ## 4. Execution status
 
+**Owner decision 2026-10-31: VM troubleshooting and installed-app qualification are DEFERRED.** They move to a
+later session or a separate disposable Windows laptop, which can replace the VM.
+
+None of the checks below has passed. Each one is **DEFERRED**:
+- Checkpoint A: VM baseline, snapshot / restore drill and isolation verification.
+- Clean Windows installation.
+- Authentic RC.4 → RC.5 upgrade.
+- Backup / restore on an installed copy.
+- Uninstall, and crash / interruption testing.
+- SmartScreen / publisher observation.
+- Physical printer and cash-drawer acceptance.
+
+What has been done:
+- No new VM, installer, build or test work has been started since the deferral.
+- The VM `RESTORA-Test-Win11` was left powered off and unchanged. It has no snapshot.
+- Its known defects are unresolved: the evaluation licence shows as expired and the guest shuts itself down.
+- The synthetic guest password must be rotated before the VM is used again (see §2.3).
+
 | Check | Status |
 |---|---|
 | 3.1 Preflight | **PASS** (sections 1, 2) |
-| 3.2 Isolated environment | **IN PROGRESS** (Checkpoint A approved 2026-10-28): VirtualBox installed, WHP enabled, **reboot pending owner confirmation**; VM not yet created (section 2.3) |
+| 3.2 Isolated environment | **BLOCKED** (Checkpoint A): VM created; 2 vCPUs hang in EFI (VirtualBox gh-799), 1 vCPU fails Windows 11 Setup; with 4 vCPUs Windows installed, but the evaluation shows "License is expired" and Guest Additions are missing, so there is no snapshot and no isolation verification yet (section 2.3) |
 | 3.3 Clean install (steps 1–20) | NOT RUN (Checkpoint A) |
 | 3.4 RC.4 upgrade | BLOCKED (RC.4 artifact missing; Checkpoint A; Checkpoint B for a distinct test version) |
 | 3.5 Backup and restore on an installed copy | NOT RUN (Checkpoint A). Earlier automated evidence: desktop E2E "restore from backup", `desktop:verify` 42/42 on `743f0a2`'s unpacked build |
