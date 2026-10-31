@@ -1,0 +1,47 @@
+# TEST_EVIDENCE
+
+Commands and results from **this** engineering pass only. Times are local (IST, 2026-10-30). All vitest runs used the per-process SQLite `prisma/test-<pid>.db` built by `vitest.global-setup.ts` via `migrate deploy` (includes `20261102100000_staff_pin_terminals`). One vitest at a time. `npx prisma generate` was not run while vitest was running.
+
+| ID | When | Command | Result | Notes |
+|---|---|---|---|---|
+| E-02 | ~16:20 | `npx vitest run` auth/security/session/org-isolation/auth-matrix (and listed security files) | **446 passed** (9 of 10 files; `tests/domain/edition-boundary.test.ts` was a wrong path, actual file is `tests/desktop/edition-boundary.test.ts`) | SQLite |
+| E-03 | ~16:25 | financial correctness suites (payments, discounts, refunds, GST, webhooks, UPI emulator, …) | **232 passed, 6 skipped** | SQLite |
+| E-04 | ~16:35 | inventory / procurement / recipes / append-only / flows | **162 passed, 1 skipped** | SQLite |
+| E-12a | 16:50 then 16:51 | `npx vitest run tests/auth/staff-pin.test.ts` then with neighbours `discount-policy`, `discount-policy-routes`, `session-security`, `staff`, `order-ops` | first run 14 pass / 2 fail (test bugs, not product); **after fix: 127 passed / 127** including 16 staff-pin | SQLite |
+| E-12b | 17:09 | `npx vitest run tests/ui/pin-lock.test.tsx tests/ui/desktop-edition.test.tsx tests/ui/staff-ops-screens.test.tsx tests/ui/backoffice-modules.test.tsx tests/auth/owner-recovery.test.ts tests/ui/growth-screens.test.tsx` | **104 passed / 104** (after showing the server's PIN message on discount-approval 401, not "session ended") | jsdom + SQLite owner-recovery |
+| E-11a | 17:14–17:16 | `npx vitest run tests/api/route-perimeter.test.ts tests/auth/clock-skew.test.ts` (+ neighbours session-security, staff-pin, reauth-client, middleware-matcher) | clock-skew **3/3**; perimeter **7/7** after comment/`OPEN_API_PREFIXES` trailing-slash fix; neighbours green | SQLite |
+| tsc | before changes, after WS07 server, after WS07 UI | `$env:NODE_OPTIONS="--max-old-space-size=4096"; npx tsc --noEmit` | **exit 0** each time | |
+| E-01 | 17:17 | `npm audit --omit=dev` | **exit 1 — 6 vulns (1 moderate, 5 high): PostCSS via next, zod &lt;4.6.6, plus (this session) Prisma/`deepmerge-ts`.** Not force-fixed. | production tree only |
+| E-01b | ~21:10 | `npm install --no-audit --no-fund` then `npm audit --omit=dev` | **exit 1 — 1 high (zod &lt;4.6.6).** PostCSS and deepmerge-ts clusters cleared. Overrides: `postcss@8.5.32`, `deepmerge-ts@8.0.2`. Not `audit fix --force`. | production tree; Next 15.5.28 / Prisma 6.19.3 / Zod 3.25.76 unchanged |
+| tsc-sec | ~21:12 | `$env:NODE_OPTIONS="--max-old-space-size=4096"; npx tsc --noEmit` | **exit 0** | after overrides + array `.max()` |
+| lint-sec | ~21:13 | `npx next lint` | **exit 0 — No ESLint warnings or errors** | |
+| E-01c | 21:14 | `npx vitest run` staff-pin, route-perimeter, clock-skew, session-security | **74 passed / 74** | SQLite |
+| E-01d | 21:16 | recipes, production-wastage, finance, finance-p4, razorpay, guest-routes, inventory-procurement | **91 passed / 91** | SQLite |
+| E-01e | 21:17 | aggregator-menu-routes, webhooks-reconciliation, pos-backend, aggregator-menu | **39 passed / 39** | SQLite |
+| E-05 | 21:19 | POS/kitchen/print: workflows, kot-lifecycle-timestamps, order-ops, export-lifecycle, qr-transaction, kitchen-board, outlet-menu, menu, bill-printing, phase7-units, integrations-p7, kitchen-void-billing, staff-mobile, order-ops-routes | **157 passed / 157** | SQLite + jsdom kitchen-board; hardware printers still B-03 / B-09 |
+| E-06 | 21:21 | routes, finance-routes, inventory-routes, decimal-precision | **31 passed, 6 skipped** (PG-only decimal/drift cases skipped on SQLite) | SQLite |
+| E-06b | 21:22 | `npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url file:%TEMP%/restora-mega-drift-shadow-<pid>.db --exit-code` | **exit 0 — No difference detected.** Unique temp shadow; deleted after. Not `prisma generate`. | SQLite schema vs committed migrations |
+| E-07 | 21:23 | desktop-sync, cloud-sync-api, webhook-tenant, integrations-routes | **83 passed / 83** | SQLite; LAN multi-till still D-08 |
+| E-14 | 21:43 | json-bounds, guest-routes, webhook-tenant, razorpay, pin-lock | **49 passed / 49** | Structural JSON bounds before Zod; jsdom pin-lock |
+| E-08 | 21:44 then 21:46 | analytics-p5, analytics, reports, infrastructure, infra, timezone, crm-loyalty, anomaly, bulk-import, admin-queries, costing-engineering, advanced-inventory, analytics-routes, ui/analytics, expected-migration | First run **165 passed / 1 failed**: `EXPECTED_MIGRATION` still named the gateway-refunds migration after `20261102100000_staff_pin_terminals`. Constant updated in `src/server/ops/readiness.ts`. Re-run **173 passed / 173** | SQLite + jsdom |
+| E-10 | 21:47 | `npx vitest run tests/desktop` | **122 passed, 1 skipped** (11 files). Skip is the POSIX path layout test on win32 (`shell-policy`) | SQLite. Packaged `desktop:verify` **not** run |
+| E-15 | 21:48 | PostCSS 8.5.32 stringify of a `</style>` content value; `next` and `tailwindcss` `require.resolve('postcss')`; `deepmerge` of nested plain objects; `prisma validate` both schemas | postcss **8.5.32**, stringify does **not** contain a raw `</style>` (`\3c /style>`). Next and Tailwind both resolve `node_modules/postcss` **8.5.32**. deepmerge-ts **8.0.2** merges `{nested:{x:1}}` with `{nested:{y:2}}`. Both Prisma schemas **valid** (CLI 6.19.3) with dummy `DATABASE_URL`s that were not connected | No `next build`. No `audit fix --force` |
+| E-16 | 21:50 | Disposable SQLite via `migrate deploy` (39 migrations, including staff PIN). `next dev -H 127.0.0.1 -p 3999`. Browser open `http://127.0.0.1:3999/lock`. `GET /api/auth/pin/terminal` | Page title **Locked — RESTORA**. After the terminal request (server log **200**), the unenrolled state rendered: “This device is not set up as a till…”. `GET /api/auth/pin/terminal` body `{"ok":true,"data":{"terminal":null}}`. Server stopped. | Headed unenrolled `/lock` only. Enrolled keypad / PIN switch was **not** exercised in the browser (no seeded terminal). jsdom covers that (E-14). Password-link click not executed. Prisma resolved `file:./prisma/headed-lock.db` relative to the schema directory, so the file was `prisma/prisma/headed-lock.db` (SQLite header, 2,658,304 bytes, unseeded). Deleted after inspection. Not committed. `.gitignore` now covers nested `prisma/**/*.db`. |
+| E-17 | 10:27 | `npx vitest run tests/api/json-bounds.test.ts tests/integrations/resend-email.test.ts tests/domain/webhook-tenant.test.ts` | **35 passed / 35** | Closes the two parsers that still reached Zod without a bounds check: Petpooja `normalizePOSOrder` and Resend `handleEmailWebhook` (400 MALFORMED before `parseResendEvent`). |
+| E-13a | 14:17 | `npx vitest run tests/perf/guest-order-statements.test.ts` | **2 passed / 2**, exit 0 | Statement-count budget only. Not a load test and not a re-measurement of the 2026-10-20 latency table. |
+| E-18 | 14:35 | Fresh `prisma migrate deploy` onto `prisma/pin-accept.db`, then a headed enrolled-terminal script | Migrate **exit 0**. The headed script was **not run**. That database was deleted. | No browser observation. |
+| E-19 | 15:08 | `node scripts/prisma-generate-for-target.mjs` then `npx next build`. `DATABASE_URL` was a new `prisma/build-scratch.db` in this worktree. `NEXT_TELEMETRY_DISABLED=1`. `VERCEL`, `PRISMA_CLIENT`, and `AHAROS_STANDALONE` unset. | Generate **exit 0** (Prisma Client 6.19.3, SQLite schema). Build **exit 0** in about 65s compile, 37 static pages. Route `/lock` is in the build. npm `devdir` warning and Prisma 7 config-file deprecation warning. No lint step (`Skipping linting`). | Not a PostCSS absence proof. Not a PostgreSQL client. Not a deploy. |
+| E-20 | 15:10 | `prisma migrate deploy` onto `prisma/pin-accept.db` (absolute `file:` URL; nested `prisma/prisma/` copy absent), seed, `next dev -H 127.0.0.1 -p 4017` | Migrate **exit 0**. Seed printed `seeded` only. Server **Ready**. | Database kept. |
+| E-21 | user, 31 Oct 2026 | Manual use of `http://127.0.0.1:4017` on `prisma/pin-accept.db`. Not an automated run. | User reported: enrollment, wrong-PIN rejection, correct-PIN unlock, staff switch with the order kept, and disabled-staff removal all worked. After revoking **Test Till 1**, `/lock` showed “This device is not set up as a till” and offered password sign-in instead of a PIN pad. | Not reported, so not passed: lockout thresholds, opening a protected page while locked, and whether revoke ended a PIN session in a different browser. |
+
+## Not run in this pass
+
+E-13 perf. Packaged `desktop:verify`, Playwright of an enrolled till, and a production backup drill were not run. Matrix rows that cite those as verified from an earlier report should stay qualified by this file.
+
+Playwright E2E, `desktop:verify` packaged, backup-drill against a real restaurant DB: **not run**. Not authorized against production / RC.1.
+
+## Failures that were test bugs, not product bugs
+
+- S-11 expected session A revoked after switch B without sending A's cookie as `replacesToken`. Product requires the cookie; the test was wrong.
+- S-09 expected ≥3 `PIN_APPROVAL_FAILED` audits; self-approval is refused before a PIN is checked, so only 2 failure audits. Assertion relaxed.
+- Discount UI 401 used `describeError`'s generic "session ended" for unauthorized; product now shows the server's `PIN incorrect`.
