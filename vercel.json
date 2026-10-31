@@ -4,5 +4,10 @@
       "path": "/api/cron/worker",
       "schedule": "30 20 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "fix/windows-release-gates": false
+    }
+  }
 }
