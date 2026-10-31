@@ -60,10 +60,17 @@ café's own devices. Detailed receipt-printer steps: `docs/physical-printer-test
 
 ## 5. Kitchen display screen
 
+**Corrected 31 Oct 2026.** RESTORA Desktop runs one window on one PC: a second instance is refused, the app opens no
+extra windows (`desktop/main/main.ts`: single-instance lock, `setWindowOpenHandler` deny) and the server answers only
+on 127.0.0.1. A kitchen screen on a second monitor or a second device is therefore **not a supported setup** in this
+release, and the earlier step "second monitor or a second device on the PC" is withdrawn. Kitchen tickets reach the
+kitchen by a KOT printer, or by hand-over from the counter (see the kitchen-ticket decision in
+`coders-cafe-handover-checklist.md`).
+
 | # | Step | Expected | Result |
 |---|---|---|---|
-| 5.1 | Kitchen screen signed in as Kitchen (second monitor or a second device on the PC) | Tickets readable from the pass | |
-| 5.2 | Ticket ages / ready status visible during a busy hour | Usable | |
+| 5.1 | Kitchen page opened **on the counter PC's RESTORA window** (only if the café chose no kitchen printer) | Tickets readable; cashier can switch back to the POS without losing the order | |
+| 5.2 | Ticket ages / ready status visible during a busy hour on that window | Usable, or noted as not practical | |
 
 ## Sign-off
 

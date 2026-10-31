@@ -2,6 +2,54 @@
 
 Read this before continuing. Then `MASTER_STATUS.md`.
 
+## Checkpoint, 31 Oct 2026 (night, 23:30): read this section first
+
+- Checkout `C:\Users\ADMIN\Documents\restora-next`, branch `engineering/mega`, HEAD `2503fb5`. **Nothing committed or
+  pushed this session.** All uncommitted work is intended and verified:
+  - Earlier batch (see "late" section below): `package.json` `allowScripts`, BUG-05/06 fixes (`src/integrations/{hmac,pos/mock,payment/index,aggregator/index}.ts`),
+    D-29 `PaymentDialog.tsx`, their tests, handover docs, `DELIVERY_ARCHITECTURE.md`.
+  - New: BUG-07 / D-31. `tests/support/ownDatabase.ts` (a file that runs the unscoped worker tick gets its own fresh,
+    migrated SQLite database via `vi.hoisted`); one `vi.hoisted` line in `tests/domain/{scheduled-jobs,payment-recovery,ops-alerts,desktop-edition-background}.test.ts`
+    and `tests/ops/infrastructure.test.ts`; regression `tests/config/own-database.test.ts`. No worker API change, no mocks,
+    timeouts and assertions unchanged.
+  - Docs: `TEST_EVIDENCE.md` E-29…E-35, `BUG_REGISTER.md` BUG-05/06 FIXED + BUG-07, `DECISION_LOG.md` D-31, `RISK_REGISTER.md` R-12.
+- Evidence: E-29 BUG-05/06 regressions 23/23. E-30 the four E-23 files pass with the developer env and with
+  `PETPOOJA_WEBHOOK_SECRET=""`. E-31 J5 cause demonstrated (~62 ms per active outlet, replenishment). E-32 UI 36/36, tsc 0,
+  lint clean. E-33 full suite before D-31: exit 0, 252 files, 2981 passed / 11 skipped. E-34 seeded control (300 outlets):
+  HEAD J5 times out, fixed J5 493 ms. **E-35 final full suite: exit 0, 253 files, 2985 passed / 11 skipped / 0 failed, 1062 s.**
+- Commit next (only when asked): explicit paths, `git -c user.name=snehitdesu -c user.email=snehitdesu0755@gmail.com commit`.
+  Suggested split: (1) BUG-05/06 fix + tests, (2) D-29 PaymentDialog + test, (3) BUG-07 test isolation, (4) docs.
+- Remaining blockers (unchanged): PostgreSQL apply (no psql/postgres/Docker; needs approved install; `ownDatabase` is a
+  no-op on PG, untested there), React #418 (build + browser + several GB), packaging (no disposable Windows VM/Sandbox),
+  hardware (no receipt/KOT printer or drawer). Open: R-12 replenishment cost per outlet for hosted multi-tenant (not this scope).
+
+## Checkpoint, 31 Oct 2026 (late): superseded by the section above
+
+- Checkout: `C:\Users\ADMIN\Documents\restora-next`, branch `engineering/mega`, HEAD `2503fb5`. (The worktree path in
+  the older section below is historical.)
+- Uncommitted, all intended: `package.json` `allowScripts` (user's earlier approval); BUG-05 fix across the POS,
+  payment and aggregator mocks via `devWebhookSecret` (`src/integrations/hmac.ts`); BUG-06 fix (`hmacMatches` refuses a
+  blank key); tests `tests/integrations/{pos-mock-secret,mock-webhook-secrets,hmac-blank-secret}.test.ts`; docs
+  `TEST_EVIDENCE.md` E-25…E-28, `BUG_REGISTER.md` BUG-05/06, new `DELIVERY_ARCHITECTURE.md`.
+- **Nothing above has run in vitest.** Free memory stayed 0.97–1.2 GB (Cursor ~0.9 GB, Chrome ~0.5 GB, both the
+  user's). Demonstrations were esbuild bundles + one `node` process (E-25, E-26, E-28). `tsc` not run on this state.
+- No commit yet: commit only after the vitest runs below pass. Identity used by earlier commits:
+  `git -c user.name=snehitdesu -c user.email=snehitdesu0755@gmail.com commit`, explicit paths only.
+- Preserved original E-23 logs: session scratchpad `ad6459e5-…/scratchpad/original-full-run/` (JSON `3183865a7f5730ee`).
+- Next, in order, once free memory ≥ 2 GB:
+  1. `node node_modules/vitest/vitest.mjs run tests/integrations/pos-mock-secret.test.ts tests/integrations/mock-webhook-secrets.test.ts tests/integrations/hmac-blank-secret.test.ts`
+  2. The four E-23 files, one vitest process each, sequentially: `webhook-tenant`, `webhooks-reconciliation`, `flows`,
+     `scheduled-jobs`. Then the same four with `PETPOOJA_WEBHOOK_SECRET` explicitly empty in that process only, to prove
+     the environment-loading path (not just the synthetic one) is fixed.
+  3. J5 (E-27 hypothesis): `scheduled-jobs.test.ts` alone on a fresh file (expect J5 fast); then a scratch vitest config
+     that seeds N extra outlets/materials/pending payments before J5 and times each tick phase. Do not raise timeouts
+     or drop assertions; if shared-database growth is proven, scope the test's tick, not the product.
+  4. UI: `node node_modules/vitest/vitest.mjs run tests/ui/upi-counter-confirmation.test.tsx tests/ui/split-billing.test.tsx tests/ui/components.test.tsx` (D-29 change to `PaymentDialog.tsx`, untested so far).
+  5. `tsc --noEmit` (needs ~3 GB with `--max-old-space-size=3072`), lint, then one sequential full suite.
+- Scope since 31 Oct (D-28): single-PC Desktop, counter ordering, cash + staff-verified UPI. Checklist rewritten: `docs/handover/coders-cafe-handover-checklist.md`; KDS step corrected in `coders-cafe-hardware-acceptance.md` (D-30).
+- Blocked: PostgreSQL (no psql/postgres/Docker; needs an approved local install), #418 (needs build + browser + busy
+  server, several GB), packaging (no disposable Windows VM/Sandbox), hardware (no receipt/KOT printer or drawer here).
+
 ## Branch / tree
 
 - Branch: `engineering/mega`
