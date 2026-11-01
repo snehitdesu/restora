@@ -48,6 +48,8 @@ model Organization {
   currency  String   @default("INR")
   timezone  String   @default("Asia/Kolkata")
   active    Boolean  @default(true)
+  // Initial setup (menu import, staff config) complete?
+  setupCompleted Boolean @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
