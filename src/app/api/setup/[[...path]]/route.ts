@@ -5,6 +5,7 @@ import { createRouter } from "@/server/api/createRouter";
 import { prisma } from "@/server/db/client";
 import { isSetupComplete, completeSetup } from "@/server/services/setup";
 import { importMenu, validateMenuImport, parseMenuCSV } from "@/server/services/menuImport";
+import { createStaff, roleMatrix } from "@/server/services/staff";
 import { z } from "zod";
 
 export const { GET, POST } = createRouter([
@@ -62,6 +63,55 @@ export const { GET, POST } = createRouter([
       // Import
       const result = await importMenu(ctx, payload.outletId, validation.valid);
       return result;
+    },
+  },
+
+  // GET /api/setup/roles — get available roles for staff assignment during setup
+  {
+    method: "GET",
+    path: "roles",
+    handler: async ({ ctx }) => {
+      return roleMatrix(ctx);
+    },
+  },
+
+  // POST /api/setup/staff — create staff members during onboarding
+  {
+    method: "POST",
+    path: "staff",
+    handler: async ({ ctx, body }) => {
+      const payload = z.object({
+        staff: z.array(
+          z.object({
+            email: z.string().email(),
+            name: z.string().min(1),
+            role: z.string(),
+            phone: z.string().optional(),
+            outletId: z.string().optional(),
+          })
+        ),
+      }).parse(body);
+
+      const results = [];
+      for (const staffMember of payload.staff) {
+        try {
+          const created = await createStaff(ctx, staffMember);
+          results.push({
+            success: true,
+            email: staffMember.email,
+            userId: created.id,
+            setupLink: created.setup?.token ? `${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/set-password#token=${created.setup.token}` : null,
+          });
+        } catch (err) {
+          results.push({
+            success: false,
+            email: staffMember.email,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      return { staffCreated: results.filter(r => r.success).length, total: payload.staff.length, results };
     },
   },
 ]);
