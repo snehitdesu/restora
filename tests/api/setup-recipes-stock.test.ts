@@ -360,3 +360,43 @@ describe("POST /api/setup/opening-stock (route, database-backed)", () => {
     expect((await call("validate", { body: { items: [] } })).status).toBe(401);
   });
 });
+
+// ------------------------------------------------------------------
+// Concurrency: simultaneous imports of the same opening stock. On PostgreSQL these
+// really interleave (SERIALIZABLE transactions, retried by runInTx; the unique
+// InventoryLedger.sourceRef decides the race). SQLite has one writer, so there they
+// are serialized — the same assertions hold, but only PostgreSQL proves the race.
+// ------------------------------------------------------------------
+describe("importOpeningStock under concurrent retries (database-backed)", () => {
+  const rows = (materialId: string) => prisma.inventoryLedger.findMany({ where: { organizationId: orgId, outletId: A, materialId } });
+
+  it("identical imports racing each other post exactly one ledger row; every caller succeeds", async () => {
+    const fig = await mat(orgId, "Fig", kg);
+    const input = { outletId: A, items: [{ ingredientName: "Fig", quantity: 7, unit: "kg", costPerUnit: 120 }] };
+    const results = await Promise.allSettled(Array.from({ length: 6 }, () => importOpeningStock(store, input)));
+    const failures = results.filter((r) => r.status === "rejected").map((r) => String((r as PromiseRejectedResult).reason));
+    expect(failures).toEqual([]);
+    const ok = results.map((r) => (r as PromiseFulfilledResult<Awaited<ReturnType<typeof importOpeningStock>>>).value);
+    expect(ok.reduce((s, r) => s + r.importedCount, 0)).toBe(1);
+    expect(ok.reduce((s, r) => s + r.replayedCount, 0)).toBe(5);
+    const ledger = await rows(fig);
+    expect(ledger.map((l) => [l.sourceRef, num(l.qty), num(l.rate)])).toEqual([[`opening:${A}:${fig}`, 7, 120]]);
+    expect(await qty(A, fig)).toBe(7);
+  });
+
+  it("conflicting imports racing each other: exactly one wins, the others are refused, nothing is overwritten", async () => {
+    const kiwi = await mat(orgId, "Kiwi", kg);
+    const attempt = (quantity: number) => importOpeningStock(store, { outletId: A, items: [{ ingredientName: "Kiwi", quantity, unit: "kg", costPerUnit: 50 }] });
+    const results = await Promise.allSettled([attempt(1), attempt(2), attempt(3)]);
+    const won = results.filter((r) => r.status === "fulfilled");
+    const lost = results.filter((r) => r.status === "rejected").map((r) => String((r as PromiseRejectedResult).reason));
+    expect(won).toHaveLength(1);
+    expect(lost).toHaveLength(2);
+    for (const reason of lost) expect(reason).toMatch(/already posted with different values/);
+    const ledger = await rows(kiwi);
+    expect(ledger).toHaveLength(1);
+    const winner = [1, 2, 3][results.findIndex((r) => r.status === "fulfilled")];
+    expect(num(ledger[0].qty)).toBe(winner);
+    expect(await qty(A, kiwi)).toBe(winner);
+  });
+});

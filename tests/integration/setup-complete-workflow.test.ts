@@ -56,6 +56,25 @@ async function session(org: string, role: string, outlet: string | null) {
   await prisma.membership.create({ data: { organizationId: org, userId: u.id, outletId: outlet, role } });
   return (await createSession(prisma, u.id)).token;
 }
+/**
+ * Make the database itself reject INSERTs of `name` into `table` (a real failure in the middle of the
+ * import's transaction, after earlier rows were written). SQLite: RAISE(ABORT); PostgreSQL: a PL/pgSQL
+ * trigger that RAISEs. Returns the cleanup.
+ */
+async function poison(table: "MenuItem" | "Recipe", name: string, tag: string): Promise<() => Promise<void>> {
+  const id = `setup_poison_${tag}_${RUN}`.toLowerCase();
+  const literal = name.replace(/'/g, "''");
+  if (pg) {
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION ${id}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."name" = '${literal}' THEN RAISE EXCEPTION 'injected failure'; END IF; RETURN NEW; END $$;`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER ${id} BEFORE INSERT ON "${table}" FOR EACH ROW EXECUTE FUNCTION ${id}();`);
+    return async () => {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${id} ON "${table}";`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${id}();`);
+    };
+  }
+  await prisma.$executeRawUnsafe(`CREATE TRIGGER ${id} BEFORE INSERT ON "${table}" WHEN NEW."name" = '${literal}' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`);
+  return async () => { await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${id};`); };
+}
 const counts = async (org: string) => ({
   categories: await prisma.menuCategory.count({ where: { organizationId: org } }),
   items: await prisma.menuItem.count({ where: { organizationId: org } }),
@@ -171,15 +190,15 @@ describe("menu import", () => {
     expect(result.valid.find((i) => i.itemName === "Paneer Butter Masala")?.description).toBe("Paneer 120g, Makhani gravy 250g, Butter 10g, Fresh cream 15ml, Kasuri methi, Coriander");
   });
 
-  it.skipIf(pg)("a database failure on a later row rolls back every category and item (SQLite trigger)", async () => {
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER setup_poison_menu_${RUN} BEFORE INSERT ON "MenuItem" WHEN NEW."name" = 'Poison ${RUN}' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`);
+  it("a database failure on a later row rolls back every category and item (trigger-injected)", async () => {
+    const cleanup = await poison("MenuItem", `Poison ${RUN}`, "menu");
     try {
       const csv = ["category,itemName,price,isVeg", "Alpha,First Dish,10,true", "Beta,Second Dish,20,false", `Beta,Poison ${RUN},30,true`].join("\n");
       const res = await call("POST", "/api/setup/menu/import", { token: owner2, body: { csv } });
       expect(res.status).toBe(500);
       expect(await counts(org2)).toMatchObject({ categories: 0, items: 0 });
     } finally {
-      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS setup_poison_menu_${RUN};`);
+      await cleanup();
     }
   });
 });
@@ -245,11 +264,11 @@ describe("recipe import, review and approval", () => {
     expect((await call("GET", "/api/setup/status", { token: owner })).json.data).toMatchObject({ approvedRecipes: 1, draftRecipes: 2 });
   });
 
-  it.skipIf(pg)("a database failure on a later recipe rolls back every recipe, version and line (SQLite trigger)", async () => {
+  it("a database failure on a later recipe rolls back every recipe, version and line (trigger-injected)", async () => {
     const sys = systemContext(orgId, [A]);
     await createMenuItem(sys, { name: `Rollback One ${RUN}`, price: 10 });
     await createMenuItem(sys, { name: `Rollback Two ${RUN}`, price: 10 });
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER setup_poison_recipe_${RUN} BEFORE INSERT ON "Recipe" WHEN NEW."name" = 'Rollback Two ${RUN}' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`);
+    const cleanup = await poison("Recipe", `Rollback Two ${RUN}`, "recipe");
     try {
       const before = await counts(orgId);
       const res = await call("POST", "/api/setup/recipes/import", { token: owner, body: { recipes: [
@@ -259,7 +278,7 @@ describe("recipe import, review and approval", () => {
       expect(res.status).toBe(500);
       expect(await counts(orgId)).toEqual(before);
     } finally {
-      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS setup_poison_recipe_${RUN};`);
+      await cleanup();
     }
   });
 });

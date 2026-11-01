@@ -30,15 +30,16 @@ const org = async (name: string, opts: { menuItems?: number; setupCompleted?: bo
 };
 const done = async (id: string) => (await db.organization.findUniqueOrThrow({ where: { id }, select: { setupCompleted: true } })).setupCompleted;
 
-beforeAll(async () => {
-  db = new PrismaClient({ datasources: { db: { url: `${sqliteUrl(path.join(tmp, "upgrade.db"))}?connection_limit=1` } }, log: ["error"] });
-});
-afterAll(async () => {
-  await db.$disconnect();
-  fs.rmSync(tmp, { recursive: true, force: true });
-});
+/** The desktop migrator and this file database are SQLite-only (as in tests/desktop/*); PostgreSQL: setup-completed-backfill-pg.test.ts. */
+const pg = process.env.TEST_DATABASE_URL?.startsWith("postgres");
 
-describe("setupCompleted backfill for organizations that existed before onboarding", () => {
+describe.skipIf(pg)("setupCompleted backfill for organizations that existed before onboarding (SQLite, desktop migrator)", () => {
+  beforeAll(async () => {
+    db = new PrismaClient({ datasources: { db: { url: `${sqliteUrl(path.join(tmp, "upgrade.db"))}?connection_limit=1` } }, log: ["error"] });
+  });
+  afterAll(async () => {
+    await db.$disconnect();
+  });
   let operating: string, operatingOther: string, fresh: string, alreadyDone: string;
 
   it("the backfill is the newest migration and comes after the column it fills", () => {
@@ -76,6 +77,11 @@ describe("setupCompleted backfill for organizations that existed before onboardi
     expect(await done(fresh)).toBe(false);
   });
 
+});
+
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+describe("setupCompleted backfill migration files (text; every database)", () => {
   it("the backfill changes nothing but setupCompleted", async () => {
     const sql = MIGRATIONS.find((m) => m.name === BACKFILL)!.sql.replace(/--.*$/gm, "").trim();
     expect(sql).toMatch(/^UPDATE "Organization" SET "setupCompleted" = 1\s+WHERE "setupCompleted" = 0\s+AND EXISTS \(SELECT 1 FROM "MenuItem" WHERE "MenuItem"\."organizationId" = "Organization"\."id"\);$/);
