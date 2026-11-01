@@ -1,0 +1,46 @@
+category,itemName,price,isVeg,description
+Curries & Gravies,Paneer Butter Masala,209,true,Paneer 120g, Makhani gravy 250g, Butter 10g, Fresh cream 15ml, Kasuri methi, Coriander
+Curries & Gravies,Paneer Tikka Masala,199,true,Grilled tandoori paneer with tomato-based sauce
+Curries & Gravies,Paneer Chilli,199,true,Paneer 130g, Manchurian batter 45g, Oil 30ml, Onion 50g, Capsicum 50g
+Curries & Gravies,Chicken Manchurian,220,false,Boneless chicken 160g, Manchurian batter 45g, Oil 30ml, Garlic 5g, Indo-Chinese sauce 140ml
+Curries & Gravies,Butter Chicken,220,false,Tikka/tandoori chicken 150g, Oil 8ml, Makhani gravy 250g, Butter 15g, Fresh cream 20ml
+Chicken Delites,Chilli Chicken,209,false,Boneless chicken 160g, Manchurian batter 45g, Oil 30ml, Onion 50g, Capsicum 50g
+Chicken Delites,Panko Fried Chicken,180,false,Boneless chicken 130g, Panko breadcrumb batter, Oil 20ml, Lemon, Garlic mayo
+Chicken Delites,BBQ Grilled Chicken,190,false,BBQ grill chicken 200g, Oil 8ml, BBQ sauce 20g, Onion 20g, Lemon
+Chicken Delites,Spicy Grilled Chicken,190,false,Spicy grill chicken 200g, Oil 8ml, Onion 20g, Lemon
+Chicken Delites,Guntur Chicken 65,240,false,Guntur 65 chicken 220g with curry leaves and green chilli
+Rice & Noodles,Veg Rice / Noodles,189,true,Cooked rice 300g, Oil 25ml, Vegetables, Soy sauce, Vinegar
+Rice & Noodles,Paneer Rice / Noodles,199,true,Fried rice base 300g, Paneer 70g, Vegetables
+Rice & Noodles,Chicken Rice / Noodles,209,false,Fried rice base 300g, Chicken 90g, Egg 1pc, Vegetables
+Appetizers,Crisp Cajun Onion Rings,99,true,Onion rings 100g, Cajun batter 50g, Breadcrumbs 30g, Oil 15ml
+Appetizers,Baked Potato Wedges,110,true,Potato wedges 150g, Oil 8ml, Cajun seasoning
+Appetizers,Jalapeño Cheese Balls,140,true,Jalapeño cheese ball mix with potato and cheese
+Appetizers,Broccoli Cheese Kibbeh,150,true,Broccoli cheese kibbeh 200g with mint mayo
+Appetizers,Cheesy Juicy Fries,115,true,French fries 100g, Cheese sauce 50ml, Oil 10ml
+Appetizers,Peri Peri / Lemon Garlic Fries,95,true,French fries 100g, Peri peri seasoning, Oil 10ml
+Burgers & Wraps,Classic Veg Cheese Burger,109,true,Burger bun 4 inch, Veg patty 70g, Cheese, Lettuce, Tomato
+Burgers & Wraps,Paneer Cheese Burst Burger,140,true,Paneer 70g, Veg slurry, Cheese sauce, Lettuce, Onion
+Burgers & Wraps,Fried Chicken Boom Burger,160,false,Boneless chicken 110g, Peri mayo, Cheese, Jalapeño
+Burgers & Wraps,BBQ Grilled Chicken Burger,170,false,BBQ grill chicken 120g, BBQ sauce, Cheese, Lettuce, Onion
+Burgers & Wraps,Crunchy Chicken Burger,175,false,Boneless chicken 110g, Cornflake crust, Cheese, Lettuce, Tomato
+Burgers & Wraps,Paneer Wrap,140,true,Tortilla wrap 8 inch, Tandoori paneer 90g, Mint mayo, Vegetables
+Burgers & Wraps,BBQ/Fried/Crunchy Chicken Wrap,169,false,Tortilla wrap 8 inch, Boneless chicken, Vegetables
+Salads,Greek Delite Salad,160,true,Iceberg lettuce 80g, Cucumber 60g, Tomato 50g, Bell pepper 30g, Feta cheese
+Salads,Paneer Tikka Salad,170,true,Tandoori paneer 100g, Lettuce, Cucumber, Tomato, Mint mayo
+Salads,Pasta Veg Salad,170,true,Par-boiled penne 120g, Bell pepper 30g, Corn 30g, Greek vinaigrette
+Salads,Chicken Tikka Salad,185,false,Tikka/tandoori chicken 110g, Lettuce, Cucumber, Tomato, Mint mayo
+Salads,Pasta & Herb Chicken,220,false,Par-boiled penne 140g, Herb grilled chicken 90g, Vegetables
+Oriental,Chilli Paneer,199,true,Paneer 130g, Manchurian batter 45g, Oil 30ml, Indo-Chinese sauce 120ml
+Oriental,BabyCorn Manchurian,209,true,Baby corn 150g, Manchurian batter 60g, Oil 30ml, Indo-Chinese sauce 120ml
+Beverages,Signature Cold Coffee,140,true,Espresso 2 shots, Milk 200ml, Ice cream 80ml, Chocolate sauce
+Beverages,Iced Latte,130,true,Espresso 2 shots, Milk 220ml, Sugar syrup, Ice 120g
+Beverages,Affogato,90,true,Vanilla ice cream 100ml, Espresso shot 1, Guest pours
+Beverages,Nutella Shake,170,true,Milk 200ml, Vanilla ice cream 80ml, Nutella 35g
+Beverages,Rose Milk Shake,160,true,Milk 220ml, Vanilla ice cream 80ml, Rose syrup 35ml
+Beverages,Belgian Chocolate Shake,160,true,Milk 200ml, Vanilla ice cream 80ml, Belgian chocolate 25g
+Beverages,Oreo Milk Shake,170,true,Milk 200ml, Vanilla ice cream 80ml, Oreo biscuits 40g
+Beverages,Americano,70,true,Espresso 2 shots, Hot water 150ml
+Beverages,Cappuccino,75,true,Espresso 1 shot, Milk 150ml, Cocoa powder 0.5g
+Beverages,Flat White,70,true,Espresso 2 shots, Milk 120ml
+Beverages,Hot Chocolate,90,true,Milk 200ml, Cocoa powder 8g, Chocolate 20g
+Beverages,Lemon/Peach Iced Tea,110,true,Iced tea premix 30g, Water 300ml, Ice 120g, Lemon 0.25pc

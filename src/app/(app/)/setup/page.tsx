@@ -27,9 +27,32 @@ interface StaffMember {
   outletId?: string;
 }
 
+interface Recipe {
+  id: string;
+  name: string;
+  menuItemId?: string;
+  menuItemName?: string;
+  latestStatus: string;
+  latestVersion: number;
+}
+
+interface RecipeIngredient {
+  ingredientName: string;
+  qty: number;
+  unit: string;
+}
+
+interface StockItem {
+  ingredientName: string;
+  quantity: number;
+  unit: string;
+  costPerUnit?: number;
+  batchNo?: string;
+}
+
 export default function SetupPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<"menu" | "staff" | "review">("menu");
+  const [tab, setTab] = useState<"menu" | "recipes" | "stock" | "staff" | "review">("menu");
   const [loading, setLoading] = useState(false);
   const [setupDone, setSetupDone] = useState(false);
 
@@ -38,6 +61,22 @@ export default function SetupPage() {
   const [validation, setValidation] = useState<any>(null);
   const [outletId, setOutletId] = useState("");
   const [menuImported, setMenuImported] = useState(false);
+
+  // Recipe state
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [recipesLoaded, setRecipesLoaded] = useState(false);
+  const [recipesApproved, setRecipesApproved] = useState(false);
+  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+
+  // Opening stock state
+  const [stockItems, setStockItems] = useState<StockItem[]>([]);
+  const [newStockItem, setNewStockItem] = useState<StockItem>({
+    ingredientName: "",
+    quantity: 0,
+    unit: "kg",
+  });
+  const [stockValidation, setStockValidation] = useState<any>(null);
+  const [stockImported, setStockImported] = useState(false);
 
   // Staff state
   const [roles, setRoles] = useState<RoleMatrix | null>(null);
@@ -65,6 +104,108 @@ export default function SetupPage() {
     };
     loadRoles();
   }, []);
+
+  // Load recipes when recipes tab is accessed
+  const loadRecipes = async () => {
+    if (recipesLoaded) return;
+    setLoading(true);
+    try {
+      const res = await fetch("/api/setup/recipes");
+      if (!res.ok) throw new Error("Failed to load recipes");
+      const data = await res.json();
+      setRecipes(data.recipes || []);
+      setRecipesLoaded(true);
+    } catch (err) {
+      toast.error(`Failed to load recipes: ${err}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRecipeApprove = async (recipeId: string) => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/setup/recipes/${recipeId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "APPROVED" }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      toast.success("Recipe approved!");
+      loadRecipes();
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSkipRecipes = () => {
+    setRecipesApproved(true);
+    setTab("stock");
+  };
+
+  const handleValidateStock = async () => {
+    if (stockItems.length === 0) {
+      toast.error("Add at least one stock item");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch("/api/setup/opening-stock/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: stockItems }),
+      });
+      const data = await res.json();
+      setStockValidation(data);
+      if (data.summary.invalid === 0) {
+        toast.success(`${data.summary.valid} items ready to import`);
+      }
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleImportStock = async () => {
+    if (!stockValidation || stockValidation.summary.invalid > 0) {
+      toast.error("Fix validation errors first");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch("/api/setup/opening-stock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: stockValidation.valid, outletId }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const { importedCount, totalValue } = await res.json();
+      setStockImported(true);
+      toast.success(`Imported ${importedCount} items, total value: ₹${totalValue}`);
+      setTab("staff");
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAddStockItem = () => {
+    if (!newStockItem.ingredientName || newStockItem.quantity <= 0) {
+      toast.error("Fill in ingredient name and quantity");
+      return;
+    }
+    setStockItems([...stockItems, newStockItem]);
+    setNewStockItem({ ingredientName: "", quantity: 0, unit: "kg" });
+    toast.success("Item added");
+  };
+
+  const handleRemoveStockItem = (idx: number) => {
+    setStockItems(stockItems.filter((_, i) => i !== idx));
+  };
 
   const handleAddStaff = () => {
     if (!newStaff.email || !newStaff.name || !newStaff.role) {
@@ -186,42 +327,71 @@ export default function SetupPage() {
       <h1 className="text-3xl font-bold mb-6">Restaurant Setup</h1>
 
       {/* Tab Navigation */}
-      <div className="mb-8 flex gap-2 border-b">
+      <div className="mb-8 flex gap-2 border-b overflow-x-auto">
         <button
           onClick={() => setTab("menu")}
-          className={`px-4 py-2 font-medium ${
+          className={`px-4 py-2 font-medium whitespace-nowrap ${
             tab === "menu"
               ? "border-b-2 border-blue-600 text-blue-600"
               : "text-gray-600 hover:text-gray-900"
           }`}
         >
-          Menu Setup
+          Menu
+        </button>
+        <button
+          onClick={() => {
+            setTab("recipes");
+            loadRecipes();
+          }}
+          disabled={!menuImported}
+          className={`px-4 py-2 font-medium whitespace-nowrap ${
+            !menuImported
+              ? "text-gray-400 cursor-not-allowed"
+              : tab === "recipes"
+              ? "border-b-2 border-blue-600 text-blue-600"
+              : "text-gray-600 hover:text-gray-900"
+          }`}
+        >
+          Recipes
+        </button>
+        <button
+          onClick={() => setTab("stock")}
+          disabled={!menuImported || !recipesApproved}
+          className={`px-4 py-2 font-medium whitespace-nowrap ${
+            !menuImported || !recipesApproved
+              ? "text-gray-400 cursor-not-allowed"
+              : tab === "stock"
+              ? "border-b-2 border-blue-600 text-blue-600"
+              : "text-gray-600 hover:text-gray-900"
+          }`}
+        >
+          Opening Stock
         </button>
         <button
           onClick={() => setTab("staff")}
-          disabled={!menuImported}
-          className={`px-4 py-2 font-medium ${
-            !menuImported
+          disabled={!menuImported || !stockImported}
+          className={`px-4 py-2 font-medium whitespace-nowrap ${
+            !menuImported || !stockImported
               ? "text-gray-400 cursor-not-allowed"
               : tab === "staff"
               ? "border-b-2 border-blue-600 text-blue-600"
               : "text-gray-600 hover:text-gray-900"
           }`}
         >
-          Staff Setup
+          Staff
         </button>
         <button
           onClick={() => setTab("review")}
-          disabled={!menuImported || !staffCreated}
-          className={`px-4 py-2 font-medium ${
-            !menuImported || !staffCreated
+          disabled={!menuImported || !staffCreated || !stockImported}
+          className={`px-4 py-2 font-medium whitespace-nowrap ${
+            !menuImported || !staffCreated || !stockImported
               ? "text-gray-400 cursor-not-allowed"
               : tab === "review"
               ? "border-b-2 border-blue-600 text-blue-600"
               : "text-gray-600 hover:text-gray-900"
           }`}
         >
-          Review & Complete
+          Review
         </button>
       </div>
 
@@ -285,6 +455,186 @@ export default function SetupPage() {
           >
             {loading ? "Importing..." : menuImported ? "Menu Imported" : "Import Menu"}
           </Button>
+        </div>
+      )}
+
+      {/* Recipes Tab */}
+      {tab === "recipes" && (
+        <div className="space-y-6">
+          <div className="bg-blue-50 p-4 rounded">
+            <p className="text-sm text-blue-800">Review and approve recipes for menu items. Recipes must have ingredients and valid yield before approval.</p>
+          </div>
+
+          {recipes.length === 0 ? (
+            <div className="bg-gray-50 p-8 rounded text-center">
+              <p className="text-gray-600">No recipes found. You can add recipes through the recipes management page later.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {recipes.map(recipe => (
+                <div key={recipe.id} className="border rounded p-4 flex justify-between items-center">
+                  <div className="flex-1">
+                    <p className="font-medium">{recipe.menuItemName || recipe.name}</p>
+                    <p className="text-sm text-gray-600">Status: {recipe.latestStatus}</p>
+                  </div>
+                  {recipe.latestStatus === "DRAFT" && (
+                    <button
+                      onClick={() => handleRecipeApprove(recipe.id)}
+                      disabled={loading}
+                      className="ml-4 bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 disabled:bg-gray-400"
+                    >
+                      {loading ? "Approving..." : "Approve"}
+                    </button>
+                  )}
+                  {recipe.latestStatus === "APPROVED" && (
+                    <span className="ml-4 text-green-600 font-medium">✓ Approved</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex gap-3">
+            <button
+              onClick={handleSkipRecipes}
+              disabled={loading}
+              className="flex-1 px-6 py-2 rounded border border-gray-300 hover:bg-gray-50"
+            >
+              {recipes.length === 0 ? "Skip & Continue" : "Continue"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Opening Stock Tab */}
+      {tab === "stock" && (
+        <div className="space-y-6">
+          <div className="bg-blue-50 p-4 rounded">
+            <p className="text-sm text-blue-800">Enter opening stock for your inventory. This initializes inventory levels without creating supplier liabilities.</p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label className="block font-semibold mb-2">Item Name</label>
+              <input
+                type="text"
+                value={newStockItem.ingredientName}
+                onChange={(e) => setNewStockItem({ ...newStockItem, ingredientName: e.target.value })}
+                placeholder="e.g., Flour"
+                className="w-full p-2 border rounded"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-2">Quantity</label>
+              <input
+                type="number"
+                value={newStockItem.quantity}
+                onChange={(e) => setNewStockItem({ ...newStockItem, quantity: parseFloat(e.target.value) })}
+                placeholder="0"
+                className="w-full p-2 border rounded"
+                min="0"
+                step="0.01"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-2">Unit</label>
+              <select
+                value={newStockItem.unit}
+                onChange={(e) => setNewStockItem({ ...newStockItem, unit: e.target.value })}
+                className="w-full p-2 border rounded"
+              >
+                <option>kg</option>
+                <option>g</option>
+                <option>liters</option>
+                <option>ml</option>
+                <option>units</option>
+                <option>portions</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block font-semibold mb-2">Cost per Unit (optional)</label>
+              <input
+                type="number"
+                value={newStockItem.costPerUnit || ""}
+                onChange={(e) => setNewStockItem({ ...newStockItem, costPerUnit: e.target.value ? parseFloat(e.target.value) : undefined })}
+                placeholder="0"
+                className="w-full p-2 border rounded"
+                min="0"
+                step="0.01"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-2">Batch Number (optional)</label>
+              <input
+                type="text"
+                value={newStockItem.batchNo || ""}
+                onChange={(e) => setNewStockItem({ ...newStockItem, batchNo: e.target.value })}
+                placeholder="e.g., BATCH-001"
+                className="w-full p-2 border rounded"
+              />
+            </div>
+          </div>
+
+          <button
+            onClick={handleAddStockItem}
+            className="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700"
+          >
+            Add Item
+          </button>
+
+          {stockItems.length > 0 && (
+            <div className="border rounded p-4">
+              <h3 className="font-semibold mb-4">Opening Stock Items ({stockItems.length})</h3>
+              <div className="space-y-2 text-sm max-h-64 overflow-y-auto">
+                {stockItems.map((item, idx) => (
+                  <div key={idx} className="flex justify-between items-center bg-gray-50 p-2 rounded">
+                    <span>{item.ingredientName} - {item.quantity} {item.unit}</span>
+                    <button
+                      onClick={() => handleRemoveStockItem(idx)}
+                      className="text-red-600 hover:text-red-800 ml-4"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {stockValidation && (
+            <div className="bg-gray-50 p-4 rounded">
+              <p className="font-semibold">Validation Result</p>
+              <p>Valid: {stockValidation.summary.valid}</p>
+              <p>Invalid: {stockValidation.summary.invalid}</p>
+              {stockValidation.invalid?.length > 0 && (
+                <div className="mt-2 text-red-600 text-sm">
+                  {stockValidation.invalid.map((err: any, i: number) => (
+                    <div key={i}>{err.error}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex gap-3">
+            <button
+              onClick={handleValidateStock}
+              disabled={loading || stockItems.length === 0}
+              className="flex-1 bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 disabled:bg-gray-400"
+            >
+              {loading ? "Validating..." : "Validate"}
+            </button>
+            <button
+              onClick={handleImportStock}
+              disabled={loading || !stockValidation || stockValidation.summary.invalid > 0 || stockImported}
+              className="flex-1 bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 disabled:bg-gray-400"
+            >
+              {loading ? "Importing..." : stockImported ? "Imported" : "Import"}
+            </button>
+          </div>
         </div>
       )}
 
@@ -400,6 +750,20 @@ export default function SetupPage() {
             <h3 className="font-semibold mb-2">Menu</h3>
             <p className="text-gray-600">
               {menuImported ? "✓ Menu imported" : "Menu not imported"}
+            </p>
+          </div>
+
+          <div className="border rounded p-4">
+            <h3 className="font-semibold mb-2">Recipes</h3>
+            <p className="text-gray-600">
+              {recipesApproved ? "✓ Recipes reviewed" : "Recipes pending"}
+            </p>
+          </div>
+
+          <div className="border rounded p-4">
+            <h3 className="font-semibold mb-2">Opening Stock</h3>
+            <p className="text-gray-600">
+              {stockImported ? `✓ Opening stock imported (${stockItems.length} items)` : "Stock not configured"}
             </p>
           </div>
 
