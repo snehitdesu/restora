@@ -28,7 +28,11 @@ const skipNext = process.argv.includes("--skip-next");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 
 const step = (m) => console.log(`[desktop] ${m}`);
-const run = (args, env = {}) => execFileSync(process.execPath, args, { stdio: "inherit", env: { ...process.env, ...env } });
+const run = (args, env = {}) => {
+  // Increase heap size for type checking during Next.js build
+  const nodeArgs = process.execArgv.includes("--max-old-space-size") ? args : ["--max-old-space-size=4096", ...args];
+  return execFileSync(process.execPath, nodeArgs, { stdio: "inherit", env: { ...process.env, ...env } });
+};
 
 // 1. production Next.js build (standalone)
 if (!skipNext) {
