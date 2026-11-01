@@ -354,6 +354,10 @@ async function boot() {
     }
 
     setSplashStatus("Starting RESTORA…");
+    // Close the DbTool before starting the server to release database locks.
+    // The server process needs exclusive access to the database.
+    await tool.close();
+
     server = new AharosServer(serverDir, serverEnv, config.port, log, onServerCrash);
     const ms = await server.start();
     mark("serverReady");
@@ -371,7 +375,8 @@ async function boot() {
     }
     throw e;
   } finally {
-    void tool.close();
+    // Tool is closed earlier if startup succeeds; close again here only if an error occurred.
+    if (tool) await tool.close().catch(() => {});
   }
 }
 
