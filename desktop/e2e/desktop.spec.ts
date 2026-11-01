@@ -49,11 +49,14 @@ function api<T = unknown>(page: Page, method: string, url: string, body?: unknow
 /** Electron pages have no baseURL: resolve app paths against the window's own origin. */
 const goto = (page: Page, p: string) => page.goto(new URL(p, page.url()).href);
 
-async function login(page: Page, email: string, password: string) {
+async function signIn(page: Page, email: string, password: string) {
   await expect(page).toHaveURL(/\/login/);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
+}
+async function login(page: Page, email: string, password: string) {
+  await signIn(page, email, password);
   await expect(page).toHaveURL(/\/dashboard$/);
 }
 
@@ -121,7 +124,14 @@ test("first run: setup wizard initializes the local database and owner", async (
     const cfg = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "config.json"), "utf8"));
     expect(cfg.secret.enc).toBe("dpapi");
     // A second bootstrap is refused (database no longer empty).
-    await login(page, OWNER.email, OWNER.password);
+    // A new restaurant without the starter menu: the owner's first sign-in goes to onboarding, and "Complete setup"
+    // (POST /api/setup/complete, audited) opens the dashboard. Later tests sign in straight to /dashboard.
+    await signIn(page, OWNER.email, OWNER.password);
+    await expect(page).toHaveURL(/\/setup\?next=%2Fdashboard$/);
+    await page.getByRole("button", { name: "Complete setup" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    const status = await api<{ setupCompleted: boolean; menuItems: number }>(page, "GET", "/api/setup/status");
+    expect(status.body!.data).toMatchObject({ setupCompleted: true, menuItems: 0 });
   } finally {
     await app.close();
   }

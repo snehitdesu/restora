@@ -65,12 +65,23 @@ async function ok<T>(page: Page, method: string, url: string, body?: unknown): P
 }
 const goto = (page: Page, p: string) => page.goto(new URL(p, page.url()).href);
 
-async function login(page: Page, email: string, password: string) {
+async function signIn(page: Page, email: string, password: string) {
   await expect(page).toHaveURL(/\/login/);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
+}
+async function login(page: Page, email: string, password: string) {
+  await signIn(page, email, password);
   await expect(page).toHaveURL(/\/dashboard$/);
+}
+
+/** Onboarding (lib/auth/setupCheck.ts): an owner whose restaurant is not set up is sent to /setup; "Complete setup" ends it. */
+async function completeOnboarding(page: Page) {
+  await expect(page).toHaveURL(/\/setup(\?|$)/);
+  await page.getByRole("button", { name: "Complete setup" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("button", { name: "Complete setup" })).toHaveCount(0);
 }
 
 /** First-run wizard, as an operator fills it. */
@@ -94,7 +105,10 @@ async function setUp(app: ElectronApplication, starter: boolean): Promise<Page> 
   await setup.getByLabel(/I have printed or written down these codes/).check(); // recovery codes are shown once
   await setup.getByRole("button", { name: "Open RESTORA" }).click();
   const page = await windowWhere(app, isApp);
-  await login(page, OWNER.email, OWNER.password);
+  await signIn(page, OWNER.email, OWNER.password);
+  // With the starter menu the restaurant is ready (first run completed setup): straight to the dashboard.
+  // Without it the restaurant is new: the owner is sent to onboarding first.
+  await expect(page).toHaveURL(starter ? /\/dashboard$/ : /\/setup\?next=%2Fdashboard$/);
   return page;
 }
 
@@ -138,6 +152,16 @@ test("STARTER-001 existing install with an empty menu: the owner imports the Cod
     const again = await api(page, "POST", "/api/menu/starter", { outletId });
     expect(again.status).toBe(409);
     expect((await ok<unknown[]>(page, "GET", "/api/menu")).length).toBe(64);
+
+    // Importing a menu does not finish onboarding (completion is the owner's decision): the dashboard still sends
+    // the owner to /setup, whose "Complete setup" (POST /api/setup/complete) ends it.
+    expect((await ok<{ setupCompleted: boolean; menuItems: number }>(page, "GET", "/api/setup/status"))).toMatchObject({ setupCompleted: false, menuItems: 64 });
+    await goto(page, "/dashboard");
+    await expect(page).toHaveURL(/\/setup\?next=%2Fdashboard$/);
+    await completeOnboarding(page);
+    expect((await ok<{ setupCompleted: boolean }>(page, "GET", "/api/setup/status")).setupCompleted).toBe(true);
+    await goto(page, "/dashboard");
+    await expect(page).toHaveURL(/\/dashboard$/);
   } finally {
     await app.close();
   }
@@ -149,7 +173,8 @@ test("STARTER-002 first run with the Coders' Cafe menu: guest QR deferred (Table
   const app = await launch(dir);
   let browser: Browser | undefined;
   try {
-    const owner = await setUp(app, true);
+    const owner = await setUp(app, true); // signed in straight to /dashboard: first run completed setup
+    expect(await ok<{ setupCompleted: boolean; menuItems: number }>(owner, "GET", "/api/setup/status")).toMatchObject({ setupCompleted: true, menuItems: 64 });
     await expectCodersCafeMenu(owner);
     const origin = new URL(owner.url()).origin;
     const outletId = (await ok<{ access: { outletIds: string[] } }>(owner, "GET", "/api/auth/me")).access.outletIds[0];
