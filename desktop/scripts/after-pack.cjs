@@ -69,7 +69,7 @@ exports.default = async function afterPack(context) {
 
   fs.rmSync(dest, { recursive: true, force: true });
   fs.cpSync(src, dest, { recursive: true, verbatimSymlinks: true });
-  for (const required of ["server.js", "dbtool.js", "migrations", ".next-desktop/BUILD_ID", "node_modules/next", "node_modules/@prisma/client", ...(engine ? [`node_modules/.prisma/client/${engine}`] : [])]) {
+  for (const required of ["server.js", "dbtool.js", "migrations", ".next-desktop/BUILD_ID", ".next-desktop/server/app/api/auth/login/route.js", "node_modules/next", "node_modules/@prisma/client", ...(engine ? [`node_modules/.prisma/client/${engine}`] : [])]) {
     if (!fs.existsSync(path.join(dest, required))) throw new Error(`Packaged server is missing ${required}`);
   }
   if (platform === "darwin") {
