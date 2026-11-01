@@ -1,349 +1,339 @@
 /**
- * CodersCafe Complete Setup Workflow Integration Test
- * Tests: Menu Import → Recipe Management → Opening Stock → Setup Completion
+ * Setup / onboarding workflow over the REAL route handlers, sessions and
+ * services, against the vitest database (SQLite by default). No mocks.
+ *
+ *   Menu import → recipe draft import → review / approval (/api/recipes)
+ *   → opening stock → status → completion (+ the owner redirect guard)
+ *
+ * Also: 401 / 403 / cross-organization behaviour, invalid payloads, duplicate
+ * and retry policies, transaction rollback after rows were written (a real
+ * database failure injected with a trigger), and the setup screen's own API
+ * client reading the real responses.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+import { prisma } from "@/server/db/client";
+import { createSession } from "@/server/auth/session";
+import { systemContext } from "@/server/auth/context";
+import { SESSION_COOKIE } from "@/constants/auth";
+import type { AccessContext } from "@/server/db/scope";
+import { createMenuItem } from "@/server/services/menu";
+import { parseMenuCSV, validateMenuImport } from "@/server/services/menuImport";
+import { setupRedirectFor } from "@/lib/auth/setupCheck";
+import { api, ApiError } from "@/lib/api/client";
+import { rowErrorsOf, stockPayload, type SetupStatus } from "@/features/backoffice/setup";
+import * as SetupRoute from "@/app/api/setup/[[...path]]/route";
+import * as RecipesRoute from "@/app/api/recipes/[[...path]]/route";
 
-describe("Complete Setup Workflow Integration", () => {
-  // Test data
-  const testMenu = `Curries & Gravies,Butter Chicken,150,false
-Curries & Gravies,Paneer Butter Masala,140,true
-Chicken Delites,Tandoori Chicken,160,false
-Rice & Noodles,Biryani Rice,120,true
-Appetizers,Crisp Cajun Onion Rings,99,true`;
+const RUN = Date.now().toString(36);
+const pg = /^postgres(ql)?:/.test(process.env.DATABASE_URL ?? "");
+let orgId: string, A: string, org2: string, foreignOrg: string;
+let owner: string, manager: string, kitchen: string, owner2: string, foreignOwner: string;
+let ownerCtx: AccessContext;
 
-  const testRecipeName = "Butter Chicken";
-  const testOutletId = "test-outlet-001";
+type Mod = Record<string, (req: NextRequest, c: { params: Promise<{ path?: string[] }> }) => Promise<Response>>;
+const MOUNTS: Array<[string, unknown]> = [["/api/setup", SetupRoute], ["/api/recipes", RecipesRoute]];
 
-  describe("Menu Import Workflow", () => {
-    it("should validate menu CSV format", () => {
-      const lines = testMenu.split("\n");
-      expect(lines.length).toBe(5);
-      expect(lines[0]).toContain("Curries & Gravies");
-    });
+/** Dispatch a request to the real route handler that serves `url` (as Next's file router would). */
+async function dispatch(url: URL, init: { method: string; headers: Record<string, string>; body?: string }) {
+  const hit = MOUNTS.find(([prefix]) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
+  if (!hit) throw new Error(`no route mounted for ${url.pathname}`);
+  const segs = url.pathname.slice(hit[0].length).split("/").filter(Boolean);
+  const req = new NextRequest(url, { method: init.method, headers: { host: "localhost", ...init.headers }, body: init.body });
+  return (hit[1] as Mod)[init.method](req, { params: Promise.resolve({ path: segs.length ? segs : undefined }) });
+}
+async function call(method: string, p: string, opts: { token?: string; body?: unknown; origin?: string } = {}) {
+  const headers: Record<string, string> = {};
+  if (opts.token) headers.cookie = `${SESSION_COOKIE}=${opts.token}`;
+  if (opts.origin) headers.origin = opts.origin;
+  const res = await dispatch(new URL(`http://localhost${p}`), { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
+  return { status: res.status, json: await res.json().catch(() => null) };
+}
+async function session(org: string, role: string, outlet: string | null) {
+  const u = await prisma.user.create({ data: { organizationId: org, email: `${role}-${RUN}-${Math.random().toString(36).slice(2, 7)}@setup.test`, name: role, passwordHash: "not-a-real-hash" } });
+  await prisma.membership.create({ data: { organizationId: org, userId: u.id, outletId: outlet, role } });
+  return (await createSession(prisma, u.id)).token;
+}
+const counts = async (org: string) => ({
+  categories: await prisma.menuCategory.count({ where: { organizationId: org } }),
+  items: await prisma.menuItem.count({ where: { organizationId: org } }),
+  recipes: await prisma.recipe.count({ where: { organizationId: org } }),
+  versions: await prisma.recipeVersion.count({ where: { organizationId: org } }),
+  lines: await prisma.recipeLine.count({ where: { organizationId: org } }),
+  ledger: await prisma.inventoryLedger.count({ where: { organizationId: org } }),
+});
 
-    it("should parse menu items correctly", () => {
-      const items = testMenu.split("\n").map(line => {
-        const [category, name, price, isVeg] = line.split(",");
-        return { category, name, price: parseFloat(price), isVeg: isVeg === "true" };
-      });
+beforeAll(async () => {
+  orgId = (await prisma.organization.create({ data: { name: `Setup Flow ${RUN}` } })).id;
+  A = (await prisma.outlet.create({ data: { organizationId: orgId, code: `SFA${RUN}`, name: "Setup A" } })).id;
+  org2 = (await prisma.organization.create({ data: { name: `Setup Flow 2 ${RUN}` } })).id;
+  await prisma.outlet.create({ data: { organizationId: org2, code: `SF2${RUN}`, name: "Setup 2" } });
+  foreignOrg = (await prisma.organization.create({ data: { name: `Setup Foreign ${RUN}` } })).id;
+  owner = await session(orgId, "OWNER", null);
+  manager = await session(orgId, "MANAGER", A);
+  kitchen = await session(orgId, "KITCHEN", A);
+  owner2 = await session(org2, "OWNER", null);
+  foreignOwner = await session(foreignOrg, "OWNER", null);
+  ownerCtx = { userId: `owner-${RUN}`, organizationId: orgId, outletIds: [A], roles: ["OWNER"], outletRoles: {}, orgRoles: ["OWNER"], isOrgWide: true, isSuperAdmin: false };
 
-      expect(items.length).toBe(5);
-      expect(items[0].name).toBe("Butter Chicken");
-      expect(items[0].price).toBe(150);
-      expect(items[0].isVeg).toBe(false);
-    });
+  // Test fixtures (a test organization; not CodersCafe data): units, conversions, materials.
+  const unit = async (code: string, kind: string) => (await prisma.unit.create({ data: { organizationId: orgId, code, name: code, kind } })).id;
+  const kg = await unit("kg", "WEIGHT"), g = await unit("g", "WEIGHT"), l = await unit("l", "VOLUME"), ml = await unit("ml", "VOLUME");
+  await unit("pc", "COUNT");
+  await prisma.unitConversion.create({ data: { organizationId: orgId, fromUnitId: g, toUnitId: kg, factor: 0.001 } });
+  await prisma.unitConversion.create({ data: { organizationId: orgId, fromUnitId: ml, toUnitId: l, factor: 0.001 } });
+  const mat = (name: string, baseUnitId: string, active = true) => prisma.material.create({ data: { organizationId: orgId, sku: `${name}-${Math.random().toString(36).slice(2, 8)}`, name, baseUnitId, active } });
+  await mat("Paneer", kg); await mat("Butter", kg); await mat("Cream", l); await mat("Onion", kg);
+  await mat("Old Ghee", kg, false); // inactive
+  await mat("Salt", kg); await mat("Salt", kg); // ambiguous name
+  // A material that exists only in ANOTHER organization.
+  const fkg = (await prisma.unit.create({ data: { organizationId: foreignOrg, code: "kg", name: "kg", kind: "WEIGHT" } })).id;
+  await prisma.material.create({ data: { organizationId: foreignOrg, sku: `saffron-${RUN}`, name: "Saffron", baseUnitId: fkg } });
+});
 
-    it("should detect duplicate items", () => {
-      const items = testMenu.split("\n").map(line => {
-        const [, name] = line.split(",");
-        return name;
-      });
+afterAll(async () => { await prisma.$disconnect(); });
 
-      const duplicates = items.filter((item, idx) => items.indexOf(item) !== idx);
-      expect(duplicates.length).toBe(0);
-    });
+const MENU_CSV = [
+  "category,itemName,price,isVeg,gst,description",
+  'Mains,Test Paneer Curry,209,true,5,"Paneer, gravy"',
+  "Starters,Test Onion Rings,99,veg,,Crisp rings, with dip",
+  "Mains,Test Butter Toast,120.5,true,0,Toast",
+].join("\n");
 
-    it("should validate prices are positive", () => {
-      const items = testMenu.split("\n").map(line => {
-        const [, , price] = line.split(",");
-        return parseFloat(price);
-      });
+describe("setup endpoints: authentication and origin", () => {
+  it("every endpoint answers 401 without a session and 403 for a cross-site request", async () => {
+    const endpoints: Array<[string, string, unknown?]> = [
+      ["GET", "/api/setup/status"], ["POST", "/api/setup/complete"],
+      ["POST", "/api/setup/menu/validate", { csv: MENU_CSV }], ["POST", "/api/setup/menu/import", { csv: MENU_CSV }],
+      ["POST", "/api/setup/recipes/validate", { recipes: [] }], ["POST", "/api/setup/recipes/import", { recipes: [] }],
+      ["POST", "/api/setup/opening-stock/validate", { items: [] }], ["POST", "/api/setup/opening-stock", { outletId: A, items: [] }],
+    ];
+    for (const [method, p, body] of endpoints) {
+      expect((await call(method, p, { body })).status, `${method} ${p}`).toBe(401);
+      if (method === "POST") expect((await call(method, p, { body, token: owner, origin: "https://evil.example" })).status, `${method} ${p} cross-site`).toBe(403);
+    }
+    // The removed duplicate endpoints no longer exist (staff and recipe review use /api/staff and /api/recipes).
+    expect((await call("POST", "/api/setup/staff", { token: owner, body: { staff: [] } })).status).toBe(404);
+    expect((await call("GET", "/api/setup/roles", { token: owner })).status).toBe(404);
+    expect(await counts(orgId)).toMatchObject({ categories: 0, items: 0, recipes: 0, ledger: 0 });
+  });
+});
 
-      items.forEach(price => {
-        expect(price).toBeGreaterThan(0);
-      });
-    });
+describe("menu import", () => {
+  it("validate lists every bad row; an invalid file imports nothing", async () => {
+    const bad = ["category,itemName,price,isVeg", "Mains,Dup Dish,100,true", "Mains,dup dish,110,true", "Mains,Free Dish,0,true", "Mains,Mystery Dish,50,maybe"].join("\n");
+    const v = await call("POST", "/api/setup/menu/validate", { token: owner, body: { csv: bad } });
+    expect(v.status).toBe(200);
+    expect(v.json.data.summary).toEqual({ total: 4, valid: 0, invalid: 4 });
+    expect(v.json.data.invalid.map((r: { row: number }) => r.row)).toEqual([2, 3, 4, 5]);
+    expect(v.json.data.duplicates).toEqual([{ itemName: "Dup Dish", count: 2, rows: [2, 3] }]);
 
-    it("should validate veg/non-veg classification", () => {
-      const items = testMenu.split("\n").map(line => {
-        const [, , , isVeg] = line.split(",");
-        return isVeg === "true" || isVeg === "false";
-      });
+    const header = await call("POST", "/api/setup/menu/validate", { token: owner, body: { csv: "name,cost\nX,1" } });
+    expect([header.status, header.json.error.message]).toEqual([422, expect.stringMatching(/missing column/)]);
 
-      items.forEach(valid => {
-        expect(valid).toBe(true);
-      });
-    });
+    const imp = await call("POST", "/api/setup/menu/import", { token: owner, body: { csv: bad } });
+    expect(imp.status).toBe(422);
+    expect(imp.json.error.details.invalid).toHaveLength(4);
+    expect(await counts(orgId)).toMatchObject({ categories: 0, items: 0 });
   });
 
-  describe("Recipe Management Workflow", () => {
-    it("should create recipe with valid yield", () => {
-      const recipe = {
-        name: testRecipeName,
-        yieldQty: 1,
-        yieldUnit: "portion",
-        description: "Traditional butter chicken curry",
-      };
-
-      expect(recipe.yieldQty).toBeGreaterThan(0);
-      expect(recipe.yieldUnit).toBeTruthy();
-    });
-
-    it("should validate ingredient requirements", () => {
-      const recipe = {
-        name: testRecipeName,
-        ingredients: [
-          { ingredientName: "Chicken", qty: 500, unit: "g" },
-          { ingredientName: "Butter", qty: 100, unit: "g" },
-          { ingredientName: "Cream", qty: 250, unit: "ml" },
-        ],
-      };
-
-      expect(recipe.ingredients.length).toBeGreaterThan(0);
-      recipe.ingredients.forEach(ing => {
-        expect(ing.ingredientName).toBeTruthy();
-        expect(ing.qty).toBeGreaterThan(0);
-        expect(ing.unit).toBeTruthy();
-      });
-    });
-
-    it("should enforce DRAFT status until approval", () => {
-      const recipe = { status: "DRAFT" };
-      expect(recipe.status).toBe("DRAFT");
-    });
-
-    it("should prevent approval of recipes without ingredients", () => {
-      const recipeWithoutIngredients = {
-        name: "Empty Recipe",
-        ingredients: [],
-      };
-
-      const canApprove = recipeWithoutIngredients.ingredients.length > 0;
-      expect(canApprove).toBe(false);
-    });
-
-    it("should allow approval of complete recipes", () => {
-      const completeRecipe = {
-        name: testRecipeName,
-        status: "DRAFT",
-        ingredients: [{ ingredientName: "Chicken", qty: 500, unit: "g" }],
-        yieldQty: 1,
-      };
-
-      const isComplete = completeRecipe.ingredients.length > 0 && completeRecipe.yieldQty > 0;
-      expect(isComplete).toBe(true);
-    });
+  it("needs an org-wide role with menu.manage", async () => {
+    expect((await call("POST", "/api/setup/menu/import", { token: kitchen, body: { csv: MENU_CSV } })).status).toBe(403);
+    expect((await call("POST", "/api/setup/menu/import", { token: manager, body: { csv: MENU_CSV } })).status).toBe(403); // outlet-level manager
+    expect((await counts(orgId)).items).toBe(0);
   });
 
-  describe("Opening Stock Workflow", () => {
-    it("should validate stock item quantities are positive", () => {
-      const items = [
-        { ingredientName: "Chicken", quantity: 50, unit: "kg" },
-        { ingredientName: "Flour", quantity: 100, unit: "kg" },
-      ];
-
-      items.forEach(item => {
-        expect(item.quantity).toBeGreaterThan(0);
-      });
-    });
-
-    it("should reject zero quantities", () => {
-      const invalidItem = { ingredientName: "Sugar", quantity: 0, unit: "kg" };
-      expect(invalidItem.quantity).toBeLessThanOrEqual(0);
-    });
-
-    it("should reject negative quantities", () => {
-      const invalidItem = { ingredientName: "Salt", quantity: -10, unit: "kg" };
-      expect(invalidItem.quantity).toBeLessThanOrEqual(0);
-    });
-
-    it("should support optional cost tracking", () => {
-      const itemWithCost = {
-        ingredientName: "Paneer",
-        quantity: 20,
-        unit: "kg",
-        costPerUnit: 300,
-      };
-
-      const totalValue = itemWithCost.quantity * (itemWithCost.costPerUnit || 0);
-      expect(totalValue).toBe(6000);
-    });
-
-    it("should support optional batch numbers", () => {
-      const itemWithBatch = {
-        ingredientName: "Milk",
-        quantity: 100,
-        unit: "liters",
-        batchNo: "BATCH-20261101-001",
-      };
-
-      expect(itemWithBatch.batchNo).toBeTruthy();
-    });
-
-    it("should calculate total opening stock value", () => {
-      const items = [
-        { ingredientName: "Chicken", quantity: 50, unit: "kg", costPerUnit: 200 },
-        { ingredientName: "Paneer", quantity: 20, unit: "kg", costPerUnit: 300 },
-      ];
-
-      const totalValue = items.reduce((sum, item) => sum + (item.quantity * (item.costPerUnit || 0)), 0);
-      expect(totalValue).toBe(16000);
-    });
+  it("imports categories and items exactly as written; a second import is refused (409) and changes nothing", async () => {
+    const res = await call("POST", "/api/setup/menu/import", { token: owner, body: { csv: MENU_CSV } });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ ok: true, data: { categoriesCreated: 2, categoriesReused: 0, itemsCreated: 3 } });
+    const items = await prisma.menuItem.findMany({ where: { organizationId: orgId }, include: { category: true }, orderBy: { name: "asc" } });
+    expect(items.map((i) => [i.name, i.category?.name, Number(i.price), i.isVeg, Number(i.taxPct), i.description])).toEqual([
+      ["Test Butter Toast", "Mains", 120.5, true, 0, "Toast"],
+      ["Test Onion Rings", "Starters", 99, true, 5, "Crisp rings, with dip"],
+      ["Test Paneer Curry", "Mains", 209, true, 5, "Paneer, gravy"],
+    ]);
+    const before = await counts(orgId);
+    const again = await call("POST", "/api/setup/menu/import", { token: owner, body: { csv: MENU_CSV } });
+    expect(again.status).toBe(409);
+    expect(await counts(orgId)).toEqual(before);
   });
 
-  describe("Setup Completion Workflow", () => {
-    it("should require all steps before completion", () => {
-      const setupState = {
-        menuImported: true,
-        recipesApproved: true,
-        stockImported: true,
-        staffCreated: true,
-      };
-
-      const canComplete =
-        setupState.menuImported &&
-        setupState.recipesApproved &&
-        setupState.stockImported &&
-        setupState.staffCreated;
-
-      expect(canComplete).toBe(true);
-    });
-
-    it("should prevent completion if menu not imported", () => {
-      const setupState = {
-        menuImported: false,
-        recipesApproved: true,
-        stockImported: true,
-        staffCreated: true,
-      };
-
-      const canComplete =
-        setupState.menuImported &&
-        setupState.recipesApproved &&
-        setupState.stockImported &&
-        setupState.staffCreated;
-
-      expect(canComplete).toBe(false);
-    });
-
-    it("should prevent completion if recipes not reviewed", () => {
-      const setupState = {
-        menuImported: true,
-        recipesApproved: false,
-        stockImported: true,
-        staffCreated: true,
-      };
-
-      const canComplete =
-        setupState.menuImported &&
-        setupState.recipesApproved &&
-        setupState.stockImported &&
-        setupState.staffCreated;
-
-      expect(canComplete).toBe(false);
-    });
-
-    it("should prevent completion if stock not imported", () => {
-      const setupState = {
-        menuImported: true,
-        recipesApproved: true,
-        stockImported: false,
-        staffCreated: true,
-      };
-
-      const canComplete =
-        setupState.menuImported &&
-        setupState.recipesApproved &&
-        setupState.stockImported &&
-        setupState.staffCreated;
-
-      expect(canComplete).toBe(false);
-    });
+  it("the committed CodersCafe menu file parses with no invalid rows and keeps full descriptions", () => {
+    const csv = fs.readFileSync(path.join(process.cwd(), "data", "coderscafe-menu.csv"), "utf8");
+    const rows = parseMenuCSV(csv);
+    const result = validateMenuImport(rows);
+    expect(result.summary.invalid).toBe(0);
+    expect(result.duplicates).toEqual([]);
+    expect(result.summary.valid).toBe(rows.length);
+    expect(result.valid.find((i) => i.itemName === "Paneer Butter Masala")?.description).toBe("Paneer 120g, Makhani gravy 250g, Butter 10g, Fresh cream 15ml, Kasuri methi, Coriander");
   });
 
-  describe("Data Integrity", () => {
-    it("should prevent duplicate menu items", () => {
-      const items = testMenu.split("\n").map(line => {
-        const [, name] = line.split(",");
-        return name.toLowerCase();
-      });
+  it.skipIf(pg)("a database failure on a later row rolls back every category and item (SQLite trigger)", async () => {
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER setup_poison_menu_${RUN} BEFORE INSERT ON "MenuItem" WHEN NEW."name" = 'Poison ${RUN}' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`);
+    try {
+      const csv = ["category,itemName,price,isVeg", "Alpha,First Dish,10,true", "Beta,Second Dish,20,false", `Beta,Poison ${RUN},30,true`].join("\n");
+      const res = await call("POST", "/api/setup/menu/import", { token: owner2, body: { csv } });
+      expect(res.status).toBe(500);
+      expect(await counts(org2)).toMatchObject({ categories: 0, items: 0 });
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS setup_poison_menu_${RUN};`);
+    }
+  });
+});
 
-      const itemSet = new Set(items);
-      expect(itemSet.size).toBe(items.length);
-    });
+describe("recipe import, review and approval", () => {
+  const good = [
+    { itemName: "Test Paneer Curry", yieldQty: 1, ingredients: [{ ingredientName: "paneer", qty: 120, unit: "g" }, { ingredientName: "Cream", qty: 15, unit: "ml", wastagePct: 5 }] },
+    { itemName: "test onion rings", yieldQty: 1, yieldUnit: "pc", ingredients: [{ ingredientName: "Onion", qty: 100, unit: "g" }] },
+    { itemName: "Test Butter Toast", yieldQty: 1, estimated: true, foodCost: 12.5, ingredients: [{ ingredientName: "Butter", qty: 10, unit: "g" }] },
+  ];
 
-    it("should prevent duplicate stock entries", () => {
-      const stock = [
-        { ingredientName: "Chicken" },
-        { ingredientName: "Paneer" },
-        { ingredientName: "Chicken" }, // Duplicate
-      ];
+  it("unknown, ambiguous, inactive, cross-organization materials and bad units reject the whole import", async () => {
+    const before = await counts(orgId);
+    const bad = await call("POST", "/api/setup/recipes/import", { token: owner, body: { recipes: [
+      good[0],
+      { itemName: "Test Onion Rings", yieldQty: 1, ingredients: [{ ingredientName: "Dragonfruit", qty: 1, unit: "g" }, { ingredientName: "Salt", qty: 1, unit: "g" }, { ingredientName: "Old Ghee", qty: 1, unit: "g" }, { ingredientName: "Saffron", qty: 1, unit: "g" }] },
+      { itemName: "Test Butter Toast", yieldQty: 1, ingredients: [{ ingredientName: "Butter", qty: 1, unit: "ml" }, { ingredientName: "Paneer", qty: 1, unit: "tsp" }] },
+      { itemName: "No Such Dish", yieldQty: 1, ingredients: [{ ingredientName: "Onion", qty: 1, unit: "g" }] },
+    ] } });
+    expect(bad.status).toBe(422);
+    const errors = bad.json.error.details.errors as Array<{ row: number; error: string }>;
+    expect(errors.map((e) => e.row)).toEqual([2, 3, 4]);
+    expect(errors[0].error).toMatch(/"Dragonfruit": material not found.*"Salt": ambiguous.*"Old Ghee": material is inactive.*"Saffron": material not found/);
+    expect(errors[1].error).toMatch(/"Butter": unit "ml" cannot be converted.*"Paneer": unit "tsp" not found/);
+    expect(errors[2].error).toMatch(/menu item not found/);
+    expect(await counts(orgId)).toEqual(before); // the valid first recipe was not written either
 
-      const names = stock.map(s => s.ingredientName.toLowerCase());
-      const duplicates = names.filter((name, idx) => names.indexOf(name) !== idx);
-      expect(duplicates.length).toBeGreaterThan(0);
-    });
-
-    it("should track state transitions correctly", () => {
-      const stateTransitions = [
-        { state: "MENU_IMPORT", allowed: true },
-        { state: "RECIPE_REVIEW", allowed: true },
-        { state: "STOCK_IMPORT", allowed: true },
-        { state: "SETUP_COMPLETE", allowed: true },
-      ];
-
-      expect(stateTransitions.every(t => t.allowed)).toBe(true);
-    });
-
-    it("should prevent backward transitions", () => {
-      const transitions = [
-        { from: "SETUP_COMPLETE", to: "MENU_IMPORT", allowed: false },
-        { from: "STOCK_IMPORT", to: "MENU_IMPORT", allowed: false },
-      ];
-
-      expect(transitions.every(t => !t.allowed)).toBe(true);
-    });
+    const fmt = await call("POST", "/api/setup/recipes/validate", { token: owner, body: { recipes: [good[0], { ...good[0], itemName: "TEST PANEER CURRY" }, { itemName: "X", yieldQty: 0, ingredients: [] }] } });
+    expect(fmt.json.data.summary).toEqual({ valid: 0, invalid: 3, duplicates: 1 });
   });
 
-  describe("Error Handling", () => {
-    it("should handle invalid CSV gracefully", () => {
-      const invalidCsv = "incomplete,line,with";
-      const lines = invalidCsv.split("\n");
-      expect(lines[0].split(",").length).toBe(3);
-    });
-
-    it("should report missing required fields", () => {
-      const recipe = {
-        name: "Test",
-        // Missing yieldQty and yieldUnit
-      };
-
-      const isValid = "name" in recipe && "yieldQty" in recipe && "yieldUnit" in recipe;
-      expect(isValid).toBe(false);
-    });
-
-    it("should validate outlet exists before import", () => {
-      const outletId = testOutletId;
-      expect(outletId).toBeTruthy();
-      expect(outletId.length).toBeGreaterThan(0);
-    });
+  it("only an org-wide role with recipe.manage may import", async () => {
+    expect((await call("POST", "/api/setup/recipes/import", { token: kitchen, body: { recipes: good } })).status).toBe(403);
+    expect((await call("POST", "/api/setup/recipes/import", { token: manager, body: { recipes: good } })).status).toBe(403);
+    expect((await call("POST", "/api/setup/recipes/import", { token: foreignOwner, body: { recipes: good } })).status).toBe(422); // their org has none of these menu items
+    expect((await counts(orgId)).recipes).toBe(0);
   });
 
-  describe("Idempotency and Retry Safety", () => {
-    it("should handle duplicate menu imports safely", () => {
-      const firstImport = { itemsCreated: 5, timestamp: Date.now() };
-      const secondImport = { itemsCreated: 5, timestamp: Date.now() };
+  it("imports DRAFT versions only; a retry is refused; approval goes through /api/recipes", async () => {
+    const res = await call("POST", "/api/setup/recipes/import", { token: owner, body: { recipes: good } });
+    expect(res.status).toBe(200);
+    expect(res.json.data.importedCount).toBe(3);
+    const versions = await prisma.recipeVersion.findMany({ where: { organizationId: orgId }, include: { lines: true, recipe: { include: { menuItem: true } } } });
+    expect(versions.every((v) => v.status === "DRAFT" && v.approvedAt === null)).toBe(true);
+    const curry = versions.find((v) => v.recipe.menuItem?.name === "Test Paneer Curry")!;
+    expect(curry.lines.map((l) => [Number(l.qty), Number(l.wastagePct)]).sort()).toEqual([[120, 0], [15, 5]]);
+    const toast = versions.find((v) => v.recipe.menuItem?.name === "Test Butter Toast")!;
+    expect([toast.estimated, toast.notes]).toEqual([true, "Source food cost estimate: 12.5"]);
 
-      // Both should report same count, indicating idempotent behavior
-      expect(firstImport.itemsCreated).toBe(secondImport.itemsCreated);
-    });
+    const status = await call("GET", "/api/setup/status", { token: owner });
+    expect(status.json.data).toMatchObject({ recipes: 3, approvedRecipes: 0, draftRecipes: 3 });
 
-    it("should prevent duplicate recipe approvals", () => {
-      const recipe = {
-        id: "recipe-001",
-        status: "APPROVED",
-        approvalCount: 1,
-      };
+    const before = await counts(orgId);
+    const retry = await call("POST", "/api/setup/recipes/import", { token: owner, body: { recipes: [good[0]] } });
+    expect([retry.status, retry.json.error.details.errors[0].error]).toEqual([422, expect.stringMatching(/already has a recipe/)]);
+    expect(await counts(orgId)).toEqual(before);
 
-      expect(recipe.approvalCount).toBe(1);
-    });
+    expect((await call("POST", `/api/recipes/versions/${curry.id}/approve`, { token: kitchen })).status).toBe(403);
+    const ok = await call("POST", `/api/recipes/versions/${curry.id}/approve`, { token: owner });
+    expect([ok.status, ok.json.data.status]).toEqual([200, "APPROVED"]);
+    const blocked = await call("POST", `/api/recipes/versions/${toast.id}/approve`, { token: owner });
+    expect([blocked.status, blocked.json.error.message]).toEqual([422, expect.stringMatching(/estimated quantities/)]);
+    expect((await call("GET", "/api/setup/status", { token: owner })).json.data).toMatchObject({ approvedRecipes: 1, draftRecipes: 2 });
+  });
 
-    it("should handle concurrent stock imports safely", () => {
-      const import1 = { success: true, id: "import-001" };
-      const import2 = { success: true, id: "import-002" };
+  it.skipIf(pg)("a database failure on a later recipe rolls back every recipe, version and line (SQLite trigger)", async () => {
+    const sys = systemContext(orgId, [A]);
+    await createMenuItem(sys, { name: `Rollback One ${RUN}`, price: 10 });
+    await createMenuItem(sys, { name: `Rollback Two ${RUN}`, price: 10 });
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER setup_poison_recipe_${RUN} BEFORE INSERT ON "Recipe" WHEN NEW."name" = 'Rollback Two ${RUN}' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`);
+    try {
+      const before = await counts(orgId);
+      const res = await call("POST", "/api/setup/recipes/import", { token: owner, body: { recipes: [
+        { itemName: `Rollback One ${RUN}`, yieldQty: 1, ingredients: [{ ingredientName: "Onion", qty: 5, unit: "g" }] },
+        { itemName: `Rollback Two ${RUN}`, yieldQty: 1, ingredients: [{ ingredientName: "Onion", qty: 5, unit: "g" }] },
+      ] } });
+      expect(res.status).toBe(500);
+      expect(await counts(orgId)).toEqual(before);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS setup_poison_recipe_${RUN};`);
+    }
+  });
+});
 
-      expect(import1.id).not.toBe(import2.id);
-    });
+describe("opening stock, status and completion", () => {
+  it("opening stock through the setup router posts once and replays without duplicates", async () => {
+    const body = { outletId: A, items: [{ ingredientName: "Paneer", quantity: 5, unit: "kg", costPerUnit: 300 }, { ingredientName: "Cream", quantity: 2000, unit: "ml", costPerUnit: 0.2 }] };
+    const first = await call("POST", "/api/setup/opening-stock", { token: manager, body });
+    expect(first.json.data).toMatchObject({ importedCount: 2, replayedCount: 0, totalValue: "1900.00" });
+    const ledger = (await counts(orgId)).ledger;
+    const replay = await call("POST", "/api/setup/opening-stock", { token: manager, body });
+    expect(replay.json.data).toMatchObject({ importedCount: 0, replayedCount: 2 });
+    expect((await counts(orgId)).ledger).toBe(ledger);
+    expect((await call("POST", "/api/setup/opening-stock", { token: foreignOwner, body })).status).toBe(404);
+  });
+
+  it("status is per organization; only an org-wide owner completes; completion is idempotent and ends the redirect", async () => {
+    const s = await call("GET", "/api/setup/status", { token: owner });
+    expect(s.json.data).toEqual({ setupCompleted: false, menuItems: (await counts(orgId)).items, recipes: 3, approvedRecipes: 1, draftRecipes: 2, openingStockLines: 2 });
+    expect((await call("GET", "/api/setup/status", { token: foreignOwner })).json.data).toMatchObject({ setupCompleted: false, menuItems: 0, openingStockLines: 0 });
+
+    expect(await setupRedirectFor(ownerCtx, "/dashboard")).toBe("/setup?next=%2Fdashboard");
+    expect(await setupRedirectFor(ownerCtx, "/setup")).toBeNull(); // never to itself
+    expect(await setupRedirectFor(ownerCtx, "/master/materials")).toBeNull(); // setup depends on it
+    expect(await setupRedirectFor(ownerCtx, null)).toBeNull(); // no path header: no guess
+    expect(await setupRedirectFor({ ...ownerCtx, roles: ["MANAGER"], orgRoles: [], isOrgWide: false }, "/dashboard")).toBeNull();
+
+    expect((await call("POST", "/api/setup/complete", { token: manager })).status).toBe(403);
+    expect((await call("POST", "/api/setup/complete", { token: kitchen })).status).toBe(403);
+    expect((await prisma.organization.findUniqueOrThrow({ where: { id: orgId } })).setupCompleted).toBe(false);
+
+    const done = await call("POST", "/api/setup/complete", { token: owner });
+    expect(done.json).toEqual({ ok: true, data: { setupCompleted: true, changed: true } });
+    expect((await call("POST", "/api/setup/complete", { token: owner })).json.data).toEqual({ setupCompleted: true, changed: false });
+    expect(await prisma.auditLog.count({ where: { organizationId: orgId, entityType: "OrganizationSetup" } })).toBe(1);
+    expect((await call("GET", "/api/setup/status", { token: owner })).json.data.setupCompleted).toBe(true);
+    expect(await setupRedirectFor(ownerCtx, "/dashboard")).toBeNull();
+    expect((await prisma.organization.findUniqueOrThrow({ where: { id: foreignOrg } })).setupCompleted).toBe(false);
+  });
+});
+
+describe("the setup screen's API client against the real handlers", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  /** The browser sends the session cookie itself; here the stub adds it and hands the request to the route handler. */
+  const as = (token: string) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      return dispatch(url, { method: init?.method ?? "GET", headers: { ...(init?.headers as Record<string, string>), cookie: `${SESSION_COOKIE}=${token}` }, body: init?.body as string | undefined });
+    }) as typeof fetch;
+  };
+
+  it("unwraps { ok, data } and turns a 422 into per-row errors the screen lists", async () => {
+    as(owner);
+    const status = await api<SetupStatus>("/api/setup/status");
+    expect(status).toMatchObject({ setupCompleted: true, menuItems: (await counts(orgId)).items });
+
+    const items = stockPayload([
+      { ingredientName: "Onion", quantity: "3", unit: "kg", costPerUnit: "", batchNo: "" },
+      { ingredientName: "Nope", quantity: "1", unit: "kg", costPerUnit: "2.5", batchNo: " B1 " },
+      { ingredientName: "", quantity: "", unit: "", costPerUnit: "", batchNo: "" }, // an empty row is dropped
+    ]);
+    expect(items).toEqual([{ ingredientName: "Onion", quantity: 3, unit: "kg" }, { ingredientName: "Nope", quantity: 1, unit: "kg", costPerUnit: 2.5, batchNo: "B1" }]);
+    const err = await api("/api/setup/opening-stock", { method: "POST", body: { outletId: A, items } }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(422);
+    expect(rowErrorsOf(err)).toEqual([{ row: 2, ingredientName: "Nope", error: "material not found in inventory" }]);
+
+    const menuErr = await api("/api/setup/menu/import", { method: "POST", body: { csv: "category,itemName,price,isVeg\nX,Y,0,true" } }).catch((e) => e);
+    expect(rowErrorsOf(menuErr)).toEqual([expect.objectContaining({ row: 2, error: expect.stringMatching(/price must be a positive number/) })]);
+
+    as(kitchen);
+    const forbidden: unknown = await api("/api/setup/complete", { method: "POST" }).catch((e: unknown) => e);
+    expect(forbidden).toBeInstanceOf(ApiError);
+    expect([(forbidden as ApiError).status, rowErrorsOf(forbidden)]).toEqual([403, []]);
   });
 });

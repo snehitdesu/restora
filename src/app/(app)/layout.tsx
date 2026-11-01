@@ -16,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Return path for an expired / revoked session (set by middleware, validated here).
   const { shell, ctx } = await requireShell(safeReturnPath((await headers()).get(PATH_HEADER)));
   // Check if setup is required (Owner-only redirect)
-  await checkSetupRequired(ctx, (await headers()).get("x-pathname") || "/dashboard");
+  await checkSetupRequired(ctx, (await headers()).get(PATH_HEADER));
   const unread = await unreadCount(prisma, ctx).catch(() => null);
   return (
     <ToastProvider>

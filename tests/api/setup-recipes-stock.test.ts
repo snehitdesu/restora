@@ -14,41 +14,11 @@ import { SESSION_COOKIE } from "@/constants/auth";
 import { type AccessContext, ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { currentQuantity, getAvgCost } from "@/server/services/inventory";
 import { importOpeningStock, validateStockImport, type StockImportItem } from "@/server/services/stockImport";
-import * as OpeningStockRoute from "@/app/api/setup/opening-stock/[[...path]]/route";
+import * as SetupRoute from "@/app/api/setup/[[...path]]/route";
 import { num } from "@/domain/money";
 
-describe("Recipe Setup API", () => {
-  it("should validate recipe yield requirements", () => {
-    const recipeData = {
-      name: "Test Recipe",
-      yieldQty: 1,
-      yieldUnit: "portion",
-      ingredients: [
-        { ingredientName: "Flour", qty: 100, unit: "g" },
-        { ingredientName: "Water", qty: 50, unit: "ml" },
-      ],
-    };
-
-    expect(recipeData.yieldQty).toBeGreaterThan(0);
-    expect(recipeData.yieldUnit).toBeTruthy();
-    expect(recipeData.ingredients.length).toBeGreaterThan(0);
-  });
-
-  it("should reject invalid yields", () => {
-    const invalidYield = -5;
-    expect(invalidYield).toBeLessThanOrEqual(0);
-  });
-
-  it("should validate ingredient quantities", () => {
-    const ingredients = [
-      { ingredientName: "Salt", qty: 5, unit: "g" },
-      { ingredientName: "Sugar", qty: -10, unit: "g" }, // Invalid
-    ];
-
-    const validIngredients = ingredients.filter(i => i.qty > 0);
-    expect(validIngredients.length).toBe(1);
-  });
-});
+// (The former "Recipe Setup API" block only compared literals; recipe import is
+// tested against the database in tests/integration/setup-complete-workflow.test.ts.)
 
 describe("Opening Stock Setup API", () => {
   it("should validate positive quantities", () => {
@@ -350,7 +320,8 @@ async function call(path: string, opts: { token?: string; body?: unknown; origin
   if (opts.token) headers.cookie = `${SESSION_COOKIE}=${opts.token}`;
   if (opts.origin) headers.origin = opts.origin;
   const req = new NextRequest(new URL(`http://localhost/api/setup/opening-stock/${path}`), { method: "POST", headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
-  const res = await (OpeningStockRoute as unknown as Mod).POST(req, { params: Promise.resolve({ path: path ? path.split("/") : undefined }) });
+  const segs = ["opening-stock", ...(path ? path.split("/") : [])];
+  const res = await (SetupRoute as unknown as Mod).POST(req, { params: Promise.resolve({ path: segs }) });
   return { status: res.status, json: await res.json().catch(() => null) };
 }
 async function session(org: string, r: string, outlet: string | null) {
@@ -379,13 +350,13 @@ describe("POST /api/setup/opening-stock (route, database-backed)", () => {
 
     const ok = await call("", { token: manager, body });
     expect(ok.status).toBe(200);
-    expect(ok.json).toMatchObject({ success: true, importedCount: 1, replayedCount: 0, totalValue: "160.00" });
-    expect((await call("", { token: manager, body })).json).toMatchObject({ importedCount: 0, replayedCount: 1 });
+    expect(ok.json).toMatchObject({ ok: true, data: { importedCount: 1, replayedCount: 0, totalValue: "160.00" } });
+    expect((await call("", { token: manager, body })).json.data).toMatchObject({ importedCount: 0, replayedCount: 1 });
     expect(await qty(A, basil)).toBe(2);
 
     const v = await call("validate", { token: manager, body: { items: [{ ingredientName: "X", quantity: 0, unit: "kg" }] } });
     expect(v.status).toBe(200);
-    expect(v.json.summary).toEqual({ valid: 0, invalid: 1 });
+    expect(v.json.data.summary).toEqual({ valid: 0, invalid: 1 });
     expect((await call("validate", { body: { items: [] } })).status).toBe(401);
   });
 });

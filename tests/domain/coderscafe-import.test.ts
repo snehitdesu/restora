@@ -54,7 +54,7 @@ Beverages,Lemon/Peach Iced Tea,110,true,Iced tea with fruit flavors`;
 
 describe("CodersCafe Menu & Recipe Import", () => {
   it("should parse CodersCafe menu CSV", () => {
-    const items = parseMenuCSV(CODERSCAFE_MENU_CSV);
+    const items = validateMenuImport(parseMenuCSV(CODERSCAFE_MENU_CSV)).valid;
 
     expect(items.length).toBeGreaterThan(0);
     expect(items).toContainEqual(
@@ -95,7 +95,7 @@ describe("CodersCafe Menu & Recipe Import", () => {
   });
 
   it("should maintain data integrity in parsed CSV", () => {
-    const items = parseMenuCSV(CODERSCAFE_MENU_CSV);
+    const items = validateMenuImport(parseMenuCSV(CODERSCAFE_MENU_CSV)).valid;
 
     items.forEach((item) => {
       expect(item.price).toBeGreaterThanOrEqual(0);

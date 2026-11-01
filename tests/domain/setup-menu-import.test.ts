@@ -39,8 +39,8 @@ describe("Menu Import & CSV Parsing", () => {
 
   it("should detect duplicate items", () => {
     const items = [
-      { categoryName: "App", itemName: "Rings", price: 99 },
-      { categoryName: "App", itemName: "Rings", price: 100 },
+      { categoryName: "App", itemName: "Rings", price: 99, isVeg: true },
+      { categoryName: "App", itemName: "Rings", price: 100, isVeg: true },
     ];
     const result = validateMenuImport(items);
     expect(result.duplicates).toHaveLength(1);
@@ -51,7 +51,7 @@ describe("Menu Import & CSV Parsing", () => {
     const csv = `category,item,price,isVeg
 Appetizers,Onion Rings,99,true
 Appetizers,Fries,85,true`;
-    const items = parseMenuCSV(csv);
+    const items = validateMenuImport(parseMenuCSV(csv)).valid;
     expect(items).toHaveLength(2);
     expect(items[0].itemName).toBe("Onion Rings");
     expect(items[0].price).toBe(99);
@@ -72,6 +72,7 @@ Appetizers\tOnion Rings\t99\ttrue`;
         categoryName: "App",
         itemName: "Rings",
         price: 99,
+        isVeg: false,
         gstPercent: 18,
       },
     ];
@@ -82,7 +83,7 @@ Appetizers\tOnion Rings\t99\ttrue`;
 
 describe("CodersCafe Menu Compatibility", () => {
   it("should validate CodersCafe menu format", () => {
-    const codersCafeItems: MenuImportItem[] = [
+    const codersCafeItems: Array<Omit<MenuImportItem, "gstPercent">> = [
       {
         categoryName: "Appetizers",
         itemName: "Crisp Cajun Onion Rings",

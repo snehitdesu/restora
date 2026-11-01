@@ -101,6 +101,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/anomalies", label: "Anomalies", icon: "alert", permission: "anomaly.view", section: "Insights", description: "Detected operational anomalies" },
   { href: "/notifications", label: "Notifications", icon: "bell", section: "Insights", description: "Your notifications" },
 
+  { href: "/setup", label: "Restaurant setup", icon: "sliders", permission: "org.manage", section: "Admin", description: "Onboarding: menu, recipe drafts and approval, opening stock, completion" },
   { href: "/settings/organization", label: "Organization", icon: "building", anyOf: ["org.manage", "outlet.manage"], section: "Admin", description: "Organization profile" },
   { href: "/settings/outlets", label: "Outlets", icon: "store", anyOf: ["org.manage", "outlet.manage"], section: "Admin", description: "Outlets" },
   { href: "/settings/purchasing", label: "Purchasing rules", icon: "sliders", permission: "org.manage", section: "Admin", description: "Who approves a purchase order, by its size: automatic below one amount, two approvers above another" },

@@ -1,117 +1,67 @@
 /**
- * Setup and onboarding API routes
+ * Setup / onboarding API (one router for every /api/setup/* endpoint).
+ *
+ *   GET  /api/setup/status                    what exists + setupCompleted
+ *   POST /api/setup/complete                  owner marks setup complete (org.manage, org-wide)
+ *   POST /api/setup/menu/validate             { csv }                 format check, no writes
+ *   POST /api/setup/menu/import               { csv }                 all-or-nothing, empty menu only
+ *   POST /api/setup/recipes/validate          { recipes }             format check, no writes
+ *   POST /api/setup/recipes/import            { recipes }             all-or-nothing, DRAFT versions only
+ *   POST /api/setup/opening-stock/validate    { items }               format check, no writes
+ *   POST /api/setup/opening-stock             { outletId, items }     all-or-nothing ledger import
+ *
+ * Shared router: session (401), same-origin check, JSON bounds, outletId in
+ * the caller's organization (404), error mapping (422 with details, 403, 409),
+ * and the standard `{ ok, data }` envelope. Each service enforces its own
+ * permission. Staff creation, recipe review and approval deliberately use the
+ * existing /api/staff (step-up re-auth) and /api/recipes endpoints.
  */
-import { createRouter } from "@/server/api/createRouter";
-import { prisma } from "@/server/db/client";
-import { isSetupComplete, completeSetup } from "@/server/services/setup";
-import { importMenu, validateMenuImport, parseMenuCSV } from "@/server/services/menuImport";
-import { createStaff, roleMatrix } from "@/server/services/staff";
 import { z } from "zod";
+import { createRouter } from "@/server/api/router";
+import { assertCan } from "@/server/auth/rbac";
+import { prisma } from "@/server/db/client";
+import { setupStatus, completeSetup } from "@/server/services/setup";
+import { importMenu, parseMenuCSV, validateMenuImport, MAX_MENU_ROWS } from "@/server/services/menuImport";
+import { importRecipes, validateRecipeImport, MAX_RECIPES_PER_IMPORT } from "@/server/services/recipeImport";
+import { importOpeningStock, validateStockImport, MAX_OPENING_STOCK_ROWS } from "@/server/services/stockImport";
+import { ValidationError } from "@/server/db/scope";
+
+export const runtime = "nodejs";
+
+const csvBody = z.object({ csv: z.string().min(1, "Menu CSV is required").max(1_000_000) });
+const recipesBody = z.object({ recipes: z.array(z.unknown()).max(MAX_RECIPES_PER_IMPORT) });
+const stockBody = z.object({ items: z.array(z.unknown()).max(MAX_OPENING_STOCK_ROWS) });
 
 export const { GET, POST } = createRouter([
-  // GET /api/setup/status — check if setup is complete
-  {
-    method: "GET",
-    path: "status",
-    handler: async ({ ctx }) => {
-      const complete = await isSetupComplete(prisma, ctx.organizationId);
-      return { setupCompleted: complete };
-    },
-  },
+  { method: "GET", path: "status", handler: ({ ctx }) => setupStatus(prisma, ctx) },
+  { method: "POST", path: "complete", handler: ({ ctx }) => completeSetup(ctx, prisma) },
 
-  // POST /api/setup/complete — mark setup as complete (requires OWNER)
   {
-    method: "POST",
-    path: "complete",
-    handler: async ({ ctx }) => {
-      await completeSetup(ctx, prisma);
-      return { setupCompleted: true };
-    },
-  },
-
-  // POST /api/setup/menu/validate — validate menu CSV import
-  {
-    method: "POST",
-    path: "menu/validate",
+    method: "POST", path: "menu/validate",
     handler: async ({ ctx, body }) => {
-      const payload = z.object({ csv: z.string() }).parse(body);
-      const items = parseMenuCSV(payload.csv);
-      const result = validateMenuImport(items);
-      return result;
+      assertCan(ctx, "menu.manage");
+      const rows = parseMenuCSV(csvBody.parse(body).csv);
+      if (rows.length > MAX_MENU_ROWS) throw new ValidationError(`At most ${MAX_MENU_ROWS} menu rows per import`);
+      return validateMenuImport(rows);
     },
   },
+  { method: "POST", path: "menu/import", handler: ({ ctx, body }) => importMenu(ctx, body, prisma) },
 
-  // POST /api/setup/menu/import — import menu items
   {
-    method: "POST",
-    path: "menu/import",
+    method: "POST", path: "recipes/validate",
     handler: async ({ ctx, body }) => {
-      const payload = z.object({ csv: z.string(), outletId: z.string() }).parse(body);
-
-      // Parse and validate
-      const items = parseMenuCSV(payload.csv);
-      const validation = validateMenuImport(items);
-
-      if (validation.invalid.length > 0) {
-        return { error: `${validation.invalid.length} invalid rows`, invalid: validation.invalid };
-      }
-
-      if (validation.duplicates.length > 0) {
-        return { error: "Duplicate menu items found", duplicates: validation.duplicates };
-      }
-
-      // Import
-      const result = await importMenu(ctx, payload.outletId, validation.valid);
-      return result;
+      assertCan(ctx, "recipe.manage");
+      return validateRecipeImport(recipesBody.parse(body).recipes);
     },
   },
+  { method: "POST", path: "recipes/import", handler: ({ ctx, body }) => importRecipes(ctx, body, prisma) },
 
-  // GET /api/setup/roles — get available roles for staff assignment during setup
   {
-    method: "GET",
-    path: "roles",
-    handler: async ({ ctx }) => {
-      return roleMatrix(ctx);
-    },
-  },
-
-  // POST /api/setup/staff — create staff members during onboarding
-  {
-    method: "POST",
-    path: "staff",
+    method: "POST", path: "opening-stock/validate",
     handler: async ({ ctx, body }) => {
-      const payload = z.object({
-        staff: z.array(
-          z.object({
-            email: z.string().email(),
-            name: z.string().min(1),
-            role: z.string(),
-            phone: z.string().optional(),
-            outletId: z.string().optional(),
-          })
-        ),
-      }).parse(body);
-
-      const results = [];
-      for (const staffMember of payload.staff) {
-        try {
-          const created = await createStaff(ctx, staffMember);
-          results.push({
-            success: true,
-            email: staffMember.email,
-            userId: created.id,
-            setupLink: created.setup?.token ? `${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/set-password#token=${created.setup.token}` : null,
-          });
-        } catch (err) {
-          results.push({
-            success: false,
-            email: staffMember.email,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-
-      return { staffCreated: results.filter(r => r.success).length, total: payload.staff.length, results };
+      assertCan(ctx, "inventory.view");
+      return validateStockImport(stockBody.parse(body).items);
     },
   },
+  { method: "POST", path: "opening-stock", handler: ({ ctx, body }) => importOpeningStock(ctx, body, prisma) },
 ]);

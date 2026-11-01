@@ -22,6 +22,8 @@ export const PROTECTED_PAGES = [
   "/reservations", "/tables", "/menu", "/recipes", "/inventory", "/procurement", "/master", "/customers",
   "/staff", "/finance", "/analytics", "/reports", "/exports", "/anomalies", "/notifications", "/settings", "/audit",
   "/account",
+  // Owner onboarding (lib/auth/setupCheck.ts sends an owner here until setup is complete).
+  "/setup",
 ];
 
 // A linked desktop calls hosted APIs (e.g. /api/payments for a cloud order) with its device token as
@@ -64,6 +66,6 @@ export const config = {
     "/api/:path*", "/dashboard/:path*", "/pos/:path*", "/kitchen/:path*", "/captain/:path*", "/manager/:path*",
     "/reservations/:path*", "/tables/:path*", "/menu/:path*", "/recipes/:path*", "/inventory/:path*", "/procurement/:path*", "/master/:path*", "/customers/:path*",
     "/staff/:path*", "/finance/:path*", "/analytics/:path*", "/reports/:path*", "/exports/:path*", "/anomalies/:path*", "/notifications/:path*", "/settings/:path*", "/audit/:path*",
-    "/account/:path*",
+    "/account/:path*", "/setup/:path*",
   ],
 };
