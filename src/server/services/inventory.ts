@@ -457,7 +457,7 @@ const openingSchema = z.object({
   outletId: z.string().min(1),
   note: z.string().trim().max(500).optional(),
   lines: z
-    .array(z.object({ materialId: z.string().min(1), qty: z.number().positive().max(1_000_000_000), rate: z.number().nonnegative().max(100_000_000), unitId: z.string().optional() }).strict())
+    .array(z.object({ materialId: z.string().min(1), qty: z.number().positive().max(1_000_000_000), rate: z.number().nonnegative().max(100_000_000), unitId: z.string().optional(), batchNo: z.string().trim().min(1).max(100).optional() }).strict())
     .min(1)
     .max(500),
 }).strict();
@@ -467,7 +467,7 @@ const openingSchema = z.object({
  * a material with NO movement at the outlet yet (later corrections go through
  * an adjustment or a stock count). The ledger sourceRef `opening:<outlet>:<material>`
  * makes it at most once per material, even under concurrency; an exact retry is
- * a no-op, a different quantity/rate for an already-opened material is refused.
+ * a no-op, a different quantity/rate/batch number for an already-opened material is refused.
  * Quantity and rate may be given in a purchase unit; they are posted in the base unit.
  */
 export async function recordOpeningStock(ctx: AccessContext, input: z.input<typeof openingSchema>, db: Client = prisma) {
@@ -483,7 +483,7 @@ export async function recordOpeningStock(ctx: AccessContext, input: z.input<type
       const sourceRef = `opening:${data.outletId}:${l.materialId}`;
       const prior = await tx.inventoryLedger.findUnique({ where: { sourceRef } });
       if (prior) {
-        if (!D(prior.qty).eq(base.qty) || !money(prior.rate).eq(money(base.rate!))) throw new ValidationError(`Opening stock for material ${l.materialId} was already posted with different values; use a stock adjustment`);
+        if (!D(prior.qty).eq(base.qty) || !money(prior.rate).eq(money(base.rate!)) || (prior.batchNo ?? null) !== (l.batchNo ?? null)) throw new ValidationError(`Opening stock for material ${l.materialId} was already posted with different values; use a stock adjustment`);
         posted.push({ materialId: l.materialId, qty: prior.qty.toString(), rate: prior.rate.toString(), replayed: true });
         continue;
       }
@@ -491,7 +491,7 @@ export async function recordOpeningStock(ctx: AccessContext, input: z.input<type
       if (moved > 0) throw new ValidationError(`Material ${l.materialId} already has stock movements at this outlet; use a stock adjustment or a stock count`);
       const row = await appendLedger(tx, ctx, {
         outletId: data.outletId, materialId: l.materialId, unitId: base.baseUnitId, magnitude: base.qty, rate: base.rate,
-        txnType: "OPENING_BALANCE", sourceType: "MANUAL", sourceRef, note: data.note ?? "Opening stock",
+        txnType: "OPENING_BALANCE", sourceType: "MANUAL", sourceRef, batchNo: l.batchNo, note: data.note ?? "Opening stock",
       });
       posted.push({ materialId: l.materialId, qty: row.qty.toString(), rate: row.rate.toString(), replayed: false });
     }
