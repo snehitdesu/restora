@@ -104,7 +104,8 @@ async function createDemoUsers(tx: Tx, organizationId: string, outletId: string,
 }
 
 async function build(tx: Tx, password: string): Promise<{ organizationId: string; outletId: string }> {
-  const org = await tx.organization.create({ data: { name: DEMO_CAFE.orgName, currency: DEMO_CAFE.currency, timezone: DEMO_CAFE.timezone } });
+  // Fully configured below (menu, recipes, opening stock, staff): set up, so the owner is not sent to /setup (lib/auth/setupCheck.ts).
+  const org = await tx.organization.create({ data: { name: DEMO_CAFE.orgName, currency: DEMO_CAFE.currency, timezone: DEMO_CAFE.timezone, setupCompleted: true } });
   const outlet = await tx.outlet.create({ data: { organizationId: org.id, code: DEMO_CAFE.outletCode, name: DEMO_CAFE.outletName, currency: DEMO_CAFE.currency, timezone: DEMO_CAFE.timezone, invoiceSeries: DEMO_CAFE.invoiceSeries, openTime: "07:00", closeTime: "23:00" } });
   // Kitchen tickets route by station name. No departments: sales then draw on the outlet's stock (where opening stock lands).
   for (const name of ["KITCHEN", "BAR"]) await tx.kitchenStation.create({ data: { organizationId: org.id, outletId: outlet.id, name, kind: name } });

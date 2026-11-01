@@ -74,10 +74,10 @@ export function SearchPalette() {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} aria-label="Search (Ctrl+K)" aria-haspopup="dialog"
+      <button type="button" onClick={() => setOpen(true)} aria-keyshortcuts="Control+K" aria-haspopup="dialog"
         className="inline-flex h-9 items-center gap-2 rounded-md border border-ink-300 bg-paper px-2.5 text-sm text-ink-500 transition-colors hover:border-ink-400 hover:text-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500">
         <Icon name="search" className="h-4 w-4" />
-        <span className="hidden md:inline">Search</span>
+        <span className="sr-only md:not-sr-only">Search</span>
         <kbd className="hidden rounded border border-ink-200 bg-ink-50 px-1 font-mono text-[10px] text-ink-500 md:inline">Ctrl K</kbd>
       </button>
       <Dialog open={open} onClose={close} title="Search" size="lg">

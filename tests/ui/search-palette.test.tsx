@@ -68,7 +68,7 @@ describe("SearchPalette", () => {
     await userEvent.click(await within(dlg).findByRole("option", { name: /Zoya Rao/ }).then((o) => within(o).getByRole("button")));
     expect(push).toHaveBeenCalledWith("/customers/c2");
 
-    await userEvent.click(screen.getByRole("button", { name: /Search \(Ctrl\+K\)/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Search Ctrl K" }));
     const again = await screen.findByRole("dialog", { name: "Search" });
     expect(within(again).getByRole("combobox")).toHaveValue(""); // cleared when it closed
     await userEvent.keyboard("{Escape}");
@@ -78,7 +78,7 @@ describe("SearchPalette", () => {
   it("says when nothing matches and shows the server's error without crashing", async () => {
     state.routes = { "GET /api/search": () => ({ q: "nope", groups: [] }) };
     render(<SearchPalette />);
-    await userEvent.click(screen.getByRole("button", { name: /Search \(Ctrl\+K\)/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Search Ctrl K" }));
     const dlg = await screen.findByRole("dialog", { name: "Search" });
     await userEvent.type(within(dlg).getByRole("combobox"), "nope");
     expect(await within(dlg).findByText(/Nothing matches “nope”/)).toBeInTheDocument();

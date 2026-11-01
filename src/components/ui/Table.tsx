@@ -86,7 +86,7 @@ export function Pager({ page, hasPrev, hasNext, prev, next }: { page: number; ha
   return (
     <nav aria-label="Pagination" className="mt-2 flex items-center justify-end gap-2 text-sm">
       <Button size="sm" onClick={prev} disabled={!hasPrev} aria-label="Previous page">
-        <Icon name="chevronLeft" /> Prev
+        <Icon name="chevronLeft" /> Previous
       </Button>
       <span className="tabular-nums text-ink-500">Page {page}</span>
       <Button size="sm" onClick={next} disabled={!hasNext} aria-label="Next page">

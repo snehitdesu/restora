@@ -236,12 +236,13 @@ export function GuestOrderScreen({ orderId }: { orderId: string }) {
       <header className="sf-top">
         <div className="sf-wrap">
           {menuToken ? (
-            <a href={`/t/${encodeURIComponent(menuToken)}`} className="sf-logo" aria-label={`${bill.restaurant.name} — menu`}>
+            <a href={`/t/${encodeURIComponent(menuToken)}`} className="sf-logo">
               <LogoMark name={bill.restaurant.name} code={brand.codeAccents} />
               <span className="sf-logo-text">
                 <span className="sf-logo-name">{bill.restaurant.name}</span>
                 <span className="sf-logo-sub">{brand.strap ?? bill.restaurant.outletName}</span>
               </span>
+              <span className="sr-only"> — menu</span>
             </a>
           ) : (
             <span className="sf-logo">

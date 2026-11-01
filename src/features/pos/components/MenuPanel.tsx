@@ -80,7 +80,7 @@ export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel(
                     type="button"
                     disabled={!ok}
                     onClick={() => onPick(item)}
-                    aria-label={`${item.name}, ${formatMoney(item.effectivePrice)}${ok ? "" : item.offered ? ", sold out" : ", not offered here"}`}
+                    aria-label={`${item.name}, ${formatMoney(item.effectivePrice)}${ok ? (needsConfiguration(item) ? ", options" : "") : item.offered ? ", sold out" : ", not offered here"}`}
                     className="flex h-24 w-full flex-col justify-between rounded-lg border border-ink-200 bg-paper p-2.5 text-left shadow-xs transition-colors hover:border-brand-500 hover:bg-brand-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:bg-ink-100 disabled:opacity-60"
                   >
                     <span className="flex items-start gap-1.5">
@@ -89,7 +89,7 @@ export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel(
                     </span>
                     <span className="flex items-center justify-between text-xs">
                       <span className="font-semibold tabular-nums text-ink-700">{formatMoney(item.effectivePrice)}</span>
-                      {!ok ? <span className="font-medium text-bad-500">{item.offered ? "Sold out" : "N/A"}</span> : needsConfiguration(item) ? <span className="text-ink-500">Options</span> : null}
+                      {!ok ? <span className="font-medium text-bad-500">{item.offered ? "Sold out" : "Not offered"}</span> : needsConfiguration(item) ? <span className="text-ink-500">Options</span> : null}
                     </span>
                   </button>
                 </li>

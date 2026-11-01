@@ -44,12 +44,14 @@ export function TopBar({ onMyOrders }: { onMyOrders?: () => void }) {
   return (
     <header className="sf-top">
       <div className="sf-wrap">
-        <Link href={base} className="sf-logo" aria-label={`${data.restaurant.name} — home`}>
+        {/* Named by its visible text (WCAG 2.5.3 label in name); the destination is added for screen readers. */}
+        <Link href={base} className="sf-logo">
           <LogoMark name={data.restaurant.name} code={brand.codeAccents} />
           <span className="sf-logo-text">
             <span className="sf-logo-name">{data.restaurant.name}</span>
             <span className="sf-logo-sub">{brand.strap ?? (data.restaurant.outletName !== data.restaurant.name ? data.restaurant.outletName : "Table ordering")}</span>
           </span>
+          <span className="sr-only"> — home</span>
         </Link>
         <nav className="sf-top-nav" aria-label="Site">
           <Link href={`${base}#menu`}>Menu</Link>

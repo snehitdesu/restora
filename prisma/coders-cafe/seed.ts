@@ -144,7 +144,8 @@ export async function seedCodersCafe(db: PrismaClient, opts: { reset?: boolean; 
     // The audit trail and the ledger refuse deletion (src/server/db/appendOnly.ts); rebuilding the demo café is the one deliberate exception.
     await withAppendOnlyGuardsOff(db, () => deleteOrganizationData(db, existing.id));
   }
-  const org = await db.organization.create({ data: { name: CAFE.orgName, currency: CAFE.currency, timezone: CAFE.timezone } });
+  // The seed builds the whole menu, tables and staff: the cafe is set up, so its owner is not sent to /setup (lib/auth/setupCheck.ts).
+  const org = await db.organization.create({ data: { name: CAFE.orgName, currency: CAFE.currency, timezone: CAFE.timezone, setupCompleted: true } });
   const outlet = await db.outlet.create({ data: { organizationId: org.id, code: CAFE.outletCode, name: CAFE.outletName, currency: CAFE.currency, timezone: CAFE.timezone, invoiceSeries: CAFE.invoiceSeries } });
   await db.department.create({ data: { organizationId: org.id, outletId: outlet.id, name: "Kitchen", kind: "KITCHEN" } });
   await db.kitchenStation.create({ data: { organizationId: org.id, outletId: outlet.id, name: "KITCHEN", kind: "KITCHEN" } });

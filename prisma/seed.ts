@@ -100,7 +100,8 @@ async function main() {
 
   // ---------------- A. Organization + outlets ----------------
   const org = await prisma.organization.create({
-    data: { name: "Aharos Demo Restaurant Group", legalName: "Aharos Foods Pvt Ltd", gstin: "36ABCDE1234F1Z1", currency: "INR", timezone: "Asia/Kolkata" },
+    // Fully configured below (menu, recipes, stock, staff): the owner goes straight to the dashboard, not onboarding (lib/auth/setupCheck.ts).
+    data: { name: "Aharos Demo Restaurant Group", legalName: "Aharos Foods Pvt Ltd", gstin: "36ABCDE1234F1Z1", currency: "INR", timezone: "Asia/Kolkata", setupCompleted: true },
   });
   const orgId = org.id;
 

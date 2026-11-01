@@ -97,18 +97,21 @@ test.describe("customer storefront", () => {
       await expect(g.getByText("Prices and GST confirmed by the café just now.")).toBeVisible();
       await expect(g.getByTestId("cart-total")).toHaveText(money(336));
 
-      // Wait for the quote response to ensure the guest page is in sync before we change the menu.
-      // This prevents a race where the price change happens and reloads immediately before the page
-      // fetches a new quote, so it never detects the price difference.
-      const quoteResponse = g.waitForResponse((r) => r.url().endsWith("/quote") && r.ok());
-
-      // The café changes the chai price and runs out of paneer tikka at this outlet.
+      // The café changes the chai price and runs out of paneer tikka at this outlet. The open page
+      // does not poll: nothing reaches it until it asks the server again.
       expect((await apiCall(manager, "POST", `/api/menu/outlets/${outlet.id}/items/${chai.id}`, { price: 45 })).status).toBe(200);
       expect((await apiCall(manager, "POST", `/api/menu/outlets/${outlet.id}/items/${tikka.id}`, { soldOut: true })).status).toBe(200);
 
-      // Ensure there is a new quote being fetched before reloading.
-      await quoteResponse;
+      // Reloading restores this phone's cart (still at the old ₹40) and the cart page asks the
+      // server to price it (POST /api/qr/t/:token/quote). That answer is the authority.
+      const requote = g.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/qr/t/${token}/quote`);
       await g.reload();
+      const res = await requote;
+      expect(res.status()).toBe(200);
+      const { data: q } = (await res.json()) as { data: { allAvailable: boolean; lines: Array<{ ok: boolean; menuItemId?: string; unitPrice?: string }> } };
+      expect(q.allAvailable).toBe(false);
+      expect(Number(q.lines.find((l) => l.ok && l.menuItemId === chai.id)?.unitPrice)).toBe(45);
+      expect(q.lines.filter((l) => !l.ok).map((l) => l.menuItemId)).toEqual([tikka.id]);
       await expect(g.getByText(/The café changed the price of Masala Chai/)).toBeVisible();
       await expect(g.getByRole("alert").filter({ hasText: "isn't available" })).toBeVisible();
       await expect(g.getByText(/Paneer Tikka is sold out/)).toBeVisible();
