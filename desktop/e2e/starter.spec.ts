@@ -79,6 +79,10 @@ async function login(page: Page, email: string, password: string) {
 /** Onboarding (lib/auth/setupCheck.ts): an owner whose restaurant is not set up is sent to /setup; "Complete setup" ends it. */
 async function completeOnboarding(page: Page) {
   await expect(page).toHaveURL(/\/setup(\?|$)/);
+  // The setup screen is a step-by-step wizard opening on "1. Menu"; completion lives on its last step.
+  const finish = page.getByRole("tablist", { name: "Setup steps" }).getByRole("tab", { name: "5. Finish" });
+  await finish.click();
+  await expect(finish).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Complete setup" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole("button", { name: "Complete setup" })).toHaveCount(0);

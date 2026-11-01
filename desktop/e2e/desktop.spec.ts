@@ -128,6 +128,10 @@ test("first run: setup wizard initializes the local database and owner", async (
     // (POST /api/setup/complete, audited) opens the dashboard. Later tests sign in straight to /dashboard.
     await signIn(page, OWNER.email, OWNER.password);
     await expect(page).toHaveURL(/\/setup\?next=%2Fdashboard$/);
+    // The setup screen is a step-by-step wizard opening on "1. Menu"; completion lives on its last step.
+    const finish = page.getByRole("tablist", { name: "Setup steps" }).getByRole("tab", { name: "5. Finish" });
+    await finish.click();
+    await expect(finish).toHaveAttribute("aria-selected", "true");
     await page.getByRole("button", { name: "Complete setup" }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
     const status = await api<{ setupCompleted: boolean; menuItems: number }>(page, "GET", "/api/setup/status");
