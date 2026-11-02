@@ -9,7 +9,7 @@
  * existing /api/recipes and Staff screen, so their own checks (unit validation, step-up re-auth) apply.
  */
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
 import { useShell } from "@/lib/shellContext";
@@ -319,14 +319,16 @@ function StockStep({ status, onChanged }: { status: SetupStatus; onChanged: () =
 
 // ---------------------------------------------------------------- finish
 function FinishStep({ status, onChanged }: { status: SetupStatus; onChanged: () => void }) {
-  const router = useRouter();
   const next = useSearchParams().get("next");
   const a = useAction();
   const complete = async () => {
     const r = await a.run("complete", () => api<{ setupCompleted: boolean }>("/api/setup/complete", { method: "POST" }));
     if (r?.setupCompleted) {
       onChanged();
-      router.push(next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard");
+      // A full page load, not router.push: when the owner reached /setup through the sign-in navigation, the client
+      // router still holds that earlier "/dashboard -> /setup" redirect and a push would land back here (desktop E2E,
+      // CI run 41368116997). Completing setup happens once; the server's fresh answer is what counts.
+      window.location.assign(next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard");
     }
   };
   const line = (ok: boolean, text: string) => <li className="flex items-center gap-2"><Badge tone={ok ? "ok" : "warn"}>{ok ? "Done" : "Open"}</Badge>{text}</li>;

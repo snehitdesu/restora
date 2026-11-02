@@ -140,6 +140,8 @@ async function expectCodersCafeData(page: Page) {
     expect(Number(byName.get(n)?.taxPct), n).toBe(5);
   }
   await goto(page, "/menu");
+  // 149 items span several pages of the table: find the dish the way staff do, with the screen's search.
+  await page.getByPlaceholder("Search name or POS code…").fill("Loaded Veg Nachos");
   await expect(page.getByRole("table", { name: "Menu items" }).getByText("Loaded Veg Nachos")).toBeVisible();
   await expect(page.getByRole("button", { name: /Import the Coders' Cafe menu/ })).toHaveCount(0);
 }
