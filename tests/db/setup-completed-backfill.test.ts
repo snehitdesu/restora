@@ -42,9 +42,9 @@ describe.skipIf(pg)("setupCompleted backfill for organizations that existed befo
   });
   let operating: string, operatingOther: string, fresh: string, alreadyDone: string;
 
-  it("the backfill is the newest migration and comes after the column it fills", () => {
+  it("the backfill exists and comes after the column it fills", () => {
     const names = MIGRATIONS.map((m) => m.name);
-    expect(names.at(-1)).toBe(BACKFILL);
+    expect(names).toContain(BACKFILL);
     expect(names.indexOf("20261101092558_add_organization_setup_completed")).toBeGreaterThanOrEqual(0);
     expect(names.indexOf("20261101092558_add_organization_setup_completed")).toBeLessThan(names.indexOf(BACKFILL));
   });
@@ -60,7 +60,9 @@ describe.skipIf(pg)("setupCompleted backfill for organizations that existed befo
     expect([await done(operating), await done(operatingOther), await done(fresh), await done(alreadyDone)]).toEqual([false, false, false, true]);
 
     const upgrade = await applyMigrations(db, MIGRATIONS);
-    expect(upgrade.applied).toEqual([BACKFILL]);
+    // The backfill first, then any later migration of this release (e.g. 20261104100000_invoice_unclassified_tax).
+    expect(upgrade.applied).toEqual(MIGRATIONS.map((m) => m.name).filter((n) => n >= BACKFILL));
+    expect(upgrade.applied[0]).toBe(BACKFILL);
     expect(await done(operating)).toBe(true);
     expect(await done(operatingOther)).toBe(true);
     expect(await done(fresh)).toBe(false); // gets onboarding

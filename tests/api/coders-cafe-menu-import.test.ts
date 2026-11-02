@@ -48,6 +48,9 @@ type Outcome = { planned: number; created: number; updated: number; skipped: num
 type Report = { mode: string; records: Record<string, Outcome>; recipes: { approved: number; draft: number }; unresolved: string[]; canImport?: boolean; source: { sha256: string } };
 
 const SRC = source as unknown as Src;
+// RESTORA Desktop is SQLite only: desktop-edition writes pass the mirrored-order guard, which reads the SQLite-only
+// CloudRecordMap (as tests/api/desktop-edition-routes.test.ts). The hosted-edition check runs on both engines.
+const desktopEngine = !(process.env.DATABASE_URL ?? "").startsWith("postgres");
 const RUN = Date.now().toString(36);
 const plan = buildCodersCafePlan();
 
@@ -104,7 +107,7 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe("F1: the Menu screen import is the owner's reviewed Coders' Cafe data", () => {
+describe.skipIf(!desktopEngine)("F1: the Menu screen import is the owner's reviewed Coders' Cafe data", () => {
   let A: Awaited<ReturnType<typeof restaurant>>;
 
   it("previews the exact counts of the owner's file for an empty restaurant, writing nothing", async () => {
@@ -200,7 +203,7 @@ describe("F1: the Menu screen import is the owner's reviewed Coders' Cafe data",
   }, 180_000);
 });
 
-describe("F1: existing restaurant data is never changed", () => {
+describe.skipIf(!desktopEngine)("F1: existing restaurant data is never changed", () => {
   it("identical existing units, a category, a supplier, a floor and a table are reused untouched", async () => {
     const B = await restaurant("B");
     const kg = await prisma.unit.create({ data: { organizationId: B.orgId, code: "kg", name: "Kilo (mine)", kind: "WEIGHT" } });
@@ -317,7 +320,7 @@ describe("F1: who and where", () => {
     expect(await prisma.menuItem.count({ where: { organizationId: H.orgId } })).toBe(0);
   });
 
-  it("only an organization-wide owner may import: a cashier and an outlet manager are refused, nothing written", async () => {
+  it.skipIf(!desktopEngine)("only an organization-wide owner may import: a cashier and an outlet manager are refused, nothing written", async () => {
     const R = await restaurant("R");
     const cashier = await R.person("CASHIER", R.outletId);
     const manager = await R.person("MANAGER", R.outletId);
