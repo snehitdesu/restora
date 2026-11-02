@@ -5,7 +5,7 @@
  *   status    → migration state + whether the restaurant is set up
  *   migrate   → verified pre-migration backup (if data exists) → forward migrations
  *   bootstrap → Phase 5A bootstrapOwner (refuses unless the DB is empty), then optionally
- *               the Coders' Cafe starter menu (services/starterMenu.ts) for the new owner, then the owner's recovery codes (firstRun.ts)
+ *               the Coders' Cafe data (services/codersCafeData.ts) for the new owner, then the owner's recovery codes (firstRun.ts)
  *   backup    → verified backup + rotation of automatic backups (+ a verified copy to an optional second folder)
  *   verify    → verify a backup file (integrity + manifest hash + known migrations)
  *

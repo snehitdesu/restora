@@ -96,8 +96,8 @@ async function setUp(app: ElectronApplication, starter: boolean): Promise<Page> 
   await setup.getByLabel("Outlet name").fill("Coders' Cafe");
   await setup.getByLabel("Outlet code").fill("cc01");
   const box = setup.getByRole("checkbox", { name: /Start with the Coders' Cafe menu/ });
-  await expect(box).not.toBeChecked(); // an operator's own restaurant starts empty unless they opt in
-  if (starter) await box.check();
+  await expect(box).toBeChecked(); // first run imports the Coders' Cafe data unless the operator unticks it
+  if (!starter) await box.uncheck();
   await setup.getByRole("button", { name: "Continue" }).click();
   await setup.getByLabel("Full name").fill(OWNER.name);
   await setup.getByLabel("Email").fill(OWNER.email);
@@ -124,6 +124,21 @@ async function expectCodersCafeMenu(page: Page) {
   expect(items.filter((i) => i.variants.length).length).toBeGreaterThan(0);
   expect(items.some((i) => i.modifierGroups.length > 0)).toBe(true);
   for (const n of ["Loaded Veg Nachos", "Veg Arrabita Penne"]) expect(items.map((i) => i.name)).toContain(n);
+  await goto(page, "/menu");
+  await expect(page.getByRole("table", { name: "Menu items" }).getByText("Loaded Veg Nachos")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Import the Coders' Cafe menu/ })).toHaveCount(0);
+}
+
+/** The owner's Coders' Cafe data imported on first run (services/codersCafeData.ts): every priced line is an item. */
+async function expectCodersCafeData(page: Page) {
+  const items = await ok<Array<MenuRow & { price: string; taxPct: string }>>(page, "GET", "/api/menu");
+  expect(items).toHaveLength(149);
+  expect((await ok<unknown[]>(page, "GET", "/api/menu/categories")).length).toBe(16);
+  const byName = new Map(items.map((i) => [i.name, i]));
+  for (const [n, price] of [["Loaded Veg Nachos", 150], ["Veg Arrabbiata Penne", 185], ["Classic Fries (Medium)", 95], ["Americano", 140]] as const) {
+    expect(Number(byName.get(n)?.price), n).toBe(price);
+    expect(Number(byName.get(n)?.taxPct), n).toBe(5);
+  }
   await goto(page, "/menu");
   await expect(page.getByRole("table", { name: "Menu items" }).getByText("Loaded Veg Nachos")).toBeVisible();
   await expect(page.getByRole("button", { name: /Import the Coders' Cafe menu/ })).toHaveCount(0);
@@ -178,8 +193,8 @@ test("STARTER-002 first run with the Coders' Cafe menu: guest QR deferred (Table
   let browser: Browser | undefined;
   try {
     const owner = await setUp(app, true); // signed in straight to /dashboard: first run completed setup
-    expect(await ok<{ setupCompleted: boolean; menuItems: number }>(owner, "GET", "/api/setup/status")).toMatchObject({ setupCompleted: true, menuItems: 64 });
-    await expectCodersCafeMenu(owner);
+    expect(await ok<{ setupCompleted: boolean; menuItems: number }>(owner, "GET", "/api/setup/status")).toMatchObject({ setupCompleted: true, menuItems: 149 });
+    await expectCodersCafeData(owner);
     const origin = new URL(owner.url()).origin;
     const outletId = (await ok<{ access: { outletIds: string[] } }>(owner, "GET", "/api/auth/me")).access.outletIds[0];
 
@@ -238,7 +253,7 @@ test("STARTER-002 first run with the Coders' Cafe menu: guest QR deferred (Table
     expect((await guest.goto(t07Link))?.status()).toBe(404);
     expect((await api(guest, "GET", `/api/qr/t/${t07.qrToken}`)).status).toBe(404);
     const menuItems = await ok<MenuRow[]>(owner, "GET", "/api/menu");
-    const lines = ["Loaded Veg Nachos", "Veg Arrabita Penne"].map((n) => ({ menuItemId: menuItems.find((i) => i.name === n)!.id, qty: 1 }));
+    const lines = ["Loaded Veg Nachos", "Veg Arrabbiata Penne"].map((n) => ({ menuItemId: menuItems.find((i) => i.name === n)!.id, qty: 1 }));
     for (const paymentMethod of ["CASH", "ONLINE"] as const) {
       const r = await guest.evaluate(
         async ([u, b, k]) => {
@@ -258,7 +273,7 @@ test("STARTER-002 first run with the Coders' Cafe menu: guest QR deferred (Table
     await choose.getByRole("button", { name: /^Table T07,/ }).click();
     await expect(choose).toBeHidden();
     await manager.getByRole("button", { name: `Loaded Veg Nachos, ${inr(150)}` }).click();
-    await manager.getByRole("button", { name: `Veg Arrabita Penne, ${inr(185)}` }).click();
+    await manager.getByRole("button", { name: `Veg Arrabbiata Penne, ${inr(185)}` }).click();
     const created = manager.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/orders");
     await manager.getByRole("button", { name: "Send to kitchen" }).click();
     const orderId = ((await (await created).json()) as { data: { id: string } }).data.id;
@@ -269,7 +284,7 @@ test("STARTER-002 first run with the Coders' Cafe menu: guest QR deferred (Table
     await chef.goto("/kitchen");
     const ticket = chef.getByRole("article", { name: /Table T07$/ });
     await expect(ticket).toContainText("Loaded Veg Nachos");
-    await expect(ticket).toContainText("Veg Arrabita Penne");
+    await expect(ticket).toContainText("Veg Arrabbiata Penne");
     for (const b of ["Accept", "Start", "Ready", "Served"]) await ticket.getByRole("button", { name: b }).click();
     await expect(ticket).toHaveCount(0);
 

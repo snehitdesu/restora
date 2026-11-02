@@ -91,6 +91,10 @@ test("first run: setup wizard initializes the local database and owner", async (
     await setup.getByLabel("Outlet code").fill("blr01");
     await expect(setup.getByLabel("Time zone")).not.toHaveValue("");
     await expect(setup.getByLabel("Currency")).toHaveValue("INR");
+    // The Coders' Cafe data is on by default (desktop/e2e/starter.spec.ts covers it); this install builds its own menu.
+    const starter = setup.getByRole("checkbox", { name: /Start with the Coders' Cafe menu/ });
+    await expect(starter).toBeChecked();
+    await starter.uncheck();
     await setup.getByRole("button", { name: "Continue" }).click();
     await setup.getByLabel("Full name").fill(OWNER.name);
     await setup.getByLabel("Email").fill(OWNER.email);

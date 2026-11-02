@@ -1,6 +1,6 @@
 /**
  * RESTORA Desktop first run and onboarding (desktop/runtime/firstRun.ts):
- *  - with the Coders' Cafe starter menu, the import (one transaction) is followed by completeSetup as the new
+ *  - with the Coders' Cafe data (services/codersCafeData.ts), the import is followed by completeSetup as the new
  *    Owner: setupCompleted is true and the single audit row is the Owner's (so the setup guard lets them through);
  *  - without the starter menu the restaurant is new: setupCompleted stays false and the Owner gets onboarding;
  *  - when the import fails, nothing is completed: onboarding stays.
@@ -17,12 +17,12 @@ import { settleAfterCommit } from "@/server/services/afterCommit";
 
 // Failure injection for the import only; the real implementation runs unless a test sets `failImport`.
 const flags = vi.hoisted(() => ({ failImport: false }));
-vi.mock("@/server/services/starterMenu", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/server/services/starterMenu")>();
+vi.mock("@/server/services/codersCafeData", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/server/services/codersCafeData")>();
   return {
     ...real,
-    importCodersCafeStarter: (...args: Parameters<typeof real.importCodersCafeStarter>) =>
-      flags.failImport ? Promise.reject(new Error("starter import failed (injected)")) : real.importCodersCafeStarter(...args),
+    importCodersCafeData: (...args: Parameters<typeof real.importCodersCafeData>) =>
+      flags.failImport ? Promise.reject(new Error("starter import failed (injected)")) : real.importCodersCafeData(...args),
   };
 });
 
@@ -54,9 +54,13 @@ describe.skipIf(pg)("first run and onboarding on RESTORA Desktop", () => {
     const db = freshDb("with-starter");
     const r = await runFirstRun(db, input, { starterMenu: true });
     if (!r.starter || "error" in r.starter) throw new Error(`starter failed: ${JSON.stringify(r.starter)}`);
-    expect(r.starter.items).toBe(64);
+    // The owner's Coders' Cafe data (services/codersCafeData.ts; counts verified in tests/domain/coders-cafe-data.test.ts).
+    expect(r.starter.items).toBe(149);
+    expect(r.starter.tablesCreated).toHaveLength(10);
     expect(r.setupCompleted).toBe(true);
-    expect(await db.menuItem.count({ where: { organizationId: r.organizationId } })).toBe(64);
+    expect(await db.menuItem.count({ where: { organizationId: r.organizationId } })).toBe(149);
+    expect(await db.vendor.count({ where: { organizationId: r.organizationId } })).toBe(3);
+    expect(await db.inventoryLedger.count({ where: { organizationId: r.organizationId, txnType: "OPENING_BALANCE" } })).toBe(11);
     expect((await db.organization.findUniqueOrThrow({ where: { id: r.organizationId } })).setupCompleted).toBe(true);
 
     // Completed through services/setup.ts: exactly one audit row, attributed to the Owner.
