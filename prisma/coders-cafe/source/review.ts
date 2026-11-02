@@ -207,6 +207,18 @@ export const SUPPLIER_PRICES = [
  * and an unambiguous ingredient. Rate: the invoice price where one exists, otherwise the recipe file's price
  * (approximate trade rate, as the costing workbook states). Rows left out are listed in the reconciliation report.
  */
+/**
+ * Open questions in the owner's data that nothing above resolves (docs/handover/coders-cafe-data-reconciliation.md,
+ * "Open items for the owner"). The import keeps the data exactly as above and reports these; the owner / chef answers
+ * them. (Draft recipes, pending suppliers, missing prices and the GSTIN are reported from the data itself.)
+ */
+export const OPEN_QUESTIONS = [
+  { topic: "Wings piece count", question: "the recipe file sells 5 / 9 / 12 pc; the earlier menu-board transcription said 6 pc. Imported as in the recipe file.", source: "JSON vs prisma/coders-cafe/menu.ts" },
+  { topic: "Fries cut", question: "Finest Traders supplies 6 mm fries; the recipe file specifies 9 mm. Imported as in the recipe file.", source: "WA-STOCK FIT/26-27/436 line 6" },
+  { topic: "Recipes sent on WhatsApp", question: "the replacement pizza-sauce (arrabbiata) and chicken-strips recipes are not among the supplied files; those recipes stay drafts.", source: "PDF p.7, PDF img-19" },
+  { topic: "Parcel packaging", question: "no per-order quantity is supplied for parcel boxes, covers and tape, so they are never deducted.", source: "OWNER-RULES" },
+] as const;
+
 export const OPENING_STOCK_COUNT_DATE = "2026-10-31";
 export const OPENING_STOCK = [
   { id: "chk_wings", qty: 28, unit: "kg", sheet: "Chicken Wings 28 kg" },

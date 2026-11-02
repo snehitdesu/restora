@@ -146,6 +146,56 @@ describe("menu items", () => {
     expect(posts()[1].body).toEqual({ name: "Veg Biryani", categoryId: "c2", price: 280, taxPct: 5, station: "KITCHEN", posCode: "PT", isVeg: true });
   });
 
+  // F1 (audit 2026-11-02): the empty-menu offer is the owner's reviewed Coders' Cafe data, described by the server's own
+  // preview of this restaurant (never a hard-coded "64 items"), on RESTORA Desktop only.
+  describe("Coders' Cafe data import (empty menu)", () => {
+    const P: Record<string, number> = { units: 6, unitConversions: 2, materialCategories: 12, materials: 172, menuCategories: 16, menuItems: 149, recipes: 192, recipeLines: 1790, vendors: 3, vendorPrices: 11, floors: 1, tables: 10, openingStock: 11 };
+    const records = (conflicts: Record<string, string[]> = {}) => Object.fromEntries(Object.entries(P).map(([k, n]) => [k, { planned: n, created: conflicts[k] ? 0 : n, updated: 0, skipped: 0, conflicts: conflicts[k] ?? [], failed: [] }]));
+    const report = (conflicts?: Record<string, string[]>) => ({
+      mode: "import", canImport: !conflicts, source: { file: "prisma/coders-cafe/source/coders_cafe_recipes.json", sha256: "4c6191aa", pricesAsOf: "2026-10-25", stockCountDate: "2026-10-31" },
+      records: records(conflicts), recipes: { approved: 43, draft: 149 }, unresolved: ["124 of 149 dish recipes and 25 of 43 batch recipes are drafts", "Wings piece count: the recipe file sells 5 / 9 / 12 pc"],
+    });
+
+    it("desktop: the text is the server's preview; import posts once and shows the record-by-record report and the open questions", async () => {
+      state.routes = {
+        "GET /api/menu": () => [], "GET /api/menu/categories": () => [], "GET /api/menu/starter": () => report(),
+        "POST /api/menu/starter": () => ({ imported: true, menuItems: 149, report: report() }),
+      };
+      renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true, desktop: true });
+      await screen.findByRole("heading", { name: "Start with the Coders' Cafe data" });
+      const text = (await screen.findByText(/Imports the owner's reviewed Coders' Cafe data/)).textContent!;
+      for (const s of ["149 menu items in 16 categories", "prices (as of 2026-10-25) plus 5% tax", "192 recipes, of which 43 are chef-approved and 149 stay drafts", "172 stock materials", "3 suppliers that stay pending", "opening stock for 11 materials (stock count of 2026-10-31)", "tables T01 to T10", "Existing records are never changed"]) expect(text).toContain(s);
+      expect(text).not.toMatch(/\b64\b/);
+      expect(gets("/api/menu/starter")[0].query.get("outletId")).toBe(OUT_A);
+
+      await userEvent.click(screen.getByRole("button", { name: "Import the Coders' Cafe data" }));
+      const d = await dialog();
+      expect(within(d).getByText(/149 menu items, 192 recipes \(149 as drafts\), 172 materials, 3 pending suppliers, opening stock for 11 materials and 10 tables will be added/)).toBeInTheDocument();
+      await userEvent.click(within(d).getByRole("button", { name: "Import data" }));
+      const table = await screen.findByRole("table", { name: "Import report" });
+      expect(within(table).getByRole("row", { name: /Menu items 149 0 0 0 0/ })).toBeInTheDocument();
+      expect(within(table).getByRole("row", { name: /Recipe lines 1790 0 0 0 0/ })).toBeInTheDocument();
+      expect(screen.getByText("Wings piece count: the recipe file sells 5 / 9 / 12 pc")).toBeInTheDocument();
+      expect(posts().filter((c) => c.path === "/api/menu/starter").map((c) => c.body)).toEqual([{ outletId: OUT_A }]);
+      expect(screen.queryByRole("button", { name: "Import the Coders' Cafe data" })).not.toBeInTheDocument();
+    });
+
+    it("conflicts are listed and nothing can be imported; the hosted edition never offers it", async () => {
+      state.routes = { "GET /api/menu": () => [], "GET /api/menu/categories": () => [], "GET /api/menu/starter": () => report({ materials: ['A material named "SALT" already exists (SKU S1); the import would add a second "Salt"'] }) };
+      const desk = renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true, desktop: true });
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent('Not imported: 1 conflict with this restaurant\'s own data.A material named "SALT" already exists');
+      expect(screen.queryByRole("button", { name: "Import the Coders' Cafe data" })).not.toBeInTheDocument();
+      desk.unmount();
+
+      state.calls.length = 0;
+      renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true });
+      await screen.findByText("No menu items yet");
+      expect(screen.queryByText(/Coders' Cafe/)).not.toBeInTheDocument();
+      expect(gets("/api/menu/starter")).toHaveLength(0);
+    });
+  });
+
   it("cuisine tags are cleaned up when sent: lower case, dashes for spaces, no duplicates; an edit can clear them", async () => {
     state.routes = { "GET /api/menu": () => [item({ cuisineTags: "snack,hot" })], "GET /api/menu/categories": () => cats, "POST /api/menu/items": () => ({ id: "m9" }), "PATCH /api/menu/items/m1": () => ({ id: "m1" }) };
     const first = renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true });

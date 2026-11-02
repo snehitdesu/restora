@@ -12,7 +12,7 @@
 import Link from "next/link";
 import { useRouterWithWatchdog } from "@/lib/navigation";
 import { useMemo, useState } from "react";
-import { api, ApiError } from "@/lib/api/client";
+import { api, ApiError, describeError } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useLocalPage } from "@/lib/hooks/useLocalPage";
 import { useShell } from "@/lib/shellContext";
@@ -126,23 +126,99 @@ const STATUS_FILTERS = [
   { value: "inactive", label: "Off menu" },
 ];
 
+// Server shapes (services/codersCafeData.ts).
+type ImportOutcome = { planned: number; created: number; updated: number; skipped: number; conflicts: string[]; failed: string[] };
+type CafeReport = { mode: "import" | "resume"; source: { file: string; sha256: string; pricesAsOf: string; stockCountDate: string }; records: Record<string, ImportOutcome>; recipes: { approved: number; draft: number }; unresolved: string[]; canImport?: boolean };
+type CafeImport = { imported: boolean; menuItems: number; report: CafeReport };
+const IMPORT_KIND_LABEL: Record<string, string> = {
+  units: "Units", unitConversions: "Unit conversions", materialCategories: "Material categories", materials: "Materials (ingredients, packaging, batch outputs)",
+  menuCategories: "Menu categories", menuItems: "Menu items", recipes: "Recipes", recipeLines: "Recipe lines", vendors: "Suppliers", vendorPrices: "Supplier prices",
+  floors: "Floors", tables: "Tables", openingStock: "Opening stock",
+};
+
 /**
- * Empty organization menu: offer the real Coders' Cafe menu (8 categories, 64
- * items) and tables T01–T10. The server imports it only into an empty menu,
- * additively and in one transaction (services/starterMenu.ts).
+ * Empty organization menu, RESTORA Desktop: offer the owner's reviewed Coders' Cafe data (the same import as the first
+ * run). Every number below comes from the server's preview of THIS restaurant (GET /api/menu/starter), so the text says
+ * what the import will actually do. The server imports only into an empty menu, all or nothing, never changes an
+ * existing record, and refuses on any conflict (services/codersCafeData.ts).
  */
-function StarterMenuOffer({ outletId, onDone }: { outletId: string; onDone: () => void }) {
+function StarterMenuOffer({ outletId, onImported }: { outletId: string; onImported: (r: CafeImport) => void }) {
+  const preview = useQuery<CafeReport>("/api/menu/starter", { outletId });
+  const p = preview.data;
+  const rec = p?.records;
+  const conflicts = rec ? Object.values(rec).flatMap((o) => o.conflicts) : [];
   return (
     <Card className="mt-4">
-      <h2 className="text-sm font-semibold text-ink-900">Start with the Coders&apos; Cafe menu</h2>
-      <p className="mt-1 text-sm text-ink-600">
-        Imports the real Coders&apos; Cafe menu (8 categories, 64 items with sizes and pizza add-ons, 5% GST) and dine-in tables T01 to T10 with new QR codes. Nothing existing is changed; you can edit or switch off any item afterwards.
+      <h2 className="text-sm font-semibold text-ink-900">Start with the Coders&apos; Cafe data</h2>
+      {preview.loading ? (
+        <p className="mt-1 text-sm text-ink-600">Checking this restaurant against the Coders&apos; Cafe data…</p>
+      ) : preview.error || !p || !rec ? (
+        <p className="mt-1 text-sm text-bad-500">Could not check the Coders&apos; Cafe data: {describeError(preview.error)}</p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-ink-600">
+            Imports the owner&apos;s reviewed Coders&apos; Cafe data: {rec.menuItems.planned} menu items in {rec.menuCategories.planned} categories at the recipe file&apos;s prices (as of {p.source.pricesAsOf}) plus 5% tax;
+            {" "}{rec.recipes.planned} recipes, of which {p.recipes.approved} are chef-approved and {p.recipes.draft} stay drafts that deduct no stock until the chef approves them;
+            {" "}{rec.materials.planned} stock materials including packaging; {rec.vendors.planned} suppliers that stay pending until you approve them;
+            {" "}opening stock for {rec.openingStock.planned} materials (stock count of {p.source.stockCountDate}); and tables T01 to T10. Existing records are never changed, and if anything here conflicts with the data, nothing is imported.
+          </p>
+          {conflicts.length > 0 ? (
+            <div role="alert" className="mt-3 rounded-md border border-warn-200 bg-warn-50 px-3 py-2 text-sm text-warn-700">
+              <p className="font-medium">Not imported: {conflicts.length} conflict{conflicts.length === 1 ? "" : "s"} with this restaurant&apos;s own data.</p>
+              <ul className="mt-1 list-disc pl-5">{conflicts.map((c) => <li key={c}>{c}</li>)}</ul>
+            </div>
+          ) : (
+            <ActionButton className="mt-3" variant="primary"
+              action={async () => onImported(await api<CafeImport>("/api/menu/starter", { method: "POST", body: { outletId } }))}
+              confirm={{
+                title: "Import the Coders' Cafe data?",
+                message: `${rec.menuItems.created} menu items, ${rec.recipes.created} recipes (${p.recipes.draft} as drafts), ${rec.materials.created} materials, ${rec.vendors.created} pending suppliers, opening stock for ${rec.openingStock.created} materials and ${rec.tables.created} tables will be added. Existing records are not changed.`,
+                confirmLabel: "Import data",
+              }}
+              success="Coders' Cafe data imported">
+              Import the Coders&apos; Cafe data
+            </ActionButton>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** What the import did, record by record, and what is still open in the owner's data. */
+function CafeImportReport({ result, onClose }: { result: CafeImport; onClose: () => void }) {
+  const r = result.report;
+  const rows = Object.entries(r.records).filter(([, o]) => o.planned || o.created || o.skipped || o.conflicts.length || o.failed.length);
+  const problems = rows.flatMap(([k, o]) => [...o.conflicts, ...o.failed].map((m) => `${IMPORT_KIND_LABEL[k] ?? k}: ${m}`));
+  return (
+    <Card className="mt-4" title="Coders' Cafe data import" actions={<Button onClick={onClose}>Close</Button>}>
+      <p className="text-sm text-ink-700">
+        {result.imported ? "Imported" : "Imported earlier: nothing new was created"} from the owner&apos;s file (prices as of {r.source.pricesAsOf}). Existing records were not changed.
       </p>
-      <ActionButton className="mt-3" variant="primary" action={() => api("/api/menu/starter", { method: "POST", body: { outletId } })}
-        confirm={{ title: "Import the Coders' Cafe menu?", message: "64 menu items in 8 categories and tables T01 to T10 will be added to this restaurant.", confirmLabel: "Import menu" }}
-        success="Coders' Cafe menu imported" onDone={onDone}>
-        Import the Coders&apos; Cafe menu
-      </ActionButton>
+      <table className="mt-3 w-full text-sm" aria-label="Import report">
+        <thead>
+          <tr className="text-left text-ink-600"><th className="py-1 font-medium">Records</th><th className="py-1 text-right font-medium">Created</th><th className="py-1 text-right font-medium">Updated</th><th className="py-1 text-right font-medium">Skipped (already there)</th><th className="py-1 text-right font-medium">Conflicts</th><th className="py-1 text-right font-medium">Failed</th></tr>
+        </thead>
+        <tbody>
+          {rows.map(([k, o]) => (
+            <tr key={k} className="border-t border-ink-100">
+              <td className="py-1">{IMPORT_KIND_LABEL[k] ?? k}</td>
+              <td className="py-1 text-right tabular-nums">{o.created}</td>
+              <td className="py-1 text-right tabular-nums">{o.updated}</td>
+              <td className="py-1 text-right tabular-nums">{o.skipped}</td>
+              <td className="py-1 text-right tabular-nums">{o.conflicts.length}</td>
+              <td className="py-1 text-right tabular-nums">{o.failed.length}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {problems.length > 0 && (
+        <div role="alert" className="mt-3 rounded-md border border-warn-200 bg-warn-50 px-3 py-2 text-sm text-warn-700">
+          <ul className="list-disc pl-5">{problems.map((m) => <li key={m}>{m}</li>)}</ul>
+        </div>
+      )}
+      <h3 className="mt-3 text-sm font-semibold text-ink-900">Still open in the owner&apos;s data</h3>
+      <ul className="mt-1 list-disc pl-5 text-sm text-ink-600">{r.unresolved.map((u) => <li key={u}>{u}</li>)}</ul>
     </Card>
   );
 }
@@ -153,8 +229,9 @@ const tagsOf = (i: { cuisineTags?: string | null }) => (i.cuisineTags ? i.cuisin
 
 export function MenuItemsScreen() {
   const router = useRouterWithWatchdog();
-  const { outletId, outlet } = useShell();
+  const { outletId, outlet, desktop } = useShell();
   const { orgManage } = useMenuAuthority();
+  const [cafeImport, setCafeImport] = useState<CafeImport | null>(null);
   const [categoryId, setCategoryId] = useState("");
   const [status, setStatus] = useState("");
   const [tag, setTag] = useState("");
@@ -204,9 +281,10 @@ export function MenuItemsScreen() {
           { key: "m", header: "Modifiers", numeric: true, cell: (r) => r.modifierGroups.length || "—" },
         ]} />
       <Pager {...pager} />
-      {orgManage && outletId && !search && !status && !categoryId && menu.data?.length === 0 && cats.data?.length === 0 && (
-        <StarterMenuOffer outletId={outletId} onDone={() => (menu.reload(), cats.reload())} />
+      {desktop && orgManage && outletId && !cafeImport && !search && !status && !categoryId && menu.data?.length === 0 && cats.data?.length === 0 && (
+        <StarterMenuOffer outletId={outletId} onImported={(r) => { setCafeImport(r); menu.reload(); cats.reload(); }} />
       )}
+      {cafeImport && <CafeImportReport result={cafeImport} onClose={() => setCafeImport(null)} />}
       {creating && <ItemDialog categories={cats.data ?? []} onClose={() => setCreating(false)} onDone={(r) => router.push(`/menu/items/${r.id}`)} />}
     </>
   );

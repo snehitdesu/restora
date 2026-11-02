@@ -6,12 +6,22 @@ import {
   addVariant, updateVariant, createModifierGroup, updateModifierGroup, addModifierOption, updateModifierOption, attachModifierGroup, detachModifierGroup, setOutletMenuItem,
 } from "@/server/services/menu";
 import { listModifierGroups } from "@/server/services/adminQueries";
-import { importCodersCafeStarter } from "@/server/services/starterMenu";
+import { importCodersCafeData, previewCodersCafeImport } from "@/server/services/codersCafeData";
 import { upsellSuggestions } from "@/server/services/upsell";
+import { currentEdition } from "@/server/config/edition";
+import { NotFoundError } from "@/server/db/scope";
 
 export const runtime = "nodejs";
 
 const menuQuery = z.object({ activeOnly: z.enum(["true", "false"]).optional().transform((v) => v === "true"), categoryId: z.string().optional(), outletId: z.string().optional() });
+const outletOnly = z.object({ outletId: z.string().min(1).max(64) });
+/**
+ * The Coders' Cafe data is one restaurant's own data (recipes, suppliers, purchase prices): only RESTORA Desktop, the
+ * café's installation, offers it. On the hosted edition the endpoint does not exist (as deferred features answer).
+ */
+const desktopOnly = () => {
+  if (currentEdition() !== "desktop") throw new NotFoundError("Unknown endpoint");
+};
 
 export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "GET", path: "", handler: ({ ctx, query }) => listMenu(prisma, ctx, menuQuery.parse(query)) },
@@ -35,8 +45,11 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "PATCH", path: "modifier-options/:id", handler: ({ ctx, params, body }) => updateModifierOption(ctx, params.id, body as never) },
   { method: "POST", path: "items/:id/modifier-groups/:groupId", handler: ({ ctx, params }) => attachModifierGroup(ctx, params.id, params.groupId) },
   { method: "DELETE", path: "items/:id/modifier-groups/:groupId", handler: ({ ctx, params }) => detachModifierGroup(ctx, params.id, params.groupId) },
-  // The real Coders' Cafe menu + tables T01–T10, into an EMPTY menu only (services/starterMenu.ts).
-  { method: "POST", path: "starter", handler: ({ ctx, body }) => importCodersCafeStarter(ctx, { outletId: z.object({ outletId: z.string().min(1).max(64) }).parse(body).outletId }, prisma) },
+  // The owner's reviewed Coders' Cafe data — menu, recipes (drafts stay drafts), materials and packaging, suppliers
+  // (pending), opening stock, tables T01–T10 — into an EMPTY menu, all or nothing, never changing an existing record
+  // (services/codersCafeData.ts, the same import as the desktop first run). GET: the report without writing.
+  { method: "GET", path: "starter", handler: async ({ ctx, query }) => { desktopOnly(); return previewCodersCafeImport(ctx, { outletId: outletOnly.parse(query).outletId }, prisma); } },
+  { method: "POST", path: "starter", handler: async ({ ctx, body }) => { desktopOnly(); return importCodersCafeData(ctx, { outletId: outletOnly.parse(body).outletId }, prisma); } },
   // Per-outlet overrides (menu.manage at that outlet)
   { method: "POST", path: "outlets/:outletId/items/:id", handler: ({ ctx, params, body }) => setOutletMenuItem(ctx, { ...(body as object), outletId: params.outletId, menuItemId: params.id } as never) },
 ]);

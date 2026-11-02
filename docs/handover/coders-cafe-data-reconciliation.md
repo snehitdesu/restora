@@ -1,7 +1,10 @@
 # Coders' Cafe data — source-to-RESTORA reconciliation (2026-11-02)
 
-What RESTORA Desktop imports on first run (wizard option "Start with the Coders' Cafe menu", on by default;
-`src/server/services/codersCafeData.ts`), where every value comes from, and what is still open.
+What RESTORA Desktop imports on first run (wizard option "Start with the Coders' Cafe menu", on by default) or, for a
+restaurant whose menu is still empty, from Menu → "Import the Coders' Cafe data" (the same importer,
+`src/server/services/codersCafeData.ts`; it previews the exact counts, refuses on any conflict with existing data and
+reports every kind of record: created / updated / skipped / conflicts / failed), where every value comes from, and what
+is still open. The older 64-item board transcription (`prisma/coders-cafe/menu.ts`) is used only by the demo / E2E seed.
 Data files: `prisma/coders-cafe/source/coders_cafe_recipes.json` (the owner's file, unchanged, sha256 `4c6191aa…`)
 and `prisma/coders-cafe/source/review.ts` (every correction and decision, each with its source).
 Tests: `tests/db/coders-cafe-data.test.ts`, `tests/desktop/first-run-starter.test.ts`, `desktop/e2e/starter.spec.ts`.
@@ -67,7 +70,13 @@ Enter these with **Inventory → Opening stock / Stock count** after checking th
 ## Open items for the owner
 
 1. GSTIN and legal name for bills: `37BEIPM6097Q1ZF` is the buyer on every invoice, as "MKTC FOODS" (Metro, Finest
-   Traders) and "Puzzle Bistro" (Hyperpure). Not set until confirmed.
+   Traders) and "Puzzle Bistro" (Hyperpure). Not set until confirmed. Until it is set, bills and printed receipts show
+   the 5 % as "Tax 5%" with no GSTIN and no CGST / SGST split. Decision for the owner / accountant before the café
+   bills customers: set the confirmed GSTIN and legal name (bills then show the GSTIN, CGST 2.5 % + SGST 2.5 %), or,
+   if the café is not GST-registered, do not charge GST (menu tax rate 0 %). Meanwhile RESTORA keeps the 5 % as
+   "tax without GSTIN (unclassified)": its own column in the tax summary, the ledger "Output tax - unclassified (no
+   GSTIN)" in accounting exports (with a warning), a dashboard warning for the owner; direct Tally / Zoho sync waits
+   until the accountant maps that ledger. It is never reported as CGST / SGST.
 2. Parcel boxes, covers and tape: no price and no per-parcel quantity supplied (materials exist, not deducted).
 3. Chilli-flake sachet and tissue unit prices (no invoice line with a per-unit price).
 4. The replacement pizza-sauce and chicken-strips recipes "sent on WhatsApp" (not among the files).

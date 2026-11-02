@@ -45,6 +45,9 @@ export async function runFirstRun(db: PrismaClient, input: unknown, opts: { star
       // suppliers, tables and the 31/10/26 opening stock. The menu/recipe part is one transaction; opening stock
       // follows and is replay-safe, so a failure there leaves setup open and a rerun finishes it.
       const s = await importCodersCafeData(ctx, { outletId: r.outletId }, db);
+      // Opening stock is reported line by line (never thrown): any line not posted leaves setup open, as before.
+      const stock = s.report.records.openingStock;
+      if (stock.conflicts.length || stock.failed.length) throw new Error(`Opening stock not posted: ${[...stock.conflicts, ...stock.failed].join("; ")}`);
       starter = { items: s.menuItems, tablesCreated: s.tablesCreated };
       // The restaurant now has its full menu and tables, so onboarding would only lead to a menu import that refuses
       // a non-empty menu. Complete setup through the normal, audited owner action. If that fails the owner simply

@@ -4,7 +4,9 @@
  *
  *  STARTER-001 existing install, empty menu (the state an install set up before
  *              the starter existed is in): the owner imports the Coders' Cafe
- *              menu from Menu → Items; nothing that existed is changed.
+ *              data from Menu → Items — the same reviewed data as the first run
+ *              (149 items, recipes, stock, suppliers; audit 2026-11-02 F1), with
+ *              its import report; nothing that existed is changed.
  *  STARTER-002 first run with "Start with the Coders' Cafe menu": 8 categories,
  *              64 items, sizes, pizza add-ons, tables T01–T10; owner creates
  *              manager / chef / cashier through the real staff flow; guest QR
@@ -117,19 +119,8 @@ async function setUp(app: ElectronApplication, starter: boolean): Promise<Page> 
 }
 
 type MenuRow = { id: string; name: string; variants: unknown[]; modifierGroups: Array<{ group: { name: string } }> };
-async function expectCodersCafeMenu(page: Page) {
-  const items = await ok<MenuRow[]>(page, "GET", "/api/menu");
-  expect(items).toHaveLength(64);
-  expect((await ok<unknown[]>(page, "GET", "/api/menu/categories")).length).toBe(8);
-  expect(items.filter((i) => i.variants.length).length).toBeGreaterThan(0);
-  expect(items.some((i) => i.modifierGroups.length > 0)).toBe(true);
-  for (const n of ["Loaded Veg Nachos", "Veg Arrabita Penne"]) expect(items.map((i) => i.name)).toContain(n);
-  await goto(page, "/menu");
-  await expect(page.getByRole("table", { name: "Menu items" }).getByText("Loaded Veg Nachos")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Import the Coders' Cafe menu/ })).toHaveCount(0);
-}
 
-/** The owner's Coders' Cafe data imported on first run (services/codersCafeData.ts): every priced line is an item. */
+/** The owner's Coders' Cafe data (services/codersCafeData.ts), from the first run or the Menu screen: every priced line is an item. */
 async function expectCodersCafeData(page: Page) {
   const items = await ok<Array<MenuRow & { price: string; taxPct: string }>>(page, "GET", "/api/menu");
   expect(items).toHaveLength(149);
@@ -143,7 +134,7 @@ async function expectCodersCafeData(page: Page) {
   // 149 items span several pages of the table: find the dish the way staff do, with the screen's search.
   await page.getByPlaceholder("Search name or POS code…").fill("Loaded Veg Nachos");
   await expect(page.getByRole("table", { name: "Menu items" }).getByText("Loaded Veg Nachos")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Import the Coders' Cafe menu/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Import the Coders' Cafe/ })).toHaveCount(0);
 }
 
 test.describe.configure({ mode: "serial" });
@@ -151,7 +142,7 @@ test.afterAll(() => {
   if (!process.env.AHAROS_KEEP_E2E_DATA) for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
 });
 
-test("STARTER-001 existing install with an empty menu: the owner imports the Coders' Cafe menu; existing data is kept", async () => {
+test("STARTER-001 existing install with an empty menu: the owner imports the Coders' Cafe data; existing data is kept", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aharos starter existing-"));
   dirs.push(dir);
   const app = await launch(dir);
@@ -162,21 +153,26 @@ test("STARTER-001 existing install with an empty menu: the owner imports the Cod
 
     await goto(page, "/menu");
     await expect(page.getByText("No menu items yet")).toBeVisible();
-    await page.getByRole("button", { name: "Import the Coders' Cafe menu" }).click();
-    await page.getByRole("dialog", { name: /Import the Coders' Cafe menu/ }).getByRole("button", { name: "Import menu" }).click();
-    await expect(page.getByRole("table", { name: "Menu items" }).getByText("Loaded Veg Nachos")).toBeVisible();
-    await expectCodersCafeMenu(page);
+    // The offer describes the reviewed data from the server's preview (not the old 64-item board menu).
+    await expect(page.getByText(/149 menu items in 16 categories/)).toBeVisible();
+    await page.getByRole("button", { name: "Import the Coders' Cafe data" }).click();
+    await page.getByRole("dialog", { name: /Import the Coders' Cafe data/ }).getByRole("button", { name: "Import data" }).click();
+    const report = page.getByRole("table", { name: "Import report" });
+    await expect(report.getByRole("row", { name: /Menu items 149 0 0 0 0/ })).toBeVisible();
+    await expect(report.getByRole("row", { name: /Tables 10 0 0 0 0/ })).toBeVisible();
+    await expectCodersCafeData(page);
 
     const tables = await ok<Array<{ code: string; guestUrl: string | null }>>(page, "GET", `/api/master/tables?outletId=${outletId}`);
     expect(tables.map((t) => t.code).sort()).toEqual(["E5", "T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]);
-    // A second import is refused: it never duplicates a menu.
-    const again = await api(page, "POST", "/api/menu/starter", { outletId });
-    expect(again.status).toBe(409);
-    expect((await ok<unknown[]>(page, "GET", "/api/menu")).length).toBe(64);
+    // A second import creates nothing (every record already there is skipped): it never duplicates a menu.
+    const again = await ok<{ imported: boolean; report: { records: Record<string, { created: number }> } }>(page, "POST", "/api/menu/starter", { outletId });
+    expect(again.imported).toBe(false);
+    expect(Object.values(again.report.records).every((r) => r.created === 0)).toBe(true);
+    expect((await ok<unknown[]>(page, "GET", "/api/menu")).length).toBe(149);
 
-    // Importing a menu does not finish onboarding (completion is the owner's decision): the dashboard still sends
+    // Importing the data does not finish onboarding (completion is the owner's decision): the dashboard still sends
     // the owner to /setup, whose "Complete setup" (POST /api/setup/complete) ends it.
-    expect((await ok<{ setupCompleted: boolean; menuItems: number }>(page, "GET", "/api/setup/status"))).toMatchObject({ setupCompleted: false, menuItems: 64 });
+    expect((await ok<{ setupCompleted: boolean; menuItems: number }>(page, "GET", "/api/setup/status"))).toMatchObject({ setupCompleted: false, menuItems: 149 });
     await goto(page, "/dashboard");
     await expect(page).toHaveURL(/\/setup\?next=%2Fdashboard$/);
     await completeOnboarding(page);

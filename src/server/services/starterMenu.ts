@@ -1,13 +1,16 @@
 /**
- * Coders' Cafe starter: the real Coders' Cafe menu (prisma/coders-cafe/menu.ts,
- * 8 categories / 64 items / sizes / pizza add-ons, transcribed from the owner's
- * menu boards) plus dine-in tables T01–T10, imported into an EXISTING
- * restaurant. It writes the same rows and audit records those menu and
- * master-data services would write, but as bulk inserts inside one transaction:
- * a per-row round trip exceeds the interactive-transaction limit on a remote
- * PostgreSQL database. It is the one builder for that dataset: the demo seed
- * (prisma/coders-cafe/seed.ts) and the desktop first-run / empty-menu import
- * all call it.
+ * DEMO / E2E dataset only — superseded for the café: the OLDER board transcription of
+ * the Coders' Cafe menu (prisma/coders-cafe/menu.ts, 8 categories / 64 items / sizes /
+ * pizza add-ons; no recipes, stock or suppliers) plus dine-in tables T01–T10. Only the
+ * demo seed (prisma/coders-cafe/seed.ts, used by the web acceptance and investor E2E
+ * databases) calls importCodersCafeStarter. The app imports the owner's REVIEWED data
+ * instead (services/codersCafeData.ts: the desktop first run and the Menu screen's
+ * POST /api/menu/starter), so no route reaches this importer (audit 2026-11-02, F1).
+ * It still exports the shared table codes and menuSize.
+ *
+ * It writes the same rows and audit records those menu and master-data services would
+ * write, but as bulk inserts inside one transaction: a per-row round trip exceeds the
+ * interactive-transaction limit on a remote PostgreSQL database.
  *
  * Production-safe by construction:
  *  - additive only: never deletes or overwrites anything;

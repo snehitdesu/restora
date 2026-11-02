@@ -1,7 +1,8 @@
 /**
  * Coders' Cafe restaurant data — the owner's own menu, recipes, ingredients, packaging,
- * suppliers and opening stock — imported into a NEW restaurant on first run
- * (desktop/runtime/firstRun.ts).
+ * suppliers and opening stock — imported into a restaurant whose menu is still empty: by the
+ * desktop first run (desktop/runtime/firstRun.ts) or from the Menu screen (POST /api/menu/starter,
+ * RESTORA Desktop only; GET previews the same report without writing).
  *
  * Source: prisma/coders-cafe/source/coders_cafe_recipes.json (the owner's file, 116 menu
  * entries / 149 priced lines, 43 batch recipes, 120 ingredients) with the corrections and
@@ -16,9 +17,19 @@
  *    approved); the rest are DRAFT with the reason in the version notes, and deduct no stock
  *    until the chef approves them in Recipes.
  *
- * Safety: one transaction for everything but opening stock (all or nothing); refuses a
- * restaurant that already has a menu; a second run after success changes nothing; opening
- * stock is posted through recordOpeningStock (one ledger row per material, replay-safe).
+ * Safety:
+ *  - before anything is written, every planned record is checked against the restaurant (assess). An identical unit,
+ *    unit conversion, material category, supplier (same GSTIN) or table that already exists is reused and left
+ *    untouched ("skipped"). Anything that would clash — a menu that is not empty, a material or recipe with the same
+ *    name or SKU, a unit or conversion that differs, a supplier with another GSTIN — is a conflict, and any conflict
+ *    refuses the whole import: nothing is written. An existing record is never changed (`updated` is always 0);
+ *  - one transaction for everything but opening stock (all or nothing);
+ *  - a second run after success creates nothing ("resume": records still there are skipped, records changed since
+ *    are reported and never re-created); only opening stock can still be posted;
+ *  - opening stock goes through recordOpeningStock (one ledger row per material, replay-safe): an identical repeat is
+ *    skipped, a different value is reported as a conflict and never overwritten;
+ *  - every run reports each kind of record (created / updated / skipped / conflicts / failed) and the data's open
+ *    questions, which stay as they are (drafts stay drafts, suppliers stay pending).
  * Bulk inserts mirror the starter importer (services/starterMenu.ts): a service call per row
  * would exceed the interactive-transaction limit.
  */
@@ -31,7 +42,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { D, money } from "@/domain/money";
 import { runInTx } from "@/server/services/_workflow";
 import { newTableQrToken } from "@/server/qr/tableToken";
-import { menuSize, STARTER_TABLE_CODES } from "@/server/services/starterMenu";
+import { STARTER_TABLE_CODES } from "@/server/services/starterMenu";
 import { recordOpeningStock } from "@/server/services/inventory";
 import sourceFile from "../../../prisma/coders-cafe/source/coders_cafe_recipes.json";
 import * as review from "../../../prisma/coders-cafe/source/review";
@@ -161,6 +172,252 @@ export function buildCodersCafePlan(src: SourceFile = SOURCE): CafePlan {
   return { materials, preps: planPreps, items, categories: [...new Set(src.menu.map((m) => m.category))] };
 }
 
+// ---------------- report ----------------
+export const IMPORT_KINDS = ["units", "unitConversions", "materialCategories", "materials", "menuCategories", "menuItems", "recipes", "recipeLines", "vendors", "vendorPrices", "floors", "tables", "openingStock"] as const;
+export type ImportKind = (typeof IMPORT_KINDS)[number];
+/**
+ * One kind of record. created / skipped are counts; every conflict and failure names its record. `updated` is always 0:
+ * the import never changes an existing record. In a preview, created = what the import would create.
+ */
+export type KindOutcome = { planned: number; created: number; updated: number; skipped: number; conflicts: string[]; failed: string[] };
+export type CafeImportReport = {
+  source: { file: string; sha256: string; pricesAsOf: string; stockCountDate: string };
+  /** "import": the data goes into this restaurant now; "resume": it was imported earlier, only opening stock can still be posted. */
+  mode: "import" | "resume";
+  records: Record<ImportKind, KindOutcome>;
+  /** As in the data: only chef-approved recipes (and dishes whose batch recipes are all approved) are approved. */
+  recipes: { approved: number; draft: number };
+  /** Open questions in the owner's data, not errors: the data stays as it is until the owner / chef / accountant answers them. */
+  unresolved: string[];
+};
+
+const SOURCE_FILE = "prisma/coders-cafe/source/coders_cafe_recipes.json";
+const newOutcomes = () => Object.fromEntries(IMPORT_KINDS.map((k) => [k, { planned: 0, created: 0, updated: 0, skipped: 0, conflicts: [], failed: [] }])) as unknown as Record<ImportKind, KindOutcome>;
+export const conflictsOf = (records: Record<ImportKind, KindOutcome>) => IMPORT_KINDS.flatMap((k) => records[k].conflicts);
+const lower = (s: string) => s.trim().toLowerCase();
+const isImported = async (db: Client, organizationId: string) => Boolean(await db.material.findFirst({ where: { organizationId, sku: IMPORT_MARKER_SKU }, select: { id: true } }));
+
+function guard(ctx: AccessContext, outletId: string) {
+  assertCan(ctx, "menu.manage", outletId);
+  if (!ctx.isSuperAdmin && !ctx.isOrgWide) throw new ForbiddenError("The Coders' Cafe data is organization-wide; it needs an org-wide owner");
+  assertCan(ctx, "inventory.adjust", outletId); // opening stock: refused up front, never after the menu is in
+}
+
+/** What already exists and is reused exactly as it is (never changed). */
+type Reuse = { unitId: Map<string, string>; conversions: Set<string>; materialCategoryId: Map<string, string>; vendorId: Map<string, string>; tablesKept: string[]; tablesMissing: string[]; floorId: string | null };
+
+/**
+ * Every planned record against the restaurant as it is now (read-only). Import mode: what would be created, what is
+ * reused (skipped), what conflicts. Resume mode (imported earlier): what is still there (skipped) and what changed or
+ * went since the import (a conflict, never re-created). Opening stock is decided when it is posted.
+ */
+async function assess(db: Client, ctx: AccessContext, outletId: string, plan: CafePlan, mode: "import" | "resume"): Promise<{ records: Record<ImportKind, KindOutcome>; reuse: Reuse }> {
+  const organizationId = ctx.organizationId;
+  const isImport = mode === "import";
+  const r = newOutcomes();
+  const planRecipes = [...plan.preps.map((recipe) => ({ recipe, output: "SUB_RECIPE" as const })), ...plan.items.map((i) => ({ recipe: i.recipe, output: "MENU_ITEM" as const }))];
+  const materialCategoryNames = [...new Set(plan.materials.map((m) => m.category))];
+  r.units.planned = UNITS.length;
+  r.unitConversions.planned = CONVERSIONS.length;
+  r.materialCategories.planned = materialCategoryNames.length;
+  r.materials.planned = plan.materials.length;
+  r.menuCategories.planned = plan.categories.length;
+  r.menuItems.planned = plan.items.length;
+  r.recipes.planned = planRecipes.length;
+  r.recipeLines.planned = planRecipes.reduce((a, x) => a + x.recipe.lines.length, 0);
+  r.vendors.planned = review.SUPPLIERS.length;
+  r.vendorPrices.planned = review.SUPPLIER_PRICES.length;
+  r.tables.planned = STARTER_TABLE_CODES.length;
+  r.openingStock.planned = review.OPENING_STOCK.length;
+
+  const [units, conversions, materialCategories, materials, menuCategories, menuItems, recipes, vendors, tables, floor] = await Promise.all([
+    db.unit.findMany({ where: { organizationId }, select: { id: true, code: true, kind: true } }),
+    db.unitConversion.findMany({ where: { organizationId, materialId: null }, select: { fromUnitId: true, toUnitId: true, factor: true } }),
+    db.materialCategory.findMany({ where: { organizationId }, select: { id: true, name: true } }),
+    db.material.findMany({ where: { organizationId }, select: { id: true, sku: true, name: true } }),
+    db.menuCategory.findMany({ where: { organizationId }, select: { name: true } }),
+    db.menuItem.findMany({ where: { organizationId }, select: { name: true } }),
+    db.recipe.findMany({ where: { organizationId }, select: { name: true, outputType: true, outputMaterialId: true, menuItem: { select: { name: true } } } }),
+    db.vendor.findMany({ where: { organizationId }, select: { id: true, name: true, gstin: true } }),
+    db.restaurantTable.findMany({ where: { outletId, code: { in: STARTER_TABLE_CODES } }, select: { code: true } }),
+    db.floor.findFirst({ where: { outletId }, orderBy: { sortOrder: "asc" }, select: { id: true } }),
+  ]);
+  const reuse: Reuse = { unitId: new Map(), conversions: new Set(), materialCategoryId: new Map(), vendorId: new Map(), tablesKept: [], tablesMissing: [], floorId: floor?.id ?? null };
+  const gone = (what: string) => `${what} is no longer in the restaurant (changed or removed after the import; not re-created)`;
+
+  // Units: an identical one (same code and kind) is reused; another kind under the same code is a conflict.
+  for (const u of UNITS) {
+    const ex = units.find((x) => x.code === u.code);
+    if (!ex) {
+      if (isImport) r.units.created++;
+      else r.units.conflicts.push(gone(`Unit "${u.code}"`));
+    } else if (ex.kind !== u.kind) r.units.conflicts.push(`Unit "${u.code}" exists as ${ex.kind}; this data needs ${u.kind}`);
+    else {
+      reuse.unitId.set(u.code, ex.id);
+      r.units.skipped++;
+    }
+  }
+  // Conversions (no material): an identical one is reused; another factor is a conflict.
+  for (const c of CONVERSIONS) {
+    const from = units.find((x) => x.code === c.from);
+    const to = units.find((x) => x.code === c.to);
+    const same = from && to ? conversions.filter((x) => x.fromUnitId === from.id && x.toUnitId === to.id) : [];
+    if (!same.length) {
+      if (isImport) r.unitConversions.created++;
+      else r.unitConversions.conflicts.push(gone(`Conversion 1 ${c.from} = ${c.factor} ${c.to}`));
+    } else if (same.some((x) => !D(x.factor).eq(c.factor))) r.unitConversions.conflicts.push(`Conversion ${c.from} → ${c.to} exists with factor ${same.map((x) => D(x.factor).toString()).join(" / ")}; this data needs ${c.factor}`);
+    else {
+      reuse.conversions.add(`${c.from}>${c.to}`);
+      r.unitConversions.skipped++;
+    }
+  }
+  // Material categories are labels: an existing one of the same name is reused.
+  for (const name of materialCategoryNames) {
+    const ex = materialCategories.find((x) => x.name === name);
+    if (ex) {
+      reuse.materialCategoryId.set(name, ex.id);
+      r.materialCategories.skipped++;
+    } else if (isImport) r.materialCategories.created++;
+    else r.materialCategories.conflicts.push(gone(`Material category "${name}"`));
+  }
+  // Materials. Import: a material with the same SKU or name would be a second stock item for the same thing (conflict).
+  // Resume: the imported SKU must still be there.
+  const bySku = new Map(materials.map((m) => [m.sku, m]));
+  const byName = new Map(materials.map((m) => [lower(m.name), m]));
+  for (const m of plan.materials) {
+    const sku = bySku.get(m.sku);
+    if (!isImport) {
+      if (sku) r.materials.skipped++;
+      else r.materials.conflicts.push(gone(`Material ${m.sku} "${m.name}"`));
+      continue;
+    }
+    const named = byName.get(lower(m.name));
+    if (sku) r.materials.conflicts.push(`Material SKU ${m.sku} is already used by "${sku.name}"`);
+    else if (named) r.materials.conflicts.push(`A material named "${named.name}" already exists (SKU ${named.sku}); the import would add a second "${m.name}"`);
+    else r.materials.created++;
+  }
+  // Menu. Import: only into an empty menu. Resume: each imported category and item, by name.
+  if (isImport) {
+    if (menuCategories.length || menuItems.length) r.menuItems.conflicts.push(`The menu already has ${menuItems.length} item(s) in ${menuCategories.length} categor${menuCategories.length === 1 ? "y" : "ies"}; this data is only imported into an empty menu`);
+    else {
+      r.menuCategories.created = plan.categories.length;
+      r.menuItems.created = plan.items.length;
+    }
+  } else {
+    const catNames = new Set(menuCategories.map((c) => c.name));
+    const itemNames = new Set(menuItems.map((i) => i.name));
+    for (const c of plan.categories) if (catNames.has(c)) r.menuCategories.skipped++; else r.menuCategories.conflicts.push(gone(`Menu category "${c}"`));
+    for (const i of plan.items) if (itemNames.has(i.name)) r.menuItems.skipped++; else r.menuItems.conflicts.push(gone(`Menu item "${i.name}"`));
+  }
+  // Recipes. Import: a recipe of the same name would be confused with the imported one (conflict). Resume: each imported
+  // recipe by what it makes (its menu item, or its batch recipe's prepared material).
+  const recipeNames = new Map(recipes.map((x) => [lower(x.name), x.name]));
+  const dishRecipes = new Set(recipes.filter((x) => x.outputType === "MENU_ITEM" && x.menuItem).map((x) => x.menuItem!.name));
+  const batchRecipes = new Set(recipes.filter((x) => x.outputType === "SUB_RECIPE" && x.outputMaterialId).map((x) => x.outputMaterialId!));
+  for (const { recipe, output } of planRecipes) {
+    if (isImport) {
+      const clash = recipeNames.get(lower(recipe.name));
+      if (clash) r.recipes.conflicts.push(`A recipe named "${clash}" already exists`);
+      else {
+        r.recipes.created++;
+        r.recipeLines.created += recipe.lines.length;
+      }
+      continue;
+    }
+    const there = output === "MENU_ITEM" ? dishRecipes.has(recipe.name) : batchRecipes.has(bySku.get(`CC-prep-${recipe.key}`)?.id ?? "");
+    if (there) {
+      r.recipes.skipped++;
+      r.recipeLines.skipped += recipe.lines.length;
+    } else r.recipes.conflicts.push(gone(`Recipe "${recipe.name}"`));
+  }
+  // Suppliers: the same name with the same GSTIN is the same supplier (reused as it is: its approval is untouched);
+  // another GSTIN, or none, is a conflict.
+  for (const s of review.SUPPLIERS) {
+    const ex = vendors.find((v) => lower(v.name) === lower(s.name));
+    if (!ex) {
+      if (isImport) r.vendors.created++;
+      else r.vendors.conflicts.push(gone(`Supplier "${s.name}"`));
+    } else if ((ex.gstin ?? "").trim().toUpperCase() !== s.gstin) r.vendors.conflicts.push(`Supplier "${ex.name}" exists with ${ex.gstin ? `GSTIN ${ex.gstin}` : "no GSTIN"}; the invoices give ${s.gstin}`);
+    else {
+      reuse.vendorId.set(s.key, ex.id);
+      r.vendors.skipped++;
+    }
+  }
+  if (isImport) r.vendorPrices.created = review.SUPPLIER_PRICES.length; // always new: they price the new materials
+  else {
+    const found = await db.vendorMaterial.count({ where: { organizationId, material: { sku: { in: review.SUPPLIER_PRICES.map((p) => `CC-${p.id}`) } } } });
+    r.vendorPrices.skipped = Math.min(found, review.SUPPLIER_PRICES.length);
+    if (found < review.SUPPLIER_PRICES.length) r.vendorPrices.conflicts.push(gone(`${review.SUPPLIER_PRICES.length - found} supplier price(s)`));
+  }
+  // Tables T01–T10: existing ones are kept exactly as they are; a floor is created only when the outlet has none.
+  const kept = new Set(tables.map((t) => t.code));
+  reuse.tablesKept = STARTER_TABLE_CODES.filter((c) => kept.has(c));
+  reuse.tablesMissing = STARTER_TABLE_CODES.filter((c) => !kept.has(c));
+  r.tables.skipped = reuse.tablesKept.length;
+  if (isImport) {
+    r.tables.created = reuse.tablesMissing.length;
+    r.floors.planned = reuse.tablesMissing.length ? 1 : 0;
+    if (reuse.tablesMissing.length) {
+      if (floor) r.floors.skipped = 1;
+      else r.floors.created = 1;
+    }
+  } else for (const c of reuse.tablesMissing) r.tables.conflicts.push(gone(`Table ${c}`));
+  return { records: r, reuse };
+}
+
+/** The data's open questions, from the data itself (review.ts) and this restaurant's GSTIN. */
+async function unresolvedItems(db: Client, ctx: AccessContext, outletId: string, plan: CafePlan): Promise<string[]> {
+  const dishes = plan.items.map((i) => i.recipe);
+  const drafts = (rs: PlanRecipe[]) => rs.filter((x) => x.status === "DRAFT").length;
+  const stockable = plan.materials.filter((m) => m.source !== "prepared").length;
+  const noPrice = [...review.PACKAGING.filter((p) => !("unitPrice" in p)).map((p) => p.name), ...review.EXTRA_INGREDIENTS.map((i) => i.name)];
+  const outlet = await db.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { gstin: true, organization: { select: { gstin: true, legalName: true } } } });
+  const gstin = outlet?.gstin || outlet?.organization.gstin;
+  return [
+    `${drafts(dishes)} of ${dishes.length} dish recipes and ${drafts(plan.preps)} of ${plan.preps.length} batch recipes are drafts: they deduct no stock until the chef approves them in Recipes (each draft's notes say why).`,
+    `${review.SUPPLIERS.length} suppliers (${review.SUPPLIERS.map((s) => s.name).join(", ")}) are pending: buying from them is blocked until the owner approves each one.`,
+    `Opening stock covers ${review.OPENING_STOCK.length} of ${stockable} stock materials (count of ${review.OPENING_STOCK_COUNT_DATE}); count the rest before relying on stock levels.`,
+    `No unit price for ${noPrice.join(", ")}: food cost leaves them out.`,
+    ...(gstin && outlet?.organization.legalName ? [] : [`${gstin ? "No legal name" : "No GSTIN"} is set (to be confirmed by the owner / accountant): bills show the ${review.MENU_GST_PCT} % as "Tax ${review.MENU_GST_PCT}%", and reports keep it as tax without a GSTIN (unclassified).`]),
+    ...review.OPEN_QUESTIONS.map((q) => `${q.topic}: ${q.question}`),
+  ];
+}
+
+async function reportOf(db: Client, ctx: AccessContext, outletId: string, plan: CafePlan, mode: CafeImportReport["mode"], records: Record<ImportKind, KindOutcome>): Promise<CafeImportReport> {
+  const all = [...plan.preps, ...plan.items.map((i) => i.recipe)];
+  return {
+    source: { file: SOURCE_FILE, sha256: review.SOURCE_SHA256, pricesAsOf: SOURCE.meta.prices_as_of, stockCountDate: review.OPENING_STOCK_COUNT_DATE },
+    mode,
+    records,
+    recipes: { approved: all.filter((x) => x.status === "APPROVED").length, draft: all.filter((x) => x.status === "DRAFT").length },
+    unresolved: await unresolvedItems(db, ctx, outletId, plan),
+  };
+}
+
+/** The report an import would produce for this restaurant now, without writing anything. */
+export async function previewCodersCafeImport(ctx: AccessContext, input: { outletId: string }, db: Client): Promise<CafeImportReport & { canImport: boolean }> {
+  guard(ctx, input.outletId);
+  await assertOutletInOrg(db, ctx, input.outletId);
+  const plan = buildCodersCafePlan();
+  const mode = (await isImported(db, ctx.organizationId)) ? "resume" : "import";
+  const { records } = await assess(db, ctx, input.outletId, plan, mode);
+  const stock = records.openingStock;
+  if (mode === "import") {
+    if (!conflictsOf(records).length) stock.created = stock.planned; // new materials: nothing can be posted for them yet
+  } else {
+    const mats = await db.material.findMany({ where: { organizationId: ctx.organizationId, sku: { in: review.OPENING_STOCK.map((l) => `CC-${l.id}`) } }, select: { id: true, sku: true, name: true } });
+    for (const l of review.OPENING_STOCK) {
+      const m = mats.find((x) => x.sku === `CC-${l.id}`);
+      if (!m) stock.conflicts.push(`CC-${l.id} ${l.qty} ${l.unit}: the material is not in the restaurant`);
+      else if (await db.inventoryLedger.findUnique({ where: { sourceRef: `opening:${input.outletId}:${m.id}` }, select: { id: true } })) stock.skipped++;
+      else if (await db.inventoryLedger.count({ where: { organizationId: ctx.organizationId, outletId: input.outletId, materialId: m.id } })) stock.conflicts.push(`${m.name} ${l.qty} ${l.unit}: already has stock movements here; use a stock count`);
+      else stock.created++;
+    }
+  }
+  const report = await reportOf(db, ctx, input.outletId, plan, mode, records);
+  return { ...report, canImport: mode === "resume" || conflictsOf(records).length === 0 };
+}
+
 // ---------------- import ----------------
 export type CafeImportResult = {
   imported: boolean;
@@ -171,6 +428,8 @@ export type CafeImportResult = {
   vendors: number;
   tablesCreated: string[];
   openingStock: { posted: number; replayed: number };
+  /** Every kind of record: created / updated (always 0) / skipped / conflicts / failed, and the data's open questions. */
+  report: CafeImportReport;
 };
 
 function newId(): string {
@@ -180,28 +439,81 @@ async function insertMany<T>(rows: T[], write: (data: T[]) => Promise<unknown>):
   for (let i = 0; i < rows.length; i += 40) await write(rows.slice(i, i + 40));
 }
 
-/** Import (or finish importing) the Coders' Cafe data into this new restaurant. Safe to call again. */
+/**
+ * Opening stock (counted 31/10/26), one ledger row per material. Normally one transaction; if a line cannot be posted
+ * as counted (already posted with other values, or the material already has stock movements here), every other line
+ * is posted on its own and that line is reported: nothing is ever overwritten.
+ */
+async function postOpeningStock(ctx: AccessContext, outletId: string, db: Client, out: KindOutcome): Promise<{ posted: number; replayed: number }> {
+  const organizationId = ctx.organizationId;
+  const src = new Map(SOURCE.ingredients.map((i) => [i.id, i]));
+  const mats = await db.material.findMany({ where: { organizationId, sku: { in: review.OPENING_STOCK.map((l) => `CC-${l.id}`) } }, select: { id: true, sku: true, name: true } });
+  const units = await db.unit.findMany({ where: { organizationId, code: { in: [...new Set(review.OPENING_STOCK.map((l) => l.unit as string))] } }, select: { id: true, code: true } });
+  const lines: Array<{ materialId: string; qty: number; unitId: string; rate: number; label: string }> = [];
+  for (const l of review.OPENING_STOCK) {
+    const m = mats.find((x) => x.sku === `CC-${l.id}`);
+    const unitId = units.find((x) => x.code === l.unit)?.id;
+    if (!m || !unitId) out.conflicts.push(`${m?.name ?? `CC-${l.id}`} ${l.qty} ${l.unit}: the material or its unit is not in the restaurant`);
+    else lines.push({ materialId: m.id, qty: l.qty, unitId, rate: "rate" in l ? l.rate : src.get(l.id)!.price_per_buy_unit, label: `${m.name} ${l.qty} ${l.unit}` });
+  }
+  const note = `Coders' Cafe stock count ${review.OPENING_STOCK_COUNT_DATE} (owner's stock sheets)`;
+  const post = async (ls: typeof lines) => {
+    const r = await recordOpeningStock(ctx, { outletId, note, lines: ls.map((x) => ({ materialId: x.materialId, qty: x.qty, unitId: x.unitId, rate: x.rate })) }, db);
+    for (const p of r.lines) {
+      if (p.replayed) out.skipped++;
+      else out.created++;
+    }
+  };
+  if (lines.length) {
+    try {
+      await post(lines);
+    } catch {
+      for (const l of lines) {
+        try {
+          await post([l]);
+        } catch (e) {
+          const message = ((e as Error)?.message ?? String(e)).replace(new RegExp(`[Mm]aterial ${l.materialId}`, "g"), "this material");
+          (e instanceof ValidationError ? out.conflicts : out.failed).push(`${l.label}: ${message}`);
+        }
+      }
+    }
+  }
+  return { posted: out.created, replayed: out.skipped };
+}
+
+/**
+ * Import the Coders' Cafe data into this restaurant (or finish an earlier import). Safe to call again: a second run
+ * creates nothing. Any conflict with the restaurant's own data refuses the import before anything is written (409; the
+ * error's details carry the full report).
+ */
 export async function importCodersCafeData(ctx: AccessContext, input: { outletId: string }, db: Client, tokenSource: () => string = newTableQrToken): Promise<CafeImportResult> {
-  assertCan(ctx, "menu.manage", input.outletId);
-  if (!ctx.isSuperAdmin && !ctx.isOrgWide) throw new ForbiddenError("The Coders' Cafe data is organization-wide; it needs an org-wide owner");
+  guard(ctx, input.outletId);
   const plan = buildCodersCafePlan();
   const organizationId = ctx.organizationId;
-  const already = await db.material.findFirst({ where: { organizationId, sku: IMPORT_MARKER_SKU }, select: { id: true } });
+  const already = await isImported(db, organizationId);
 
-  let core: Omit<CafeImportResult, "openingStock" | "imported"> = { materials: 0, batchRecipes: { approved: 0, draft: 0 }, menuItems: 0, dishRecipes: { approved: 0, draft: 0 }, vendors: 0, tablesCreated: [] };
-  if (!already) {
-    core = await runInTx(db, async (tx) => {
+  let records: Record<ImportKind, KindOutcome>;
+  let core: Omit<CafeImportResult, "openingStock" | "imported" | "report"> = { materials: 0, batchRecipes: { approved: 0, draft: 0 }, menuItems: 0, dishRecipes: { approved: 0, draft: 0 }, vendors: 0, tablesCreated: [] };
+  if (already) {
+    await assertOutletInOrg(db, ctx, input.outletId);
+    records = (await assess(db, ctx, input.outletId, plan, "resume")).records;
+  } else {
+    ({ records, core } = await runInTx(db, async (tx) => {
       await assertOutletInOrg(tx, ctx, input.outletId);
-      if ((await menuSize(tx, organizationId)) > 0) throw new ConflictError("This restaurant already has a menu; the Coders' Cafe data is only imported into a new restaurant");
+      const { records, reuse } = await assess(tx, ctx, input.outletId, plan, "import");
+      const conflicts = conflictsOf(records);
+      if (conflicts.length) {
+        const report = await reportOf(tx, ctx, input.outletId, plan, "import", records);
+        throw Object.assign(new ConflictError(`The Coders' Cafe data was not imported: ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"} with this restaurant's own data (${conflicts.slice(0, 3).join("; ")}${conflicts.length > 3 ? "; …" : ""}). Nothing was changed.`), { details: report });
+      }
       const now = new Date();
       const actorId = ctx.userId === "system" ? null : ctx.userId;
       const audits: Prisma.AuditLogCreateManyInput[] = [];
       const audit = (action: string, entityType: string, entityId: string, after: unknown, outletId?: string) =>
         audits.push({ id: newId(), organizationId, outletId: outletId ?? null, actorId, action, entityType, entityId, before: null, after: JSON.stringify(after), createdAt: now });
 
-      // Units (+ kg→g, L→ml).
-      const existingUnits = new Map((await tx.unit.findMany({ where: { organizationId }, select: { id: true, code: true } })).map((u) => [u.code, u.id]));
-      const unitId = new Map<string, string>(existingUnits);
+      // Units (+ kg→g, L→ml): identical existing ones are reused.
+      const unitId = new Map<string, string>(reuse.unitId);
       const units: Prisma.UnitCreateManyInput[] = [];
       for (const u of UNITS) if (!unitId.has(u.code)) {
         const id = newId();
@@ -209,13 +521,14 @@ export async function importCodersCafeData(ctx: AccessContext, input: { outletId
         units.push({ id, organizationId, code: u.code, name: u.name, kind: u.kind, createdAt: now, updatedAt: now });
         audit("CREATE", "Unit", id, u);
       }
-      const conversions: Prisma.UnitConversionCreateManyInput[] = CONVERSIONS.map((c) => ({ id: newId(), organizationId, fromUnitId: unitId.get(c.from)!, toUnitId: unitId.get(c.to)!, factor: D(c.factor), createdAt: now }));
+      const conversions: Prisma.UnitConversionCreateManyInput[] = CONVERSIONS.filter((c) => !reuse.conversions.has(`${c.from}>${c.to}`)).map((c) => ({ id: newId(), organizationId, fromUnitId: unitId.get(c.from)!, toUnitId: unitId.get(c.to)!, factor: D(c.factor), createdAt: now }));
       const u = (code: UnitCode | null) => (code ? unitId.get(code)! : null);
 
-      // Material categories + materials.
-      const catId = new Map<string, string>();
+      // Material categories (existing ones of the same name are reused) + materials.
+      const catId = new Map<string, string>(reuse.materialCategoryId);
       const materialCategories: Prisma.MaterialCategoryCreateManyInput[] = [];
       for (const name of [...new Set(plan.materials.map((m) => m.category))]) {
+        if (catId.has(name)) continue;
         const id = newId();
         catId.set(name, id);
         materialCategories.push({ id, organizationId, name, createdAt: now, updatedAt: now });
@@ -267,9 +580,10 @@ export async function importCodersCafeData(ctx: AccessContext, input: { outletId
         return { id, organizationId, categoryId: categoryId.get(it.category)!, name: it.name, description: null, price: money(it.price), taxPct: D(review.MENU_GST_PCT), station: "KITCHEN", isVeg: it.isVeg, active: true, soldOut: false, createdById: actorId, createdAt: now, updatedAt: now };
       });
 
-      // Suppliers (PENDING until the owner approves them) and their invoice prices.
-      const vendorId = new Map<string, string>();
-      const vendors: Prisma.VendorCreateManyInput[] = review.SUPPLIERS.map((s) => {
+      // Suppliers (PENDING until the owner approves them; an identical existing one is reused as it is) and their
+      // invoice prices.
+      const vendorId = new Map<string, string>(reuse.vendorId);
+      const vendors: Prisma.VendorCreateManyInput[] = review.SUPPLIERS.filter((s) => !vendorId.has(s.key)).map((s) => {
         const id = newId();
         vendorId.set(s.key, id);
         audit("CREATE", "Vendor", id, { name: s.name, gstin: s.gstin, status: "PENDING" });
@@ -280,14 +594,13 @@ export async function importCodersCafeData(ctx: AccessContext, input: { outletId
       });
       const vendorLinks: Prisma.VendorMaterialCreateManyInput[] = review.SUPPLIER_PRICES.map((p) => ({ id: newId(), organizationId, vendorId: vendorId.get(p.supplier)!, materialId: materialId.get(p.id)!, lastRate: money(p.perBase), leadTimeDays: 1, preferred: false, createdAt: now }));
 
-      // Dine-in tables T01–T10 with random QR tokens (as the starter import).
-      const existingTables = new Set((await tx.restaurantTable.findMany({ where: { outletId: input.outletId, code: { in: STARTER_TABLE_CODES } }, select: { code: true } })).map((t) => t.code));
-      const missing = STARTER_TABLE_CODES.filter((c) => !existingTables.has(c));
+      // Dine-in tables T01–T10 with random QR tokens (as the starter import); existing ones are kept as they are.
+      const missing = reuse.tablesMissing;
       const floors: Prisma.FloorCreateManyInput[] = [];
       const tables: Prisma.RestaurantTableCreateManyInput[] = [];
       if (missing.length) {
         assertCan(ctx, "outlet.manage", input.outletId);
-        let floorId = (await tx.floor.findFirst({ where: { outletId: input.outletId }, orderBy: { sortOrder: "asc" }, select: { id: true } }))?.id;
+        let floorId = reuse.floorId;
         if (!floorId) {
           floorId = newId();
           floors.push({ id: floorId, organizationId, outletId: input.outletId, name: "Main Floor", sortOrder: 0, createdAt: now });
@@ -316,23 +629,25 @@ export async function importCodersCafeData(ctx: AccessContext, input: { outletId
       await insertMany(tables, (data) => tx.restaurantTable.createMany({ data }));
       await insertMany(audits, (data) => tx.auditLog.createMany({ data }));
 
+      // The report counts what was actually written (the assessment above predicted the same).
+      Object.assign(records.units, { created: units.length });
+      Object.assign(records.unitConversions, { created: conversions.length });
+      Object.assign(records.materialCategories, { created: materialCategories.length });
+      Object.assign(records.materials, { created: materials.length });
+      Object.assign(records.menuCategories, { created: categories.length });
+      Object.assign(records.menuItems, { created: items.length });
+      Object.assign(records.recipes, { created: recipes.length });
+      Object.assign(records.recipeLines, { created: lines.length });
+      Object.assign(records.vendors, { created: vendors.length });
+      Object.assign(records.vendorPrices, { created: vendorLinks.length });
+      Object.assign(records.floors, { created: floors.length });
+      Object.assign(records.tables, { created: tables.length });
       const count = (rs: PlanRecipe[]) => ({ approved: rs.filter((r) => r.status === "APPROVED").length, draft: rs.filter((r) => r.status === "DRAFT").length });
-      return { materials: materials.length, batchRecipes: count(plan.preps), menuItems: items.length, dishRecipes: count(plan.items.map((i) => i.recipe)), vendors: vendors.length, tablesCreated: missing };
-    });
+      return { records, core: { materials: materials.length, batchRecipes: count(plan.preps), menuItems: items.length, dishRecipes: count(plan.items.map((i) => i.recipe)), vendors: vendors.length, tablesCreated: missing } };
+    }));
   }
 
-  // Opening stock (counted 31/10/26), one ledger row per material; a repeat is a replay, never a second posting.
-  const src = new Map(SOURCE.ingredients.map((i) => [i.id, i]));
-  const mats = await db.material.findMany({ where: { organizationId, sku: { in: review.OPENING_STOCK.map((l) => `CC-${l.id}`) } }, select: { id: true, sku: true } });
-  const units = await db.unit.findMany({ where: { organizationId, code: { in: ["kg", "L"] } }, select: { id: true, code: true } });
-  const lines = review.OPENING_STOCK.map((l) => {
-    const m = mats.find((x) => x.sku === `CC-${l.id}`);
-    const unitId = units.find((x) => x.code === l.unit)?.id;
-    if (!m || !unitId) throw new ValidationError(`Opening stock: material ${l.id} or unit ${l.unit} missing`);
-    const rate = "rate" in l ? l.rate : src.get(l.id)!.price_per_buy_unit;
-    return { materialId: m.id, qty: l.qty, unitId, rate };
-  });
-  const posted = (await recordOpeningStock(ctx, { outletId: input.outletId, note: `Coders' Cafe stock count ${review.OPENING_STOCK_COUNT_DATE} (owner's stock sheets)`, lines }, db)).lines;
-  const replayed = posted.filter((p) => p.replayed).length;
-  return { imported: !already, ...core, openingStock: { posted: posted.length - replayed, replayed } };
+  const openingStock = await postOpeningStock(ctx, input.outletId, db, records.openingStock);
+  const report = await reportOf(db, ctx, input.outletId, plan, already ? "resume" : "import", records);
+  return { imported: !already, ...core, openingStock, report };
 }
