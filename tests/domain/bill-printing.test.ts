@@ -5,6 +5,8 @@
  *  - viewing, printing and reprinting a receipt never creates a payment, an
  *    invoice number, stock consumption or a KOT (the bill is a rendering of the order)
  *  - the ESC/POS receipt fits 58 mm (32 columns) and 80 mm (48 columns) paper
+ *  - the printed tax lines are the invoice's own GST split (CGST + SGST, or IGST), and plain "Tax" when the
+ *    outlet has no GSTIN — the same as the bill on screen
  *  - no receipt printer / a simulated printer: an honest answer, never "printed"
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -14,7 +16,7 @@ import { type AccessContext, ValidationError } from "@/server/db/scope";
 import { placeOrder, applyDiscount, cancelOrder } from "@/server/services/orders";
 import { createPayment, verifyPayment, refundPayment } from "@/server/services/payment";
 import { createMenuItem } from "@/server/services/menu";
-import { getOrderBill } from "@/server/services/bill";
+import { getOrderBill, type Bill } from "@/server/services/bill";
 import { createPrinter, printReceipt } from "@/server/services/printing";
 import { createRecipe, approveRecipeVersion } from "@/server/services/recipe";
 import { plain, receiptDoc } from "@/integrations/printer/escpos";
@@ -172,5 +174,57 @@ describe("printing and reprinting", () => {
       expect(text).toContain(bill.invoice!.number);
       expect(text).not.toMatch(/Balance due/);
     }
+  });
+});
+
+/** The receipt's lines that name a tax, e.g. "CGST 2.5%                 Rs.2.48" (spaces collapsed). */
+const taxLines = (text: string) => text.split("\n").filter((l) => /^(CGST|SGST|IGST|Tax)\b/.test(l)).map((l) => l.replace(/ +/g, " "));
+
+describe("printed receipt: tax lines", () => {
+  it("a GST-registered outlet prints the invoice's own CGST + SGST: the odd paisa on SGST, adding up to the tax", async () => {
+    // ₹100 Dosa at 5 % with a ₹1 discount: taxable ₹99.00, tax ₹4.95 = CGST ₹2.48 + SGST ₹2.47.
+    const o = await counterOrder(A, [{ menuItemId: dosa, qty: 1 }], 1);
+    await pay(o.id, num(o.total));
+    const bill = await getOrderBill(prisma, sys, o.id);
+    expect(bill.tax).toBe("4.95");
+    expect(bill.invoice).toMatchObject({ supplyType: "INTRA", sellerGstin: GSTIN_TS });
+    for (const width of [32, 48]) {
+      const text = plain(receiptDoc(bill, width, { timeLabel: "20 Oct 2026, 10:00" }));
+      expect(taxLines(text)).toEqual(["CGST 2.5% Rs.2.48", "SGST 2.5% Rs.2.47"]);
+      expect(text).toContain(`GSTIN ${GSTIN_TS}`);
+    }
+  });
+
+  it("an outlet without a GSTIN prints the tax as tax, never as CGST / SGST", async () => {
+    const o = await counterOrder(NOPRINTER, [{ menuItemId: dosa, qty: 1 }]);
+    await pay(o.id, num(o.total));
+    const bill = await getOrderBill(prisma, sys, o.id);
+    expect(bill.invoice).toMatchObject({ supplyType: "UNREGISTERED", sellerGstin: null });
+    const text = plain(receiptDoc(bill, 32, { timeLabel: "20 Oct 2026, 10:00" }));
+    expect(taxLines(text)).toEqual(["Tax 5% Rs.5.00"]);
+    expect(text).not.toMatch(/GST/);
+    expect(text).toContain("Rs.105.00");
+  });
+
+  it("an unpaid bill (no invoice yet) prints the tax per rate without a GST split", async () => {
+    const o = await counterOrder(A, [{ menuItemId: dosa, qty: 1 }, { menuItemId: cola, qty: 1 }]);
+    const bill = await getOrderBill(prisma, sys, o.id);
+    expect(bill.invoice).toBeNull();
+    // Dosa ₹100 at 5 % = ₹5.00; Cola ₹99.99 at 18 % = ₹17.9982 → ₹18.00.
+    expect(taxLines(plain(receiptDoc(bill, 48, { timeLabel: "20 Oct 2026, 10:00" })))).toEqual(["Tax 5% Rs.5.00", "Tax 18% Rs.18.00"]);
+  });
+
+  it("an inter-state invoice prints IGST at the full rate", () => {
+    const bill: Bill = {
+      kind: "RECEIPT", billNo: "AB12CD", orderId: "o1", restaurant: { name: "Coders' Cafe", outletName: "Main", address: "Hyderabad", phone: null, timezone: "Asia/Kolkata", currency: "INR" },
+      table: null, channel: "TAKEAWAY", source: "POS", covers: 1, orderStatus: "PAID", fulfilment: "SERVED" as Bill["fulfilment"], createdAt: "2026-10-25T07:00:00Z", paidAt: "2026-10-25T07:30:00Z",
+      lines: [{ name: "Gift hamper", qty: "1", unitPrice: "100", modifiers: [], discount: "0", taxPct: "18", lineTotal: "100", notes: null }],
+      subtotal: "100", discount: "0", taxes: [{ ratePct: "18", taxable: "100", amount: "18" }], tax: "18", total: "118",
+      payments: [{ method: "CASH", status: "SUCCESS", amount: "118", at: "2026-10-25T07:30:00Z" }], refunds: [], paid: "118", refunded: "0", balanceDue: "0",
+      paymentStatus: "PAID" as Bill["paymentStatus"],
+      invoice: { number: "BILA/2627/00009", issuedAt: "2026-10-25T07:30:00Z", supplyType: "INTER", sellerGstin: GSTIN_TS, buyerGstin: null, buyerName: null, placeOfSupply: "29", lines: [{ ratePct: "18", hsnSac: null, taxable: "100", cgst: "0", sgst: "0", igst: "18" }] },
+      creditNotes: [],
+    };
+    expect(taxLines(plain(receiptDoc(bill, 32, { timeLabel: "25/10/26, 1:00 pm" })))).toEqual(["IGST 18% Rs.18.00"]);
   });
 });

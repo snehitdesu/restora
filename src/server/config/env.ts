@@ -65,6 +65,42 @@ export class EnvValidationError extends Error {
   }
 }
 
+const hostOf = (url: string | undefined): string | null => {
+  try {
+    return url ? new URL(url).hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A hosted (Vercel) deployment must say which database it was given, and a staging (Preview) deployment must
+ * never reach the production database (docs/production-isolation-and-backup-evidence.md):
+ *  - RESTORA_DATABASE_ENVIRONMENT ("production" | "staging") is set next to each DATABASE_URL record and must
+ *    match the deployment (Vercel Production → production, Preview → staging);
+ *  - PRODUCTION_DATABASE_HOST (the production database's host name — a label, not a secret; set it for all
+ *    environments) makes any non-production deployment whose DATABASE_URL points at that host refuse to start.
+ * The desktop app (no VERCEL) is not affected. Messages name variables only, never values.
+ */
+export function databaseIsolationProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  const vercelEnv = env.VERCEL_ENV;
+  if (env.VERCEL !== "1" || (vercelEnv !== "production" && vercelEnv !== "preview")) return [];
+  const problems: string[] = [];
+  const expected = vercelEnv === "production" ? "production" : "staging";
+  const declared = env.RESTORA_DATABASE_ENVIRONMENT?.trim().toLowerCase();
+  if (!declared) problems.push(`RESTORA_DATABASE_ENVIRONMENT is required on a hosted deployment (expected "${expected}" for Vercel ${vercelEnv})`);
+  else if (declared !== expected) problems.push(`RESTORA_DATABASE_ENVIRONMENT does not match this Vercel ${vercelEnv} deployment (expected "${expected}"): the database records are assigned to the wrong environment`);
+  const prodHost = env.PRODUCTION_DATABASE_HOST?.trim().toLowerCase();
+  const dbHost = hostOf(env.DATABASE_URL);
+  if (vercelEnv === "preview" && prodHost && dbHost && dbHost === prodHost) {
+    problems.push("DATABASE_URL points at PRODUCTION_DATABASE_HOST on a Preview (staging) deployment: staging must use its own database or branch");
+  }
+  if (vercelEnv === "production" && prodHost && dbHost && dbHost !== prodHost) {
+    problems.push("DATABASE_URL does not point at PRODUCTION_DATABASE_HOST on the Production deployment");
+  }
+  return problems;
+}
+
 /**
  * Validate the environment for production. No-op outside production.
  * Throws EnvValidationError listing every problem (variable names + reasons only).
@@ -88,6 +124,9 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
   } else if (secret.length < MIN_AUTH_SECRET_LENGTH) {
     problems.push(`AUTH_SECRET must be at least ${MIN_AUTH_SECRET_LENGTH} characters in production`);
   }
+
+  // --- Staging / production database isolation (hosted deployments) ---
+  for (const p of databaseIsolationProblems(env)) problems.push(p);
 
   // --- Rate limiting must stay enabled in production ---
   if (env.RATE_LIMIT_DISABLED === "true") {

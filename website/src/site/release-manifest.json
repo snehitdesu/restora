@@ -1,20 +1,20 @@
 {
-  "version": "1.0.0-rc.2",
-  "generatedAt": "2026-10-25",
+  "version": "1.0.0-rc.5",
+  "generatedAt": "2026-11-02",
   "verified": false,
-  "verifiedNote": "rc.2 passed the automated release checks (docs/desktop-release-rc2.md in the restaurant app) but not yet the clean Windows machine checklist (docs/handover/clean-windows-vm-test-checklist.md). Set verified to true only after that checklist passes and the files are hosted.",
+  "verifiedNote": "rc.5 (source 54cd145, built 2026-11-01 12:45 IST, unsigned; record: docs/desktop-release-rc5.md in the restaurant app) has not yet passed the clean Windows machine checklist (docs/handover/clean-windows-vm-test-checklist.md) and is not hosted. Set verified to true only after that checklist passes and the files are hosted.",
   "windows": {
     "installer": {
-      "file": "RESTORA-Setup-1.0.0-rc.2.exe",
-      "bytes": 138155183,
-      "sha256": "3b2da6094f147007ffac1d95968195127c52be0face2c77d007bcb814df2ee1b",
-      "builtAt": "2026-10-25"
+      "file": "RESTORA-Setup-1.0.0-rc.5.exe",
+      "bytes": 138371933,
+      "sha256": "b4d93952842ef1ebc1e55f12722dd07c3f2291bd9f0f84a9af078c2cc2c8d94f",
+      "builtAt": "2026-11-01"
     },
     "portable": {
-      "file": "RESTORA-Portable-1.0.0-rc.2.exe",
-      "bytes": 137942601,
-      "sha256": "8a49295241fbfaf7af7f2f6826ab485494e4fb7437a9b5bb244358a058857c7f",
-      "builtAt": "2026-10-25"
+      "file": "RESTORA-Portable-1.0.0-rc.5.exe",
+      "bytes": 138159333,
+      "sha256": "4b0013987fbdd74d2f31e2867b4596fc55569b423a30fd5a2d53fdbde8333dea",
+      "builtAt": "2026-11-01"
     }
   }
 }

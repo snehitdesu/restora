@@ -250,12 +250,18 @@ async function verifyEarlyCrash() {
     killTree(app);
     await exitWithin(app, 10_000);
   }
-  const keyStoreSaved = fs.existsSync(path.join(dataDir, "Local State"));
+  // Windows keeps Electron's safeStorage key in "Local State", written lazily, so a power cut can lose it (the app must
+  // then re-issue the secret). macOS keeps it in the Keychain, written before anything is encrypted, so there the
+  // secret must simply survive.
+  const keychain = process.platform === "darwin";
+  const keyStoreSaved = !keychain && fs.existsSync(path.join(dataDir, "Local State"));
   const again = launch(dataDir);
   try {
     const started = await waitFor("database ready or a start-up error", () => (/Database ready/.test(readLog(dataDir)) ? "ready" : /could not start/.test(readLog(dataDir)) ? "error" : undefined), 90_000).catch(() => "timeout");
     const set = fs.readdirSync(dataDir).some((f) => f.startsWith("config.json.unreadable-"));
-    check("first run killed before the OS key store was saved: the next start still starts", started === "ready" && again.exitCode === null && (keyStoreSaved || set), keyStoreSaved ? "key store was saved in time (race not hit this run)" : `key store lost; secret re-issued=${set}`);
+    const keyStoreOk = keychain ? !set : keyStoreSaved || set;
+    const how = keychain ? `key store is the macOS Keychain; secret kept=${!set}` : keyStoreSaved ? "key store was saved in time (race not hit this run)" : `key store lost; secret re-issued=${set}`;
+    check("first run killed before the OS key store was saved: the next start still starts", started === "ready" && again.exitCode === null && keyStoreOk, `${how}; start=${started}`);
   } finally {
     killTree(again);
     await exitWithin(again, 10_000);
@@ -315,7 +321,8 @@ async function verifyLifecycle() {
     const status = await signIn();
     killTree(first);
     await exitWithin(first, 10_000);
-    check("hard kill while signed in (simulated crash)", status === 200 && first.exitCode !== null, `sign-in HTTP ${status}`);
+    // POSIX: a process killed by a signal exits with exitCode null and signalCode "SIGKILL"; Windows (taskkill /F): exit code 1.
+    check("hard kill while signed in (simulated crash)", status === 200 && (first.exitCode !== null || first.signalCode !== null), `sign-in HTTP ${status}; ended by ${first.signalCode ?? `exit ${first.exitCode}`}`);
   } finally {
     killTree(first);
     await exitWithin(first, 10_000);

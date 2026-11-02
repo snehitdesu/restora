@@ -50,11 +50,11 @@ describe("downloads", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "https://downloads.example.com/restora/v1");
     const r = await load();
-    expect(r.release.version).toBe("1.0.0-rc.2");
-    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.2.exe", bytes: 138155183 });
-    expect(r.TARGETS["windows-portable"].artifact).toMatchObject({ file: "RESTORA-Portable-1.0.0-rc.2.exe", bytes: 137942601 });
-    expect(r.artifactUrl("windows")).toBe("https://downloads.example.com/restora/v1/RESTORA-Setup-1.0.0-rc.2.exe");
-    expect(r.artifactUrl("windows-portable")).toBe("https://downloads.example.com/restora/v1/RESTORA-Portable-1.0.0-rc.2.exe");
+    expect(r.release.version).toBe("1.0.0-rc.5");
+    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.5.exe", bytes: 138371933 });
+    expect(r.TARGETS["windows-portable"].artifact).toMatchObject({ file: "RESTORA-Portable-1.0.0-rc.5.exe", bytes: 138159333 });
+    expect(r.artifactUrl("windows")).toBe("https://downloads.example.com/restora/v1/RESTORA-Setup-1.0.0-rc.5.exe");
+    expect(r.artifactUrl("windows-portable")).toBe("https://downloads.example.com/restora/v1/RESTORA-Portable-1.0.0-rc.5.exe");
     expect(r.targetStatus("windows").available).toBe(true);
     expect(r.targetStatus("windows-portable").available).toBe(true);
     expect(r.artifactUrl("mac-arm64")).toBeNull();
@@ -109,7 +109,7 @@ describe("downloads", () => {
   });
 
   // The website advertises the release the owner approved, which may be older
-  // than the candidate in package.json (rc.3 built and verified, rc.2 published).
+  // than the candidate in package.json (rc.5 is advertised while newer code is unreleased).
   // It must never advertise a version the source has not reached, and every
   // checksum it shows must come from a committed verification record.
   it("advertises an approved, recorded release no newer than the source", async () => {

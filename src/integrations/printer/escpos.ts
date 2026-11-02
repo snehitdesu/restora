@@ -94,10 +94,16 @@ export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean;
   }
   doc.push({ text: rule }, { text: pad("Subtotal", rs(bill.subtotal), width) });
   if (Number(bill.discount) > 0) doc.push({ text: pad("Discount", `-${rs(bill.discount)}`, width) });
-  for (const t of bill.taxes) {
-    const half = Number(t.amount) / 2;
-    if (bill.invoice?.supplyType === "INTER_STATE") doc.push({ text: pad(`IGST ${Number(t.ratePct)}%`, rs(t.amount), width) });
-    else doc.push({ text: pad(`CGST ${Number(t.ratePct) / 2}%`, rs(half), width) }, { text: pad(`SGST ${Number(t.ratePct) / 2}%`, rs(Number(t.amount) - half), width) });
+  // As on the screen bill (BillView): a GST-registered outlet's invoice prints its own frozen split (CGST + SGST, the
+  // odd paisa on SGST, or IGST); an unpaid bill or an outlet without a GSTIN prints the tax per rate, not as GST.
+  if (bill.invoice && bill.invoice.supplyType !== "UNREGISTERED") {
+    for (const l of bill.invoice.lines) {
+      if (Number(l.ratePct) === 0) continue;
+      if (Number(l.igst) > 0) doc.push({ text: pad(`IGST ${Number(l.ratePct)}%`, rs(l.igst), width) });
+      else doc.push({ text: pad(`CGST ${Number(l.ratePct) / 2}%`, rs(l.cgst), width) }, { text: pad(`SGST ${Number(l.ratePct) / 2}%`, rs(l.sgst), width) });
+    }
+  } else {
+    for (const t of bill.taxes) doc.push({ text: pad(`Tax ${Number(t.ratePct)}%`, rs(t.amount), width) });
   }
   doc.push({ text: pad("TOTAL", rs(bill.total), width), bold: true, big: false }, { text: rule });
   for (const p of bill.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL" || p.status === "REFUNDED")) doc.push({ text: pad(`Paid ${p.method}${p.share ? ` ${p.share}` : ""}`, rs(p.amount), width) });

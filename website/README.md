@@ -39,8 +39,9 @@ The download is offered only when **both** are true:
    `node scripts/site/release-manifest.mjs` and copied here.
 2. The files are uploaded and `RESTORA_DOWNLOAD_BASE_URL` points at them.
 
-Until then the page says the release is being verified and shows no checksum. The current manifest (1.0.0-rc.1)
-is **not verified**: it predates the desktop-first edition.
+Until then the page says the release is being verified and shows no checksum. The current manifest (1.0.0-rc.5,
+record `docs/desktop-release-rc5.md` in the restaurant app) is **not verified**: the clean Windows machine checklist
+has not been run, and the files are not hosted.
 
 ## Content rules
 
