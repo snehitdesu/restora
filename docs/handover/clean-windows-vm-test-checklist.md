@@ -3,8 +3,9 @@
 Status: **BLOCKED until run.** No clean Windows VM or spare PC was available to the development session; none of
 these steps has been performed. Opening the installer as an archive is **not** an installation test.
 
-Updated 2026-11-02 for the **staging build**: the installer built from the staging commit (rc.5 code with the Coders'
-Cafe first-run import and the onboarding fixes `8e7b6ce` / `d7f739d`). Sections A–E were written for rc.4: run them
+Updated 2026-11-02 for the **staging build 1.0.0-rc.6**: the installer built from the staging commit (`3de0d55` — the
+Coders' Cafe first-run import, the onboarding fixes, F1 / F2 — plus the version bump to 1.0.0-rc.6, so the staging
+build can never be confused with an rc.5 build). Sections A–E were written for rc.4: run them
 with the staging installer wherever they say rc.4 (B is then the upgrade rc.4 → staging build), then run section F.
 CI checks the unpacked app only (`electron-builder --dir`); the NSIS installer itself is built and tested nowhere else.
 
@@ -22,11 +23,10 @@ note, and the screenshot file name.
 | `RESTORA-Setup-1.0.0-rc.4.exe` | `1d54e2731c2fd171231a48233f8568a9801945959117f5e7f0ef949206bd8a70` (`docs/desktop-release-rc4.md`) |
 | `RESTORA-Portable-1.0.0-rc.4.exe` | `f0ea9067e488da55d502217dbd6c31ded1dc77511bd190d64e2a4e756535fc2f` (`docs/desktop-release-rc4.md`) |
 
-| `RESTORA-Setup-1.0.0-rc.5.exe` built from the **staging commit** (`git checkout <sha>`, `npm ci`, `npm run desktop:dist` on a PC with at least 8 GB of free memory — CI gives type-checking 6 GB) | record here with the commit SHA: `________________` |
+| `RESTORA-Setup-1.0.0-rc.6.exe` built from the **staging commit** (`git checkout <sha>`, `npm ci`, `npm run desktop:dist` on a PC with at least 8 GB of free memory — CI gives type-checking 6 GB); About RESTORA must say 1.0.0-rc.6 | commit SHA: `________________` · installer SHA-256: `________________` |
 
-The `RESTORA-Setup-1.0.0-rc.5.exe` / `RESTORA-Portable-1.0.0-rc.5.exe` built on 1 Nov 2026 (`dist-desktop/`, 13:36 and
-14:45) predate the Coders' Cafe import and the onboarding fixes: **do not use them** for this test. Both builds say
-"1.0.0-rc.5", so tell them apart by the SHA-256 only.
+Every `1.0.0-rc.5` installer (`RESTORA-Setup-1.0.0-rc.5.exe` / `RESTORA-Portable-1.0.0-rc.5.exe`, built 1 Nov 2026)
+predates the Coders' Cafe import, the onboarding fixes and F1 / F2: **do not use them** for this test.
 
 PowerShell: `Get-FileHash .\RESTORA-Setup-1.0.0-rc.4.exe -Algorithm SHA256`. A different value: stop, do not run it.
 
