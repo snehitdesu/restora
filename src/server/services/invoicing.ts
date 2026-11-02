@@ -8,8 +8,11 @@
  *    settlement never consumes a number.
  *  - The invoice freezes the tax breakdown: taxable value and tax per rate
  *    (tax after discount — orders.calculateOrderTotals), split CGST + SGST for
- *    an intra-state supply, IGST for inter-state, nothing for an outlet without
- *    a valid GSTIN; seller and (B2B) buyer GSTIN; place of supply; HSN/SAC.
+ *    an intra-state supply, IGST for inter-state; seller and (B2B) buyer GSTIN;
+ *    place of supply; HSN/SAC. An outlet without a valid GSTIN charges the
+ *    configured tax but it is NOT GST: it is frozen per rate as unclassified
+ *    tax (never CGST / SGST / IGST; its treatment is for the owner / accountant
+ *    to decide), so taxable + CGST + SGST + IGST + unclassified = total always.
  *  - Each refund on an invoiced order issues a CREDIT NOTE (own number series)
  *    for the refunded amount, taxable and tax reduced in proportion.
  *  - Orders imported from external platforms (Petpooja, aggregators) are
@@ -110,17 +113,19 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
   const seq = await nextSeq(tx, ctx.organizationId, order.outletId, fiscalYear, "INVOICE");
   const number = formatInvoiceNumber(seller.series, fiscalYear, seq);
   const rows = rateLines(order);
-  const parts = rows.map((r) => ({ ...r, ...splitTax(r.tax, supplyType) }));
-  const sum = (k: "cgst" | "sgst" | "igst") => parts.reduce((a, p) => a.plus(p[k]), D(0));
+  // Without a seller GSTIN the tax charged is not GST: it stays per rate as unclassified tax (splitTax gives 0 CGST /
+  // SGST / IGST), so the invoice still adds up to what the customer paid. Registered outlets: always 0.
+  const parts = rows.map((r) => ({ ...r, ...splitTax(r.tax, supplyType), unclassifiedTax: supplyType === "UNREGISTERED" ? r.tax : D(0) }));
+  const sum = (k: "cgst" | "sgst" | "igst" | "unclassifiedTax") => parts.reduce((a, p) => a.plus(p[k]), D(0));
 
   const invoice = await tx.taxInvoice.create({
     data: {
       organizationId: ctx.organizationId, outletId: order.outletId, orderId, kind: "INVOICE", number, fiscalYear, seq, sourceKey,
       sellerName: seller.name, sellerAddress: seller.outlet.address, sellerGstin: seller.gstin, sellerStateCode: seller.stateCode,
       buyerName: order.buyerName, buyerGstin: buyer?.valid ? buyer.gstin : null, placeOfSupply: seller.stateCode, supplyType,
-      taxableValue: money(rows.reduce((a, r) => a.plus(r.taxable), D(0))), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"),
+      taxableValue: money(rows.reduce((a, r) => a.plus(r.taxable), D(0))), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), unclassifiedTax: sum("unclassifiedTax"),
       totalTax: money(D(order.tax)), total: money(D(order.total)), createdById: actor(ctx),
-      lines: { create: parts.map((p) => ({ organizationId: ctx.organizationId, ratePct: p.ratePct, hsnSac: p.hsnSac, taxableValue: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst })) },
+      lines: { create: parts.map((p) => ({ organizationId: ctx.organizationId, ratePct: p.ratePct, hsnSac: p.hsnSac, taxableValue: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, unclassifiedTax: p.unclassifiedTax })) },
     },
     include: invoiceInclude,
   });
@@ -132,8 +137,9 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
 /**
  * Credit note for a refund on an invoiced order (inside the refund's
  * transaction): the refunded amount, with taxable value and each tax component
- * reduced in proportion to the invoice; the rounding residue goes to the
- * taxable value so taxable + tax = the refund exactly. One per refund.
+ * (unclassified tax included) reduced in proportion to the invoice; the rounding
+ * residue goes to the taxable value so taxable + tax = the refund exactly. One
+ * per refund.
  */
 export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id: string; amount: unknown; paymentId: string }, reason?: string) {
   const sourceKey = `cn:${refund.id}`;
@@ -147,8 +153,10 @@ export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id
   const lines = invoice.lines.map((l) => ({
     ratePct: l.ratePct, hsnSac: l.hsnSac,
     taxable: money(D(l.taxableValue).times(ratio)), cgst: money(D(l.cgst).times(ratio)), sgst: money(D(l.sgst).times(ratio)), igst: money(D(l.igst).times(ratio)),
+    // The refunded share of tax charged without a GSTIN (it used to fall into the residue, i.e. the taxable value).
+    unclassifiedTax: money(D(l.unclassifiedTax).times(ratio)),
   }));
-  const tax = lines.reduce((a, l) => a.plus(l.cgst).plus(l.sgst).plus(l.igst), D(0));
+  const tax = lines.reduce((a, l) => a.plus(l.cgst).plus(l.sgst).plus(l.igst).plus(l.unclassifiedTax), D(0));
   const residue = amount.minus(tax).minus(lines.reduce((a, l) => a.plus(l.taxable), D(0)));
   if (lines.length && !residue.isZero()) {
     const largest = lines.reduce((a, l) => (l.taxable.gt(a.taxable) ? l : a));
@@ -158,15 +166,15 @@ export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id
   const fiscalYear = fiscalYearOf(isoDayIn(new Date(), outlet.timezone));
   const seq = await nextSeq(tx, ctx.organizationId, invoice.outletId, fiscalYear, "CREDIT_NOTE");
   const number = formatInvoiceNumber(outlet.invoiceSeries || defaultSeries(outlet.code), fiscalYear, seq, "CREDIT_NOTE");
-  const sum = (k: "cgst" | "sgst" | "igst") => lines.reduce((a, l) => a.plus(l[k]), D(0));
+  const sum = (k: "cgst" | "sgst" | "igst" | "unclassifiedTax") => lines.reduce((a, l) => a.plus(l[k]), D(0));
   const note = await tx.taxInvoice.create({
     data: {
       organizationId: ctx.organizationId, outletId: invoice.outletId, orderId: invoice.orderId, kind: "CREDIT_NOTE", number, fiscalYear, seq, sourceKey,
       originalInvoiceId: invoice.id, refundId: refund.id, reason: reason ?? null,
       sellerName: invoice.sellerName, sellerAddress: invoice.sellerAddress, sellerGstin: invoice.sellerGstin, sellerStateCode: invoice.sellerStateCode,
       buyerName: invoice.buyerName, buyerGstin: invoice.buyerGstin, placeOfSupply: invoice.placeOfSupply, supplyType: invoice.supplyType,
-      taxableValue: lines.reduce((a, l) => a.plus(l.taxable), D(0)), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), totalTax: tax, total: amount, createdById: actor(ctx),
-      lines: { create: lines.map((l) => ({ organizationId: ctx.organizationId, ratePct: l.ratePct, hsnSac: l.hsnSac, taxableValue: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst })) },
+      taxableValue: lines.reduce((a, l) => a.plus(l.taxable), D(0)), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), unclassifiedTax: sum("unclassifiedTax"), totalTax: tax, total: amount, createdById: actor(ctx),
+      lines: { create: lines.map((l) => ({ organizationId: ctx.organizationId, ratePct: l.ratePct, hsnSac: l.hsnSac, taxableValue: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, unclassifiedTax: l.unclassifiedTax })) },
     },
   });
   await writeAudit(tx, ctx, { action: "CREATE", entityType: "TaxInvoice", entityId: note.id, outletId: invoice.outletId, after: { kind: "CREDIT_NOTE", number, against: invoice.number, amount: num(amount), refundId: refund.id } });
@@ -235,30 +243,52 @@ export async function listInvoices(db: PrismaClient, ctx: AccessContext, input: 
   });
 }
 
-export type TaxSummaryRow = { kind: string; ratePct: number; documents: number; taxableValue: number; cgst: number; sgst: number; igst: number; totalTax: number };
+export type TaxSummaryRow = { kind: string; ratePct: number; documents: number; taxableValue: number; cgst: number; sgst: number; igst: number; unclassifiedTax: number; totalTax: number };
 
 /**
  * Tax summary per document kind and rate for a period (GST-return-ready data:
- * invoices positive, credit notes listed separately to net off).
+ * invoices positive, credit notes listed separately to net off). Tax charged
+ * without a seller GSTIN is its own column (`unclassifiedTax`, never GST) and is
+ * part of `totalTax`, so the total is what the bills charged.
  */
 export async function taxSummary(db: PrismaClient, ctx: AccessContext, filter: { outletIds: string[]; from?: Date; to?: Date }): Promise<TaxSummaryRow[]> {
   if (!filter.outletIds.length) return [];
   const lines = await db.taxInvoiceLine.findMany({
     where: { organizationId: ctx.organizationId, invoice: { outletId: { in: filter.outletIds }, ...(filter.from || filter.to ? { issuedAt: { gte: filter.from, lte: filter.to } } : {}) } },
-    select: { ratePct: true, taxableValue: true, cgst: true, sgst: true, igst: true, invoiceId: true, invoice: { select: { kind: true } } },
+    select: { ratePct: true, taxableValue: true, cgst: true, sgst: true, igst: true, unclassifiedTax: true, invoiceId: true, invoice: { select: { kind: true } } },
   });
-  const acc = new Map<string, { kind: string; ratePct: ReturnType<typeof D>; docs: Set<string>; taxable: ReturnType<typeof D>; cgst: ReturnType<typeof D>; sgst: ReturnType<typeof D>; igst: ReturnType<typeof D> }>();
+  type Dec = ReturnType<typeof D>;
+  const acc = new Map<string, { kind: string; ratePct: Dec; docs: Set<string>; taxable: Dec; cgst: Dec; sgst: Dec; igst: Dec; unclassified: Dec }>();
   for (const l of lines) {
     const k = `${l.invoice.kind}|${D(l.ratePct).toString()}`;
-    const a = acc.get(k) ?? { kind: l.invoice.kind, ratePct: D(l.ratePct), docs: new Set(), taxable: D(0), cgst: D(0), sgst: D(0), igst: D(0) };
+    const a = acc.get(k) ?? { kind: l.invoice.kind, ratePct: D(l.ratePct), docs: new Set(), taxable: D(0), cgst: D(0), sgst: D(0), igst: D(0), unclassified: D(0) };
     a.docs.add(l.invoiceId);
     a.taxable = a.taxable.plus(D(l.taxableValue));
     a.cgst = a.cgst.plus(D(l.cgst));
     a.sgst = a.sgst.plus(D(l.sgst));
     a.igst = a.igst.plus(D(l.igst));
+    a.unclassified = a.unclassified.plus(D(l.unclassifiedTax));
     acc.set(k, a);
   }
   return [...acc.values()]
-    .map((a) => ({ kind: a.kind, ratePct: num(a.ratePct), documents: a.docs.size, taxableValue: num(money(a.taxable)), cgst: num(money(a.cgst)), sgst: num(money(a.sgst)), igst: num(money(a.igst)), totalTax: num(money(a.cgst.plus(a.sgst).plus(a.igst))) }))
+    .map((a) => ({
+      kind: a.kind, ratePct: num(a.ratePct), documents: a.docs.size, taxableValue: num(money(a.taxable)), cgst: num(money(a.cgst)), sgst: num(money(a.sgst)), igst: num(money(a.igst)),
+      unclassifiedTax: num(money(a.unclassified)), totalTax: num(money(a.cgst.plus(a.sgst).plus(a.igst).plus(a.unclassified))),
+    }))
     .sort((x, y) => x.kind.localeCompare(y.kind) || x.ratePct - y.ratePct);
+}
+
+/**
+ * For the owner's dashboard: active menu items charge tax, but this outlet has no valid seller GSTIN (its own or the
+ * organization's). Selling is NOT blocked: bills show "Tax N%" (no CGST / SGST), and the amount is reported as
+ * unclassified tax until the owner / accountant sets the GSTIN and legal name, or changes the rate. RESTORA never picks
+ * the treatment itself. Null when there is nothing to say.
+ */
+export async function taxWithoutGstin(db: PrismaClient, ctx: AccessContext, outletId: string): Promise<{ taxedItems: number } | null> {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "finance.view", outletId);
+  await assertOutletInOrg(db, ctx, outletId);
+  if ((await sellerOf(db, outletId)).gstin) return null;
+  const taxedItems = await db.menuItem.count({ where: { organizationId: ctx.organizationId, active: true, taxPct: { gt: 0 } } });
+  return taxedItems ? { taxedItems } : null;
 }

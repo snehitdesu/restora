@@ -2520,6 +2520,10 @@ model TaxInvoice {
   total             Decimal
   reason            String?
   createdById       String?
+  /// Tax charged on the bill that is NOT GST: the seller had no valid GSTIN when the document was issued
+  /// (supplyType UNREGISTERED), so it is never split into CGST / SGST / IGST. Its treatment is for the owner /
+  /// accountant to decide. taxableValue + cgst + sgst + igst + unclassifiedTax = total; totalTax includes it.
+  unclassifiedTax   Decimal  @default(0)
 
   lines TaxInvoiceLine[]
 
@@ -2539,6 +2543,8 @@ model TaxInvoiceLine {
   cgst           Decimal    @default(0)
   sgst           Decimal    @default(0)
   igst           Decimal    @default(0)
+  /// This rate's tax charged without a seller GSTIN (see TaxInvoice.unclassifiedTax).
+  unclassifiedTax Decimal   @default(0)
 
   @@index([invoiceId])
 }

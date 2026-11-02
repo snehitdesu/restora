@@ -149,12 +149,12 @@ function AccountingExportCard() {
   const [to, setTo] = useState(today);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [result, setResult] = useState<null | { empty: boolean; vouchers?: number; skippedAlreadyExported: number; checksum?: string; reconciliation?: Array<{ check: string; exported: number; finance: number; matches: boolean }> }>(null);
+  const [result, setResult] = useState<null | { empty: boolean; vouchers?: number; skippedAlreadyExported: number; checksum?: string; reconciliation?: Array<{ check: string; exported: number; finance: number; matches: boolean }>; warnings?: string[] }>(null);
   const run = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const r = await api<{ empty: boolean; filename?: string; mime?: string; file?: string; vouchers?: number; skippedAlreadyExported: number; checksum?: string; reconciliation?: Array<{ check: string; exported: number; finance: number; matches: boolean }> }>("/api/integrations/accounting/export", { method: "POST", body: { format, outletId: outletId ?? undefined, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` } });
+      const r = await api<{ empty: boolean; filename?: string; mime?: string; file?: string; vouchers?: number; skippedAlreadyExported: number; checksum?: string; reconciliation?: Array<{ check: string; exported: number; finance: number; matches: boolean }>; warnings?: string[] }>("/api/integrations/accounting/export", { method: "POST", body: { format, outletId: outletId ?? undefined, from: `${from}T00:00:00.000Z`, to: `${to}T23:59:59.999Z` } });
       setResult(r);
       if (!r.empty && r.file && r.filename) {
         const url = URL.createObjectURL(new Blob([r.file], { type: r.mime }));
@@ -183,6 +183,7 @@ function AccountingExportCard() {
       {result && (result.empty ? <p className="mt-3 text-sm text-ink-600" data-testid="accounting-result">Nothing new to export ({result.skippedAlreadyExported} already exported).</p> : (
         <div className="mt-3 space-y-2" data-testid="accounting-result">
           <p className="text-sm">{result.vouchers} vouchers exported · {result.skippedAlreadyExported} already exported · checksum <code className="text-xs">{result.checksum?.slice(0, 12)}…</code></p>
+          {result.warnings?.map((w) => <p key={w} role="alert" className="rounded-md border border-warn-200 bg-warn-50 px-3 py-2 text-sm text-warn-700">{w}</p>)}
           <ul className="text-sm">{result.reconciliation?.map((c) => <li key={c.check} className="flex items-center gap-2"><Badge tone={c.matches ? "ok" : "warn"}>{c.matches ? "Matches" : "Differs"}</Badge>{c.check}: {c.exported.toFixed(2)} exported / {c.finance.toFixed(2)} in the books</li>)}</ul>
         </div>
       ))}

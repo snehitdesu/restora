@@ -13,6 +13,7 @@ import { businessDayRange } from "@/domain/time";
 import { formatMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes";
+import { taxWithoutGstin } from "@/server/services/invoicing";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard — RESTORA" };
@@ -61,6 +62,8 @@ export default async function DashboardPage() {
 
   // Started alongside the tiles; a failure only hides the notice.
   const recoveryGapsPending = recoverySetupGaps(prisma, shell.user.id).catch(() => [] as RecoveryGap[]);
+  // Tax charged with no seller GSTIN: not blocked, but never silent (services/invoicing.ts taxWithoutGstin).
+  const taxGapPending = tile(has.has("finance.view"), () => taxWithoutGstin(prisma, ctx, outlet.id));
   const [sales, openOrderCount, kitchen, openBookings, anomalies, tables, stockAlerts] = await Promise.all([
     tile(has.has("reports.view"), () => salesSummary(prisma, ctx, { outletId: outlet.id, from: today.start, to: new Date(today.end.getTime() - 1) })),
     tile(has.has("order.view"), () => countOrders(prisma, ctx, { outletId: outlet.id, active: true })),
@@ -73,6 +76,7 @@ export default async function DashboardPage() {
 
   const availableTables = tables?.ok ? tables.value.filter((t) => t.status === "AVAILABLE").length : 0;
   const recoveryGaps = await recoveryGapsPending;
+  const taxGap = await taxGapPending;
 
   return (
     <div className="space-y-6">
@@ -108,6 +112,17 @@ export default async function DashboardPage() {
             {recoveryGaps.map((g) => <li key={g}>{RECOVERY_GAP_TEXT[g]}</li>)}
           </ul>
           <Link href="/account/security" className="mt-1.5 inline-block font-medium underline underline-offset-2 hover:no-underline">Open Account security</Link>
+        </section>
+      )}
+
+      {taxGap?.ok && taxGap.value && (
+        <section aria-labelledby="tax-gstin-h" className="rounded-xl border border-warn-200 bg-warn-50 px-4 py-3 text-sm text-warn-700">
+          <h2 id="tax-gstin-h" className="font-semibold">Tax is charged, but no GSTIN is set</h2>
+          <p className="mt-1">
+            {taxGap.value.taxedItems} menu {taxGap.value.taxedItems === 1 ? "item charges" : "items charge"} tax at this outlet. Without a GSTIN, bills show it as &ldquo;Tax&rdquo; (no CGST / SGST) and
+            reports and accounting exports keep it apart as unclassified tax. The owner / accountant must set the confirmed GSTIN and legal name, or decide how this tax is treated.
+          </p>
+          <Link href="/settings/organization" className="mt-1.5 inline-block font-medium underline underline-offset-2 hover:no-underline">Open organization settings</Link>
         </section>
       )}
 

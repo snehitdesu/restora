@@ -2,7 +2,9 @@
  * Accounting export (Phase 7). Builds balanced double-entry vouchers FROM the
  * existing finance records — nothing is recalculated:
  *
- *   SALES            issued tax invoice (taxable + CGST/SGST/IGST as frozen on it);
+ *   SALES            issued tax invoice (taxable + CGST/SGST/IGST as frozen on it;
+ *                    tax charged without a seller GSTIN goes to its own ledger,
+ *                    UNCLASSIFIED_TAX_LEDGER, never to a GST ledger);
  *                    a settled order with no invoice (external platform orders)
  *                    uses the order's own total / tax
  *   CREDIT_NOTE      issued credit note (refund of an invoiced order)
@@ -33,6 +35,13 @@ import { localDate } from "@/domain/time";
 import { D, money, num } from "@/domain/money";
 import { applyAccountingMap, getAccountingFormat, isBalanced, ordered, type AccountingMap, type Voucher, type VoucherLine } from "@/integrations/accounting";
 
+/**
+ * Tax charged by an outlet without a valid seller GSTIN (TaxInvoice.unclassifiedTax). It was collected, so it is
+ * posted, but never as CGST / SGST / IGST: where it belongs is the owner's / accountant's decision (they can map
+ * this ledger to their own in Accounting mapping; direct sync waits for that mapping).
+ */
+export const UNCLASSIFIED_TAX_LEDGER = "Output tax - unclassified (no GSTIN)";
+
 const m2 = (v: unknown) => num(money(D(v as never)));
 const dr = (ledger: string, amount: number): VoucherLine => ({ ledger, debit: amount, credit: 0 });
 const cr = (ledger: string, amount: number): VoucherLine => ({ ledger, debit: 0, credit: amount });
@@ -59,7 +68,7 @@ export async function buildVouchers(db: PrismaClient, ctx: AccessContext, ids: s
   const scope = { organizationId: ctx.organizationId, outletId: { in: ids } };
   const at = { gte: range.from, lte: range.to };
   const [docs, uninvoicedAll, payments, refunds, expenses, bills, vpays] = await Promise.all([
-    db.taxInvoice.findMany({ where: { ...scope, issuedAt: at }, select: { id: true, kind: true, number: true, outletId: true, issuedAt: true, taxableValue: true, cgst: true, sgst: true, igst: true, total: true, buyerName: true } }),
+    db.taxInvoice.findMany({ where: { ...scope, issuedAt: at }, select: { id: true, kind: true, number: true, outletId: true, issuedAt: true, taxableValue: true, cgst: true, sgst: true, igst: true, unclassifiedTax: true, total: true, buyerName: true } }),
     db.order.findMany({ where: { ...scope, status: { in: ["PAID", "REFUNDED"] }, paidAt: at }, select: { id: true, outletId: true, paidAt: true, total: true, tax: true, source: true } }),
     db.payment.findMany({ where: { ...scope, status: { in: ["SUCCESS", "PARTIAL", "REFUNDED"] }, createdAt: at }, select: { id: true, outletId: true, createdAt: true, amount: true, method: true, orderId: true } }),
     db.refund.findMany({ where: { ...scope, createdAt: at }, select: { id: true, outletId: true, createdAt: true, amount: true, payment: { select: { method: true, orderId: true } } } }),
@@ -80,7 +89,10 @@ export async function buildVouchers(db: PrismaClient, ctx: AccessContext, ids: s
 
   for (const d of docs) {
     const taxable = m2(d.taxableValue);
-    const lines = [dr("Sales Receivable", m2(d.total)), cr("Sales", taxable), ...(m2(d.cgst) ? [cr("Output CGST", m2(d.cgst))] : []), ...(m2(d.sgst) ? [cr("Output SGST", m2(d.sgst))] : []), ...(m2(d.igst) ? [cr("Output IGST", m2(d.igst))] : [])];
+    const lines = [
+      dr("Sales Receivable", m2(d.total)), cr("Sales", taxable), ...(m2(d.cgst) ? [cr("Output CGST", m2(d.cgst))] : []), ...(m2(d.sgst) ? [cr("Output SGST", m2(d.sgst))] : []), ...(m2(d.igst) ? [cr("Output IGST", m2(d.igst))] : []),
+      ...(m2(d.unclassifiedTax) ? [cr(UNCLASSIFIED_TAX_LEDGER, m2(d.unclassifiedTax))] : []),
+    ];
     const v: Voucher = { sourceKey: `${d.kind === "INVOICE" ? "inv" : "cn"}:${d.id}`, date: day(d.issuedAt, d.outletId), type: d.kind === "INVOICE" ? "SALES" : "CREDIT_NOTE", number: d.number, party: d.buyerName ?? undefined, narration: d.kind === "INVOICE" ? "Sales invoice" : "Credit note (refund)", lines };
     current.push(d.kind === "INVOICE" ? v : { ...v, lines: lines.map((l) => ({ ledger: l.ledger, debit: l.credit, credit: l.debit })) });
   }
@@ -157,7 +169,27 @@ export async function exportAccounting(ctx: AccessContext, input: z.input<typeof
     }
     await writeAudit(tx, ctx, { action: "INTEGRATION_SYNC", entityType: "AccountingExport", entityId: batchId, outletId: f.outletId, after: { format: fmt.name, from: f.from.toISOString(), to: f.to.toISOString(), vouchers: batch.length, skippedAlreadyExported: skipped, checksum } });
   });
-  return { empty: false as const, batchId, format: fmt.name, filename: `accounting-${fmt.name}-${f.from.toISOString().slice(0, 10)}-${f.to.toISOString().slice(0, 10)}-${batchId.slice(0, 8)}.${fmt.extension}`, mime: fmt.mime, file, checksum, vouchers: batch.length, skippedAlreadyExported: skipped, reconciliation: await reconcile(db, ctx, ids, f, batch) };
+  return { empty: false as const, batchId, format: fmt.name, filename: `accounting-${fmt.name}-${f.from.toISOString().slice(0, 10)}-${f.to.toISOString().slice(0, 10)}-${batchId.slice(0, 8)}.${fmt.extension}`, mime: fmt.mime, file, checksum, vouchers: batch.length, skippedAlreadyExported: skipped, reconciliation: await reconcile(db, ctx, ids, f, batch), warnings: unclassifiedTaxWarnings(batch) };
+}
+
+/** The export never hides tax charged without a seller GSTIN: it says how much, where it was posted, and who decides. */
+function unclassifiedTaxWarnings(batch: Voucher[]): string[] {
+  const part = (type: Voucher["type"], side: "debit" | "credit") => {
+    const vs = batch.filter((v) => v.type === type && v.lines.some((l) => l.ledger === UNCLASSIFIED_TAX_LEDGER));
+    return { docs: vs.length, amount: m2(vs.reduce((a, v) => a + v.lines.filter((l) => l.ledger === UNCLASSIFIED_TAX_LEDGER).reduce((s, l) => s + l[side], 0), 0)) };
+  };
+  const charged = part("SALES", "credit");
+  const credited = part("CREDIT_NOTE", "debit");
+  if (!charged.docs && !credited.docs) return [];
+  const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? "" : "s"}`;
+  const parts = [
+    ...(charged.docs ? [`₹${charged.amount.toFixed(2)} on ${plural(charged.docs, "invoice")}`] : []),
+    ...(credited.docs ? [`₹${credited.amount.toFixed(2)} credited on ${plural(credited.docs, "credit note")}`] : []),
+  ];
+  return [
+    `Tax charged without a seller GSTIN: ${parts.join(", ")}. It is posted to "${UNCLASSIFIED_TAX_LEDGER}", never to CGST / SGST / IGST. ` +
+      "Before filing, the owner / accountant must set the outlet's GSTIN and legal name (Settings › Organization) or decide how this tax is treated.",
+  ];
 }
 
 /** Download an earlier batch again (byte-identical). */
@@ -181,9 +213,17 @@ async function reconcile(db: PrismaClient, ctx: AccessContext, ids: string[], ra
     db.refund.aggregate({ where: { ...scope, createdAt: { gte: range.from, lte: range.to } }, _sum: { amount: true } }),
     db.expense.aggregate({ where: { ...scope, voidedAt: null, spentAt: { gte: range.from, lte: range.to } }, _sum: { amount: true } }),
   ]);
-  const invoiceTaxable = m2(tax.filter((t) => t.kind === "INVOICE").reduce((a, t) => a + t.taxableValue, 0));
+  const invoices = tax.filter((t) => t.kind === "INVOICE");
+  const invoiceTaxable = m2(invoices.reduce((a, t) => a + t.taxableValue, 0));
+  const invoiceVouchers = batch.filter((v) => v.type === "SALES" && v.sourceKey.startsWith("inv:"));
+  const credited = (ledger: (name: string) => boolean) => m2(invoiceVouchers.reduce((a, v) => a + v.lines.filter((l) => ledger(l.ledger)).reduce((s, l) => s + l.credit, 0), 0));
+  const TAX_LEDGERS = new Set(["Output CGST", "Output SGST", "Output IGST", UNCLASSIFIED_TAX_LEDGER]);
+  const unclassified = { exported: credited((l) => l === UNCLASSIFIED_TAX_LEDGER), finance: m2(invoices.reduce((a, t) => a + t.unclassifiedTax, 0)) };
   const checks = [
-    { check: "Invoiced taxable value", exported: m2(batch.filter((v) => v.type === "SALES" && v.sourceKey.startsWith("inv:")).reduce((a, v) => a + v.lines.filter((l) => l.ledger === "Sales").reduce((s, l) => s + l.credit, 0), 0)), finance: invoiceTaxable },
+    { check: "Invoiced taxable value", exported: credited((l) => l === "Sales"), finance: invoiceTaxable },
+    { check: "Invoiced tax", exported: credited((l) => TAX_LEDGERS.has(l)), finance: m2(invoices.reduce((a, t) => a + t.totalTax, 0)) },
+    // Shown only when there is any: tax charged without a seller GSTIN, which the owner / accountant must resolve.
+    ...(unclassified.exported || unclassified.finance ? [{ check: "Tax charged without a seller GSTIN (unclassified)", ...unclassified }] : []),
     { check: "Payments collected", exported: sum("RECEIPT", "Sales Receivable", "credit"), finance: m2(collected._sum.amount ?? 0) },
     { check: "Refunds", exported: sum("REFUND", "Sales Receivable", "debit"), finance: m2(refunded._sum.amount ?? 0) },
     { check: "Expenses (non-void)", exported: m2(batch.filter((v) => v.type === "EXPENSE").reduce((a, v) => a + v.lines.reduce((s, l) => s + l.debit, 0), 0)), finance: m2(expenses._sum.amount ?? 0) },

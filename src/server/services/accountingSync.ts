@@ -26,7 +26,7 @@ import { type AccessContext, NotFoundError, ValidationError } from "@/server/db/
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { authorizedOutletIds } from "@/server/services/analytics";
-import { buildVouchers, mappingFor } from "@/server/services/accounting";
+import { buildVouchers, mappingFor, UNCLASSIFIED_TAX_LEDGER } from "@/server/services/accounting";
 import { connectionCredentials, effectiveMode, recordHealth } from "@/server/services/integrations";
 import { applyAccountingMap, ordered, type AccountingMap, type Voucher } from "@/integrations/accounting";
 import { TallyGatewayClient, ZohoBooksClient } from "@/integrations/accounting/sync";
@@ -45,7 +45,7 @@ const mapSchema = z.object({ ledgers: z.record(name, name).default({}), parties:
   .refine((m) => Object.keys(m.ledgers).length <= 500 && Object.keys(m.parties).length <= 2000, "Too many mappings");
 
 /** The ledgers RESTORA posts to (fixed ones; expense, vendor and bank ledgers also appear per category / vendor / method). */
-export const STANDARD_LEDGERS = ["Sales", "Sales Receivable", "Output CGST", "Output SGST", "Output IGST", "Output GST", "Cash", "Bank - UPI", "Bank - CARD", "Bank - ONLINE", "Bank - WALLET", "Purchases", "Input GST"];
+export const STANDARD_LEDGERS = ["Sales", "Sales Receivable", "Output CGST", "Output SGST", "Output IGST", "Output GST", UNCLASSIFIED_TAX_LEDGER, "Cash", "Bank - UPI", "Bank - CARD", "Bank - ONLINE", "Bank - WALLET", "Purchases", "Input GST"];
 
 export async function getAccountingMapping(db: PrismaClient, ctx: AccessContext): Promise<AccountingMap & { updatedAt: string | null }> {
   assertCan(ctx, "integration.manage");
@@ -127,6 +127,16 @@ export async function syncAccounting(ctx: AccessContext, input: z.input<typeof s
   const { current, reversals } = await buildVouchers(db, ctx, ids, f);
   const keyOf = (sourceKey: string) => `acctsync:${c.provider}:${sourceKey}`;
   const sent = new Set((await db.integrationDelivery.findMany({ where: { organizationId: ctx.organizationId, kind: "ACCOUNTING_SYNC", status: "SENT", idempotencyKey: { in: [...current.map((v) => keyOf(v.sourceKey)), ...reversals.map((r) => keyOf(r.originalKey))] } }, select: { idempotencyKey: true } })).map((d) => d.idempotencyKey));
+  // Tax charged without a seller GSTIN reaches the books only after an explicit decision. The file export shows it for
+  // review; direct sync posts straight into the books, so it refuses (nothing queued, nothing sent) until the accountant
+  // maps the unclassified-tax ledger to one of theirs.
+  const unclassified = current.filter((v) => !sent.has(keyOf(v.sourceKey)) && v.lines.some((l) => l.ledger === UNCLASSIFIED_TAX_LEDGER));
+  if (unclassified.length && !map?.ledgers[UNCLASSIFIED_TAX_LEDGER]) {
+    throw new ValidationError(
+      `${unclassified.length} voucher(s) carry tax charged without a seller GSTIN (ledger "${UNCLASSIFIED_TAX_LEDGER}"). Direct sync waits for an explicit decision: ` +
+        "the accountant maps that ledger to one in the books (Accounting mapping), and the owner sets the outlet's GSTIN and legal name for future sales. The file export lists these vouchers for review."
+    );
+  }
   // A reversal only follows a voucher that reached the books.
   const wanted = applyAccountingMap(ordered([...current, ...reversals.filter((r) => sent.has(keyOf(r.originalKey))).map((r) => r.voucher)]), map);
   let queued = 0;

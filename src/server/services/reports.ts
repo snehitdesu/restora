@@ -504,7 +504,10 @@ export const REPORTS: Record<string, AnyReport> = {
   })([
       { key: "kind", header: "Document", value: (r) => r.kind }, { key: "rate", header: "Rate %", value: (r) => r.ratePct }, { key: "documents", header: "Documents", value: (r) => r.documents },
       { key: "taxable", header: "Taxable value", value: (r) => r.taxableValue }, { key: "cgst", header: "CGST", value: (r) => r.cgst }, { key: "sgst", header: "SGST", value: (r) => r.sgst },
-      { key: "igst", header: "IGST", value: (r) => r.igst }, { key: "totalTax", header: "Total tax", value: (r) => r.totalTax },
+      { key: "igst", header: "IGST", value: (r) => r.igst },
+      // Tax charged with no seller GSTIN: not GST, kept apart for the owner / accountant (invoicing.ts).
+      { key: "unclassified", header: "Tax without GSTIN (unclassified)", value: (r) => r.unclassifiedTax },
+      { key: "totalTax", header: "Total tax", value: (r) => r.totalTax },
     ]),
 
   INVOICES: define({
@@ -525,7 +528,8 @@ export const REPORTS: Record<string, AnyReport> = {
       { key: "kind", header: "Document", value: (r) => r.kind }, { key: "orderId", header: "Order", value: (r) => r.orderId }, { key: "sellerGstin", header: "Seller GSTIN", value: (r) => r.sellerGstin },
       { key: "buyerGstin", header: "Buyer GSTIN", value: (r) => r.buyerGstin }, { key: "supplyType", header: "Supply", value: (r) => r.supplyType },
       { key: "taxable", header: "Taxable value", value: (r) => num(r.taxableValue) }, { key: "cgst", header: "CGST", value: (r) => num(r.cgst) }, { key: "sgst", header: "SGST", value: (r) => num(r.sgst) },
-      { key: "igst", header: "IGST", value: (r) => num(r.igst) }, { key: "total", header: "Total", value: (r) => num(r.total) },
+      { key: "igst", header: "IGST", value: (r) => num(r.igst) }, { key: "unclassified", header: "Tax without GSTIN (unclassified)", value: (r) => num(r.unclassifiedTax) },
+      { key: "total", header: "Total", value: (r) => num(r.total) },
     ]),
 
   SALES_VS_PAYMENTS: define({
