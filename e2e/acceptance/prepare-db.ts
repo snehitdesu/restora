@@ -63,7 +63,10 @@ async function main() {
   }
 
   // ---- a second restaurant that must stay invisible to the first
-  const other = await prisma.organization.create({ data: { name: fx.OTHER.orgName, currency: "INR", timezone: "Asia/Kolkata" } });
+  // An operating restaurant (it has a menu), so onboarding is done: its owner signs in straight to the dashboard.
+  // Without this the owner onboarding guard (lib/auth/setupCheck.ts) sends them to /setup, and ACC-F's sign-in only
+  // passed when the /dashboard URL was seen before that redirect landed (a timing race; failed in CI run 41416015132).
+  const other = await prisma.organization.create({ data: { name: fx.OTHER.orgName, currency: "INR", timezone: "Asia/Kolkata", setupCompleted: true } });
   const otherOutlet = await prisma.outlet.create({ data: { organizationId: other.id, code: "MB01", name: fx.OTHER.orgName, currency: "INR", timezone: "Asia/Kolkata", invoiceSeries: "MB" } });
   const owner = await prisma.user.create({ data: { organizationId: other.id, email: fx.OTHER.ownerEmail, name: "Other Owner", passwordHash: await hashPassword(CAFE.password) } });
   await prisma.membership.create({ data: { organizationId: other.id, userId: owner.id, outletId: null, role: "OWNER" } });
