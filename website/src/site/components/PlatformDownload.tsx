@@ -1,21 +1,26 @@
+import Link from "next/link";
 import type { TargetStatus } from "@/site/release";
 
 const sizeOf = (bytes: number) => `${Math.round(bytes / 1048576)} MB`;
 
 /**
  * The RESTORA Desktop download card (Windows). Availability is decided on the
- * server (release manifest `verified` + RESTORA_DOWNLOAD_BASE_URL) and passed in:
- * an unverified or unhosted build is shown as not available, never linked.
+ * server (release manifest `verified` / `unverifiedTestBuild` + where the file is
+ * hosted) and passed in: an unhosted build, or an unverified one not offered as a
+ * test build, is shown as not available, never linked.
  */
 export function PlatformDownload({
   version,
   verified,
+  testBuild = false,
   windows,
   portable,
   compact = false,
 }: {
   version: string;
   verified: boolean;
+  /** An unverified build the owner offers for testing: always labelled as such, with a link to its known limits. */
+  testBuild?: boolean;
   windows: TargetStatus;
   portable: TargetStatus;
   compact?: boolean;
@@ -28,7 +33,7 @@ export function PlatformDownload({
       <div className="mt-6">
         <Facts
           rows={[
-            ["Version", verified ? version : `${version} (not yet released)`],
+            ["Version", verified ? version : testBuild ? `${version} (unverified test build)` : `${version} (not yet released)`],
             ["File", windows.artifact ? `Installer (.exe), ${sizeOf(windows.artifact.bytes)}` : "Not built"],
             ["Requires", "Windows 10 or 11, 64-bit"],
           ]}
@@ -37,11 +42,19 @@ export function PlatformDownload({
           <DownloadButton status={windows} label="Download for Windows" primary />
           {!compact && portable.artifact && <DownloadButton status={portable} label={`Portable .exe, ${sizeOf(portable.artifact.bytes)}`} />}
         </div>
+        {testBuild && windows.available && (
+          <p role="note" className="s-draft mt-4">
+            Unverified test build: {version} has not passed release verification. Check the installer&apos;s SHA-256 and read its{" "}
+            <Link href="/download#release-title" className="s-link">known limits</Link> before installing.
+          </p>
+        )}
         {!windows.available && (
           <p className="s-small mt-4">
             {verified
               ? `The Windows installer for ${version} has passed its release checks but is not yet hosted for public download.`
-              : "The next RESTORA Desktop release is being verified. It will be offered here once it passes clean installation and upgrade testing."}
+              : testBuild
+                ? `The unverified test build of ${version} is not hosted for download yet.`
+                : "The next RESTORA Desktop release is being verified. It will be offered here once it passes clean installation and upgrade testing."}
           </p>
         )}
       </div>

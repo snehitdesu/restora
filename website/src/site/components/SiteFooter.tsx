@@ -35,7 +35,9 @@ export function SiteFooter() {
         </div>
         <div className="mt-16 flex flex-col gap-3 border-t border-[rgb(247_241_230_/_0.14)] pt-6 text-sm sm:flex-row sm:items-center sm:justify-between">
           <p>© {new Date().getFullYear()} RESTORA. All rights reserved.</p>
-          <p className="s-num">Current release {release.version}</p>
+          <p className="s-num">
+            {release.verified ? "Current release" : release.testBuild ? "Unverified test build" : "Next release"} {release.version}
+          </p>
         </div>
       </div>
     </footer>

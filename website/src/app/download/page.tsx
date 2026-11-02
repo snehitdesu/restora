@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PlatformDownload } from "@/site/components/PlatformDownload";
-import { TARGETS, downloadState, formatSize, release, type TargetKey } from "@/site/release";
+import { TARGETS, downloadState, formatSize, offered, release, type TargetKey } from "@/site/release";
 import { ScrollRegion } from "@/components/ui/ScrollRegion";
 
 export const metadata: Metadata = {
@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/download" },
 };
 
-// Availability depends on RESTORA_DOWNLOAD_BASE_URL at request time (see src/site/release.ts).
+// Availability depends on where the release is hosted, read at request time (see src/site/release.ts).
 export const dynamic = "force-dynamic";
 
 const INSTALL = [
@@ -25,7 +25,8 @@ export default async function DownloadPage({ searchParams }: { searchParams: Pro
   const dl = downloadState();
   const { unavailable } = await searchParams;
   const missing = unavailable && Object.hasOwn(TARGETS, unavailable) ? TARGETS[unavailable as TargetKey].label : null;
-  const built = (Object.keys(TARGETS) as TargetKey[]).filter((k) => TARGETS[k].artifact);
+  // Files listed with their checksums: every built file of a verified release, only the offered ones of a test build.
+  const built = (Object.keys(TARGETS) as TargetKey[]).filter((k) => TARGETS[k].artifact && (release.verified || offered(k)));
 
   return (
     <>
@@ -102,7 +103,7 @@ export default async function DownloadPage({ searchParams }: { searchParams: Pro
         <div className="s-wrap">
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div>
-              <p className="s-eyebrow">{release.verified ? "Current release" : "Next release"}</p>
+              <p className="s-eyebrow">{release.verified ? "Current release" : release.testBuild ? "Unverified test build" : "Next release"}</p>
               <h2 id="release-title" className="s-h2 mt-4 s-num">
                 {release.version}
               </h2>
@@ -111,9 +112,24 @@ export default async function DownloadPage({ searchParams }: { searchParams: Pro
               Release notes <span className="s-arrow" aria-hidden>→</span>
             </Link>
           </div>
-          {release.verified ? (
+          {release.verified || release.testBuild ? (
             <>
-              <p className="s-body mt-6 max-w-3xl">The Windows installer is not code-signed yet, so Windows SmartScreen may warn before it runs. Check the file against its SHA-256 checksum below.</p>
+              {release.testBuild ? (
+                <div role="note" className="s-draft mt-6 max-w-3xl">
+                  <p className="font-semibold">This is an unverified test build, offered for testing only.</p>
+                  <ul className="mt-3 list-disc space-y-1 pl-5">
+                    {release.knownLimits.map((l) => (
+                      <li key={l}>{l}</li>
+                    ))}
+                  </ul>
+                  <p className="mt-3">
+                    Before running it, check the file on the computer you downloaded it to: open Command Prompt in the download folder, run{" "}
+                    <code className="font-mono">certutil -hashfile {TARGETS.windows.artifact?.file} SHA256</code> and compare the result with the SHA-256 below. Do not run a file whose checksum differs.
+                  </p>
+                </div>
+              ) : (
+                <p className="s-body mt-6 max-w-3xl">The Windows installer is not code-signed yet, so Windows SmartScreen may warn before it runs. Check the file against its SHA-256 checksum below.</p>
+              )}
               {built.length > 0 ? (
                 <ScrollRegion label="Release files and checksums (scrolls sideways)" className="mt-10">
                   <table className="w-full min-w-[40rem] text-left text-[0.9375rem]">

@@ -46,14 +46,25 @@ test("every internal link on every page resolves", async ({ page, request }) => 
 });
 
 test.describe("downloads", () => {
-  test("the unverified build is shown as not available, never linked", async ({ page }) => {
+  // The current build (1.0.0-rc.5) is NOT verified. The owner offers it as a labelled unverified test build. With no
+  // release host configured (this config clears it) it is still not hosted, so it is shown but never linked.
+  test("the unverified test build is labelled, its limits and checksum are shown, and nothing is linked while it is not hosted", async ({ page }) => {
     await page.goto("/download");
     const button = page.locator(".s-btn", { hasText: "Download for Windows" }).first();
     await expect(button).toHaveAttribute("aria-disabled", "true");
     await expect(button).toContainText("(not available yet)"); // what a screen reader hears
     await expect(page.locator("a[href^='/download/windows']")).toHaveCount(0);
-    await expect(page.getByText("is being verified").first()).toBeVisible();
-    await expect(page.getByText(/[0-9a-f]{64}/)).toHaveCount(0); // checksums appear only with a verified release
+    await expect(page.getByText("is being verified")).toHaveCount(0); // it is not "being verified": it is an unverified test build
+    await expect(page.getByText("Current release")).toHaveCount(0); // neither the page nor the footer calls an unverified build the current release
+    await expect(page.locator("footer").getByText("Unverified test build 1.0.0-rc.5")).toBeVisible();
+    await expect(page.getByText("The unverified test build of 1.0.0-rc.5 is not hosted for download yet.")).toBeVisible();
+    await expect(page.getByText("This is an unverified test build, offered for testing only.")).toBeVisible();
+    await expect(page.getByText(/has not passed release verification/).first()).toBeVisible();
+    await expect(page.getByText(/64-item starter menu/)).toBeVisible();
+    await expect(page.getByText(/certutil -hashfile RESTORA-Setup-1\.0\.0-rc\.5\.exe SHA256/)).toBeVisible();
+    // Only the offered installer's recorded checksum is listed; the portable build is not offered, so its is not shown.
+    await expect(page.getByText("b4d93952842ef1ebc1e55f12722dd07c3f2291bd9f0f84a9af078c2cc2c8d94f")).toHaveCount(1);
+    await expect(page.getByText("4b0013987fbdd74d2f31e2867b4596fc55569b423a30fd5a2d53fdbde8333dea")).toHaveCount(0);
   });
 
   test("/download/<target> sends visitors back when nothing is published; unknown targets are 404", async ({ request }) => {

@@ -13,6 +13,7 @@ The restaurant app (repository root) excludes this folder from its typecheck, li
 cd website
 npm ci
 npm run dev          # http://localhost:3200
+npm start            # production server (after `npm run build`): listens on $PORT, or 3000 when PORT is unset
 npm run typecheck
 npm run lint
 npm test             # unit guards (vitest)
@@ -27,6 +28,7 @@ npm run e2e          # Playwright against the production build (run `npm run bui
 | `NEXT_PUBLIC_SITE_URL` | Canonical origin for metadata, Open Graph and the sitemap. Build-time. Defaults to `http://localhost:3000` (never presented as a real domain). |
 | `RESTORA_DOWNLOAD_BASE_URL` | Folder URL where release files are hosted. HTTPS only (HTTP only for localhost), no credentials. Read per request. Unset = "not published". |
 | `RESTORA_LOCAL_ARTIFACT_DIR` | `next dev` only: a local folder holding the built installer, streamed by `/download/<target>` to test the flow. Ignored by production builds. |
+| `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `BUCKET_NAME` | A **private** S3-compatible release bucket (set by the hosting platform for an attached bucket). Server-side only, read per request, used only when `RESTORA_DOWNLOAD_BASE_URL` is unset. `/download/<target>` then redirects to a signed link to `releases/<version>/<file>`, valid for 10 minutes, never cached. The keys never reach the browser or the repository. |
 
 ## Publishing a release on the site
 
@@ -39,7 +41,15 @@ The download is offered only when **both** are true:
    `node scripts/site/release-manifest.mjs` and copied here.
 2. The files are uploaded and `RESTORA_DOWNLOAD_BASE_URL` points at them.
 
-Until then the page says the release is being verified and shows no checksum. The current manifest (1.0.0-rc.5,
+An unverified build can be offered **only** by the owner's decision, recorded in the manifest's `unverifiedTestBuild`
+(`offered`, the `targets` it covers and its `knownLimits`). It then stays `"verified": false`, is labelled "Unverified
+test build" on every page with its known limits, its SHA-256 and the `certutil` check, and only the listed targets are
+linked. Upload the exact recorded installer with `npx tsx website/scripts/upload-release.ts <installer.exe>`: it refuses
+any file whose size or SHA-256 differs from the manifest, reads the bucket settings from `website/.env` (git-ignored),
+never prints keys or signed links, and verifies the upload by reading it back through a signed link.
+
+Without a verified release or an unverified-test-build decision, the page says the release is being verified and shows
+no checksum. The current manifest (1.0.0-rc.5,
 record `docs/desktop-release-rc5.md` in the restaurant app) is **not verified**: the clean Windows machine checklist
 has not been run, and the files are not hosted.
 

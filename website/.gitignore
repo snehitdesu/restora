@@ -1,5 +1,11 @@
 node_modules/
 .next/
+# Bucket / hosting credentials written by scripts/upload-release.ts or the hosting platform: never committed or packaged.
+.env
+.env.*
+# Playwright output: failure traces can contain request URLs, so they are never committed or packaged.
+test-results/
+playwright-report/
 next-env.d.ts
 *.tsbuildinfo
 playwright-report/

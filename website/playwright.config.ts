@@ -22,6 +22,13 @@ export default defineConfig({
     url: `http://localhost:${PORT}`,
     reuseExistingServer: false,
     timeout: 60_000,
-    env: { RESTORA_DOWNLOAD_BASE_URL: "", NODE_ENV: "production" },
+    // Blank, not absent: Next loads website/.env (which holds the REAL release-bucket settings once the site is set up)
+    // but never overrides a variable that is already defined, so these tests cannot sign links for, or reach, the real bucket.
+    env: {
+      RESTORA_DOWNLOAD_BASE_URL: "",
+      NODE_ENV: "production",
+      AWS_ENDPOINT_URL_S3: "", AWS_REGION: "", AWS_ACCESS_KEY_ID: "", AWS_SECRET_ACCESS_KEY: "", AWS_SESSION_TOKEN: "",
+      BUCKET_NAME: "", S3_BUCKET: "", AWS_S3_BUCKET: "", STORAGE_BUCKET: "", S3_ENDPOINT: "", S3_REGION: "",
+    },
   },
 });

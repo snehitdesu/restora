@@ -15,7 +15,13 @@ export default function ReleaseNotesPage() {
     <ProsePage
       eyebrow="Release notes"
       title={`RESTORA Desktop ${release.version}`}
-      intro={release.verified ? "The restaurant operating system for one Windows computer." : "This release is being verified and is not available for download yet."}
+      intro={
+        release.verified
+          ? "The restaurant operating system for one Windows computer."
+          : release.testBuild
+            ? "This release has not passed release verification. It is offered for download only as an unverified test build; see its known limits on the download page."
+            : "This release is being verified and is not available for download yet."
+      }
     >
       <h2>What RESTORA Desktop is</h2>
       <p>A restaurant operating system for one restaurant, installed on a Windows computer: the app, its local server and its database all run on that computer.</p>

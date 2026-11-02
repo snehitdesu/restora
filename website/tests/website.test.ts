@@ -1,7 +1,8 @@
 /**
  * RESTORA website guards:
  *  - independence: the site never imports the restaurant app, a database client or a server module;
- *  - downloads: only a verified, hosted build is ever linked, never with credentials or over plain HTTP;
+ *  - downloads: only a verified build, or one the owner offers as a labelled unverified test build, is ever linked,
+ *    and only when hosted; never with credentials or over plain HTTP; a private bucket gives short-lived signed links;
  *  - content: every screenshot exists, copy offers nothing RESTORA Desktop defers, and the brand and style rules hold
  *    (RESTORA only, no em / en dashes, no secrets).
  */
@@ -55,14 +56,35 @@ describe("downloads", () => {
     return load();
   };
 
-  it("never links the current manifest's build: it is not verified", async () => {
+  it("the current build is NOT verified: it is offered only as a labelled test build, Windows installer only, with its limits", async () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "https://downloads.example.com/restora/v1");
     const r = await load();
     expect(r.release.verified).toBe(false);
+    expect(r.release.testBuild).toBe(true);
+    expect(r.release.knownLimits.join(" ")).toMatch(/not passed release verification/);
+    expect(r.artifactUrl("windows")).toBe(`https://downloads.example.com/restora/v1/${encodeURIComponent(r.TARGETS.windows.artifact!.file)}`);
+    expect(r.targetStatus("windows").available).toBe(true);
+    expect(r.offered("windows-portable")).toBe(false); // not uploaded, never linked
+    expect(r.targetStatus("windows-portable").available).toBe(false);
+    expect(r.downloadState()).toMatchObject({ verified: false, testBuild: true });
+  });
+
+  it("an unverified build without the owner's test-build decision is never linked", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "https://downloads.example.com/restora/v1");
+    const real = JSON.parse(fs.readFileSync(path.join(root, "src/site/release-manifest.json"), "utf8"));
+    vi.doMock("../src/site/release-manifest.json", () => ({ default: { ...real, unverifiedTestBuild: undefined } }));
+    const r = await load();
+    expect([r.release.verified, r.release.testBuild]).toEqual([false, false]);
     expect(r.artifactUrl("windows")).toBeNull();
     expect(r.targetStatus("windows").available).toBe(false);
-    expect(r.targetStatus("windows-portable").available).toBe(false);
+  });
+
+  it("the offered installer is the recorded rc.5 build (size and SHA-256)", async () => {
+    const r = await load();
+    expect(r.release.version).toBe("1.0.0-rc.5");
+    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.5.exe", bytes: 138371933, sha256: "b4d93952842ef1ebc1e55f12722dd07c3f2291bd9f0f84a9af078c2cc2c8d94f" });
   });
 
   it("offers nothing to download until a release host is configured, even when verified", async () => {
@@ -114,6 +136,54 @@ describe("downloads", () => {
     vi.resetModules();
     r = await load();
     expect(r.localArtifactPath("windows")).toBeNull();
+  });
+
+  it("signs S3 links exactly as AWS does (Signature V4 reference vector)", async () => {
+    const { presignS3Url } = await import("@/site/s3presign");
+    // https://docs.aws.amazon.com/AmazonS3/latest/API/sigv4-query-string-auth.html (example presigned GET).
+    const url = presignS3Url(
+      { endpoint: "https://examplebucket.s3.amazonaws.com", region: "us-east-1", accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+      "GET", null, "test.txt", { expiresIn: 86400, now: new Date("2013-05-24T00:00:00Z") },
+    );
+    expect(new URL(url).searchParams.get("X-Amz-Signature")).toBe("aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404");
+  });
+
+  it("a private release bucket gives a short-lived signed link to the offered file only, with no secret in it", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "");
+    vi.stubEnv("AWS_ENDPOINT_URL_S3", "https://storage.example.net");
+    vi.stubEnv("AWS_REGION", "auto");
+    vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLEONLY");
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "test-secret-never-in-a-link");
+    vi.stubEnv("BUCKET_NAME", "app.restora-download");
+    const r = await load();
+    const now = new Date("2026-11-02T10:00:00Z");
+    const url = new URL(r.signedArtifactUrl("windows", now)!);
+    expect(`${url.origin}${url.pathname}`).toBe("https://storage.example.net/app.restora-download/releases/1.0.0-rc.5/RESTORA-Setup-1.0.0-rc.5.exe");
+    expect(url.searchParams.get("X-Amz-Expires")).toBe(String(r.SIGNED_LINK_SECONDS));
+    expect(r.SIGNED_LINK_SECONDS).toBeLessThanOrEqual(900);
+    expect(url.searchParams.get("response-content-disposition")).toBe('attachment; filename="RESTORA-Setup-1.0.0-rc.5.exe"');
+    expect(url.href).not.toContain("test-secret-never-in-a-link");
+    expect(r.signedArtifactUrl("windows-portable", now)).toBeNull();
+    expect(r.targetStatus("windows").available).toBe(true);
+    expect(r.targetStatus("windows-portable").available).toBe(false);
+    // A configured public host wins; an http endpoint is refused.
+    vi.stubEnv("AWS_ENDPOINT_URL_S3", "http://storage.example.net");
+    vi.resetModules();
+    expect((await load()).signedArtifactUrl("windows", now)).toBeNull();
+  });
+
+  it("the not-published fallback redirects with a relative Location, never an absolute internal host", async () => {
+    // Found on the live deployment: behind the hosting proxy the request URL is the container's internal address
+    // (localhost:3000), so a Location built from it sent visitors to a host that does not exist for them.
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "");
+    const { GET } = await import("@/app/download/[target]/route");
+    const { NextRequest } = await import("next/server");
+    const res = await GET(new NextRequest("https://localhost:3000/download/windows-portable"), { params: Promise.resolve({ target: "windows-portable" }) });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/download?unavailable=windows-portable");
+    expect((await GET(new NextRequest("https://localhost:3000/download/nope"), { params: Promise.resolve({ target: "nope" }) })).status).toBe(404);
   });
 
   it("records real checksums", async () => {
