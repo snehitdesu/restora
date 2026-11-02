@@ -2,7 +2,6 @@ import { headers } from "next/headers";
 import { prisma } from "@/server/db/client";
 import { PATH_HEADER, safeReturnPath } from "@/constants/auth";
 import { requireShell } from "@/lib/auth/shell";
-import { checkSetupRequired } from "@/lib/auth/setupCheck";
 import { unreadCount } from "@/server/services/notifications";
 import { visibleNav } from "@/lib/nav";
 import { AppShell } from "@/components/layout/AppShell";
@@ -15,8 +14,9 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // Return path for an expired / revoked session (set by middleware, validated here).
   const { shell, ctx } = await requireShell(safeReturnPath((await headers()).get(PATH_HEADER)));
-  // Check if setup is required (Owner-only redirect)
-  await checkSetupRequired(ctx, (await headers()).get(PATH_HEADER));
+  // The owner-onboarding redirect is NOT done here: a redirect() thrown by this shared layout during a client
+  // navigation (e.g. sign-in → /dashboard) left the shell empty on /setup until a reload. Pages do it instead,
+  // through gated() (lib/auth/gate.tsx) and the dashboard page.
   const unread = await unreadCount(prisma, ctx).catch(() => null);
   return (
     <ToastProvider>

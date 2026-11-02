@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/server/db/client";
 import { requireShell } from "@/lib/auth/shell";
+import { checkSetupRequired } from "@/lib/auth/setupCheck";
 import { salesSummary } from "@/server/services/analytics";
 import { countOrders } from "@/server/services/orders";
 import { kitchenTicketCounts } from "@/server/services/kot";
@@ -50,6 +51,7 @@ const unavailable = <span className="text-base font-normal text-bad-500">Unavail
 
 export default async function DashboardPage() {
   const { shell, ctx } = await requireShell("/dashboard");
+  await checkSetupRequired(ctx, "/dashboard"); // owner onboarding (page-level: see (app)/layout.tsx)
   const outlet = shell.outlets.find((o) => o.id === shell.outletId);
   if (!outlet) {
     return <p className="text-sm text-ink-500">You don&apos;t have access to any active outlet yet. Ask a manager to add you to an outlet.</p>;
