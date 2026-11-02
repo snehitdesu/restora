@@ -140,7 +140,8 @@ jobs:
         run: npm run lint
       - name: "Tests (PostgreSQL): security, tenant isolation, payments, idempotency, concurrency, Decimal"
         env:
-          TEST_DATABASE_URL: ${{ env.PG_BASE }}/aharos_security
+          # Explicit pool: Prisma's default (2 x CPUs + 1) was 3 on a small runner, fewer connections than the concurrency tests hold at once (run 41341796846: P2024).
+          TEST_DATABASE_URL: ${{ env.PG_BASE }}/aharos_security?connection_limit=10
         run: >-
           npx vitest run
           tests/api/security.test.ts tests/api/routes.test.ts tests/auth tests/domain/org-isolation.test.ts
@@ -149,7 +150,7 @@ jobs:
           tests/domain/pos-backend.test.ts tests/domain/reservation-concurrency.test.ts tests/db
       - name: "Tests (PostgreSQL): full suite on a fresh migrated database"
         env:
-          TEST_DATABASE_URL: ${{ env.PG_BASE }}/aharos_test
+          TEST_DATABASE_URL: ${{ env.PG_BASE }}/aharos_test?connection_limit=10
         run: npx vitest run
 
   web-e2e:

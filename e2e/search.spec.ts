@@ -23,7 +23,8 @@ test.describe("universal search", () => {
     await expect(page.getByRole("heading", { name: "E2E Guest" })).toBeVisible();
 
     // A dish, by mouse; then the box reopens empty.
-    await page.getByRole("button", { name: /Search \(Ctrl\+K\)/ }).click();
+    // Named by its visible text ("Search", "Ctrl K"; WCAG 2.5.3), as in tests/ui/search-palette.test.tsx.
+    await page.getByRole("button", { name: "Search Ctrl K" }).click();
     const again = page.getByRole("dialog", { name: "Search" });
     await expect(again.getByRole("combobox")).toHaveValue("");
     await again.getByRole("combobox").fill("paneer tikka");

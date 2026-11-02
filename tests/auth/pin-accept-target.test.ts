@@ -14,6 +14,9 @@ describe("PIN acceptance database target", () => {
     expect(() => assertDisposableSqliteTarget(`file:${path.join(root, "prisma", "pin-accept.db")}`, root)).toThrow(/pin-accept\.db/);
     expect(() => assertDisposableSqliteTarget(`file:${path.join(root, "prisma", "dev.db")}`, root)).toThrow(/dev\.db/);
     expect(() => assertDisposableSqliteTarget("postgresql://127.0.0.1/restora", root)).toThrow(/file:/);
-    expect(() => assertDisposableSqliteTarget("file:C:/Program Files/Aharos/restora.db", root)).toThrow(/outside this worktree/);
+    expect(() => assertDisposableSqliteTarget(`file:${path.resolve(root, "..", "elsewhere", "pin.db")}`, root)).toThrow(/outside this worktree/);
+    // The installed app's database: refused on every OS (on Windows it is outside the worktree; elsewhere the
+    // drive-letter path is not absolute, resolves inside the checkout and hits the protected-path rule).
+    expect(() => assertDisposableSqliteTarget("file:C:/Program Files/Aharos/restora.db", root)).toThrow(/outside this worktree|protected application database/);
   });
 });
