@@ -28,6 +28,11 @@ Safe to keep building on `engineering/mega`:
 4. Owner authorization to merge, and a plan that does not clobber RC.5.
 5. No claim of live UPI, MFA, or hardware verification.
 
+## Status after Stage A6 (2026-11-04)
+
+Still **NO-GO**. See `RELEASE_QUALIFICATION_A7.md`. The PostgreSQL CI result for `4a74388` is unknown (it needs a manual
+`workflow_dispatch`), and human desktop sign-off is pending.
+
 ## Sign-off
 
 Engineering pass author: Cursor agent on `engineering/mega`, 2026-10-30.  
