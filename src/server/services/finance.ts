@@ -122,9 +122,12 @@ export async function createExpense(ctx: AccessContext, input: z.input<typeof ex
     hash: requestHashOf(ctx, "expense", data),
     findPrior: (key) => prisma.expense.findUnique({ where: { organizationId_idempotencyKey: { organizationId: ctx.organizationId, idempotencyKey: key } } }),
     create: (key, hash) => runInTx(db, async (tx) => {
+      // One instant for the closed-day checks and the rows' stamps (BUG-01): the petty-cash row lands in the business
+      // day that was checked, not in the day of the Prisma engine's @default(now()), which can differ across midnight.
+      const now = new Date();
       await assertOutletInOrg(tx, ctx, data.outletId);
-      await assertDayOpen(tx, ctx, data.outletId, data.spentAt ?? new Date(), "an expense");
-      if (data.paidVia === "PETTY_CASH") await assertDayOpen(tx, ctx, data.outletId, new Date(), "a petty-cash payment");
+      await assertDayOpen(tx, ctx, data.outletId, data.spentAt ?? now, "an expense");
+      if (data.paidVia === "PETTY_CASH") await assertDayOpen(tx, ctx, data.outletId, now, "a petty-cash payment");
       await ensureDefaultCategories(tx, ctx);
       const cat = await tx.expenseCategory.findUnique({ where: { organizationId_name: { organizationId: ctx.organizationId, name: data.category } } });
       if (!cat || !cat.active) throw new ValidationError(`Unknown or inactive expense category "${data.category}"`);
@@ -136,12 +139,12 @@ export async function createExpense(ctx: AccessContext, input: z.input<typeof ex
       const expense = await tx.expense.create({
         data: {
           organizationId: ctx.organizationId, outletId: data.outletId, category: data.category, amount: money(data.amount), idempotencyKey: key, requestHash: hash,
-          description: data.description, paidVia: data.paidVia, spentAt: data.spentAt ?? new Date(), attachmentUrl: data.attachmentUrl, createdById: actor(ctx),
+          description: data.description, paidVia: data.paidVia, spentAt: data.spentAt ?? now, attachmentUrl: data.attachmentUrl, createdById: actor(ctx),
         },
       });
       if (data.paidVia === "PETTY_CASH") {
         await tx.pettyCashTxn.create({
-          data: { organizationId: ctx.organizationId, outletId: data.outletId, type: "EXPENSE", amount: money(-data.amount), category: data.category, reason: data.description ?? `Expense ${expense.id}`, expenseId: expense.id, actorId: actor(ctx) },
+          data: { organizationId: ctx.organizationId, outletId: data.outletId, type: "EXPENSE", amount: money(-data.amount), category: data.category, reason: data.description ?? `Expense ${expense.id}`, expenseId: expense.id, actorId: actor(ctx), createdAt: now },
         });
       }
       await writeAudit(tx, ctx, { action: "CREATE", entityType: "Expense", entityId: expense.id, outletId: data.outletId, after: { amount: data.amount, category: data.category, paidVia: data.paidVia } });
@@ -164,12 +167,13 @@ export async function voidExpense(ctx: AccessContext, expenseId: string, reason:
     assertOutletAccess(ctx, e.outletId);
     assertCan(ctx, "expense.manage", e.outletId);
     if (e.voidedAt) throw new ValidationError("This expense is already void");
+    const now = new Date(); // one instant for the day check and the petty-cash return's stamp (BUG-01)
     await assertDayOpen(tx, ctx, e.outletId, e.spentAt, "voiding this expense");
-    if (e.paidVia === "PETTY_CASH") await assertDayOpen(tx, ctx, e.outletId, new Date(), "returning money to petty cash");
-    const updated = await tx.expense.update({ where: { id: expenseId }, data: { voidedAt: new Date(), voidedById: actor(ctx), voidReason: why } });
+    if (e.paidVia === "PETTY_CASH") await assertDayOpen(tx, ctx, e.outletId, now, "returning money to petty cash");
+    const updated = await tx.expense.update({ where: { id: expenseId }, data: { voidedAt: now, voidedById: actor(ctx), voidReason: why } });
     if (e.paidVia === "PETTY_CASH") {
       await tx.pettyCashTxn.create({
-        data: { organizationId: ctx.organizationId, outletId: e.outletId, type: "ADJUST", amount: money(e.amount), category: e.category, reason: `Void of expense ${e.id}: ${why}`, expenseId: e.id, actorId: actor(ctx) },
+        data: { organizationId: ctx.organizationId, outletId: e.outletId, type: "ADJUST", amount: money(e.amount), category: e.category, reason: `Void of expense ${e.id}: ${why}`, expenseId: e.id, actorId: actor(ctx), createdAt: now },
       });
     }
     await writeAudit(tx, ctx, { action: "VOID", entityType: "Expense", entityId: expenseId, outletId: e.outletId, before: { amount: num(e.amount), category: e.category }, after: { voided: true, reason: why } });
@@ -243,7 +247,8 @@ export async function recordPettyCash(ctx: AccessContext, input: z.input<typeof 
 function recordPettyCashTx(ctx: AccessContext, data: z.infer<typeof pettyCashSchema>, signed: number, outflow: boolean, key: string | null, hash: string | null, db: Client) {
   return runInTx(db, async (tx) => {
     await assertOutletInOrg(tx, ctx, data.outletId);
-    await assertDayOpen(tx, ctx, data.outletId, new Date(), "petty cash");
+    const now = new Date(); // one instant for the day check and the row's stamp (BUG-01)
+    await assertDayOpen(tx, ctx, data.outletId, now, "petty cash");
     if (data.type === "OPENING") {
       const any = await tx.pettyCashTxn.count({ where: { organizationId: ctx.organizationId, outletId: data.outletId } });
       if (any > 0) throw new ValidationError("Petty cash already has an opening balance; use ADD or ADJUST");
@@ -253,7 +258,7 @@ function recordPettyCashTx(ctx: AccessContext, data: z.infer<typeof pettyCashSch
       if (bal.lt(data.amount)) throw new ValidationError(`Insufficient petty cash: balance ${num(bal)}, requested ${data.amount}`);
     }
     const txn = await tx.pettyCashTxn.create({
-      data: { organizationId: ctx.organizationId, outletId: data.outletId, type: data.type, amount: money(signed), category: data.category, reason: data.reason, attachmentUrl: data.attachmentUrl, actorId: actor(ctx), idempotencyKey: key, requestHash: hash },
+      data: { organizationId: ctx.organizationId, outletId: data.outletId, type: data.type, amount: money(signed), category: data.category, reason: data.reason, attachmentUrl: data.attachmentUrl, actorId: actor(ctx), idempotencyKey: key, requestHash: hash, createdAt: now },
     });
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "PettyCashTxn", entityId: txn.id, outletId: data.outletId, after: { type: data.type, amount: signed } });
     return txn;
@@ -282,11 +287,17 @@ export async function openCashDrawer(ctx: AccessContext, input: { outletId: stri
   });
 }
 
-/** Net cash (collected - refunded) at an outlet within [from, to). */
-async function netCashBetween(tx: Tx | PrismaClient, ctx: AccessContext, outletId: string, from: Date, to: Date) {
+/**
+ * Net cash (collected - refunded) at an outlet since `from` (an OPEN drawer's openedAt), with no upper bound.
+ * `from` and the rows' createdAt are all stamped by the Prisma engine's @default(now()), so they compare on one
+ * clock. A JavaScript "until" bound would not: on Windows the engine's clock runs milliseconds ahead of Date.now(),
+ * so a cash sale or refund recorded just before the close fell outside the window (BUG-01). Only one drawer per
+ * outlet is OPEN and every caller reads inside its transaction, so "since openedAt" is exactly that drawer's cash.
+ */
+async function netCashSince(tx: Tx | PrismaClient, ctx: AccessContext, outletId: string, from: Date) {
   const [collected, refunded] = await Promise.all([
-    tx.payment.aggregate({ where: { organizationId: ctx.organizationId, outletId, method: "CASH", status: { in: COLLECTED_STATUSES }, createdAt: { gte: from, lt: to } }, _sum: { amount: true } }),
-    tx.refund.aggregate({ where: { organizationId: ctx.organizationId, outletId, payment: { method: "CASH" }, createdAt: { gte: from, lt: to } }, _sum: { amount: true } }),
+    tx.payment.aggregate({ where: { organizationId: ctx.organizationId, outletId, method: "CASH", status: { in: COLLECTED_STATUSES }, createdAt: { gte: from } }, _sum: { amount: true } }),
+    tx.refund.aggregate({ where: { organizationId: ctx.organizationId, outletId, payment: { method: "CASH" }, createdAt: { gte: from } }, _sum: { amount: true } }),
   ]);
   return D(collected._sum.amount ?? 0).minus(D(refunded._sum.amount ?? 0));
 }
@@ -298,9 +309,9 @@ async function movementsNet(tx: Tx | PrismaClient, sessionId: string) {
   return { payIn: sum("PAY_IN"), payOut: sum("PAY_OUT") };
 }
 
-/** Cash that should be in the drawer now: float + net cash sales + pay-ins − pay-outs. */
-async function expectedDrawerCash(tx: Tx | PrismaClient, ctx: AccessContext, session: { id: string; outletId: string; openingFloat: unknown; openedAt: Date }, until: Date) {
-  const [net, mv] = await Promise.all([netCashBetween(tx, ctx, session.outletId, session.openedAt, until), movementsNet(tx, session.id)]);
+/** Cash that should be in an OPEN drawer now: float + net cash sales since it opened + pay-ins − pay-outs. */
+async function expectedDrawerCash(tx: Tx | PrismaClient, ctx: AccessContext, session: { id: string; outletId: string; openingFloat: unknown; openedAt: Date }) {
+  const [net, mv] = await Promise.all([netCashSince(tx, ctx, session.outletId, session.openedAt), movementsNet(tx, session.id)]);
   return money(D(session.openingFloat as never).plus(net).plus(mv.payIn).minus(mv.payOut));
 }
 
@@ -324,7 +335,7 @@ export async function recordDrawerMovement(ctx: AccessContext, sessionId: string
       assertCan(ctx, "payment.take", session.outletId);
       if (session.status !== "OPEN") throw new ValidationError("The drawer session is closed");
       if (data.type === "PAY_OUT") {
-        const inDrawer = await expectedDrawerCash(tx, ctx, session, new Date(Date.now() + 1));
+        const inDrawer = await expectedDrawerCash(tx, ctx, session);
         if (inDrawer.lt(data.amount)) throw new ValidationError(`Pay-out ₹${data.amount} exceeds the ₹${num(inDrawer)} the drawer should hold`);
       }
       const mv = await tx.cashDrawerMovement.create({ data: { organizationId: ctx.organizationId, outletId: session.outletId, sessionId, type: data.type, amount: money(data.amount), reason: data.reason, actorId: actor(ctx), idempotencyKey: key, requestHash: hash } });
@@ -362,7 +373,7 @@ export async function closeCashDrawer(ctx: AccessContext, sessionId: string, clo
       throw new ValidationError("Drawer session is already closed");
     }
     const closedAt = new Date();
-    const expected = await expectedDrawerCash(tx, ctx, session, new Date(closedAt.getTime() + 1));
+    const expected = await expectedDrawerCash(tx, ctx, session);
     const variance = money(D(closingCount).minus(expected));
     const updated = await tx.cashDrawerSession.update({ where: { id: sessionId }, data: { status: "CLOSED", closingCount: money(closingCount), closedAt, closedById: actor(ctx), expectedCash: expected, variance } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "CashDrawerSession", entityId: sessionId, outletId: session.outletId, before: { status: "OPEN" }, after: { status: "CLOSED", expectedCash: num(expected), closingCount, variance: num(variance) } });

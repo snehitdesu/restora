@@ -111,7 +111,10 @@ export async function appendLedger(tx: Tx, ctx: AccessContext, input: LedgerEntr
       note: input.note ?? null,
       correctionOfId: input.correctionOfId ?? null,
       actorId: ctx.userId === "system" ? null : ctx.userId,
-      ...(input.createdAt ? { createdAt: input.createdAt } : {}),
+      // From the JavaScript clock, not the Prisma engine's @default(now()): stock reads such as computeReorder and the
+      // stock analytics compare createdAt with a JavaScript "now", and on Windows the engine runs milliseconds ahead,
+      // so stock posted a moment ago read as not on hand yet (BUG-01).
+      createdAt: input.createdAt ?? new Date(),
     },
   });
 
@@ -442,6 +445,7 @@ export function recordCorrection(ctx: AccessContext, ledgerId: string, note: str
         note: `Correction of ${orig.id}: ${note}`,
         correctionOfId: orig.id,
         actorId: ctx.userId === "system" ? null : ctx.userId,
+        createdAt: new Date(), // same clock as appendLedger (BUG-01)
       },
     });
     await writeAudit(tx, ctx, { action: "STOCK_ADJUSTMENT", entityType: "InventoryLedger", entityId: row.id, outletId: orig.outletId, before: { original: orig.id }, after: { correction: row.id } });

@@ -378,10 +378,12 @@ export async function createGRN(ctx: AccessContext, input: z.input<typeof grnSch
       const { byMaterial } = await grnGoodBase(tx, ctx, data.lines.map((l) => ({ ...l, damagedQty: l.damagedQty ?? 0 }))); // validates materials + units
       if (data.poId) await assertReceivableAgainstPo(tx, ctx, data.poId, data, byMaterial);
       const number = data.number ?? (await nextNumber(tx, tx.goodsReceipt, { outletId: data.outletId }, "GRN"));
+      const now = new Date();
       const grn = await tx.goodsReceipt.create({
         data: {
-          // createdAt from the clock computeReorder's "as of now" uses (see createPurchaseOrderInTx).
-          organizationId: ctx.organizationId, outletId: data.outletId, number, poId: data.poId, vendorId: data.vendorId, status: "DRAFT", createdAt: new Date(), notes: data.notes, createdById: actor(ctx), idempotencyKey: key, requestHash: hash,
+          // createdAt from the clock computeReorder's "as of now" uses (see createPurchaseOrderInTx); receivedAt from the
+          // same instant, the clock businessInsights' price window compares it with (BUG-01).
+          organizationId: ctx.organizationId, outletId: data.outletId, number, poId: data.poId, vendorId: data.vendorId, status: "DRAFT", createdAt: now, receivedAt: now, notes: data.notes, createdById: actor(ctx), idempotencyKey: key, requestHash: hash,
           lines: { create: data.lines.map((l) => ({ organizationId: ctx.organizationId, materialId: l.materialId, qty: l.qty, rate: l.rate, damagedQty: l.damagedQty ?? 0, batchNo: l.batchNo, expiryDate: l.expiryDate, fssaiLot: l.fssaiLot, unitId: l.unitId })) },
         },
       });

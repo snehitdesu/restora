@@ -404,6 +404,28 @@ describe("C. open documents protect against ordering twice", () => {
     }
   });
 
+  it("C5d stock posted just now by the services is on hand at the default asOf (BUG-01: ledger createdAt and 'now' from one clock)", async () => {
+    // Same skew as C5c, for the stock ledger: a ledger createdAt from @default(now()) would fall after asOf, so stock
+    // received a moment ago would read as 0 on hand and be suggested for reorder again.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 5_000);
+    try {
+      const v = await vendor("Same clock stock vendor");
+      const m = await material("Same clock stock", { reorderLevel: 10, parLevel: 20 });
+      expect(row(await rowsFor(), m)).toBeDefined(); // nothing on hand yet: below the reorder level
+      const g = await createGRN(storeA, { outletId: A, vendorId: v, lines: [{ materialId: m, qty: 15, rate: 1 }] }, undefined, key());
+      await postGRN(storeA, g.id);
+      const ledgerRows = await prisma.inventoryLedger.findMany({ where: { organizationId: orgId, materialId: m } });
+      expect(ledgerRows).toHaveLength(1);
+      expect(ledgerRows[0].createdAt.getTime()).toBeLessThanOrEqual(Date.now());
+      const res = await rowsFor();
+      expect(row(res, m)).toBeUndefined(); // 15 on hand ≥ reorder level 10
+      expect(res.coveredByDrafts.find((c) => c.materialId === m)).toBeUndefined(); // posted, not a draft
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("C6-C7 raising removes the row on reload; a stale screen is a 409 and creates nothing", async () => {
     const m = await material("Stale", { reorderLevel: 10, parLevel: 20 });
     const v = await vendor("Stale vendor");

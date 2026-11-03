@@ -2,11 +2,11 @@
  * Finance verification: expenses, petty cash, vendor bills/payments/dues,
  * partial refunds, cash drawer, daily closing, P&L. Real services only.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { type AccessContext, ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
-import { createExpense, listExpenses, expensesByCategory, recordPettyCash, pettyCashBalance, openCashDrawer, closeCashDrawer, dailyClosing, saveDailyReconciliation, computePnL, vendorDues } from "@/server/services/finance";
+import { createExpense, listExpenses, expensesByCategory, recordPettyCash, pettyCashBalance, openCashDrawer, closeCashDrawer, recordDrawerMovement, dailyClosing, saveDailyReconciliation, computePnL, vendorDues } from "@/server/services/finance";
 import { createGRN, postGRN, createPurchaseBill, payVendor } from "@/server/services/procurement";
 import { createOrder, addOrderItem } from "@/server/services/orders";
 import { createPayment, verifyPayment, refundPayment } from "@/server/services/payment";
@@ -188,6 +188,64 @@ describe("cash drawer and daily closing", () => {
     day = await dailyClosing(prisma, ctx, outletC, new Date());
     expect(day).toMatchObject({ readyToClose: true, blockers: [], unsettledOrders: 0, reconciliationStatus: "COMPLETED" });
     expect(day.sales.grossSales).toBe(1300);
+  });
+
+  // BUG-01: payment / refund createdAt come from the Prisma engine's @default(now()), which on Windows runs a few ms
+  // ahead of Date.now(). The drawer's expected cash must not depend on which clock is ahead. Hold the JavaScript clock
+  // 5 s behind the engine's so a JavaScript "until" bound deterministically falls before the rows just written.
+  async function drawerOutlet(code: string) {
+    const outlet = (await prisma.outlet.create({ data: { organizationId: orgId, code: `${code}${RUN}`, name: code } })).id;
+    const c = systemContext(orgId, [outlet]);
+    const sale = async (amount: number) => {
+      const o = await createOrder(c, { outletId: outlet, channel: "TAKEAWAY" });
+      await addOrderItem(c, o.id, { name: "Meal", qty: 1, unitPrice: amount });
+      const p = await createPayment(c, o.id, { method: "CASH", amount });
+      await verifyPayment(c, p.id);
+      return p.id;
+    };
+    return { outlet, c, sale };
+  }
+
+  it("closing counts the cash sale and refund recorded just before it (BUG-01: one clock for 'until' and createdAt)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 5_000);
+    try {
+      const { outlet, c, sale } = await drawerOutlet("FSK");
+      const session = await openCashDrawer(c, { outletId: outlet, openingFloat: 2000 });
+      const paymentId = await sale(800);
+      await refundPayment(c, paymentId, { reason: "Guest refund (test)", amount: 100 });
+      const closed = await closeCashDrawer(c, session.id, 2700);
+      expect(closed).toMatchObject({ expectedCash: 2700, closingCount: 2700, variance: 0 });
+      expect(await prisma.anomaly.count({ where: { entityType: "CashDrawerSession", entityId: session.id } })).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a pay-out may use the cash of a sale taken just before it (BUG-01)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() - 5_000);
+    try {
+      const { outlet, c, sale } = await drawerOutlet("FSP");
+      const session = await openCashDrawer(c, { outletId: outlet, openingFloat: 1000 });
+      await sale(800);
+      // The drawer holds 1,800: a 1,500 pay-out is allowed; a further 400 (only 300 left) is refused.
+      await expect(recordDrawerMovement(c, session.id, { type: "PAY_OUT", amount: 1500, reason: "Supplier paid from the till" })).resolves.toMatchObject({ type: "PAY_OUT" });
+      await expect(recordDrawerMovement(c, session.id, { type: "PAY_OUT", amount: 400, reason: "Second supplier" })).rejects.toBeInstanceOf(ValidationError);
+      expect(await closeCashDrawer(c, session.id, 300)).toMatchObject({ expectedCash: 300, variance: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a drawer counts only cash taken after it opened, never an earlier session's", async () => {
+    const { outlet, c, sale } = await drawerOutlet("FSO");
+    const first = await openCashDrawer(c, { outletId: outlet, openingFloat: 100 });
+    await sale(250);
+    expect(await closeCashDrawer(c, first.id, 350)).toMatchObject({ expectedCash: 350, variance: 0 });
+    const second = await openCashDrawer(c, { outletId: outlet, openingFloat: 100 });
+    await sale(40);
+    expect(await closeCashDrawer(c, second.id, 140)).toMatchObject({ expectedCash: 140, variance: 0 });
   });
 });
 
