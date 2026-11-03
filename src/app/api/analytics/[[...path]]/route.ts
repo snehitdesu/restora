@@ -80,7 +80,7 @@ async function parseFilter(ctx: Parameters<typeof normalizeDates>[1], query: Rec
 export const { GET } = createRouter([
   {
     method: "GET",
-    path: "insights",
+    path: "insights", permission: ["reports.view", "inventory.view", "purchase.view", "finance.view"],
     handler: async ({ ctx, query }) => {
       const q = z.object({ outletId: z.string().min(1, "outletId is required") }).safeParse(query);
       if (!q.success) throw new ValidationError("Invalid insight filters", q.error.flatten());
@@ -90,7 +90,7 @@ export const { GET } = createRouter([
   {
     // Business days as "YYYY-MM-DD" in the outlet's timezone (not normalized to instants).
     method: "GET",
-    path: "daily-costing",
+    path: "daily-costing", permission: "reports.view",
     handler: async ({ ctx, query }) => {
       if (typeof query.outletId === "string" && query.outletId) await assertOutletInOrg(prisma, ctx, query.outletId);
       return dailyCosting(prisma, ctx, query as never);
@@ -98,7 +98,7 @@ export const { GET } = createRouter([
   },
   {
     method: "GET",
-    path: ":metric",
+    path: ":metric", permission: ["reports.view", "purchase.view", "finance.view"],
     handler: async ({ ctx, params, query }) => {
       const fn = metrics[params.metric as keyof typeof metrics] as ((db: typeof prisma, c: typeof ctx, f: z.infer<typeof filter>) => Promise<unknown>) | undefined;
       if (!fn) throw new NotFoundError(`Unknown metric "${params.metric}"`);

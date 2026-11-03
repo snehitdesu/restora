@@ -14,8 +14,8 @@ const listQ = z.object({
 
 // Always scoped to the caller: their own notifications + broadcasts for their org/outlets.
 export const { GET, POST } = createRouter([
-  { method: "GET", path: "", handler: ({ ctx, query }) => listNotifications(prisma, ctx, listQ.parse(query)) },
-  { method: "GET", path: "unread-count", handler: async ({ ctx }) => ({ unread: await unreadCount(prisma, ctx) }) },
-  { method: "POST", path: "read-all", handler: async ({ ctx }) => ({ updated: await markAllRead(ctx) }) },
-  { method: "POST", path: ":id/read", handler: ({ ctx, params }) => markNotificationRead(ctx, params.id) },
+  { method: "GET", path: "", access: "signed-in", /* the caller's own notifications */ handler: ({ ctx, query }) => listNotifications(prisma, ctx, listQ.parse(query)) },
+  { method: "GET", path: "unread-count", access: "signed-in", /* the caller's own notifications */ handler: async ({ ctx }) => ({ unread: await unreadCount(prisma, ctx) }) },
+  { method: "POST", path: "read-all", access: "signed-in", /* the caller's own notifications */ handler: async ({ ctx }) => ({ updated: await markAllRead(ctx) }) },
+  { method: "POST", path: ":id/read", access: "signed-in", /* the caller's own notification; the service refuses non-recipients */ handler: ({ ctx, params }) => markNotificationRead(ctx, params.id) },
 ]);

@@ -24,32 +24,32 @@ const desktopOnly = () => {
 };
 
 export const { GET, POST, PATCH, DELETE } = createRouter([
-  { method: "GET", path: "", handler: ({ ctx, query }) => listMenu(prisma, ctx, menuQuery.parse(query)) },
+  { method: "GET", path: "", permission: "menu.view", handler: ({ ctx, query }) => listMenu(prisma, ctx, menuQuery.parse(query)) },
   // Hints for the person taking the order: dishes guests pair with what is on it, and the ones worth recommending (reason in words, no margins).
-  { method: "GET", path: "upsell", handler: ({ ctx, query }) => {
+  { method: "GET", path: "upsell", permission: "order.create", handler: ({ ctx, query }) => {
     const q = z.object({ outletId: z.string().min(1), items: z.string().max(2000).optional(), limit: z.coerce.number().int().min(1).max(5).optional() }).parse(query);
     return upsellSuggestions(prisma, ctx, { outletId: q.outletId, menuItemIds: (q.items ?? "").split(",").filter(Boolean), limit: q.limit });
   } },
-  { method: "GET", path: "categories", handler: ({ ctx }) => listMenuCategories(prisma, ctx) },
-  { method: "POST", path: "categories", handler: ({ ctx, body }) => createMenuCategory(ctx, body as never) },
-  { method: "PATCH", path: "categories/:id", handler: ({ ctx, params, body }) => updateMenuCategory(ctx, params.id, body as never) },
-  { method: "POST", path: "items", handler: ({ ctx, body }) => createMenuItem(ctx, body as never) },
-  { method: "PATCH", path: "items/:id", handler: ({ ctx, params, body }) => updateMenuItem(ctx, params.id, body as never) },
-  { method: "POST", path: "items/:id/availability", handler: ({ ctx, params, body }) => setMenuItemAvailability(ctx, params.id, body as never) },
-  { method: "POST", path: "items/:id/variants", handler: ({ ctx, params, body }) => addVariant(ctx, { ...(body as object), menuItemId: params.id } as never) },
-  { method: "PATCH", path: "variants/:id", handler: ({ ctx, params, body }) => updateVariant(ctx, params.id, body as never) },
-  { method: "GET", path: "modifier-groups", handler: ({ ctx }) => listModifierGroups(prisma, ctx) },
-  { method: "POST", path: "modifier-groups", handler: ({ ctx, body }) => createModifierGroup(ctx, body as never) },
-  { method: "PATCH", path: "modifier-groups/:id", handler: ({ ctx, params, body }) => updateModifierGroup(ctx, params.id, body as never) },
-  { method: "POST", path: "modifier-groups/:id/options", handler: ({ ctx, params, body }) => addModifierOption(ctx, { ...(body as object), groupId: params.id } as never) },
-  { method: "PATCH", path: "modifier-options/:id", handler: ({ ctx, params, body }) => updateModifierOption(ctx, params.id, body as never) },
-  { method: "POST", path: "items/:id/modifier-groups/:groupId", handler: ({ ctx, params }) => attachModifierGroup(ctx, params.id, params.groupId) },
-  { method: "DELETE", path: "items/:id/modifier-groups/:groupId", handler: ({ ctx, params }) => detachModifierGroup(ctx, params.id, params.groupId) },
+  { method: "GET", path: "categories", permission: "menu.view", handler: ({ ctx }) => listMenuCategories(prisma, ctx) },
+  { method: "POST", path: "categories", permission: "menu.manage", handler: ({ ctx, body }) => createMenuCategory(ctx, body as never) },
+  { method: "PATCH", path: "categories/:id", permission: "menu.manage", handler: ({ ctx, params, body }) => updateMenuCategory(ctx, params.id, body as never) },
+  { method: "POST", path: "items", permission: "menu.manage", handler: ({ ctx, body }) => createMenuItem(ctx, body as never) },
+  { method: "PATCH", path: "items/:id", permission: "menu.manage", handler: ({ ctx, params, body }) => updateMenuItem(ctx, params.id, body as never) },
+  { method: "POST", path: "items/:id/availability", permission: "menu.manage", handler: ({ ctx, params, body }) => setMenuItemAvailability(ctx, params.id, body as never) },
+  { method: "POST", path: "items/:id/variants", permission: "menu.manage", handler: ({ ctx, params, body }) => addVariant(ctx, { ...(body as object), menuItemId: params.id } as never) },
+  { method: "PATCH", path: "variants/:id", permission: "menu.manage", handler: ({ ctx, params, body }) => updateVariant(ctx, params.id, body as never) },
+  { method: "GET", path: "modifier-groups", permission: "menu.view", handler: ({ ctx }) => listModifierGroups(prisma, ctx) },
+  { method: "POST", path: "modifier-groups", permission: "menu.manage", handler: ({ ctx, body }) => createModifierGroup(ctx, body as never) },
+  { method: "PATCH", path: "modifier-groups/:id", permission: "menu.manage", handler: ({ ctx, params, body }) => updateModifierGroup(ctx, params.id, body as never) },
+  { method: "POST", path: "modifier-groups/:id/options", permission: "menu.manage", handler: ({ ctx, params, body }) => addModifierOption(ctx, { ...(body as object), groupId: params.id } as never) },
+  { method: "PATCH", path: "modifier-options/:id", permission: "menu.manage", handler: ({ ctx, params, body }) => updateModifierOption(ctx, params.id, body as never) },
+  { method: "POST", path: "items/:id/modifier-groups/:groupId", permission: "menu.manage", handler: ({ ctx, params }) => attachModifierGroup(ctx, params.id, params.groupId) },
+  { method: "DELETE", path: "items/:id/modifier-groups/:groupId", permission: "menu.manage", handler: ({ ctx, params }) => detachModifierGroup(ctx, params.id, params.groupId) },
   // The owner's reviewed Coders' Cafe data — menu, recipes (drafts stay drafts), materials and packaging, suppliers
   // (pending), opening stock, tables T01–T10 — into an EMPTY menu, all or nothing, never changing an existing record
   // (services/codersCafeData.ts, the same import as the desktop first run). GET: the report without writing.
-  { method: "GET", path: "starter", handler: async ({ ctx, query }) => { desktopOnly(); return previewCodersCafeImport(ctx, { outletId: outletOnly.parse(query).outletId }, prisma); } },
-  { method: "POST", path: "starter", handler: async ({ ctx, body }) => { desktopOnly(); return importCodersCafeData(ctx, { outletId: outletOnly.parse(body).outletId }, prisma); } },
+  { method: "GET", path: "starter", permission: "menu.manage", handler: async ({ ctx, query }) => { desktopOnly(); return previewCodersCafeImport(ctx, { outletId: outletOnly.parse(query).outletId }, prisma); } },
+  { method: "POST", path: "starter", permission: "menu.manage", handler: async ({ ctx, body }) => { desktopOnly(); return importCodersCafeData(ctx, { outletId: outletOnly.parse(body).outletId }, prisma); } },
   // Per-outlet overrides (menu.manage at that outlet)
-  { method: "POST", path: "outlets/:outletId/items/:id", handler: ({ ctx, params, body }) => setOutletMenuItem(ctx, { ...(body as object), outletId: params.outletId, menuItemId: params.id } as never) },
+  { method: "POST", path: "outlets/:outletId/items/:id", permission: ["menu.price_override", "menu.availability"], handler: ({ ctx, params, body }) => setOutletMenuItem(ctx, { ...(body as object), outletId: params.outletId, menuItemId: params.id } as never) },
 ]);

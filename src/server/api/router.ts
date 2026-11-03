@@ -28,20 +28,67 @@ import { ok, fail } from "@/server/api/respond";
 import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { clientIp, enforceRateLimit, type RatePolicy } from "@/server/api/rateLimit";
 import { applyTimingHeaders, logSlowRequest, newRequestId } from "@/server/observability/timing";
-import { withRequestContext, currentRequestContext } from "@/server/observability/log";
+import { withRequestContext, currentRequestContext, log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 import { recordServerError } from "@/server/observability/alerts";
 import { beginRequest } from "@/server/ops/lifecycle";
 import { isFeatureEnabled } from "@/server/config/edition";
 import type { Feature } from "@/lib/edition";
+import { can, PERMISSIONS, PERMISSION_SCOPE, type Permission } from "@/server/auth/rbac";
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 export type HandlerArgs = { ctx: AccessContext; user: CurrentUser; params: Record<string, string>; query: Record<string, string>; body: unknown; req: NextRequest; deviceId?: string };
 /**
  * `reauth`: the route is a sensitive action and needs a fresh password
  * confirmation for that scope on the calling session (see server/auth/reauth.ts).
+ *
+ * Authorization declaration (Stage A4) — every route states exactly one of:
+ *  - `permission`: the permission a caller must hold (an array means any one of them). The router checks it with
+ *    rbac.can() at the outlet the request names, before the handler runs. Services keep their own assertCan checks:
+ *    this is a second, deny-by-default layer, never a replacement.
+ *  - `access: "signed-in"`: any signed-in user; the service authorizes per record or for the caller's own data
+ *    (own notifications, own PIN, reports whose permission depends on the report, ...).
+ *  - `public: true`: no session (pairing redemption, device enrolment).
+ * A route with none of them is refused.
  */
-export type Route = { method: Method; path: string; handler: (a: HandlerArgs) => Promise<unknown>; rateLimit?: RatePolicy; reauth?: ReauthScope; /** Unauthenticated (pairing redemption / device enroll). */ public?: true; /** Rate-limit public routes by client IP instead of user id. */ rateLimitByIp?: true; /** Kitchen-display poll: counts as activity only for kitchen-only accounts (isKitchenDisplayUser), whatever the headers say. */ kdsIdleExempt?: true; /** Deferred-feature route: 404 in an edition that does not serve it (server/config/edition.ts). */ feature?: Feature };
+export type Route = { method: Method; path: string; handler: (a: HandlerArgs) => Promise<unknown>; rateLimit?: RatePolicy; reauth?: ReauthScope; /** Unauthenticated (pairing redemption / device enroll). */ public?: true; /** Rate-limit public routes by client IP instead of user id. */ rateLimitByIp?: true; /** Kitchen-display poll: counts as activity only for kitchen-only accounts (isKitchenDisplayUser), whatever the headers say. */ kdsIdleExempt?: true; /** Deferred-feature route: 404 in an edition that does not serve it (server/config/edition.ts). */ feature?: Feature; /** Required permission (array: any one of them). */ permission?: Permission | readonly Permission[]; /** Any signed-in user; the service authorizes. */ access?: "signed-in" };
+
+/**
+ * Route gate mode. "enforce" refuses with 403 before the handler; "report" evaluates every declaration and records
+ * would-be refusals without changing any response.
+ *
+ * Production (NODE_ENV=production: the hosted server and the packaged desktop, whose server is started with
+ * NODE_ENV=production and an allow-listed environment that never carries ROUTE_AUTHZ_MODE) ALWAYS enforces.
+ * ROUTE_AUTHZ_MODE=report is honoured only in development and test, for rollout analysis.
+ */
+export type RouteAuthzMode = "report" | "enforce";
+export function routeAuthzMode(env: NodeJS.ProcessEnv = process.env): RouteAuthzMode {
+  if (env.NODE_ENV === "production") return "enforce";
+  return env.ROUTE_AUTHZ_MODE === "report" ? "report" : "enforce";
+}
+
+/** The outlet a request names, by the same fields assertNamedOutletsInOrg reads (path parameter first; a transfer is checked at its sending outlet). */
+function requestOutlet(params: Record<string, string>, query: Record<string, string>, body: unknown): string | undefined {
+  const b = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  for (const v of [params.outletId, query.outletId, b.outletId, query.fromOutletId, b.fromOutletId]) if (typeof v === "string" && v) return v;
+  return undefined;
+}
+
+export type RouteGateDecision = { method: Method; route: string; declared: string; outletId?: string; allowed: boolean; mode: RouteAuthzMode };
+let routeGateProbe: ((d: RouteGateDecision) => void) | null = null;
+/** Test hook: observe every route-gate decision. Never set in production code. */
+export function __setRouteGateProbe(probe: ((d: RouteGateDecision) => void) | null): void { routeGateProbe = probe; }
+
+/** Evaluate a route's declaration for the signed-in caller. */
+function routeGate(r: Pick<Route, "permission" | "access">, ctx: AccessContext, outletId: string | undefined): { declared: string; allowed: boolean; missing?: string } {
+  if (r.access === "signed-in") return { declared: "signed-in", allowed: true };
+  if (!r.permission) return { declared: "undeclared", allowed: false, missing: "an authorization declaration" };
+  const perms = (Array.isArray(r.permission) ? r.permission : [r.permission]) as Permission[];
+  // Catalogue permissions (materials, units, suppliers, recipes) govern the organization's shared catalogue, and
+  // their services check them at organization level: the gate does the same, whatever outlet the request names.
+  const allowed = perms.some((p) => can(ctx, p, PERMISSION_SCOPE[p] === "catalogue" ? undefined : outletId));
+  return { declared: perms.join("|"), allowed, missing: perms.join(" or ") };
+}
 
 const MAX_BODY = 1_000_000;
 
@@ -163,8 +210,29 @@ export function assertUnambiguousRoutes(routes: Array<Pick<Route, "method" | "pa
  * `opts.feature`: the whole mount belongs to a deferred feature. It (and any route marked `feature`) answers
  * 404 "Unknown endpoint" in an edition that does not serve it, before authentication, as if it did not exist.
  */
+/**
+ * Refuse a route table, at module load, unless every route states exactly one authorization declaration (Stage A4):
+ * a `permission` from the registry (a non-empty list for any-of), `access: "signed-in"`, or `public: true`. A
+ * public route may not also carry a permission or signed-in declaration (it never has a session to check).
+ */
+export function assertDeclaredRoutes(routes: Array<Pick<Route, "method" | "path" | "public" | "permission" | "access">>): void {
+  const known = new Set<string>(PERMISSIONS);
+  for (const r of routes) {
+    const where = `${r.method} "${r.path}"`;
+    const kinds = [r.public ? "public" : null, r.access !== undefined ? "access" : null, r.permission !== undefined ? "permission" : null].filter(Boolean);
+    if (kinds.length !== 1) throw new Error(`API route ${where} must declare exactly one of permission, access: "signed-in" or public (found ${kinds.length ? kinds.join(" and ") : "none"})`);
+    if (r.access !== undefined && r.access !== "signed-in") throw new Error(`API route ${where} has an unknown access declaration "${String(r.access)}"`);
+    if (r.permission !== undefined) {
+      const perms: readonly unknown[] = Array.isArray(r.permission) ? r.permission : [r.permission];
+      if (!perms.length) throw new Error(`API route ${where} declares an empty permission list`);
+      for (const p of perms) if (typeof p !== "string" || !known.has(p)) throw new Error(`API route ${where} declares unknown permission "${String(p)}"`);
+    }
+  }
+}
+
 export function createRouter(routes: Route[], opts: { resource?: string; feature?: Feature } = {}) {
   assertUnambiguousRoutes(routes);
+  assertDeclaredRoutes(routes);
   const compiled = routes.map((r) => ({ ...r, segs: r.path.split("/").filter(Boolean) }));
   const dispatch = (method: Method) => (req: NextRequest, context: { params: Promise<{ path?: string[] }> }) => {
     const requestId = newRequestId(req.headers.get("x-request-id"));
@@ -233,6 +301,24 @@ export function createRouter(routes: Route[], opts: { resource?: string; feature
       }
       const query = Object.fromEntries(req.nextUrl.searchParams.entries());
       if (current) await assertNamedOutletsInOrg(current.ctx, query, body);
+      // Route authorization gate (Stage A4): after authentication and outlet ownership, before step-up and the handler,
+      // so a caller without the permission is told 403, never asked for a password. Services still assert their own.
+      if (current && !hit.r.public) {
+        const outletId = requestOutlet(hit.params!, query, body);
+        const gate = routeGate(hit.r, current.ctx, outletId);
+        const mode = routeAuthzMode();
+        routeGateProbe?.({ method, route: hit.r.path, declared: gate.declared, outletId, allowed: gate.allowed, mode });
+        if (!gate.allowed) {
+          if (mode === "enforce") {
+            const denied = new ForbiddenError(`Missing permission ${gate.missing}${outletId ? ` for outlet ${outletId}` : ""}`);
+            (denied as ForbiddenError & { details?: unknown }).details = { layer: "route" };
+            throw denied;
+          }
+          // Report-only: record the would-be refusal (route pattern and declaration only; no body, query values or tokens).
+          inc("restora_route_authz_would_deny_total", { declared: gate.declared });
+          log.warn("route authorization would deny", { event: "route_authz_would_deny", method, route: `${opts.resource ?? ""} ${hit.r.path}`.trim(), declared: gate.declared, outletNamed: Boolean(outletId), userId: current.user.id });
+        }
+      }
       // Desktop only: an action on a mirrored cloud order is routed to the cloud (or refused) instead of changing the local cache.
       // The guard (and the Cloud Sync client behind it) is loaded on demand, so the hosted edition and reads never pull it in.
       const mirrored = current && process.env.AHAROS_DESKTOP === "1" && method !== "GET" ? await (await import("@/server/sync/mirrorGuard")).guardMirroredRequest(prisma, { ctx: current.ctx, method, segs, body, resource: opts.resource, pathname: req.nextUrl.pathname, idempotencyKey: req.headers.get("idempotency-key") ?? undefined }) : null;

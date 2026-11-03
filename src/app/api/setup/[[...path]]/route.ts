@@ -33,11 +33,11 @@ const recipesBody = z.object({ recipes: z.array(z.unknown()).max(MAX_RECIPES_PER
 const stockBody = z.object({ items: z.array(z.unknown()).max(MAX_OPENING_STOCK_ROWS) });
 
 export const { GET, POST } = createRouter([
-  { method: "GET", path: "status", handler: ({ ctx }) => setupStatus(prisma, ctx) },
-  { method: "POST", path: "complete", handler: ({ ctx }) => completeSetup(ctx, prisma) },
+  { method: "GET", path: "status", access: "signed-in", /* setup progress counts (no records) that decide whether the setup guide is shown */ handler: ({ ctx }) => setupStatus(prisma, ctx) },
+  { method: "POST", path: "complete", permission: "org.manage", handler: ({ ctx }) => completeSetup(ctx, prisma) },
 
   {
-    method: "POST", path: "menu/validate",
+    method: "POST", path: "menu/validate", permission: "menu.manage",
     handler: async ({ ctx, body }) => {
       assertCan(ctx, "menu.manage");
       const rows = parseMenuCSV(csvBody.parse(body).csv);
@@ -45,23 +45,23 @@ export const { GET, POST } = createRouter([
       return validateMenuImport(rows);
     },
   },
-  { method: "POST", path: "menu/import", handler: ({ ctx, body }) => importMenu(ctx, body, prisma) },
+  { method: "POST", path: "menu/import", permission: "menu.manage", handler: ({ ctx, body }) => importMenu(ctx, body, prisma) },
 
   {
-    method: "POST", path: "recipes/validate",
+    method: "POST", path: "recipes/validate", permission: "recipe.manage",
     handler: async ({ ctx, body }) => {
       assertCan(ctx, "recipe.manage");
       return validateRecipeImport(recipesBody.parse(body).recipes);
     },
   },
-  { method: "POST", path: "recipes/import", handler: ({ ctx, body }) => importRecipes(ctx, body, prisma) },
+  { method: "POST", path: "recipes/import", permission: "recipe.manage", handler: ({ ctx, body }) => importRecipes(ctx, body, prisma) },
 
   {
-    method: "POST", path: "opening-stock/validate",
+    method: "POST", path: "opening-stock/validate", permission: "inventory.view",
     handler: async ({ ctx, body }) => {
       assertCan(ctx, "inventory.view");
       return validateStockImport(stockBody.parse(body).items);
     },
   },
-  { method: "POST", path: "opening-stock", handler: ({ ctx, body }) => importOpeningStock(ctx, body, prisma) },
+  { method: "POST", path: "opening-stock", permission: "inventory.adjust", handler: ({ ctx, body }) => importOpeningStock(ctx, body, prisma) },
 ]);

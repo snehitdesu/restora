@@ -18,13 +18,13 @@ const csvResponse = (csv: string, filename: string, headers: Record<string, stri
 // GET  /api/exports/:id                      -> job status
 // GET  /api/exports/:id/download             -> stored CSV (re-authorized)
 export const { GET, POST } = createRouter([
-  { method: "GET", path: "", handler: async ({ ctx, query }) => {
+  { method: "GET", path: "", permission: "export.run", handler: async ({ ctx, query }) => {
     const page = await listExportJobs(prisma, ctx, listQuery.parse(query));
     return { ...page, items: page.items.map((j) => toExportJobDTO(j)) }; // never expose storage keys
   } },
   {
     method: "POST",
-    path: "",
+    path: "", permission: "export.run",
     rateLimit: RATE_POLICIES.export,
     handler: async ({ ctx, body }) => {
       const { report, filters, mode } = exportBody.parse(body);
@@ -43,9 +43,9 @@ export const { GET, POST } = createRouter([
       });
     },
   },
-  { method: "GET", path: ":id", handler: async ({ ctx, params }) => toExportJobDTO(await getExportJob(prisma, ctx, params.id)) },
+  { method: "GET", path: ":id", permission: "export.run", handler: async ({ ctx, params }) => toExportJobDTO(await getExportJob(prisma, ctx, params.id)) },
   {
-    method: "GET", path: ":id/download", rateLimit: RATE_POLICIES.export,
+    method: "GET", path: ":id/download", permission: "export.run", rateLimit: RATE_POLICIES.export,
     handler: async ({ ctx, params }) => {
       const file = await downloadExport(prisma, ctx, params.id);
       return csvResponse(file.csv, file.filename, { "X-Export-Job-Id": params.id, "X-Row-Count": String(file.rowCount) });

@@ -117,8 +117,14 @@ describe("finance routes", () => {
     expect((await call(Finance, "GET", "vendor-aging", { token: manager, query: { outletId: outletA } })).status).toBe(200);
     expect((await call(Finance, "GET", "vendor-aging", { token: kitchen, query: { outletId: outletA } })).status).toBe(403);
     expect((await call(Finance, "GET", "vendor-statement", { token: manager, query: { vendorId: "nope" } })).status).toBe(404);
-    // A session without a fresh finance.void grant is stopped by the gate before anything else.
+    // Stage A4: the route's permission is checked before step-up, so a cashier (no vendor.pay) is refused outright and
+    // never asked for a password...
     const denied = await call(Finance, "POST", "vendor-payments/nope/reverse", { token: cashier, body: { reason: "bounced" } });
-    expect(denied.json.error.code).toBe("ReauthRequiredError");
+    expect(denied.status).toBe(403);
+    expect(denied.json.error).toMatchObject({ code: "ForbiddenError", details: { layer: "route" } });
+    // ...while a manager (who holds vendor.pay) without a fresh finance.void grant is still stopped by the step-up gate.
+    const freshManager = await session(orgId, "MANAGER", outletA); // this file's manager already confirmed finance.void above
+    const stepUp = await call(Finance, "POST", "vendor-payments/nope/reverse", { token: freshManager, body: { reason: "bounced" } });
+    expect(stepUp.json.error.code).toBe("ReauthRequiredError");
   });
 });

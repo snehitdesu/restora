@@ -8,10 +8,19 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+// Handlers that read the cookie through next/headers (auth/me) see an empty jar: the "no credential" case.
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, getAll: () => [], has: () => false }), headers: async () => new Headers() }));
 import { NextRequest } from "next/server";
 import { PROTECTED_PAGES, middleware, OPEN_API_PREFIXES } from "@/middleware";
 import { SESSION_COOKIE } from "@/constants/auth";
+import { PERMISSIONS } from "@/server/auth/rbac";
+import { assertDeclaredRoutes, createRouter, routeAuthzMode } from "@/server/api/router";
+import { routeFiles, parseRouterTable } from "./routeTable";
+import { GET as me } from "@/app/api/auth/me/route";
+import { GET as cronWorker } from "@/app/api/cron/worker/route";
+import { GET as cronPayments } from "@/app/api/cron/payments/route";
+import { POST as printAgent } from "@/app/api/desktop/print-agent/route";
 import { GET as security } from "@/app/api/auth/security/route";
 import { POST as reauth } from "@/app/api/auth/reauth/route";
 import { POST as changePassword } from "@/app/api/auth/password/change/route";
@@ -36,48 +45,37 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const rel = (abs: string) => path.relative(API, abs).split(path.sep).join("/");
 
-type Decl = { method: string; path: string; public: boolean; reauth: string | null };
-function parseRouterTable(src: string): Decl[] {
-  const out: Decl[] = [];
-  const re = /\{\s*method:\s*"(GET|POST|PATCH|DELETE)"\s*,\s*path:\s*"([^"]*)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(src))) {
-    const window = src.slice(m.index, m.index + 500);
-    const handlerAt = window.search(/handler\s*:/);
-    const attrs = handlerAt >= 0 ? window.slice(0, handlerAt) : window;
-    out.push({
-      method: m[1],
-      path: m[2],
-      public: /public:\s*true/.test(attrs),
-      reauth: /reauth:\s*"([^"]+)"/.exec(attrs)?.[1] ?? null,
-    });
-  }
-  return out;
-}
 
-/** Hand-written (no createRouter / createGuestRouter). Closed: a new file must be added here with how it authenticates. */
-const HANDWRITTEN = new Set([
-  "auth/login/route.ts",
-  "auth/logout/route.ts",
-  "auth/me/route.ts",
-  "auth/reauth/route.ts",
-  "auth/security/route.ts",
-  "auth/recovery/route.ts",
-  "auth/recovery-codes/route.ts",
-  "auth/password/reset/route.ts",
-  "auth/password/complete/route.ts",
-  "auth/password/change/route.ts",
-  "auth/email/verify/route.ts",
-  "auth/email/verify-request/route.ts",
-  "health/route.ts",
-  "health/live/route.ts",
-  "health/ready/route.ts",
-  "health/metrics/route.ts",
-  "cron/worker/route.ts",
-  "cron/payments/route.ts",
-  "webhooks/[kind]/[provider]/route.ts",
-  "desktop/print-agent/route.ts",
-]);
+/**
+ * Hand-written routes (no createRouter / createGuestRouter) and their authorization declaration (Stage A4).
+ * Closed: a new file must be added here with its access class and how it authenticates.
+ *  - public: no session (sign-in, recovery and one-time links carry their own proof; health is anonymous)
+ *  - signed-in: the handler requires a valid session cookie and acts on the caller's own account only
+ *  - machine: a shared machine credential (Bearer token / provider signature), never a user session
+ */
+type HandwrittenAccess = "public" | "signed-in" | "machine";
+const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = {
+  "auth/login/route.ts": { access: "public", how: "email + password (rate limited); creates the session" },
+  "auth/logout/route.ts": { access: "public", how: "revokes whatever session the cookie names; same-origin" },
+  "auth/me/route.ts": { access: "signed-in", how: "requireContext(): the caller's own profile and effective permissions" },
+  "auth/reauth/route.ts": { access: "signed-in", how: "session cookie + the caller's password; grants step-up on that session" },
+  "auth/security/route.ts": { access: "signed-in", how: "session cookie; the caller's own security summary" },
+  "auth/recovery/route.ts": { access: "public", how: "one-time Owner recovery code (rate limited)" },
+  "auth/recovery-codes/route.ts": { access: "signed-in", how: "session cookie; the caller's own recovery codes" },
+  "auth/password/reset/route.ts": { access: "public", how: "requests a reset link; answers the same whether or not the email exists" },
+  "auth/password/complete/route.ts": { access: "public", how: "one-time password-link token" },
+  "auth/password/change/route.ts": { access: "signed-in", how: "session cookie + current password" },
+  "auth/email/verify/route.ts": { access: "public", how: "one-time email-verification token" },
+  "auth/email/verify-request/route.ts": { access: "signed-in", how: "session cookie; the caller's own address" },
+  "health/route.ts": { access: "public", how: "liveness / readiness; no tenant data" },
+  "health/live/route.ts": { access: "public", how: "liveness; no tenant data" },
+  "health/ready/route.ts": { access: "public", how: "readiness; no tenant data" },
+  "health/metrics/route.ts": { access: "machine", how: "Bearer METRICS_TOKEN (404 when unset)" },
+  "cron/worker/route.ts": { access: "machine", how: "Bearer CRON_SECRET" },
+  "cron/payments/route.ts": { access: "machine", how: "Bearer CRON_SECRET" },
+  "webhooks/[kind]/[provider]/route.ts": { access: "machine", how: "provider signature (svix / messaging provider), rate limited" },
+  "desktop/print-agent/route.ts": { access: "machine", how: "Bearer print-agent token (constant-time comparison)" },
+};
 
 /** createRouter / createGuestRouter routes that are allowed to run without a session. Anything new fails this test. */
 const PUBLIC_ROUTES = new Set([
@@ -111,9 +109,10 @@ describe("route files", () => {
     for (const f of files) {
       const src = fs.readFileSync(path.join(API, f), "utf8");
       const routed = src.includes("createRouter(") || src.includes("createGuestRouter(");
-      if (HANDWRITTEN.has(f)) expect(routed, f).toBe(false);
+      if (f in HANDWRITTEN) expect(routed, f).toBe(false);
       else expect(routed, `${f} is not in HANDWRITTEN and has no router table`).toBe(true);
     }
+    expect(Object.keys(HANDWRITTEN).sort()).toEqual(files.filter((f) => f in HANDWRITTEN).sort());
   });
 
   it("the public createRouter / guest routes are an explicit allow-list, and they sit behind an open edge prefix", () => {
@@ -140,6 +139,60 @@ describe("route files", () => {
     expect([...PUBLIC_ROUTES].sort()).toEqual([...found].sort());
   });
 
+  it("every route declares exactly one of permission / signed-in / public, and every permission is in the registry (Stage A4)", () => {
+    const known = new Set<string>(PERMISSIONS);
+    const counts = { routes: 0, permission: 0, anyOf: 0, signedIn: 0, public: 0, guest: 0 };
+    const problems: string[] = [];
+    for (const rf of routeFiles()) {
+      for (const r of rf.routes) {
+        counts.routes++;
+        const key = `${rf.file} ${r.method} ${r.path}`;
+        if (rf.kind === "guest") {
+          // The guest router never reads a session: public by construction (confined to /api/qr above).
+          counts.guest++;
+          if (r.permission || r.access) problems.push(`${key}: guest routes cannot declare a permission or signed-in access`);
+          continue;
+        }
+        const kinds = [r.public, r.access !== null, r.permission !== null].filter(Boolean).length;
+        if (kinds !== 1) problems.push(`${key}: ${kinds} declarations`);
+        if (r.access !== null && r.access !== "signed-in") problems.push(`${key}: unknown access "${r.access}"`);
+        if (r.permission) {
+          if (!r.permission.length) problems.push(`${key}: empty permission list`);
+          for (const p of r.permission) if (!known.has(p)) problems.push(`${key}: unknown permission "${p}"`);
+          counts.permission++;
+          if (r.permission.length > 1) counts.anyOf++;
+        }
+        if (r.access === "signed-in") counts.signedIn++;
+        if (r.public) counts.public++;
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(PERMISSIONS.length).toBe(63);
+    expect(counts.routes).toBe(counts.permission + counts.signedIn + counts.public + counts.guest);
+  });
+
+  it("createRouter refuses, at load, a route without a declaration, with two, or with an unknown permission", () => {
+    const h = async () => null;
+    expect(() => createRouter([{ method: "GET", path: "x", handler: h }])).toThrow(/exactly one of permission/);
+    expect(() => createRouter([{ method: "GET", path: "x", handler: h, permission: "order.view", access: "signed-in" }])).toThrow(/exactly one of permission/);
+    expect(() => createRouter([{ method: "GET", path: "x", handler: h, public: true, permission: "order.view" }])).toThrow(/exactly one of permission/);
+    expect(() => createRouter([{ method: "GET", path: "x", handler: h, permission: "order.fly" as never }])).toThrow(/unknown permission "order.fly"/);
+    expect(() => createRouter([{ method: "GET", path: "x", handler: h, permission: [] }])).toThrow(/empty permission list/);
+    expect(() => createRouter([{ method: "GET", path: "x", handler: h, access: "anyone" as never }])).toThrow(/unknown access/);
+    expect(() => assertDeclaredRoutes([{ method: "GET", path: "x", permission: ["order.view", "kot.view"] }, { method: "POST", path: "y", access: "signed-in" }, { method: "POST", path: "z", public: true }])).not.toThrow();
+  });
+
+  it("production always enforces route authorization; report-only is honoured only in development and test", () => {
+    const env = (e: Record<string, string>) => e as unknown as NodeJS.ProcessEnv;
+    expect(routeAuthzMode(env({ NODE_ENV: "production" }))).toBe("enforce");
+    expect(routeAuthzMode(env({ NODE_ENV: "production", ROUTE_AUTHZ_MODE: "report" }))).toBe("enforce");
+    expect(routeAuthzMode(env({ NODE_ENV: "development" }))).toBe("enforce");
+    expect(routeAuthzMode(env({ NODE_ENV: "test" }))).toBe("enforce");
+    expect(routeAuthzMode(env({ NODE_ENV: "development", ROUTE_AUTHZ_MODE: "report" }))).toBe("report");
+    expect(routeAuthzMode(env({ NODE_ENV: "test", ROUTE_AUTHZ_MODE: "report" }))).toBe("report");
+    expect(routeAuthzMode(env({ NODE_ENV: "test", ROUTE_AUTHZ_MODE: "off" }))).toBe("enforce"); // unknown values enforce
+  });
+
   it("PROTECTED_PAGES still covers every operator surface (middleware matcher is tested separately)", () => {
     expect(PROTECTED_PAGES).toEqual(expect.arrayContaining(["/pos", "/kitchen", "/dashboard", "/staff", "/settings", "/account"]));
     expect(PROTECTED_PAGES).not.toContain("/lock"); // the till lock screen is public; the terminal cookie is the credential
@@ -157,6 +210,18 @@ describe("handlers that sit under an open edge prefix still authenticate", () =>
     expect((await changePassword(noCookie("http://localhost/api/auth/password/change", "POST", { current: "x", next: "Newpass#1" }))).status).toBe(401);
     expect((await recoveryCodes(noCookie("http://localhost/api/auth/recovery-codes", "POST", {}))).status).toBe(401);
     expect((await verifyRequest(noCookie("http://localhost/api/auth/email/verify-request", "POST", {}))).status).toBe(401);
+  });
+
+  it("hand-written signed-in and machine routes refuse a caller with no credential (Stage A4)", async () => {
+    expect((await me()).status).toBe(401);
+    // Cron: hosted serves it, and without the Bearer CRON_SECRET it is 401.
+    expect((await cronWorker(noCookie("http://localhost/api/cron/worker", "GET"))).status).toBe(401);
+    expect((await cronPayments(noCookie("http://localhost/api/cron/payments", "GET"))).status).toBe(401);
+    // Print agent: off (404) unless a desktop with a configured token; with one, no Bearer is 401.
+    expect((await printAgent(noCookie("http://localhost/api/desktop/print-agent", "POST", { action: "claim" }))).status).toBe(404);
+    expect(Object.entries(HANDWRITTEN).filter(([, v]) => v.access === "signed-in").map(([f]) => f).sort()).toEqual([
+      "auth/email/verify-request/route.ts", "auth/me/route.ts", "auth/password/change/route.ts", "auth/reauth/route.ts", "auth/recovery-codes/route.ts", "auth/security/route.ts",
+    ]);
   });
 
   it("createRouter non-public routes 401 without a session; public PIN routes do not", async () => {

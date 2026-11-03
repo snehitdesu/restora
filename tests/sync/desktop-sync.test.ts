@@ -633,6 +633,20 @@ suite("scope, privacy and the control API (scenarios 10, 20)", () => {
     vi.stubEnv("AHAROS_DESKTOP", "1");
   });
 
+  it("lists queued cloud actions only to people who may see orders (Stage A4: order.view at the route and in the handler)", async () => {
+    const listed = await call(CloudApi, "GET", "operations?attention=1", { session: deskCashier.session });
+    expect(listed.status).toBe(200);
+    expect(Array.isArray(listed.json.data)).toBe(true);
+    const store = await makeStaff(desk, "STORE"); // the one staff role without order.view
+    const refused = await call(CloudApi, "GET", "operations", { session: store.session });
+    expect(refused.status).toBe(403);
+    expect(refused.json.error.details).toEqual({ layer: "route" });
+    vi.stubEnv("ROUTE_AUTHZ_MODE", "report"); // the handler's own check still refuses when the route layer only records
+    expect((await call(CloudApi, "GET", "operations", { session: store.session })).status).toBe(403);
+    vi.stubEnv("ROUTE_AUTHZ_MODE", "enforce");
+    expect((await call(CloudApi, "GET", "operations", {})).status).toBe(401);
+  });
+
   it("disconnects cleanly: refuses while actions wait, signs out of the cloud, forgets the token", async () => {
     const placed = await onlineOrder();
     await cycle();

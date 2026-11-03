@@ -41,29 +41,29 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   } },
 
   // ---- signed in ----
-  { method: "POST", path: "set", rateLimit: RATE_POLICIES.pinSetPerUser, handler: ({ user, body, req }) => setOwnPin(prisma, { userId: user.id, organizationId: user.organizationId }, body as never, meta(req)) },
-  { method: "POST", path: "lock", handler: async ({ req }) => {
+  { method: "POST", path: "set", access: "signed-in", /* sets the caller's own PIN after confirming the caller's password */ rateLimit: RATE_POLICIES.pinSetPerUser, handler: ({ user, body, req }) => setOwnPin(prisma, { userId: user.id, organizationId: user.organizationId }, body as never, meta(req)) },
+  { method: "POST", path: "lock", access: "signed-in", /* locks the caller's own terminal session */ handler: async ({ req }) => {
     const t = await resolveTerminal(prisma, terminalToken(req));
     const out = await lockTerminal(prisma, req.cookies.get(SESSION_COOKIE)?.value, t, meta(req));
     const res = NextResponse.json({ ok: true, data: out });
     res.cookies.set(SESSION_COOKIE, "", { httpOnly: true, sameSite: "lax", secure: secure(), path: "/", maxAge: 0 });
     return res;
   } },
-  { method: "POST", path: "approve", rateLimit: RATE_POLICIES.pinPerIp, handler: async ({ ctx, req, body }) => {
+  { method: "POST", path: "approve", access: "signed-in", /* the requester is the caller; the approver's permission and rank are checked against the approver's PIN */ rateLimit: RATE_POLICIES.pinPerIp, handler: async ({ ctx, req, body }) => {
     const t = await requireTerminal(prisma, terminalToken(req));
     await enforceRateLimit(RATE_POLICIES.pinPerTerminal, t.id);
     return grantPinApproval(prisma, t, ctx, body as never, meta(req));
   } },
 
   // ---- management (password step-up) ----
-  { method: "GET", path: "terminals", handler: ({ ctx, query }) => listTerminals(prisma, ctx, query) },
-  { method: "POST", path: "terminals", reauth: "settings.manage", handler: async ({ ctx, body, req }) => {
+  { method: "GET", path: "terminals", permission: "outlet.manage", handler: ({ ctx, query }) => listTerminals(prisma, ctx, query) },
+  { method: "POST", path: "terminals", permission: "outlet.manage", reauth: "settings.manage", handler: async ({ ctx, body, req }) => {
     const { terminal, token } = await enrolTerminal(prisma, ctx, body as never, meta(req));
     const res = NextResponse.json({ ok: true, data: { terminal } });
     res.cookies.set(TERMINAL_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: secure(), path: "/", maxAge: Math.floor(terminalTtlMs() / 1000) });
     return res;
   } },
-  { method: "POST", path: "terminals/:id/revoke", reauth: "settings.manage", handler: ({ ctx, params, req }) => revokeTerminal(prisma, ctx, params.id, meta(req)) },
-  { method: "POST", path: "reset", reauth: "staff.manage", handler: ({ ctx, body, req }) => resetStaffPin(prisma, ctx, body as never, meta(req)) },
-  { method: "POST", path: "revoke", reauth: "staff.manage", handler: ({ ctx, body, req }) => revokeStaffPin(prisma, ctx, z.object({ userId: z.string().min(1) }).strict().parse(body), meta(req)) },
+  { method: "POST", path: "terminals/:id/revoke", permission: "outlet.manage", reauth: "settings.manage", handler: ({ ctx, params, req }) => revokeTerminal(prisma, ctx, params.id, meta(req)) },
+  { method: "POST", path: "reset", permission: ["role.manage", "staff.manage"], reauth: "staff.manage", handler: ({ ctx, body, req }) => resetStaffPin(prisma, ctx, body as never, meta(req)) },
+  { method: "POST", path: "revoke", permission: ["role.manage", "staff.manage"], reauth: "staff.manage", handler: ({ ctx, body, req }) => revokeStaffPin(prisma, ctx, z.object({ userId: z.string().min(1) }).strict().parse(body), meta(req)) },
 ], { resource: "auth-pin" });

@@ -42,9 +42,9 @@ function canViewInventory(ctx: Parameters<typeof assertCan>[0], outletId: string
 export const { GET, POST } = createRouter([
   // ---- stock ----
   // Batches that expire soon (or have), with the one to use first (audit IN-14).
-  { method: "GET", path: "expiring", handler: ({ ctx, query }) => expiringStock(prisma, ctx, query as never) },
+  { method: "GET", path: "expiring", permission: "inventory.view", handler: ({ ctx, query }) => expiringStock(prisma, ctx, query as never) },
   {
-    method: "GET", path: "stock",
+    method: "GET", path: "stock", permission: "inventory.view",
     handler: async ({ ctx, query }) => {
       const { outletId } = outletQuery.parse(query);
       canViewInventory(ctx, outletId);
@@ -61,7 +61,7 @@ export const { GET, POST } = createRouter([
     },
   },
   {
-    method: "GET", path: "low-stock",
+    method: "GET", path: "low-stock", permission: "inventory.view",
     handler: async ({ ctx, query }) => {
       const { outletId } = outletQuery.parse(query);
       canViewInventory(ctx, outletId);
@@ -69,7 +69,7 @@ export const { GET, POST } = createRouter([
     },
   },
   {
-    method: "GET", path: "movements",
+    method: "GET", path: "movements", permission: "inventory.view",
     handler: async ({ ctx, query }) => {
       const q = outletQuery.extend({ materialId: z.string().min(1), take: z.coerce.number().int().positive().max(500).default(100) }).parse(query);
       canViewInventory(ctx, q.outletId);
@@ -77,58 +77,58 @@ export const { GET, POST } = createRouter([
       return canSeeStockValue(ctx, q.outletId) ? rows : rows.map((r) => ({ ...r, rate: null, amount: null }));
     },
   },
-  { method: "GET", path: "ledger", handler: ({ ctx, query }) => listLedger(prisma, ctx, query as never) },
+  { method: "GET", path: "ledger", permission: "inventory.view", handler: ({ ctx, query }) => listLedger(prisma, ctx, query as never) },
   // Materials x departments (values only for logins that may see costs).
-  { method: "GET", path: "matrix", handler: ({ ctx, query }) => stockMatrix(prisma, ctx, outletQuery.parse(query)) },
+  { method: "GET", path: "matrix", permission: "inventory.view", handler: ({ ctx, query }) => stockMatrix(prisma, ctx, outletQuery.parse(query)) },
   // QR stock labels: the sheet to print (SKU only) and the scan / typed-code look-up.
-  { method: "GET", path: "labels", handler: ({ ctx, query }) => labelSheet(prisma, ctx, query as never) },
-  { method: "GET", path: "labels/lookup", handler: ({ ctx, query }) => lookupStockLabel(prisma, ctx, query as never) },
+  { method: "GET", path: "labels", permission: "inventory.view", handler: ({ ctx, query }) => labelSheet(prisma, ctx, query as never) },
+  { method: "GET", path: "labels/lookup", permission: "inventory.view", handler: ({ ctx, query }) => lookupStockLabel(prisma, ctx, query as never) },
   // ---- dish production worksheet / manual sales log ----
-  { method: "GET", path: "worksheet", handler: ({ ctx, query }) => getWorksheet(prisma, ctx, query as never) },
-  { method: "POST", path: "worksheet", handler: ({ ctx, body }) => saveWorksheetEntry(ctx, body as never) },
-  { method: "POST", path: "worksheet/wastage", handler: ({ ctx, body, req }) => recordWorksheetWastage(ctx, body as never, idemKey(req)) },
-  { method: "GET", path: "manual-sales", handler: ({ ctx, query }) => listManualSales(prisma, ctx, query as never) },
-  { method: "POST", path: "manual-sales", handler: ({ ctx, body, req }) => recordManualSales(ctx, body as never, idemKey(req)) },
+  { method: "GET", path: "worksheet", permission: "inventory.view", handler: ({ ctx, query }) => getWorksheet(prisma, ctx, query as never) },
+  { method: "POST", path: "worksheet", permission: "inventory.produce", handler: ({ ctx, body }) => saveWorksheetEntry(ctx, body as never) },
+  { method: "POST", path: "worksheet/wastage", permission: "inventory.wastage", handler: ({ ctx, body, req }) => recordWorksheetWastage(ctx, body as never, idemKey(req)) },
+  { method: "GET", path: "manual-sales", permission: ["order.create", "inventory.produce"], handler: ({ ctx, query }) => listManualSales(prisma, ctx, query as never) },
+  { method: "POST", path: "manual-sales", permission: ["order.create", "inventory.produce"], handler: ({ ctx, body, req }) => recordManualSales(ctx, body as never, idemKey(req)) },
   // ---- opening stock / manual adjustments ----
-  { method: "POST", path: "opening-stock", handler: ({ ctx, body }) => recordOpeningStock(ctx, body as never) },
-  { method: "POST", path: "adjustments", handler: ({ ctx, body, req }) => adjustStock(ctx, body as never, idemKey(req)) },
+  { method: "POST", path: "opening-stock", permission: "inventory.adjust", handler: ({ ctx, body }) => recordOpeningStock(ctx, body as never) },
+  { method: "POST", path: "adjustments", permission: "inventory.adjust", handler: ({ ctx, body, req }) => adjustStock(ctx, body as never, idemKey(req)) },
   // ---- unmapped-sale queue ----
-  { method: "GET", path: "unmapped", handler: ({ ctx, query }) => listUnmappedSales(prisma, ctx, query as never) },
-  { method: "POST", path: "unmapped/:id/resolve", handler: ({ ctx, params, body }) => resolveUnmappedSale(ctx, params.id, body as never) },
+  { method: "GET", path: "unmapped", permission: "inventory.view", handler: ({ ctx, query }) => listUnmappedSales(prisma, ctx, query as never) },
+  { method: "POST", path: "unmapped/:id/resolve", permission: "inventory.adjust", handler: ({ ctx, params, body }) => resolveUnmappedSale(ctx, params.id, body as never) },
   // ---- wastage documents ----
-  { method: "GET", path: "wastage", handler: ({ ctx, query }) => listWastage(prisma, ctx, { ...listQuery.extend({ outletId: z.string() }).parse(query), ...status.parse(query) } as never) },
-  { method: "GET", path: "wastage/:id", handler: ({ ctx, params }) => getWastage(prisma, ctx, params.id) },
-  { method: "POST", path: "wastage", handler: ({ ctx, body, req }) => createWastage(ctx, body as never, undefined, idemKey(req)) },
-  { method: "POST", path: "wastage/dish", handler: ({ ctx, body, req }) => createDishWastage(ctx, body as never, undefined, idemKey(req)) },
-  { method: "POST", path: "wastage/:id/post", handler: ({ ctx, params }) => postWastage(ctx, params.id) },
-  { method: "POST", path: "wastage/:id/cancel", handler: ({ ctx, params }) => cancelWastage(ctx, params.id) },
+  { method: "GET", path: "wastage", permission: "inventory.view", handler: ({ ctx, query }) => listWastage(prisma, ctx, { ...listQuery.extend({ outletId: z.string() }).parse(query), ...status.parse(query) } as never) },
+  { method: "GET", path: "wastage/:id", permission: "inventory.view", handler: ({ ctx, params }) => getWastage(prisma, ctx, params.id) },
+  { method: "POST", path: "wastage", permission: "inventory.wastage", handler: ({ ctx, body, req }) => createWastage(ctx, body as never, undefined, idemKey(req)) },
+  { method: "POST", path: "wastage/dish", permission: "inventory.wastage", handler: ({ ctx, body, req }) => createDishWastage(ctx, body as never, undefined, idemKey(req)) },
+  { method: "POST", path: "wastage/:id/post", permission: "inventory.wastage", handler: ({ ctx, params }) => postWastage(ctx, params.id) },
+  { method: "POST", path: "wastage/:id/cancel", permission: "inventory.wastage", handler: ({ ctx, params }) => cancelWastage(ctx, params.id) },
   // ---- production ----
-  { method: "GET", path: "production", handler: ({ ctx, query }) => listProductionBatches(prisma, ctx, { ...listQuery.extend({ outletId: z.string(), departmentId: z.string().optional() }).parse(query), ...status.parse(query) } as never) },
-  { method: "GET", path: "production/:id", handler: ({ ctx, params }) => getProductionBatch(prisma, ctx, params.id) },
-  { method: "POST", path: "production", handler: ({ ctx, body, req }) => createProductionBatch(ctx, body as never, undefined, idemKey(req)) },
-  { method: "POST", path: "production/:id/start", handler: ({ ctx, params }) => startProductionBatch(ctx, params.id) },
-  { method: "POST", path: "production/:id/complete", handler: ({ ctx, params, body }) => completeProductionBatch(ctx, params.id, body as never) },
-  { method: "POST", path: "production/:id/cancel", handler: ({ ctx, params }) => cancelProductionBatch(ctx, params.id) },
+  { method: "GET", path: "production", permission: "inventory.view", handler: ({ ctx, query }) => listProductionBatches(prisma, ctx, { ...listQuery.extend({ outletId: z.string(), departmentId: z.string().optional() }).parse(query), ...status.parse(query) } as never) },
+  { method: "GET", path: "production/:id", permission: "inventory.view", handler: ({ ctx, params }) => getProductionBatch(prisma, ctx, params.id) },
+  { method: "POST", path: "production", permission: "inventory.produce", handler: ({ ctx, body, req }) => createProductionBatch(ctx, body as never, undefined, idemKey(req)) },
+  { method: "POST", path: "production/:id/start", permission: "inventory.produce", handler: ({ ctx, params }) => startProductionBatch(ctx, params.id) },
+  { method: "POST", path: "production/:id/complete", permission: "inventory.produce", handler: ({ ctx, params, body }) => completeProductionBatch(ctx, params.id, body as never) },
+  { method: "POST", path: "production/:id/cancel", permission: "inventory.produce", handler: ({ ctx, params }) => cancelProductionBatch(ctx, params.id) },
   // ---- transfers ----
-  { method: "GET", path: "transfers", handler: ({ ctx, query }) => listTransfers(prisma, ctx, query) },
-  { method: "GET", path: "transfers/:id", handler: ({ ctx, params }) => getTransfer(prisma, ctx, params.id) },
-  { method: "POST", path: "transfers", handler: ({ ctx, body, req }) => createTransfer(ctx, body as never, undefined, idemKey(req)) },
-  { method: "POST", path: "transfers/:id/dispatch", handler: ({ ctx, params, body }) => dispatchTransfer(ctx, params.id, dispatchBody.parse(body).lines) },
-  { method: "POST", path: "transfers/:id/receive", handler: ({ ctx, params, body }) => receiveTransfer(ctx, params.id, receiveBody.parse(body).lines) },
-  { method: "POST", path: "transfers/:id/cancel", handler: ({ ctx, params }) => cancelTransfer(ctx, params.id) },
+  { method: "GET", path: "transfers", permission: "inventory.view", handler: ({ ctx, query }) => listTransfers(prisma, ctx, query) },
+  { method: "GET", path: "transfers/:id", permission: "inventory.view", handler: ({ ctx, params }) => getTransfer(prisma, ctx, params.id) },
+  { method: "POST", path: "transfers", permission: "inventory.transfer", handler: ({ ctx, body, req }) => createTransfer(ctx, body as never, undefined, idemKey(req)) },
+  { method: "POST", path: "transfers/:id/dispatch", permission: "inventory.transfer", handler: ({ ctx, params, body }) => dispatchTransfer(ctx, params.id, dispatchBody.parse(body).lines) },
+  { method: "POST", path: "transfers/:id/receive", permission: "inventory.transfer", handler: ({ ctx, params, body }) => receiveTransfer(ctx, params.id, receiveBody.parse(body).lines) },
+  { method: "POST", path: "transfers/:id/cancel", permission: "inventory.transfer", handler: ({ ctx, params }) => cancelTransfer(ctx, params.id) },
   // ---- issues ----
-  { method: "GET", path: "issues", handler: ({ ctx, query }) => listIssues(prisma, ctx, query) },
-  { method: "GET", path: "issues/:id", handler: ({ ctx, params }) => getIssue(prisma, ctx, params.id) },
-  { method: "POST", path: "issues", handler: ({ ctx, body, req }) => createIssue(ctx, body as never, undefined, idemKey(req)) },
-  { method: "POST", path: "issues/:id/post", handler: ({ ctx, params }) => postIssue(ctx, params.id) },
-  { method: "POST", path: "issues/:id/cancel", handler: ({ ctx, params }) => cancelIssue(ctx, params.id) },
+  { method: "GET", path: "issues", permission: "inventory.view", handler: ({ ctx, query }) => listIssues(prisma, ctx, query) },
+  { method: "GET", path: "issues/:id", permission: "inventory.view", handler: ({ ctx, params }) => getIssue(prisma, ctx, params.id) },
+  { method: "POST", path: "issues", permission: "inventory.issue", handler: ({ ctx, body, req }) => createIssue(ctx, body as never, undefined, idemKey(req)) },
+  { method: "POST", path: "issues/:id/post", permission: "inventory.issue", handler: ({ ctx, params }) => postIssue(ctx, params.id) },
+  { method: "POST", path: "issues/:id/cancel", permission: "inventory.issue", handler: ({ ctx, params }) => cancelIssue(ctx, params.id) },
   // ---- stock counts ----
-  { method: "GET", path: "counts", handler: ({ ctx, query }) => listStockCounts(prisma, ctx, query) },
-  { method: "GET", path: "counts/:id", handler: ({ ctx, params }) => getStockCount(prisma, ctx, params.id) },
-  { method: "POST", path: "counts", handler: ({ ctx, body }) => createStockCount(ctx, z.object({ outletId: z.string(), departmentId: z.string().optional() }).parse(body)) },
-  { method: "POST", path: "counts/:id/start", handler: ({ ctx, params, body }) => startStockCount(ctx, params.id, countStart.parse(body)) },
-  { method: "POST", path: "counts/:id/entries", handler: ({ ctx, params, body }) => enterStockCounts(ctx, params.id, countEntries.parse(body).entries) },
-  { method: "POST", path: "counts/:id/submit", handler: ({ ctx, params }) => submitStockCountForReview(ctx, params.id) },
-  { method: "POST", path: "counts/:id/approve", handler: ({ ctx, params }) => approveStockCount(ctx, params.id) },
-  { method: "POST", path: "counts/:id/cancel", handler: ({ ctx, params }) => cancelStockCount(ctx, params.id) },
+  { method: "GET", path: "counts", permission: "inventory.view", handler: ({ ctx, query }) => listStockCounts(prisma, ctx, query) },
+  { method: "GET", path: "counts/:id", permission: "inventory.view", handler: ({ ctx, params }) => getStockCount(prisma, ctx, params.id) },
+  { method: "POST", path: "counts", permission: "inventory.count", handler: ({ ctx, body }) => createStockCount(ctx, z.object({ outletId: z.string(), departmentId: z.string().optional() }).parse(body)) },
+  { method: "POST", path: "counts/:id/start", permission: "inventory.count", handler: ({ ctx, params, body }) => startStockCount(ctx, params.id, countStart.parse(body)) },
+  { method: "POST", path: "counts/:id/entries", permission: "inventory.count", handler: ({ ctx, params, body }) => enterStockCounts(ctx, params.id, countEntries.parse(body).entries) },
+  { method: "POST", path: "counts/:id/submit", permission: "inventory.count", handler: ({ ctx, params }) => submitStockCountForReview(ctx, params.id) },
+  { method: "POST", path: "counts/:id/approve", permission: "inventory.approve_adjustment", handler: ({ ctx, params }) => approveStockCount(ctx, params.id) },
+  { method: "POST", path: "counts/:id/cancel", permission: "inventory.count", handler: ({ ctx, params }) => cancelStockCount(ctx, params.id) },
 ]);

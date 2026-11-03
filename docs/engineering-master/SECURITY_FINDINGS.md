@@ -11,6 +11,18 @@ This pass only. Not a substitute for a dedicated security review.
 - CSRF: `assertSameOrigin` on every non-GET createRouter call; cookie `SameSite=Lax`.
 - Step-up: PIN sessions still need a password for `REAUTH_SCOPES`. Verified S-07 (refund).
 
+## Route-level authorization (Stage A4, 2026-11-03)
+
+Partial remediation step of Stage A; it does not complete the security remediation (later stages are tracked in the Stage A plan).
+
+- **Declaration.** Every createRouter route states exactly one of `permission` (a registry permission, or a list meaning any one of them), `access: "signed-in"` (own data, or the service authorizes each record), or `public: true`. `createRouter` refuses at module load a route with none, two, an unknown permission or an empty list (`assertDeclaredRoutes`); `tests/api/route-perimeter.test.ts` checks the same from source against the 63-permission registry.
+- **Inventory (50 route.ts files, 481 routes).** 450 createRouter routes: 424 permission (43 any-of), 21 signed-in, 5 public. 11 guest QR routes (`createGuestRouter`, no session by construction, confined to `/api/qr`). 20 hand-written routes in a closed, typed list in the perimeter test: 8 public (sign-in, recovery, one-time links, health), 6 signed-in, 6 machine credential (metrics, cron ×2, webhooks, print agent).
+- **Gate.** After authentication and the outlet-in-organization check, before step-up and the handler: `can(ctx, permission, outlet)` at the outlet the request names (path `outletId`, query/body `outletId`, then `fromOutletId`). Catalogue permissions are evaluated at organization level, as their services do. A refusal is 403 with `details.layer = "route"`; a caller without the permission is no longer asked for a password first.
+- **Second layer kept.** Every service `assertCan` is unchanged. The route check is coarser where the outlet comes from a record (`:id`) or for any-of / per-item routes (`analytics/:metric`, `reports/:id`); the service decides the exact outlet and item.
+- **Mode.** Production (`NODE_ENV=production`: hosted, and the packaged desktop whose server env is allow-listed and never carries `ROUTE_AUTHZ_MODE`) always enforces. `ROUTE_AUTHZ_MODE=report` (record would-be refusals, change no response) is honoured only in development and test.
+- **Evidence.** `tests/api/route-authz-sweep.test.ts` calls every createRouter route over HTTP as: no session; Owner; Admin; Area manager, Manager, Store, Kitchen, Captain, Cashier, Accountant at outlet A1; a Manager of outlet A2; another organization's Owner, each with and without a named outlet, in report then enforce mode. Checks: no session → 401; foreign Owner → 403/404 before the gate; no route refusal of a request its service allowed; every enforced refusal is the router's 403; the Owner is never route-refused; permitted answers unchanged. Limitation: path ids are not real records, so record-level service checks are mostly exercised by the domain suites instead.
+- **Behaviour changes.** (1) No password prompt before a permission refusal. (2) A request naming an outlet the caller cannot access is refused even on organization-level reads (it used to return organization data). (3) An empty list returned to a caller with no permission becomes 403 (e.g. Store on `GET /api/sync/outlets`). (4) `GET /api/cloud/operations` (queued cloud actions on orders) now needs `order.view` at the route and in the handler (previously any signed-in user); the Cloud sync screen is `outlet.manage` only, so no screen loses it.
+
 ## SQLi / raw SQL (`$queryRawUnsafe` / `$executeRawUnsafe`)
 
 In `src/` (application):

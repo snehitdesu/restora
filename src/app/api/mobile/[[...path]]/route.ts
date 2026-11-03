@@ -19,7 +19,7 @@ function outletOf(query: Record<string, string>) {
 export const { GET } = createRouter([
   {
     method: "GET",
-    path: "tables",
+    path: "tables", permission: "order.view",
     handler: async ({ ctx, query }) => {
       const outletId = outletOf(query);
       await assertOutletInOrg(prisma, ctx, outletId); // another tenant's outlet is 404
@@ -28,7 +28,7 @@ export const { GET } = createRouter([
   },
   {
     method: "GET",
-    path: "manager",
+    path: "manager", permission: ["reports.view", "order.view", "inventory.view", "finance.view", "purchase.approve"],
     handler: async ({ ctx, query }) => {
       const outletId = outletOf(query);
       await assertOutletInOrg(prisma, ctx, outletId);

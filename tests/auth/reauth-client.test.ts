@@ -195,10 +195,11 @@ describe("no privilege gain through re-auth", () => {
     await login(cashierId);
     const refund = await api(`/api/payments/${paymentId}/refund`, { method: "POST", body: { amount: 10, reason: "Guest complaint" } }).then(unexpected, (e: ApiError) => e);
     // The cashier's role lacks payment.refund: RBAC answers before or after the gate, never success.
-    // The gate asks first; the cashier's own password is accepted, then RBAC refuses the retry.
+    // Stage A4: the route's permission is checked before step-up, so the cashier is refused without being asked for
+    // a password at all (previously the prompt came first and RBAC refused the retry).
     expect(refund.status).toBe(403);
     expect(refund.code).toBe("ForbiddenError");
-    expect(prompts).toContain("payment.refund");
+    expect(prompts).not.toContain("payment.refund");
     expect(await refunds(paymentId)).toBe(0);
 
     const staff = await api("/api/staff", { method: "POST", body: { email: `x-${RUN}@rc.test`, name: "X", role: "OWNER" } }).then(unexpected, (e: ApiError) => e);

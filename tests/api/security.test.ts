@@ -57,7 +57,7 @@ describe("rate limit store", () => {
   });
 
   it("router routes can declare a policy (keyed per user)", async () => {
-    const { GET } = createRouter([{ method: "GET", path: "ping", rateLimit: { name: `ping-${RUN}`, limit: 2, windowMs: 60_000 }, handler: async () => "pong" }]);
+    const { GET } = createRouter([{ method: "GET", path: "ping", access: "signed-in", rateLimit: { name: `ping-${RUN}`, limit: 2, windowMs: 60_000 }, handler: async () => "pong" }]);
     const call = () => GET(new NextRequest("http://localhost/api/t/ping", { headers: { host: "localhost", cookie: `${SESSION_COOKIE}=${token}` } }), { params: Promise.resolve({ path: ["ping"] }) });
     expect((await call()).status).toBe(200);
     expect((await call()).status).toBe(200);

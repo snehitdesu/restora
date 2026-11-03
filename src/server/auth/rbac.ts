@@ -299,9 +299,16 @@ export function can(ctx: AccessContext, permission: Permission, outletId?: strin
   return permissionsForRoles(roles).has(permission);
 }
 
+export type AssertProbeEvent = { permission: Permission; outletId?: string; allowed: boolean };
+let assertProbe: ((e: AssertProbeEvent) => void) | null = null;
+/** Test hook (Stage A4 route sweep): observe every assertCan a request performs. Never set in production code. */
+export function __setAssertProbe(probe: ((e: AssertProbeEvent) => void) | null): void { assertProbe = probe; }
+
 /** Throw ForbiddenError unless the actor has the permission. */
 export function assertCan(ctx: AccessContext, permission: Permission, outletId?: string): void {
-  if (!can(ctx, permission, outletId)) {
+  const allowed = can(ctx, permission, outletId);
+  assertProbe?.({ permission, outletId, allowed });
+  if (!allowed) {
     const scope = PERMISSION_SCOPE[permission];
     const heldSomewhere = permissionsForRoles(ctx.roles).has(permission);
     if (scope === "catalogue" && !outletId && heldSomewhere) {

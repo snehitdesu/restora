@@ -11,15 +11,15 @@ export const runtime = "nodejs";
 export const { GET, POST } = createRouter([
   {
     // The ticket board poll: keeps a kitchen-only account's screen signed in during service (see isKitchenDisplayUser).
-    method: "GET", path: "kots", kdsIdleExempt: true,
+    method: "GET", path: "kots", permission: "kot.view", kdsIdleExempt: true,
     handler: ({ ctx, query }) => {
       const q = z.object({ outletId: z.string().min(1), stationId: z.string().optional(), status: z.string().optional() }).parse(query);
       return listKOTs(prisma, ctx, { outletId: q.outletId, stationId: q.stationId, status: q.status ? q.status.split(",").map((s) => KOTStatus.zod.parse(s)) : undefined });
     },
   },
-  { method: "GET", path: "stations", handler: ({ ctx, query }) => listStations(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
+  { method: "GET", path: "stations", permission: "kot.view", handler: ({ ctx, query }) => listStations(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
   // Measured preparation time per dish and station (kot.view): what the KDS uses to flag late tickets.
-  { method: "GET", path: "prep-times", handler: ({ ctx, query }) => dishPrepTimes(prisma, ctx, query as never) },
-  { method: "POST", path: "kots/:id/status", handler: ({ ctx, params, body }) => updateKOTStatus(ctx, params.id, z.object({ status: KOTStatus.zod }).parse(body).status) },
-  { method: "POST", path: "kots/:id/station", handler: ({ ctx, params, body }) => routeKOTToStation(ctx, params.id, z.object({ stationId: z.string() }).parse(body).stationId) },
+  { method: "GET", path: "prep-times", permission: "kot.view", handler: ({ ctx, query }) => dishPrepTimes(prisma, ctx, query as never) },
+  { method: "POST", path: "kots/:id/status", permission: ["kot.update", "kot.serve"], handler: ({ ctx, params, body }) => updateKOTStatus(ctx, params.id, z.object({ status: KOTStatus.zod }).parse(body).status) },
+  { method: "POST", path: "kots/:id/station", permission: "kot.update", handler: ({ ctx, params, body }) => routeKOTToStation(ctx, params.id, z.object({ stationId: z.string() }).parse(body).stationId) },
 ]);

@@ -11,11 +11,11 @@ export const runtime = "nodejs";
 export const { GET } = createRouter([
   {
     method: "GET",
-    path: "",
+    path: "", access: "signed-in", /* lists only the reports the caller's permissions allow */
     handler: async ({ ctx }) =>
       Object.values(REPORTS)
         .filter((r) => can(ctx, r.permission))
         .map((r) => ({ id: r.id, title: r.title, permission: r.permission, maxRows: r.maxRows, aggregate: r.aggregate, columns: r.columns.map((c: { key: string; header: string }) => ({ key: c.key, header: c.header })) })),
   },
-  { method: "GET", path: ":id", rateLimit: RATE_POLICIES.report, handler: ({ ctx, params, query }) => getReport(prisma, ctx, params.id, query) },
+  { method: "GET", path: ":id", permission: ["reports.view", "finance.view", "inventory.view", "purchase.view", "staff.schedule", "audit.view", "customer.export"], rateLimit: RATE_POLICIES.report, handler: ({ ctx, params, query }) => getReport(prisma, ctx, params.id, query) },
 ]);

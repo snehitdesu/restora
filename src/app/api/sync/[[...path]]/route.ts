@@ -19,7 +19,7 @@ const feedQuery = z.object({
 
 /** Desktop sync API: pairing/enrollment, scoped feed of online orders, idempotent actions. */
 export const { GET, POST, PATCH, DELETE } = createRouter([
-  { method: "POST", path: "pair", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, body }) => createPairing(prisma, ctx, createPairingSchema.parse(body)) },
+  { method: "POST", path: "pair", permission: ["outlet.manage", "integration.manage"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, body }) => createPairing(prisma, ctx, createPairingSchema.parse(body)) },
   {
     method: "POST",
     path: "pair/complete",
@@ -40,12 +40,12 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
       return enrollWithPassword(prisma, data, { ip: clientIp(req), userAgent: req.headers.get("user-agent") ?? undefined });
     },
   },
-  { method: "GET", path: "devices", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx }) => listDevices(prisma, ctx) },
-  { method: "POST", path: "device/revoke", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, deviceId }) => revokeSelf(prisma, ctx, deviceId) },
-  { method: "POST", path: "devices/:id/revoke", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => revokeDevice(prisma, ctx, params.id) },
-  { method: "GET", path: "outlets", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx }) => listSyncOutlets(prisma, ctx) },
-  { method: "GET", path: "qr", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, query }) => listSyncGuestQr(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
-  { method: "GET", path: "orders", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, query }) => { const q = feedQuery.parse(query); return listOrderFeed(prisma, ctx, { ...q, includeActive: q.includeActive === "1" }); } },
-  { method: "GET", path: "orders/:id", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, params }) => getSyncOrder(prisma, ctx, params.id) },
-  { method: "POST", path: "ops", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, body }) => applySyncOp(ctx, syncOpSchema.parse(body)) },
+  { method: "GET", path: "devices", permission: ["outlet.manage", "integration.manage"], rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx }) => listDevices(prisma, ctx) },
+  { method: "POST", path: "device/revoke", access: "signed-in", /* a linked desktop revokes its own enrolment */ rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, deviceId }) => revokeSelf(prisma, ctx, deviceId) },
+  { method: "POST", path: "devices/:id/revoke", permission: ["outlet.manage", "integration.manage"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => revokeDevice(prisma, ctx, params.id) },
+  { method: "GET", path: "outlets", permission: "order.view", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx }) => listSyncOutlets(prisma, ctx) },
+  { method: "GET", path: "qr", permission: ["order.view", "reservation.manage", "outlet.manage"], rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, query }) => listSyncGuestQr(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
+  { method: "GET", path: "orders", permission: "order.view", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, query }) => { const q = feedQuery.parse(query); return listOrderFeed(prisma, ctx, { ...q, includeActive: q.includeActive === "1" }); } },
+  { method: "GET", path: "orders/:id", permission: "order.view", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, params }) => getSyncOrder(prisma, ctx, params.id) },
+  { method: "POST", path: "ops", permission: "order.view", rateLimit: RATE_POLICIES.syncPerUser, handler: ({ ctx, body }) => applySyncOp(ctx, syncOpSchema.parse(body)) },
 ], { feature: "cloudSync" });

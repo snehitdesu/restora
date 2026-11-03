@@ -20,18 +20,18 @@ const costQuery = z.object({ outletId: z.string().min(1), quantity: z.coerce.num
 const listQuery = z.object({ outputType: z.string().optional(), search: z.string().trim().max(100).optional(), take: z.coerce.number().int().positive().max(500).optional(), cursor: z.string().optional() });
 
 export const { GET, POST, PATCH, DELETE } = createRouter([
-  { method: "GET", path: "", handler: ({ ctx, query }) => listRecipes(prisma, ctx, listQuery.parse(query)) },
-  { method: "POST", path: "", handler: ({ ctx, body }) => createRecipe(ctx, body as never) },
-  { method: "GET", path: ":id", handler: ({ ctx, params }) => getRecipe(prisma, ctx, params.id) },
-  { method: "POST", path: ":id/stocked", handler: ({ ctx, params, body }) => setRecipeStocked(ctx, params.id, z.object({ stocked: z.boolean() }).parse(body).stocked) },
-  { method: "POST", path: ":id/versions", handler: ({ ctx, params, body }) => createRecipeVersion(ctx, params.id, body as never) },
-  { method: "PATCH", path: "versions/:id", handler: ({ ctx, params, body }) => updateRecipeVersion(ctx, params.id, body as never) },
-  { method: "POST", path: "versions/:id/lines", handler: ({ ctx, params, body }) => addRecipeLine(ctx, params.id, body as never) },
-  { method: "DELETE", path: "lines/:id", handler: ({ ctx, params }) => removeRecipeLine(ctx, params.id) },
-  { method: "POST", path: "versions/:id/approve", handler: ({ ctx, params }) => approveRecipeVersion(ctx, params.id) },
-  { method: "POST", path: "versions/:id/archive", handler: ({ ctx, params }) => archiveRecipeVersion(ctx, params.id) },
+  { method: "GET", path: "", permission: "recipe.view", handler: ({ ctx, query }) => listRecipes(prisma, ctx, listQuery.parse(query)) },
+  { method: "POST", path: "", permission: "recipe.manage", handler: ({ ctx, body }) => createRecipe(ctx, body as never) },
+  { method: "GET", path: ":id", permission: "recipe.view", handler: ({ ctx, params }) => getRecipe(prisma, ctx, params.id) },
+  { method: "POST", path: ":id/stocked", permission: "recipe.approve", handler: ({ ctx, params, body }) => setRecipeStocked(ctx, params.id, z.object({ stocked: z.boolean() }).parse(body).stocked) },
+  { method: "POST", path: ":id/versions", permission: "recipe.manage", handler: ({ ctx, params, body }) => createRecipeVersion(ctx, params.id, body as never) },
+  { method: "PATCH", path: "versions/:id", permission: "recipe.manage", handler: ({ ctx, params, body }) => updateRecipeVersion(ctx, params.id, body as never) },
+  { method: "POST", path: "versions/:id/lines", permission: "recipe.manage", handler: ({ ctx, params, body }) => addRecipeLine(ctx, params.id, body as never) },
+  { method: "DELETE", path: "lines/:id", permission: "recipe.manage", handler: ({ ctx, params }) => removeRecipeLine(ctx, params.id) },
+  { method: "POST", path: "versions/:id/approve", permission: "recipe.approve", handler: ({ ctx, params }) => approveRecipeVersion(ctx, params.id) },
+  { method: "POST", path: "versions/:id/archive", permission: "recipe.manage", handler: ({ ctx, params }) => archiveRecipeVersion(ctx, params.id) },
   {
-    method: "GET", path: "versions/:id/cost",
+    method: "GET", path: "versions/:id/cost", permission: ["reports.view", "purchase.view", "finance.view"],
     handler: async ({ ctx, params, query }) => {
       const q = costQuery.parse(query);
       assertOutletAccess(ctx, q.outletId);
@@ -41,7 +41,7 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
     },
   },
   {
-    method: "GET", path: "menu-items/:id/margin",
+    method: "GET", path: "menu-items/:id/margin", permission: ["reports.view", "purchase.view", "finance.view"],
     handler: async ({ ctx, params, query }) => {
       const outletId = costQuery.parse(query).outletId;
       assertOutletAccess(ctx, outletId);

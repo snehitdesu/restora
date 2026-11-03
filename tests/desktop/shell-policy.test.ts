@@ -75,6 +75,11 @@ describe("childEnv", () => {
     const env = childEnv({ SystemRoot: "C:\\Windows", TEMP: "C:\\t", DATABASE_URL: "postgres://leak", NODE_OPTIONS: "--inspect", AUTH_SECRET: "dev", PAYMENT_WEBHOOK_SECRET: "s" } as unknown as NodeJS.ProcessEnv, { NODE_ENV: "production" });
     expect(env).toEqual({ SystemRoot: "C:\\Windows", TEMP: "C:\\t", NODE_ENV: "production" });
   });
+  it("never carries ROUTE_AUTHZ_MODE into the packaged server (route authorization always enforces there)", () => {
+    const env = childEnv({ SystemRoot: "C:\\Windows", ROUTE_AUTHZ_MODE: "report" } as unknown as NodeJS.ProcessEnv, { NODE_ENV: "production" });
+    expect(env).toEqual({ SystemRoot: "C:\\Windows", NODE_ENV: "production" });
+    expect("ROUTE_AUTHZ_MODE" in env).toBe(false);
+  });
   it("passes the macOS/POSIX basics (HOME, TMPDIR, USER, locale) and still nothing else", () => {
     const env = childEnv({ HOME: "/Users/asha", TMPDIR: "/var/folders/x/T/", USER: "asha", LANG: "en_IN.UTF-8", PATH: "/usr/bin:/bin", DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib", AUTH_SECRET: "dev" } as unknown as NodeJS.ProcessEnv, {});
     expect(env).toEqual({ HOME: "/Users/asha", TMPDIR: "/var/folders/x/T/", USER: "asha", LANG: "en_IN.UTF-8", PATH: "/usr/bin:/bin" });
