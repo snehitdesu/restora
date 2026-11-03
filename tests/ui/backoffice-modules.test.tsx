@@ -10,7 +10,7 @@ import "@testing-library/jest-dom/vitest";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { state, installFetch, teardown, renderAs, OUT_A, ME, posts, gets, setValue, fail } from "./harness";
+import { state, installFetch, teardown, renderAs, renderAsRole, roleMatrixFor, OUT_A, ME, posts, gets, setValue, fail } from "./harness";
 import { CustomersScreen, CustomerDetail } from "@/features/backoffice/crm";
 import { ReservationsScreen } from "@/features/backoffice/reservations";
 import { TeamScreen, LeaveScreen, TasksScreen } from "@/features/backoffice/staff";
@@ -36,7 +36,7 @@ describe("CRM", () => {
 
   it("searches on the server and pages a bare-array endpoint by the last id", async () => {
     state.routes = { "GET /api/customers": (c) => (c.query.get("cursor") ? [cust(99)] : Array.from({ length: 25 }, (_, i) => cust(i))) };
-    renderAs(<CustomersScreen />, ["customer.view"]);
+    renderAs(<CustomersScreen />, ["customer.view", "customer.export"]); // the list is customer.export's (Stage A5); no customer.manage: no create
     await screen.findByText("Guest 0");
     expect(screen.queryByRole("button", { name: /New customer/ })).not.toBeInTheDocument();
     await userEvent.type(screen.getByRole("searchbox"), "Meera");
@@ -156,7 +156,7 @@ describe("reservations", () => {
 
 // ============================================================
 describe("staff", () => {
-  const roles = { permissions: [], roles: [{ role: "OWNER", rank: 100, permissions: [], grantable: false }, { role: "MANAGER", rank: 60, permissions: [], grantable: true }, { role: "CASHIER", rank: 20, permissions: [], grantable: true }] };
+  const roles = roleMatrixFor("ADMIN"); // the real matrix an Admin receives: may grant Manager and Cashier, not Owner
 
   it("team: the Owner sees the discount limits as not enforced, and turning them on sends the limits", async () => {
     state.routes = {
@@ -185,8 +185,9 @@ describe("staff", () => {
       "GET /api/staff/roles": () => roles,
       "GET /api/staff": () => ({ items: [{ id: ME, email: "a@x", name: "Asha", phone: null, active: true, lastLoginAt: null, memberships: [] }, { id: "u2", email: "b@x", name: "Bala", phone: null, active: true, lastLoginAt: null, memberships: [{ id: "m1", role: "CASHIER", outletId: OUT_A }] }], nextCursor: null }),
       "DELETE /api/staff/memberships/m1": () => ({}),
+      "GET /api/staff/assignment-issues": () => [],
     };
-    renderAs(<TeamScreen />, ["staff.manage"]);
+    renderAsRole(<TeamScreen />, "ADMIN");
     const table = await screen.findByRole("table", { name: "Staff" });
     const me = (await within(table).findByText("You")).closest("tr")!;
     expect(within(me).queryByRole("button")).not.toBeInTheDocument();
@@ -194,8 +195,8 @@ describe("staff", () => {
     await userEvent.click(within(bala).getByRole("button", { name: "Access" }));
     const dialog = await screen.findByRole("dialog", { name: /Access — Bala/ });
     const roleSelect = within(dialog).getAllByRole("combobox")[0];
-    expect(within(roleSelect).queryByRole("option", { name: "Owner" })).not.toBeInTheDocument();
-    expect(within(roleSelect).getByRole("option", { name: "Manager" })).toBeInTheDocument();
+    expect(within(roleSelect).queryByRole("option", { name: /^Owner/ })).not.toBeInTheDocument();
+    expect(within(roleSelect).getByRole("option", { name: /^Manager/ })).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Revoke role?" })).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(posts()).toHaveLength(1));
@@ -205,7 +206,7 @@ describe("staff", () => {
   it("leave: managers decide others' pending requests, never their own", async () => {
     const leave = (id: string, userId: string) => ({ id, outletId: OUT_A, userId, userName: userId === ME ? "Asha" : "Bala", fromDate: at, toDate: at, reason: null, status: "PENDING", approvedByName: null, createdAt: at });
     state.routes = { "GET /api/staff/leave": () => ({ items: [leave("l1", "u2"), leave("l2", ME)], nextCursor: null }), "POST /api/staff/leave/l1/approve": () => ({}) };
-    renderAs(<LeaveScreen />, ["staff.manage"]);
+    renderAsRole(<LeaveScreen />, "MANAGER_ONE_OUTLET"); // leave decisions are scheduling (staff.schedule), the Manager's (Stage A5)
     const table = await screen.findByRole("table", { name: "Leave requests" });
     await within(table).findByText("Bala");
     expect(gets("/api/staff/leave")[0].query.get("status")).toBe("PENDING");

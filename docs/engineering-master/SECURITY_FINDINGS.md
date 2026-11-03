@@ -23,6 +23,57 @@ Partial remediation step of Stage A; it does not complete the security remediati
 - **Evidence.** `tests/api/route-authz-sweep.test.ts` calls every createRouter route over HTTP as: no session; Owner; Admin; Area manager, Manager, Store, Kitchen, Captain, Cashier, Accountant at outlet A1; a Manager of outlet A2; another organization's Owner, each with and without a named outlet, in report then enforce mode. Checks: no session → 401; foreign Owner → 403/404 before the gate; no route refusal of a request its service allowed; every enforced refusal is the router's 403; the Owner is never route-refused; permitted answers unchanged. Limitation: path ids are not real records, so record-level service checks are mostly exercised by the domain suites instead.
 - **Behaviour changes.** (1) No password prompt before a permission refusal. (2) A request naming an outlet the caller cannot access is refused even on organization-level reads (it used to return organization data). (3) An empty list returned to a caller with no permission becomes 403 (e.g. Store on `GET /api/sync/outlets`). (4) `GET /api/cloud/operations` (queued cloud actions on orders) now needs `order.view` at the route and in the handler (previously any signed-in user); the Cloud sync screen is `outlet.manage` only, so no screen loses it.
 
+## Owner-only permissions, customer privacy and frontend alignment (Stage A5, 2026-11-03)
+
+Stage A5 frontend permission alignment is complete. Code-level changes only: no schema change, no migration. This is one
+step of Stage A; it does not establish production readiness (later stages are tracked in the Stage A plan).
+
+- **Owner-only (enforced in rbac.ts, the services and the routes).** `vendor.approve`, `recipe.approve` and
+  `customer.export` (with `org.manage`) are held by the Owner alone: no Admin, Area manager, Manager or other role.
+  Supersedes A1–A3, where Admin and an organization-wide Area manager also held `vendor.approve` and `recipe.approve`.
+  No other role grant changed. SUPER_ADMIN (platform operator) keeps all permissions as before.
+- **Supplier financial details.** Bank account, IFSC and UPI are returned only to a `vendor.approve` holder, in every
+  vendor response (list, detail, and the responses to create / edit / status changes, which used to return the raw row
+  to anyone who could edit a phone number). Others get "on file" (`••••`, no digits) and `paymentDetailsRestricted`.
+  Changing bank / IFSC / UPI / GSTIN, activating, re-activating and lifting a blacklist need `vendor.approve`; the
+  masked placeholder sent back by a form counts as "no change". The audit row records bank, IFSC, UPI and GSTIN changes
+  as changed (account: last 4 digits), never in full.
+- **Customer privacy (D4).** One-guest lookup (`customer.view`) is exact only: `GET /api/customers?phone=` with the
+  full number (6–15 digits) or a customer id; at most one result, no cursor, no search, no paging (422 otherwise).
+  Listing, paging and substring search of the customer base, segments and the referral list need `customer.export`
+  (route and service). Universal search returns a customer to a non-Owner only for an exact full phone number or exact
+  e-mail. The CUSTOMERS and LOYALTY reports and their exports were already `customer.export`. The feedback inbox shows
+  only the guest's name (no phone). Known residual: an exact number can still be tried one at a time (rate limited).
+- **Staff (D2).** Staff accounts and roles stay `staff.manage` / `role.manage` (Owner, Admin, Area manager; not the
+  Manager), globally, until role templates are built. The Manager runs scheduling (`staff.schedule`): roster, team
+  attendance, leave decisions and the team list for tasks. The screens for those had kept asking `staff.manage` after
+  D2 and now ask `staff.schedule`.
+- **Role assignment.** `GET /api/staff/roles` describes every permission (label, scope class, sensitivity, condition)
+  and, per role, its valid assignment scopes and where the caller may grant it (`grants.buildRoleMatrix`, the same
+  rules as `assertCanGrant`). The dialogs offer only valid role / scope pairs and show "This person will be able to…".
+  The server still validates every assignment (422 for an invalid shape).
+- **Assignment issues.** `GET /api/staff/assignment-issues` (staff or role administration; read-only) lists active
+  assignments that grant nothing (an outlet role organization-wide, an Owner / Admin limited to an outlet, an inactive
+  outlet), only in the caller's organization and only where the caller could manage them, with the fixes the server
+  would accept. Fixes reuse the existing step-up assign / revoke routes. It is the one route A5 adds (declared
+  `["staff.manage", "role.manage"]`): the inventory is now 482 routes (451 createRouter: 425 permission, 21 signed-in,
+  5 public), and the A4 perimeter test and sweep cover it.
+- **Scope-aware shell.** The shell carries `orgPermissions` (rbac.can with no outlet: the shared catalogue rule and
+  organization administration) beside the selected-outlet `permissions`. Screens that edit organization-level data
+  ask `canOrg()`; no screen decides anything from an organization-wide flag (the flag is gone from the client; a test
+  fails if one returns). Multi-outlet catalogue restrictions remain: a Manager of one outlet among several does not edit
+  materials, units, suppliers or recipes; the one-outlet Manager does.
+- **Screens now match the server.** Outlet price / availability ask `menu.price_override` / `menu.availability`
+  (they asked `menu.manage`); base price, tax and menu structure stay `menu.manage`. Recipe drafts and discarding a
+  draft ask `recipe.manage`; approval and the batch-production switch ask `recipe.approve`; a draft shows "awaiting
+  Owner approval". The outlet editor sends only changed fields and never a structural field (code, timezone, GSTIN)
+  without `outlet.structure` (a Manager saving the phone number used to fail when the outlet had a GSTIN). Reports
+  appear only for a holder of a permission some report needs; Segments only for the Owner.
+- **Evidence.** `tests/api/stage-a5-policy.test.ts` (role matrix, enumeration attempts over every route, supplier
+  masking in every response, menu and recipe refusals, assignment issues end to end) and
+  `tests/ui/stage-a5-screens.test.tsx` (screens rendered for real people: shells built by the server's own context and
+  permission code, `tests/ui/harness.tsx` `renderAsRole`).
+
 ## SQLi / raw SQL (`$queryRawUnsafe` / `$executeRawUnsafe`)
 
 In `src/` (application):

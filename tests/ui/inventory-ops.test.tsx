@@ -84,7 +84,7 @@ describe("unmapped-sale queue", () => {
 
   it("ignore is one confirmed call to the resolve endpoint", async () => {
     state.routes = base({ "GET /api/inventory/unmapped": () => [sale], "POST /api/inventory/unmapped/u1/resolve": () => ({ sale: { ...sale, status: "IGNORED" }, consumed: [] }) });
-    renderAs(<StockScreen />, ["inventory.view", "recipe.manage"]);
+    renderAs(<StockScreen />, ["inventory.view", "recipe.manage", "inventory.adjust"]); // the resolve service needs both at the sale's outlet
     const list = await screen.findByRole("list", { name: "Unmapped sales" });
     await userEvent.click(within(list).getByRole("button", { name: "Ignore" }));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Ignore Lassi?" })).getByRole("button", { name: /Confirm|Ignore/ }));

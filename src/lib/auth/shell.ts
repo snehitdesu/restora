@@ -8,7 +8,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/server/db/client";
 import { getCurrentContext } from "@/server/auth/current-user";
-import { PERMISSIONS, can, type Permission } from "@/server/auth/rbac";
+import type { Permission } from "@/server/auth/rbac";
+import { shellPermissions } from "@/lib/auth/shellPermissions";
 import { OUTLET_COOKIE } from "@/constants/auth";
 import type { AccessContext } from "@/server/db/scope";
 import { servedFeatures } from "@/server/config/edition";
@@ -23,8 +24,15 @@ export type ShellData = {
   outletId: string | null;
   /** Permissions held at the selected outlet (UI hints only; the API re-checks). */
   permissions: Permission[];
-  /** Holds an org-wide role (org-level master data is editable only by these). */
-  orgWide: boolean;
+  /**
+   * Permissions as an organization-level check (no outlet named) sees them: rbac.can() without an outlet. This is
+   * the check the services make for the shared catalogue (master.manage, vendor.manage, recipe.manage: an
+   * organization-wide role, or the permission at every active outlet) and for organization administration. Screens
+   * that edit organization-level data ask this, never an organization-wide flag (Stage A5).
+   */
+  orgPermissions: Permission[];
+  /** Display only (labels such as "Organization (all)" vs "All my outlets"); never an authorization decision. */
+  accessScope: "organization" | "outlets";
   /** Installed desktop app (loopback Next.js), not the hosted deployment. */
   desktop: boolean;
   /** Features this edition serves (lib/edition.ts): deferred ones are hidden; their APIs answer 404 anyway. */
@@ -46,8 +54,7 @@ const loadShell = cache(async (): Promise<{ shell: ShellData; ctx: AccessContext
   });
   const preferred = (await cookies()).get(OUTLET_COOKIE)?.value;
   const outletId = outlets.find((o) => o.id === preferred)?.id ?? outlets[0]?.id ?? null;
-  const permissions = PERMISSIONS.filter((p) => can(ctx, p, outletId ?? undefined));
-  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, permissions, orgWide: ctx.isOrgWide || ctx.isSuperAdmin, desktop: process.env.AHAROS_DESKTOP === "1", features: servedFeatures() } };
+  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, ...shellPermissions(ctx, outletId), desktop: process.env.AHAROS_DESKTOP === "1", features: servedFeatures() } };
 });
 
 /** Resolve the session or send the user to /login (with a return path). */

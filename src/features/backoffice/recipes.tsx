@@ -21,6 +21,7 @@ import { RECIPE_VERSION_TRANSITIONS, RecipeComponentType, RecipeOutputType, type
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
+import type { Permission } from "@/server/auth/rbac";
 import { Field, FormDialog, Input, Select, Textarea, opt, optNum } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
 import { ActiveBadge, Card, Details, PageHeader, Stat, StatusBadge } from "@/components/ui/Page";
@@ -65,9 +66,14 @@ export function costTotalText(c: Pick<Cost, "complete" | "total" | "pricedSubtot
 }
 type MenuPick = { id: string; name: string; active: boolean };
 
+/**
+ * Recipes are the organization's shared catalogue: drafting is recipe.manage as an organization-level check (an
+ * organization-wide role, or the permission at every active outlet: a one-outlet restaurant's Manager). Approving,
+ * retiring a production version and the stocked switch are recipe.approve: the Owner's (Stage A5, D1).
+ */
 function useRecipeAuthority() {
-  const { can, orgWide } = useShell();
-  return { manage: can("recipe.manage") && orgWide, approve: can("recipe.approve") && orgWide };
+  const { canOrg } = useShell();
+  return { manage: canOrg("recipe.manage"), approve: canOrg("recipe.approve") };
 }
 
 const latest = (r: { versions: Array<{ version: number; status: string }> }) => r.versions[0];
@@ -337,7 +343,7 @@ export function RecipeDetail({ id }: { id: string }) {
                 ? "Made in batches and held as prepared stock. Production batches use up the ingredients; dishes then draw on the prepared stock."
                 : "Made to order. Dishes use its ingredients directly; it cannot be produced as a batch (that would use the ingredients twice)."}
             </p>
-            {manage && (
+            {approve && (
               <ActionButton size="sm" action={() => api(`/api/recipes/${r.id}/stocked`, { method: "POST", body: { stocked: !r.stocked } })} onDone={q.reload} success="Saved"
                 confirm={{ title: r.stocked ? "Make it to order?" : "Make it in batches?", message: r.stocked ? "From now on dishes use its ingredients directly instead of prepared stock. Prepared stock already on hand stays in the books until counted or used." : "From now on dishes draw on its prepared stock, which only production batches add to. Stock already moved is not rewritten." }}>
                 {r.stocked ? "Make to order" : "Make in batches"}
@@ -379,15 +385,17 @@ export function RecipeDetail({ id }: { id: string }) {
             </Card>
           )}
           <Card className="mb-4"
-            title={<span className="flex items-center gap-2">Version {v.version} <StatusBadge status={v.status} />{v.estimated && <EstimatedBadge />}</span>}
+            title={<span className="flex items-center gap-2">Version {v.version} <StatusBadge status={v.status} />{v.estimated && <EstimatedBadge />}{draft && !approve && <Badge tone="warn">Draft — awaiting Owner approval</Badge>}</span>}
             actions={
               <TransitionBar status={v.status as RecipeStatus} table={RECIPE_VERSION_TRANSITIONS} onDone={q.reload}
-                specs={approve ? {
-                  APPROVED: { label: "Approve", permission: "recipe.approve", variant: "success", action: () => api(`/api/recipes/versions/${v.id}/approve`, { method: "POST" }), success: `Version ${v.version} approved`,
+                specs={{
+                  ...(approve ? { APPROVED: { label: "Approve", permission: "recipe.approve", variant: "success", action: () => api(`/api/recipes/versions/${v.id}/approve`, { method: "POST" }), success: `Version ${v.version} approved`,
                     confirm: { title: `Approve version ${v.version}?`, message: "The version becomes immutable and is used for consumption and costing from its effective date. Sub-recipes must already have an approved version, and every unit must convert." } },
-                  ARCHIVED: { label: v.status === "DRAFT" ? "Discard draft" : "Archive", permission: "recipe.approve", variant: "danger", action: () => api(`/api/recipes/versions/${v.id}/archive`, { method: "POST" }), success: `Version ${v.version} archived`,
-                    confirm: { title: v.status === "DRAFT" ? `Discard draft v${v.version}?` : `Archive version ${v.version}?`, message: v.status === "DRAFT" ? "The draft is kept as ARCHIVED history and can no longer be edited." : "It stops being used for new consumption. Past consumption keeps referring to it.", danger: true, confirmLabel: v.status === "DRAFT" ? "Discard" : "Archive" } },
-                } : {}}
+                  } : {}),
+                  // Discarding a draft is draft work (recipe.manage); retiring a production version is the Owner's.
+                  ...((draft ? manage : approve) ? { ARCHIVED: { label: v.status === "DRAFT" ? "Discard draft" : "Archive", permission: (draft ? "recipe.manage" : "recipe.approve") as Permission, variant: "danger" as const, action: () => api(`/api/recipes/versions/${v.id}/archive`, { method: "POST" }), success: `Version ${v.version} archived`,
+                    confirm: { title: v.status === "DRAFT" ? `Discard draft v${v.version}?` : `Archive version ${v.version}?`, message: v.status === "DRAFT" ? "The draft is kept as ARCHIVED history and can no longer be edited." : "It stops being used for new consumption. Past consumption keeps referring to it.", danger: true, confirmLabel: v.status === "DRAFT" ? "Discard" : "Archive" } } } : {}),
+                }}
                 extra={manage && draft && <Button onClick={() => setDialog("edit")}><Icon name="edit" /> Edit draft</Button>} />
             }>
             <Details cols={4} items={[

@@ -240,7 +240,7 @@ function UnmappedSalesCard() {
   const q = useQuery<UnmappedRow[]>(outletId ? "/api/inventory/unmapped" : null, { outletId: outletId ?? undefined });
   const [mapping, setMapping] = useState<UnmappedRow | null>(null);
   if (!q.data?.length) return null;
-  const resolve = can("recipe.manage");
+  const resolve = can("recipe.manage") && can("inventory.adjust"); // the service needs both at the sale's outlet
   return (
     <Card title={`Sold without a recipe mapping (${q.data.length})`} className="mt-4">
       <p className="mb-2 text-sm text-ink-600">These sales did not reduce stock. Map each to a menu item with an approved recipe (optionally posting the missed consumption), or ignore non-stock items.</p>

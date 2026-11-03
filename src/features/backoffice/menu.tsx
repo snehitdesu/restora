@@ -53,10 +53,16 @@ export function ruleText(min: number, max: number): string {
   return min === max ? `Required · choose ${min}` : `Required · choose ${min}–${max}`;
 }
 
-/** Structural menu edits: org-wide role with menu.manage (menu service rule). */
+/**
+ * Who changes what on the menu (the menu service rules):
+ *  - orgManage: the organization menu (items, base price and tax, categories, variants, modifiers, sold out
+ *    everywhere): menu.manage, organization administration (canOrg).
+ *  - priceOverride / availability: this outlet's own price, and its sold-out / offered switches, held at the
+ *    selected outlet (the Manager's daily work, Stage A5).
+ */
 function useMenuAuthority() {
-  const { can, orgWide } = useShell();
-  return { orgManage: can("menu.manage") && orgWide, outletManage: can("menu.manage") };
+  const { can, canOrg } = useShell();
+  return { orgManage: canOrg("menu.manage"), priceOverride: can("menu.price_override"), availability: can("menu.availability") };
 }
 
 function useMenu(outletId: string | null, categoryId?: string) {
@@ -367,7 +373,7 @@ function MarginCard({ item, outletId }: { item: MenuItem; outletId: string }) {
 export function MenuItemDetail({ id }: { id: string }) {
   const { outletId, outlet, can } = useShell();
   const canSeeCost = useCanSeeCost();
-  const { orgManage, outletManage } = useMenuAuthority();
+  const { orgManage, priceOverride, availability } = useMenuAuthority();
   const menu = useMenu(outletId);
   const cats = useCategories();
   const groups = useQuery<ModifierGroup[]>("/api/menu/modifier-groups");
@@ -404,14 +410,14 @@ export function MenuItemDetail({ id }: { id: string }) {
       </Card>
 
       <Card title={`At ${outletName}`} className="mb-4"
-        actions={outletManage && item.active && (
+        actions={(priceOverride || availability) && item.active && (
           <>
-            <Button size="sm" onClick={() => setDialog("price")}>Set price</Button>
-            <ActionButton size="sm" variant={ov?.soldOut ? "success" : "secondary"} action={() => setOutlet({ soldOut: !ov?.soldOut })} success={ov?.soldOut ? "Back in stock here" : "Sold out here"} onDone={menu.reload}>{ov?.soldOut ? "Back in stock here" : "Sold out here"}</ActionButton>
-            <ActionButton size="sm" variant={ov?.active === false ? "success" : "danger"} action={() => setOutlet({ active: ov?.active === false })} success={ov?.active === false ? "Offered here again" : "No longer offered here"} onDone={menu.reload}
+            {priceOverride && <Button size="sm" onClick={() => setDialog("price")}>Set price</Button>}
+            {availability && <ActionButton size="sm" variant={ov?.soldOut ? "success" : "secondary"} action={() => setOutlet({ soldOut: !ov?.soldOut })} success={ov?.soldOut ? "Back in stock here" : "Sold out here"} onDone={menu.reload}>{ov?.soldOut ? "Back in stock here" : "Sold out here"}</ActionButton>}
+            {availability && <ActionButton size="sm" variant={ov?.active === false ? "success" : "danger"} action={() => setOutlet({ active: ov?.active === false })} success={ov?.active === false ? "Offered here again" : "No longer offered here"} onDone={menu.reload}
               confirm={ov?.active === false ? undefined : { title: `Stop offering ${item.name} at ${outletName}?`, message: "Other outlets are not affected.", confirmLabel: "Stop offering", danger: true }}>
               {ov?.active === false ? "Offer here" : "Stop offering here"}
-            </ActionButton>
+            </ActionButton>}
           </>
         )}>
         <Details cols={4} items={[

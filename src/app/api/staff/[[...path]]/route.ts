@@ -7,7 +7,7 @@ import {
   checkIn, checkOut, correctAttendance, listShifts, createShift, requestLeave, approveLeave, rejectLeave,
   listTasks, createTask, transitionTask, cancelTask,
 } from "@/server/services/staff";
-import { roleMatrix, listAttendance, listLeave } from "@/server/services/adminQueries";
+import { roleMatrix, listAssignmentIssues, listAttendance, listLeave } from "@/server/services/adminQueries";
 import { assignShift, unassignShift, roster, myShifts, createChecklistTemplate, updateChecklistTemplate, listChecklistTemplates, startChecklist } from "@/server/services/staffOps";
 import { emailPasswordLink, sendStaffInvite } from "@/server/services/staffInvite";
 import { getDiscountPolicy, updateDiscountPolicy } from "@/server/services/orderDiscountPolicy";
@@ -29,6 +29,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
     },
   },
   { method: "GET", path: "roles", permission: ["staff.manage", "role.manage"], handler: async ({ ctx }) => roleMatrix(ctx) },
+  // Read-only: assignments that grant nothing (invalid scope, inactive outlet), with the fixes this actor may make (Stage A5).
+  { method: "GET", path: "assignment-issues", permission: ["staff.manage", "role.manage"], handler: ({ ctx }) => listAssignmentIssues(prisma, ctx) },
   // Staff discount limits (off until the Owner enforces them); the reply includes the caller's own limit at the outlet.
   { method: "GET", path: "discount-policy", permission: ["org.manage", "order.discount"], handler: ({ ctx, query }) => getDiscountPolicy(ctx, query) },
   { method: "PATCH", path: "discount-policy", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => updateDiscountPolicy(ctx, body as never) },

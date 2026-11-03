@@ -27,6 +27,9 @@ export type NavItem = {
   feature?: Feature;
 };
 
+/** Every permission a report in the report center needs (tests/ui/stage-a5-screens.test.tsx keeps it equal to services/reports.ts). */
+export const REPORT_NAV_PERMISSIONS: readonly Permission[] = ["reports.view", "finance.view", "inventory.view", "purchase.view", "staff.schedule", "audit.view", "customer.export"];
+
 export const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: "home", section: "Operations", description: "Today at this outlet" },
   { href: "/pos", label: "POS", icon: "pos", permission: "order.create", section: "Operations", description: "Take orders and payments" },
@@ -68,8 +71,10 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/master/vendors", label: "Vendors", icon: "truck", permission: "vendor.view", section: "Master data", description: "Vendors and supplied materials" },
   { href: "/master/units", label: "Units", icon: "ruler", permission: "master.view", section: "Master data", description: "Units and conversions" },
 
-  { href: "/customers", label: "Customers", icon: "users", permission: "customer.view", section: "Customers", description: "Guests, history and loyalty" },
-  { href: "/customers/segments", label: "Segments", icon: "chart", permission: "customer.view", section: "Customers", description: "Rule-based guest segments" },
+  // Stage A5 (D4): the page is a one-guest lookup for customer.view and the full list for the Owner (customer.export);
+  // segments list the whole customer base, so they are the Owner's.
+  { href: "/customers", label: "Customers", icon: "users", permission: "customer.view", section: "Customers", description: "Look up a guest; the full list for the Owner" },
+  { href: "/customers/segments", label: "Segments", icon: "chart", permission: "customer.export", section: "Customers", description: "Rule-based guest segments" },
   { href: "/customers/feedback", label: "Feedback", icon: "star", permission: "customer.view", section: "Customers", description: "What guests say, who followed up, what keeps going wrong", feature: "growth" },
   { href: "/customers/loyalty", label: "Loyalty & referrals", icon: "wallet", permission: "customer.view", section: "Customers", description: "Tiers from 365-day spend, and referral rewards", feature: "growth" },
   { href: "/customers/coupons", label: "Coupons", icon: "tag", permission: "growth.view", section: "Customers", description: "Codes for guests and the counter, priced by the server", feature: "growth" },
@@ -96,7 +101,8 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/analytics/menu-engineering", label: "Menu engineering", icon: "star", permission: "reports.view", section: "Insights", description: "Stars, plow-horses, puzzles and dogs from real sales and costs" },
   { href: "/analytics/prep-times", label: "Dish prep times", icon: "clock", permission: "kot.view", section: "Insights", description: "How long dishes really take, measured from the KDS" },
   { href: "/analytics/departments", label: "Department costing", icon: "factory", permission: "reports.view", section: "Insights", description: "Department P&L and daily costing" },
-  { href: "/reports", label: "Reports", icon: "chart", anyOf: ["reports.view", "inventory.view", "purchase.view", "finance.view", "customer.view"], section: "Insights", description: "Report center" },
+  // Shown only to holders of a permission some report needs (REPORT_NAV_PERMISSIONS), so it never opens empty.
+  { href: "/reports", label: "Reports", icon: "chart", anyOf: [...REPORT_NAV_PERMISSIONS], section: "Insights", description: "Report center" },
   { href: "/exports", label: "Exports", icon: "download", permission: "export.run", section: "Insights", description: "Background CSV exports" },
   { href: "/anomalies", label: "Anomalies", icon: "alert", permission: "anomaly.view", section: "Insights", description: "Detected operational anomalies" },
   { href: "/notifications", label: "Notifications", icon: "bell", section: "Insights", description: "Your notifications" },

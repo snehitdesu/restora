@@ -46,10 +46,18 @@ function VendorStatusBadge({ v }: { v: Pick<VendorRow, "active" | "status"> }) {
   return <Badge tone={VENDOR_TONE[s] ?? "neutral"}>{VENDOR_LABEL[s] ?? s}</Badge>;
 }
 
+/**
+ * Materials, units and suppliers are the organization's shared catalogue: editing them is an organization-level check
+ * (an organization-wide role, or the permission at every active outlet), so ask canOrg, exactly as the services do.
+ * Supplier approval and payment details are vendor.approve: the Owner's (Stage A5).
+ */
 function useMasterAuthority() {
-  const { can, orgWide } = useShell();
-  return { master: can("master.manage") && orgWide, vendor: can("vendor.manage") && orgWide };
+  const { canOrg } = useShell();
+  return { master: canOrg("master.manage"), vendor: canOrg("vendor.manage"), approve: canOrg("vendor.approve") };
 }
+
+/** Shown wherever supplier payment details are read-only for this reader. */
+export const PAYMENT_DETAILS_RESTRICTED = "Bank account, IFSC, UPI and GSTIN changes, and seeing the bank details in full, are restricted to the Owner.";
 function useConversions(enabled = true) {
   return useQuery<Conversion[]>(enabled ? "/api/master/unit-conversions" : null);
 }
@@ -338,6 +346,10 @@ export function MaterialDetail({ id }: { id: string }) {
 // ============================================================
 
 function VendorDialog({ vendor, onClose, onDone }: { vendor?: VendorRow; onClose: () => void; onDone: (v: VendorRow) => void }) {
+  // Payment details: the Owner's. Others never edit or send them; GSTIN may be recorded when creating a supplier
+  // (it is checked when the Owner approves it) but changing it later is the Owner's too.
+  const { approve } = useMasterAuthority();
+  const gstinEditable = approve || !vendor;
   const [d, setD] = useState({
     name: vendor?.name ?? "", companyName: vendor?.companyName ?? "", phone: vendor?.phone ?? "", email: vendor?.email ?? "", address: vendor?.address ?? "", gstin: vendor?.gstin ?? "",
     bankAccount: vendor?.bankAccount ?? "", bankIfsc: vendor?.bankIfsc ?? "", upiId: vendor?.upiId ?? "", paymentTerms: vendor?.paymentTerms ?? "", category: vendor?.category ?? "", natureOfSupply: vendor?.natureOfSupply ?? "", creditLimit: String(toNumber(vendor?.creditLimit ?? 0)), notes: vendor?.notes ?? "",
@@ -346,8 +358,9 @@ function VendorDialog({ vendor, onClose, onDone }: { vendor?: VendorRow; onClose
   const next = {
     category: opt(d.category), natureOfSupply: opt(d.natureOfSupply),
     name: d.name.trim(), companyName: opt(d.companyName), phone: opt(d.phone), email: opt(d.email), address: opt(d.address), gstin: opt(d.gstin),
-    bankAccount: opt(d.bankAccount), bankIfsc: opt(d.bankIfsc), upiId: opt(d.upiId), paymentTerms: opt(d.paymentTerms), creditLimit: Number(d.creditLimit || 0), notes: opt(d.notes),
+    ...(approve ? { bankAccount: opt(d.bankAccount), bankIfsc: opt(d.bankIfsc), upiId: opt(d.upiId) } : {}), paymentTerms: opt(d.paymentTerms), creditLimit: Number(d.creditLimit || 0), notes: opt(d.notes),
   };
+  if (!gstinEditable) delete (next as { gstin?: string }).gstin;
   const prev = vendor ? { ...vendor, creditLimit: toNumber(vendor.creditLimit) } : undefined;
   return (
     <FormDialog open onClose={onClose} title={vendor ? `Edit ${vendor.name}` : "New vendor"} size="lg" submitLabel={vendor ? "Save" : "Create vendor"}
@@ -358,7 +371,7 @@ function VendorDialog({ vendor, onClose, onDone }: { vendor?: VendorRow; onClose
         <Field label="Company name" name="companyName"><Input value={d.companyName} onChange={set("companyName")} maxLength={160} /></Field>
         <Field label="Phone" name="phone"><Input type="tel" value={d.phone} onChange={set("phone")} maxLength={20} /></Field>
         <Field label="Email" name="email"><Input type="email" value={d.email} onChange={set("email")} maxLength={200} /></Field>
-        <Field label="GSTIN" name="gstin" hint="15 characters"><Input value={d.gstin} onChange={(e) => setD({ ...d, gstin: e.target.value.toUpperCase() })} maxLength={15} /></Field>
+        <Field label="GSTIN" name="gstin" hint={gstinEditable ? "15 characters" : "Changed only by the Owner"}><Input value={d.gstin} onChange={(e) => setD({ ...d, gstin: e.target.value.toUpperCase() })} maxLength={15} readOnly={!gstinEditable} disabled={!gstinEditable} /></Field>
         <Field label="Payment terms" name="paymentTerms" hint="e.g. NET15, COD"><Input value={d.paymentTerms} onChange={set("paymentTerms")} maxLength={20} /></Field>
         <Field label="Category" name="category" hint="Dairy, Produce, Packaging…"><Input value={d.category} onChange={set("category")} maxLength={60} /></Field>
         <Field label="Nature of supply" name="natureOfSupply" hint="For GST: goods, services or both">
@@ -371,12 +384,19 @@ function VendorDialog({ vendor, onClose, onDone }: { vendor?: VendorRow; onClose
         </Field>
         <Field label="Credit limit (₹)" name="creditLimit"><Input type="number" inputMode="decimal" step="0.01" min="0" value={d.creditLimit} onChange={set("creditLimit")} /></Field>
       </div>
-      <fieldset className="grid gap-3 rounded-md border border-ink-100 p-3 sm:grid-cols-2">
-        <legend className="px-1 text-sm font-medium text-ink-700">Bank details</legend>
-        <Field label="Account number" name="bankAccount" hint="6–20 digits"><Input inputMode="numeric" value={d.bankAccount} onChange={set("bankAccount")} maxLength={20} autoComplete="off" /></Field>
-        <Field label="IFSC" name="bankIfsc"><Input value={d.bankIfsc} onChange={(e) => setD({ ...d, bankIfsc: e.target.value.toUpperCase() })} maxLength={11} autoComplete="off" /></Field>
-        <Field label="UPI id" name="upiId" hint="e.g. vendor@okaxis"><Input value={d.upiId} onChange={set("upiId")} maxLength={320} autoComplete="off" /></Field>
-      </fieldset>
+      {approve ? (
+        <fieldset className="grid gap-3 rounded-md border border-ink-100 p-3 sm:grid-cols-2">
+          <legend className="px-1 text-sm font-medium text-ink-700">Bank details</legend>
+          <Field label="Account number" name="bankAccount" hint="6–20 digits"><Input inputMode="numeric" value={d.bankAccount} onChange={set("bankAccount")} maxLength={20} autoComplete="off" /></Field>
+          <Field label="IFSC" name="bankIfsc"><Input value={d.bankIfsc} onChange={(e) => setD({ ...d, bankIfsc: e.target.value.toUpperCase() })} maxLength={11} autoComplete="off" /></Field>
+          <Field label="UPI id" name="upiId" hint="e.g. vendor@okaxis"><Input value={d.upiId} onChange={set("upiId")} maxLength={320} autoComplete="off" /></Field>
+        </fieldset>
+      ) : (
+        <div className="rounded-md border border-ink-100 p-3 text-sm text-ink-600" data-testid="payment-details-restricted">
+          <p className="font-medium text-ink-700">Bank details</p>
+          <p className="mt-1">{PAYMENT_DETAILS_RESTRICTED}</p>
+        </div>
+      )}
       <Field label="Address" name="address"><Textarea value={d.address} onChange={set("address")} maxLength={500} /></Field>
       <Field label="Notes" name="notes"><Textarea value={d.notes} onChange={set("notes")} maxLength={1000} /></Field>
     </FormDialog>
@@ -418,9 +438,7 @@ export function VendorsScreen() {
 
 export function VendorDetail({ id }: { id: string }) {
   const { can } = useShell();
-  const { vendor: manage } = useMasterAuthority();
-  const { orgWide } = useShell();
-  const approver = can("purchase.approve") && orgWide;
+  const { vendor: manage, approve: approver } = useMasterAuthority();
   const q = useQuery<VendorDetailRow>(`/api/master/vendors/${id}`);
   const materials = useMaterials(manage && can("master.view"));
   const [dialog, setDialog] = useState<null | "edit" | "link" | VendorLink>(null);
@@ -454,7 +472,7 @@ export function VendorDetail({ id }: { id: string }) {
                 Blacklist
               </ActionButton>
             )}
-            {manage && status === "BLACKLISTED" && (
+            {approver && status === "BLACKLISTED" && (
               <ActionButton action={(note) => setStatus("PENDING", note)} success="Vendor sent back for approval" onDone={q.reload}
                 confirm={{ title: `Lift the blacklist on ${v.name}?`, message: "The vendor goes back to awaiting approval; an approver must activate it before anyone can buy.", confirmLabel: "Lift blacklist", requireNote: true, noteLabel: "Reason" }}>
                 Lift blacklist
@@ -476,7 +494,7 @@ export function VendorDetail({ id }: { id: string }) {
       <VendorContacts vendorId={v.id} contacts={v.contacts ?? []} canManage={manage} onChanged={q.reload} />
       <Card title="Bank details" className="mb-4">
         <Details cols={3} items={[["Account", v.bankAccount], ["IFSC", v.bankIfsc], ["UPI", v.upiId ?? null]]} />
-        {!can("vendor.manage") && <p className="mt-2 text-xs text-ink-500">Bank details are masked; only vendor managers can see them in full.</p>}
+        {(v.paymentDetailsRestricted || !approver) && <p className="mt-2 text-xs text-ink-500">{PAYMENT_DETAILS_RESTRICTED}</p>}
       </Card>
       <Card title="Supplied materials" actions={manage && (status === "ACTIVE" || status === "PENDING") && <Button size="sm" onClick={() => setDialog("link")}><Icon name="plus" /> Link material</Button>}>
         <DataTable label="Supplied materials" rows={v.materials} rowKey={(l) => l.id} empty="No materials linked"

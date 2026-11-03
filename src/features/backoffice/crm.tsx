@@ -60,7 +60,56 @@ function CustomerDialog({ open, onClose, onDone, customer }: { open: boolean; on
 // Directory
 // ============================================================
 
+/**
+ * Customers (Stage A5, D4): the Owner (customer.export) browses and searches the whole customer list; everyone else
+ * with customer.view looks up ONE guest by their full phone number. The server enforces the same split
+ * (crm.findCustomer), so a list is never requested by someone who cannot have it.
+ */
 export function CustomersScreen() {
+  const { canOrg } = useShell();
+  return canOrg("customer.export") ? <CustomerList /> : <CustomerLookup />;
+}
+
+/** One guest by their full phone number: no list, no partial matches. */
+export function CustomerLookup() {
+  const router = useRouterWithWatchdog();
+  const { can } = useShell();
+  const [phone, setPhone] = useState("");
+  const [result, setResult] = useState<Customer[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const cleaned = phone.replace(/[\s()-]/g, "");
+  const lookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!/^\+?[0-9]{6,15}$/.test(cleaned)) { setResult(null); setError("Enter the guest's full phone number (6–15 digits)."); return; }
+    try { setResult(await api<Customer[]>("/api/customers", { query: { phone: cleaned } })); } catch (err) { setResult(null); setError(err instanceof Error ? err.message : "Lookup failed"); }
+  };
+  return (
+    <>
+      <PageHeader title="Customer lookup" subtitle="Find one guest by their full phone number. The full customer list is available to the Owner only." actions={can("customer.manage") && <Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button>} />
+      <form onSubmit={lookup} className="mb-4 flex max-w-md items-end gap-2" role="search" aria-label="Customer lookup">
+        <Field label="Phone number" name="phone"><Input type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. 9876543210" autoComplete="off" /></Field>
+        <Button type="submit" variant="primary">Look up</Button>
+      </form>
+      {error && <p className="mb-3 text-sm text-bad-700" role="alert">{error}</p>}
+      {result && (result.length === 0
+        ? <p className="text-sm text-ink-600">No guest has this phone number.</p>
+        : (
+          <Card title="Guest">
+            <div className="flex items-center justify-between gap-3">
+              <span><span className="font-medium text-ink-900">{result[0].name}</span><span className="block text-xs text-ink-500">{[result[0].phone, result[0].email].filter(Boolean).join(" · ")}</span></span>
+              <Button size="sm" onClick={() => router.push(`/customers/${result[0].id}`)}>Open</Button>
+            </div>
+          </Card>
+        ))}
+      <CustomerDialog open={open} onClose={() => setOpen(false)} onDone={(c) => router.push(`/customers/${c.id}`)} />
+    </>
+  );
+}
+
+/** The whole customer list with search: bulk customer data, the Owner's (customer.export). */
+function CustomerList() {
   const router = useRouterWithWatchdog();
   const { can } = useShell();
   const [search, setSearch] = useState("");

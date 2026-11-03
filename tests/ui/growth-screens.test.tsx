@@ -16,7 +16,7 @@ import { FeedbackScreen } from "@/features/backoffice/growthFeedback";
 import { CustomerGrowth } from "@/features/backoffice/growthCustomer";
 import { DiscountDialog } from "@/features/pos/components/DiscountDialog";
 import type { OrderDTO } from "@/features/pos/types";
-import { state, installFetch, teardown, renderAs, posts, fail, setValue } from "./harness";
+import { state, installFetch, teardown, renderAs, renderAsRole, posts, fail, setValue } from "./harness";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/customers/coupons" }));
@@ -190,7 +190,7 @@ describe("loyalty and referrals", () => {
       "GET /api/growth/settings": () => ({ referralEnabled: true, referrerPoints: 100, refereePoints: 50, referralMinOrderValue: 200, referralMonthlyCap: 20 }),
       "PATCH /api/growth/settings": () => ({}),
     };
-    renderAs(<LoyaltyScreen />, [...MANAGER]);
+    renderAsRole(<LoyaltyScreen />, "OWNER"); // the referral list names guests: the Owner's (customer.export, Stage A5)
     expect(await screen.findByText("No tiers yet")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add the first tier" }));
     const dlg = await screen.findByRole("dialog", { name: "New tier" });

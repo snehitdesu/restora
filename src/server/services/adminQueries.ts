@@ -22,7 +22,8 @@ import { assertCan, can, ROLE_PERMISSIONS, PERMISSIONS } from "@/server/auth/rba
 import { writeAudit } from "@/server/audit/log";
 import { type Client, runInTx } from "@/server/services/_workflow";
 import { authorizedOutletIds } from "@/server/services/analytics";
-import { ROLE_RANK } from "@/server/services/staff";
+import { buildRoleMatrix, mayGrant, roleScopes } from "@/server/auth/grants";
+import { ORG_ONLY_ROLES, OUTLET_ROLES } from "@/server/auth/context";
 import { isValidTimeZone } from "@/domain/time";
 import { num } from "@/domain/money";
 import { canSeeStockValue } from "@/server/services/costVisibility";
@@ -179,19 +180,75 @@ export async function listModifierGroups(db: PrismaClient, ctx: AccessContext) {
 }
 
 /**
- * The (code-defined) role → permission matrix plus the roles this actor may
- * grant. Roles are fixed by the platform; custom roles are not supported by the
- * schema (Membership.role is one of the Role enum values).
+ * The role → permission matrix for the staff screens (server/auth/grants.buildRoleMatrix): permission descriptions,
+ * each role's valid assignment scopes, and where this actor may grant it. Needs staff or role administration.
  */
 export function roleMatrix(ctx: AccessContext) {
   if (!can(ctx, "staff.manage") && !can(ctx, "role.manage")) throw new ForbiddenError('Missing permission "staff.manage"');
-  const myRank = ctx.isSuperAdmin ? ROLE_RANK.SUPER_ADMIN : Math.max(0, ...ctx.roles.map((r) => ROLE_RANK[r as Role] ?? 0));
-  const ceiling = myRank >= ROLE_RANK.OWNER ? myRank : myRank - 1;
-  const roles = Role.values.filter((r) => r !== "SUPER_ADMIN" && r !== "CUSTOMER");
-  return {
-    permissions: [...PERMISSIONS],
-    roles: roles.map((r) => ({ role: r, rank: ROLE_RANK[r], permissions: ROLE_PERMISSIONS[r], grantable: ROLE_RANK[r] <= ceiling /* UI hint; assertCanGrant in staff.ts is authoritative */ })),
-  };
+  return buildRoleMatrix(ctx);
+}
+
+export type AssignmentProblem = "OUTLET_ROLE_WITHOUT_OUTLET" | "ORG_ROLE_AT_OUTLET" | "INACTIVE_OUTLET";
+export type AssignmentIssue = {
+  membershipId: string; userId: string; userName: string; email: string; role: string; outletId: string | null; outletName: string | null;
+  problem: AssignmentProblem; message: string;
+  /** What this actor may do about it (the assignment services re-check both). */
+  remedies: { chooseOutletIds: string[]; makeOrganizationWide: boolean };
+  /** The actor's own access: nobody changes their own (staff.assignMembership refuses). */
+  self: boolean;
+};
+
+const ROLE_LABEL = (r: string) => r.charAt(0) + r.slice(1).toLowerCase().replace(/_/g, " ");
+
+/**
+ * Assignments that grant nothing (Stage A5): a role assigned at a scope it cannot have (context.isValidMembershipShape:
+ * an outlet role organization-wide, an Owner / Admin limited to an outlet), or access to an outlet that is no longer
+ * active. buildAccessContext ignores the first kind, so the person silently has no access; this lists them with the
+ * fixes the actor is allowed to make. Read-only. Only this organization, and only assignments the actor could manage:
+ * organization-wide ones with role.manage, outlet ones at the actor's own outlets with staff.manage.
+ */
+export async function listAssignmentIssues(db: PrismaClient, ctx: AccessContext): Promise<AssignmentIssue[]> {
+  if (!can(ctx, "staff.manage") && !can(ctx, "role.manage")) throw new ForbiddenError('Missing permission "staff.manage"');
+  const memberships = await db.membership.findMany({
+    where: { organizationId: ctx.organizationId, active: true, user: { organizationId: ctx.organizationId } },
+    include: { user: { select: { id: true, name: true, email: true, active: true } }, outlet: { select: { id: true, name: true, active: true, organizationId: true } } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const orgAdmin = can(ctx, "role.manage");
+  const mine = new Set(ctx.isOrgWide || ctx.isSuperAdmin ? (ctx.orgOutletIds ?? ctx.outletIds) : ctx.outletIds);
+  const activeOutlets = ctx.isOrgWide || ctx.isSuperAdmin ? (ctx.orgOutletIds ?? ctx.outletIds) : ctx.outletIds.filter((o) => (ctx.orgOutletIds ?? ctx.outletIds).includes(o));
+  const issues: AssignmentIssue[] = [];
+  for (const m of memberships) {
+    if (!m.user.active) continue;
+    const role = m.role as Role;
+    let problem: AssignmentProblem | null = null;
+    let message = "";
+    if (m.outletId === null && OUTLET_ROLES.includes(role)) {
+      problem = "OUTLET_ROLE_WITHOUT_OUTLET";
+      message = `${ROLE_LABEL(role)} works at an outlet, but this assignment names none, so it grants no access. Choose the outlet.`;
+    } else if (m.outletId !== null && ORG_ONLY_ROLES.includes(role)) {
+      problem = "ORG_ROLE_AT_OUTLET";
+      message = `${ROLE_LABEL(role)} is an organization-wide role; limited to one outlet it grants no access. Make it organization-wide.`;
+    } else if (m.outlet && (!m.outlet.active || m.outlet.organizationId !== ctx.organizationId)) {
+      problem = "INACTIVE_OUTLET";
+      message = `${m.outlet.name} is no longer active, so this ${ROLE_LABEL(role)} assignment gives no working access. Choose another outlet.`;
+    }
+    if (!problem) continue;
+    // Visibility: the actor sees an issue only where they manage that kind of assignment.
+    const visible = m.outletId === null || ORG_ONLY_ROLES.includes(role) ? orgAdmin : mine.has(m.outletId) || orgAdmin;
+    if (!visible) continue;
+    const self = m.userId === ctx.userId;
+    const scopes = roleScopes(role);
+    issues.push({
+      membershipId: m.id, userId: m.userId, userName: m.user.name, email: m.user.email, role: m.role, outletId: m.outletId, outletName: m.outlet?.name ?? null,
+      problem, message, self,
+      remedies: self ? { chooseOutletIds: [], makeOrganizationWide: false } : {
+        chooseOutletIds: scopes.includes("outlet") ? activeOutlets.filter((o) => o !== m.outletId && mayGrant(ctx, role, o)) : [],
+        makeOrganizationWide: scopes.includes("organization") && mayGrant(ctx, role, null),
+      },
+    });
+  }
+  return issues;
 }
 
 // ============================================================

@@ -77,13 +77,16 @@ function ReferralRulesDialog({ settings, onClose, onDone }: { settings: Settings
 }
 
 export function LoyaltyScreen() {
-  const { can } = useShell();
+  const { can, canOrg } = useShell();
   const [tab, setTab] = useState<"tiers" | "referrals">("tiers");
+  // The referral list names every referring guest and friend: bulk loyalty data, the Owner's (customer.export,
+  // Stage A5). The summary and rules stay with growth.view.
+  const canList = canOrg("customer.export");
   const tiers = useQuery<TierRow[]>("/api/growth/tiers");
   const [tierDialog, setTierDialog] = useState<TierRow | "new" | null>(null);
   const [status, setStatus] = useState("");
   const canView = can("growth.view");
-  const referrals = useQuery<ReferralRow[]>(tab === "referrals" && canView ? "/api/growth/referrals" : null, { status: status || undefined });
+  const referrals = useQuery<ReferralRow[]>(tab === "referrals" && canList ? "/api/growth/referrals" : null, { status: status || undefined });
   const summary = useQuery<ReferralSummary>(tab === "referrals" && canView ? "/api/growth/referrals/summary" : null);
   const settings = useQuery<Settings>(tab === "referrals" && canView ? "/api/growth/settings" : null);
   const [rules, setRules] = useState(false);
@@ -127,6 +130,7 @@ export function LoyaltyScreen() {
               </p>
             ) : <p className="text-sm text-ink-500">Loading…</p>}
           </Card>
+          {canList ? (<>
           <FilterBar><SelectFilter label="Status" value={status} onChange={setStatus} options={["PENDING", "REWARDED", "REJECTED"].map((s) => ({ value: s, label: humanize(s) }))} /></FilterBar>
           <DataTable label="Referrals" rows={referrals.data ?? []} rowKey={(r) => r.id} loading={referrals.loading} error={referrals.error} onRetry={referrals.reload} empty="No referrals yet"
             columns={[
@@ -137,6 +141,7 @@ export function LoyaltyScreen() {
               { key: "p", header: "Points", numeric: true, cell: (r) => (r.status === "REWARDED" ? `${r.referrerPoints ?? 0} + ${r.refereePoints ?? 0}` : "—") },
               { key: "n", header: "Note", cell: (r) => r.rejectReason ?? "—" },
             ]} />
+          </>) : <p className="text-sm text-ink-600" data-testid="referral-list-restricted">The list of referrals names each guest, so it is available to the Owner only. A guest&apos;s own referrals are on their profile.</p>}
         </>
       )}
       {tierDialog && <TierDialog tier={tierDialog === "new" ? undefined : tierDialog} onClose={() => setTierDialog(null)} onDone={tiers.reload} />}

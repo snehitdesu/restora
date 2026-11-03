@@ -302,9 +302,9 @@ function StaffPanel({ outletId }: { outletId: string }) {
         </ul>
       )}
       {list.hasNext && <Button className="w-full" onClick={list.next}>Next page</Button>}
-      {roles.data && <NewStaffDialog open={adding} onClose={() => setAdding(false)} onDone={(l) => { setLink(l); list.reload(); }} roles={roles.data.roles} />}
+      {roles.data && <NewStaffDialog open={adding} onClose={() => setAdding(false)} onDone={(l) => { setLink(l); list.reload(); }} matrix={roles.data} />}
       {link && <PasswordLinkDialog link={link} onClose={() => setLink(null)} />}
-      {managed && roles.data && <AccessDialog user={managed} roles={roles.data.roles} onClose={() => setManaging(null)} onChanged={list.reload} />}
+      {managed && roles.data && <AccessDialog user={managed} matrix={roles.data} onClose={() => setManaging(null)} onChanged={list.reload} />}
     </section>
   );
 }

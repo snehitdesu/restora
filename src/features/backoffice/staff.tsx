@@ -25,7 +25,18 @@ import { ActionButton } from "@/components/ui/Confirm";
 
 type Membership = { id: string; role: string; outletId: string | null };
 export type StaffRow = { id: string; email: string; name: string; phone: string | null; active: boolean; lastLoginAt: string | null; memberships: Membership[] };
-export type RoleMatrix = { permissions: string[]; roles: Array<{ role: string; rank: number; permissions: string[]; grantable: boolean }> };
+/** One permission, described by the server (server/auth/permissionInfo.ts). */
+export type PermissionInfo = { permission: string; label: string; scope: "outlet" | "catalogue" | "org-admin"; sensitive: boolean; ownerOnly: boolean; condition: string | null };
+export type AssignmentScope = "organization" | "outlet";
+/**
+ * GET /api/staff/roles (adminQueries.roleMatrix): each role's permissions, the scopes it may be assigned at, and where
+ * THIS user may grant it. UI hints only: every assignment is re-checked by the server.
+ */
+export type RoleMatrix = {
+  permissions: string[];
+  permissionInfo: PermissionInfo[];
+  roles: Array<{ role: string; rank: number; permissions: string[]; grantable: boolean; scopes: AssignmentScope[]; grantableAt: { organization: boolean; outletIds: string[] } }>;
+};
 type AttendanceRow = { id: string; outletId: string; userId: string; userName: string; checkIn: string; checkOut: string | null; status: string; note: string | null };
 type LeaveRow = { id: string; outletId: string; userId: string; userName: string; fromDate: string; toDate: string; reason: string | null; status: string; approvedByName: string | null; createdAt: string };
 type Task = { id: string; outletId: string; title: string; description: string | null; assignedToId: string | null; priority: string; status: TaskStatusT; dueAt: string | null; completedById: string | null; createdAt: string };
@@ -44,26 +55,151 @@ function useOutletLabel() {
 // Team
 // ============================================================
 
-function RoleSelect({ roles, value, onChange }: { roles: RoleMatrix["roles"]; value: string; onChange: (v: string) => void }) {
-  return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)} required>
+/** The scope value meaning "organization-wide" (sent as no outletId). */
+export const ORG_SCOPE = "organization";
+
+/**
+ * The scopes a role may be assigned at AND this user may grant (Stage A5): Owner / Admin organization-wide only,
+ * outlet roles at an outlet only, Area manager either; each choice only where the server said this user may grant it.
+ * An invalid role / scope pair is never offered, so the form cannot produce the server's 422.
+ */
+export function scopeChoices(role: RoleMatrix["roles"][number] | undefined, outlets: Array<{ id: string; name: string; code: string }>): Array<{ value: string; label: string }> {
+  if (!role) return [];
+  const out: Array<{ value: string; label: string }> = [];
+  if (role.scopes.includes("organization") && role.grantableAt.organization) out.push({ value: ORG_SCOPE, label: "Organization-wide (all outlets)" });
+  if (role.scopes.includes("outlet")) for (const o of outlets) if (role.grantableAt.outletIds.includes(o.id)) out.push({ value: o.id, label: `${o.name} (${o.code})` });
+  return out;
+}
+
+/** Role, then the scopes that role allows: changing the role keeps the scope if still valid, else its first valid choice. */
+function RoleScopeFields({ roles, role, scope, onChange, layout = "stacked" }: { roles: RoleMatrix["roles"]; role: string; scope: string; onChange: (role: string, scope: string) => void; layout?: "stacked" | "inline" }) {
+  const { outlets } = useShell();
+  const selected = roles.find((r) => r.role === role);
+  const choices = scopeChoices(selected, outlets);
+  const pickRole = (next: string) => {
+    const c = scopeChoices(roles.find((r) => r.role === next), outlets);
+    onChange(next, c.find((x) => x.value === scope)?.value ?? c[0]?.value ?? "");
+  };
+  const roleSelect = (
+    <Select value={role} onChange={(e) => pickRole(e.target.value)} required aria-label="Role">
       <option value="">Select role…</option>
-      {roles.filter((r) => r.grantable).sort((a, b) => b.rank - a.rank).map((r) => <option key={r.role} value={r.role}>{humanize(r.role)}</option>)}
+      {roles.filter((r) => r.grantable).sort((a, b) => b.rank - a.rank).map((r) => <option key={r.role} value={r.role}>{humanize(r.role)}{r.scopes.length === 1 ? (r.scopes[0] === "organization" ? " · organization-wide" : " · at an outlet") : ""}</option>)}
     </Select>
+  );
+  const scopeSelect = (
+    <Select value={scope} onChange={(e) => onChange(role, e.target.value)} disabled={!selected || choices.length < 2} aria-label="Scope">
+      {!selected && <option value="">Choose a role first</option>}
+      {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+    </Select>
+  );
+  if (layout === "inline") return (<>
+    <label className="flex flex-col gap-1 text-sm"><span className="font-medium text-ink-700">Role</span>{roleSelect}</label>
+    <label className="flex flex-col gap-1 text-sm"><span className="font-medium text-ink-700">Scope</span>{scopeSelect}</label>
+  </>);
+  return (<>
+    <Field label="Role" name="role" required>{roleSelect}</Field>
+    <Field label="Scope" name="outletId" hint={selected && selected.scopes.length === 1 ? (selected.scopes[0] === "organization" ? "This role always covers the whole organization" : "This role works at one outlet") : undefined}>{scopeSelect}</Field>
+  </>);
+}
+
+/**
+ * "This person will be able to…" for a role at a scope, from the server's permission descriptions: what applies,
+ * sensitive powers first, each condition stated (Owner only, the shared-catalogue rule), what an outlet assignment
+ * does not give, and the sensitive powers the role does not include.
+ */
+export function PermissionSummary({ matrix, role, scope }: { matrix: RoleMatrix; role: string; scope: string }) {
+  const { outlets } = useShell();
+  const r = matrix.roles.find((x) => x.role === role);
+  if (!r || !scope) return null;
+  const info = new Map(matrix.permissionInfo.map((p) => [p.permission, p]));
+  const orgScope = scope === ORG_SCOPE; // the scope being granted (display), not the viewer's authority
+  const held = r.permissions.map((p) => info.get(p)).filter((p): p is PermissionInfo => !!p);
+  const applies = held.filter((p) => orgScope || p.scope !== "org-admin");
+  const notHere = orgScope ? [] : held.filter((p) => p.scope === "org-admin");
+  const catalogueCaveat = !orgScope && outlets.length > 1;
+  const missing = matrix.permissionInfo.filter((p) => p.sensitive && !r.permissions.includes(p.permission));
+  const sorted = [...applies].sort((a, b) => Number(b.sensitive) - Number(a.sensitive));
+  return (
+    <div className="mt-3 rounded-md border border-ink-100 bg-ink-50 p-3 text-sm" data-testid="permission-summary">
+      <p className="font-medium text-ink-900">This person will be able to…</p>
+      <p className="text-xs text-ink-500">{humanize(role)} · {orgScope ? "the whole organization" : `${outlets.find((o) => o.id === scope)?.name ?? "one outlet"} only`}</p>
+      <ul className="mt-2 max-h-56 list-disc space-y-0.5 overflow-y-auto pl-5 text-ink-700">
+        {sorted.map((p) => (
+          <li key={p.permission}>
+            {p.label}
+            {p.sensitive && <Badge tone="warn" className="ml-1">Sensitive</Badge>}
+            {p.scope === "catalogue" && catalogueCaveat && <span className="block text-xs text-ink-500">Only while they hold it at every outlet: this is shared by all outlets.</span>}
+            {p.ownerOnly && <span className="block text-xs text-ink-500">Owner only.</span>}
+          </li>
+        ))}
+      </ul>
+      {notHere.length > 0 && (
+        <div className="mt-2"><p className="text-xs font-medium text-ink-700">Not with an outlet assignment (organization-wide only):</p>
+          <ul className="list-disc pl-5 text-xs text-ink-500">{notHere.map((p) => <li key={p.permission}>{p.label}</li>)}</ul></div>
+      )}
+      {missing.length > 0 && (
+        <div className="mt-2"><p className="text-xs font-medium text-ink-700">Cannot:</p>
+          <ul className="list-disc pl-5 text-xs text-ink-500">{missing.map((p) => <li key={p.permission}>{p.label}{p.ownerOnly ? " (Owner only)" : ""}</li>)}</ul></div>
+      )}
+    </div>
   );
 }
 
-function ScopeSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const { outlets, can } = useShell();
-  return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)}>
-      {outlets.map((o) => <option key={o.id} value={o.id}>{o.name} ({o.code})</option>)}
-      {can("role.manage") && <option value="">Org-wide (all outlets)</option>}
-    </Select>
-  );
-}
+const outletOf = (scope: string) => (scope && scope !== ORG_SCOPE ? scope : undefined);
 
 export type PasswordLink = { email: string; token: string; purpose: "SETUP" | "RESET"; expiresAt: string };
+
+/** GET /api/staff/assignment-issues (adminQueries.listAssignmentIssues). */
+export type AssignmentIssue = {
+  membershipId: string; userId: string; userName: string; email: string; role: string; outletId: string | null; outletName: string | null;
+  problem: "OUTLET_ROLE_WITHOUT_OUTLET" | "ORG_ROLE_AT_OUTLET" | "INACTIVE_OUTLET"; message: string;
+  remedies: { chooseOutletIds: string[]; makeOrganizationWide: boolean }; self: boolean;
+};
+
+/**
+ * Assignments that grant nothing (Stage A5): explained, with only the fixes the server says this user may make. A fix
+ * gives the role at a valid scope, then removes the broken assignment, through the same (step-up) routes as the
+ * Access dialog, so the server checks every step.
+ */
+export function AssignmentIssuesPanel({ onFixed }: { onFixed: () => void }) {
+  const { outlets } = useShell();
+  const q = useQuery<AssignmentIssue[]>("/api/staff/assignment-issues");
+  const [pick, setPick] = useState<Record<string, string>>({});
+  if (!q.data?.length) return null;
+  const fix = (i: AssignmentIssue, outletId: string | null) => async () => {
+    await api("/api/staff/memberships", { method: "POST", body: { userId: i.userId, role: i.role, ...(outletId ? { outletId } : {}) } });
+    await api(`/api/staff/memberships/${i.membershipId}`, { method: "DELETE" });
+  };
+  const done = () => { q.reload(); onFixed(); };
+  return (
+    <Card title={`Access that does not work (${q.data.length})`} className="mb-4 border-warn-300">
+      <ul className="space-y-3 text-sm" data-testid="assignment-issues">
+        {q.data.map((i) => {
+          const choices = outlets.filter((o) => i.remedies.chooseOutletIds.includes(o.id));
+          const chosen = pick[i.membershipId] ?? choices[0]?.id ?? "";
+          return (
+            <li key={i.membershipId} className="rounded-md border border-ink-100 p-3">
+              <p className="font-medium text-ink-900">{i.userName} <span className="font-normal text-ink-500">· {i.email}</span></p>
+              <p className="text-ink-700">{i.message}</p>
+              {i.self ? <p className="mt-1 text-xs text-ink-500">This is your own access: another Owner or Admin must fix it.</p> : (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {choices.length > 0 && (<>
+                    <Select aria-label={`Outlet for ${i.userName}`} value={chosen} onChange={(e) => setPick({ ...pick, [i.membershipId]: e.target.value })}>
+                      {choices.map((o) => <option key={o.id} value={o.id}>{o.name} ({o.code})</option>)}
+                    </Select>
+                    <ActionButton size="sm" variant="primary" action={fix(i, chosen)} success="Outlet chosen" onDone={done}>Choose outlet</ActionButton>
+                  </>)}
+                  {i.remedies.makeOrganizationWide && <ActionButton size="sm" variant="primary" action={fix(i, null)} success="Made organization-wide" onDone={done}>Make organization-wide</ActionButton>}
+                  {!choices.length && !i.remedies.makeOrganizationWide && <span className="text-xs text-ink-500">Only the Owner can fix this assignment.</span>}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
 /** What happened to the invitation e-mail, when one was asked for. */
 export type InviteOutcome = { sent: boolean; to: string; status: "SENT" | "FAILED" | "NOT_SENT"; reason?: string };
 
@@ -92,44 +228,43 @@ export function PasswordLinkDialog({ link, invite, onClose }: { link: PasswordLi
   );
 }
 
-export function NewStaffDialog({ open, onClose, onDone, roles }: { open: boolean; onClose: () => void; onDone: (link: PasswordLink, invite?: InviteOutcome) => void; roles: RoleMatrix["roles"] }) {
-  const outletId = useOutletId();
+export function NewStaffDialog({ open, onClose, onDone, matrix }: { open: boolean; onClose: () => void; onDone: (link: PasswordLink, invite?: InviteOutcome) => void; matrix: RoleMatrix }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [role, setRole] = useState("");
-  const [scope, setScope] = useState(outletId);
+  const [scope, setScope] = useState("");
   const [emailInvite, setEmailInvite] = useState(false);
   return (
     <FormDialog open={open} onClose={onClose} title="Add staff member" submitLabel="Add" description="The server checks that you may grant this role at this scope."
-      onSubmit={() => api<{ email: string; setup: Omit<PasswordLink, "email">; invite?: InviteOutcome }>("/api/staff", { method: "POST", body: { name: name.trim(), email: email.trim(), phone: opt(phone), role, outletId: opt(scope), ...(emailInvite ? { emailInvite: true } : {}) } })}
-      onDone={(r) => { setName(""); setEmail(""); setPhone(""); setRole(""); onDone({ email: r.email, ...r.setup }, r.invite); }}>
+      onSubmit={() => api<{ email: string; setup: Omit<PasswordLink, "email">; invite?: InviteOutcome }>("/api/staff", { method: "POST", body: { name: name.trim(), email: email.trim(), phone: opt(phone), role, outletId: outletOf(scope), ...(emailInvite ? { emailInvite: true } : {}) } })}
+      onDone={(r) => { setName(""); setEmail(""); setPhone(""); setRole(""); setScope(""); onDone({ email: r.email, ...r.setup }, r.invite); }}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name" name="name" required><Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} /></Field>
         <Field label="Email" name="email" required><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={200} /></Field>
         <Field label="Phone" name="phone"><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={16} /></Field>
-        <Field label="Role" name="role" required><RoleSelect roles={roles} value={role} onChange={setRole} /></Field>
+        <RoleScopeFields roles={matrix.roles} role={role} scope={scope} onChange={(r, sc) => { setRole(r); setScope(sc); }} />
       </div>
-      <Field label="Outlet" name="outletId"><ScopeSelect value={scope} onChange={setScope} /></Field>
+      <PermissionSummary matrix={matrix} role={role} scope={scope} />
       <Checkbox label="E-mail them the invitation (needs an e-mail provider under Integrations)" checked={emailInvite} onChange={setEmailInvite} name="emailInvite" />
     </FormDialog>
   );
 }
 
-export function AccessDialog({ user, roles, onClose, onChanged }: { user: StaffRow; roles: RoleMatrix["roles"]; onClose: () => void; onChanged: () => void }) {
-  const outletId = useOutletId();
+export function AccessDialog({ user, matrix, onClose, onChanged }: { user: StaffRow; matrix: RoleMatrix; onClose: () => void; onChanged: () => void }) {
   const outletLabel = useOutletLabel();
   const [role, setRole] = useState("");
-  const [scope, setScope] = useState(outletId);
+  const [scope, setScope] = useState("");
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   const add = async () => {
-    if (!role || adding) return;
+    if (!role || !scope || adding) return;
     setAdding(true);
     setErr(null);
     try {
-      await api("/api/staff/memberships", { method: "POST", body: { userId: user.id, role, outletId: opt(scope) } });
+      await api("/api/staff/memberships", { method: "POST", body: { userId: user.id, role, outletId: outletOf(scope) } });
       setRole("");
+      setScope("");
       onChanged();
     } catch (e) {
       setErr(e);
@@ -146,10 +281,10 @@ export function AccessDialog({ user, roles, onClose, onChanged }: { user: StaffR
           { key: "a", header: "", cell: (m) => <ActionButton size="sm" variant="danger" action={() => api(`/api/staff/memberships/${m.id}`, { method: "DELETE" })} confirm={{ title: "Revoke role?", message: `${user.name} loses ${humanize(m.role)} at ${outletLabel(m.outletId)}.`, danger: true, confirmLabel: "Revoke" }} success="Role revoked" onDone={onChanged}>Revoke</ActionButton> },
         ]} />
       <div className="mt-4 grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-        <label className="flex flex-col gap-1 text-sm"><span className="font-medium text-ink-700">Role</span><RoleSelect roles={roles} value={role} onChange={setRole} /></label>
-        <label className="flex flex-col gap-1 text-sm"><span className="font-medium text-ink-700">Scope</span><ScopeSelect value={scope} onChange={setScope} /></label>
-        <Button variant="primary" onClick={add} loading={adding} disabled={!role}>Grant role</Button>
+        <RoleScopeFields layout="inline" roles={matrix.roles} role={role} scope={scope} onChange={(r, sc) => { setRole(r); setScope(sc); }} />
+        <Button variant="primary" onClick={add} loading={adding} disabled={!role || !scope}>Grant role</Button>
       </div>
+      <PermissionSummary matrix={matrix} role={role} scope={scope} />
       {err ? <ErrorState error={err} compact /> : null}
     </Dialog>
   );
@@ -170,6 +305,7 @@ export function TeamScreen() {
     <>
       <PageHeader title="Team" subtitle="Staff, roles and outlet access" actions={<Button variant="primary" onClick={() => setOpen(true)} disabled={!roles.data}><Icon name="plus" /> Add staff</Button>} />
       <PeopleNav />
+      <AssignmentIssuesPanel onFixed={list.reload} />
       <Tabs label="Scope" value={scope} onChange={setScope} options={[{ value: "outlet", label: "This outlet" }, { value: "all", label: "All my outlets" }]} />
       <DataTable label="Staff" rows={list.items} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} empty="No staff"
         columns={[
@@ -203,9 +339,9 @@ export function TeamScreen() {
           },
         ]} />
       <Pager {...list} />
-      {roles.data && <NewStaffDialog open={open} onClose={() => setOpen(false)} onDone={(l, invite) => { setShown({ link: l, invite }); list.reload(); }} roles={roles.data.roles} />}
+      {roles.data && <NewStaffDialog open={open} onClose={() => setOpen(false)} onDone={(l, invite) => { setShown({ link: l, invite }); list.reload(); }} matrix={roles.data} />}
       {shown && <PasswordLinkDialog link={shown.link} invite={shown.invite} onClose={() => setShown(null)} />}
-      {managed && roles.data && <AccessDialog user={managed} roles={roles.data.roles} onClose={() => setManaging(null)} onChanged={list.reload} />}
+      {managed && roles.data && <AccessDialog user={managed} matrix={roles.data} onClose={() => setManaging(null)} onChanged={list.reload} />}
       {pinFor && <StaffPinDialog user={pinFor} onClose={() => setPinFor(null)} />}
       {can("org.manage") && <DiscountLimitsCard />}
     </>
@@ -329,7 +465,8 @@ function CorrectAttendanceDialog({ row, onClose, onDone }: { row: AttendanceRow;
 
 export function AttendanceScreen() {
   const { can, outletId, outlet, user } = useShell();
-  const manager = can("staff.manage");
+  // The outlet's attendance is scheduling work (staff.schedule, the Manager's), not account administration (Stage A5).
+  const manager = can("staff.schedule");
   const [who, setWho] = useState<"me" | "outlet">("me");
   const [range, setRange] = useState<DateRange>({ from: "", to: "" });
   const [correcting, setCorrecting] = useState<AttendanceRow | null>(null);
@@ -396,7 +533,7 @@ function RequestLeaveDialog({ open, onClose, onDone }: { open: boolean; onClose:
 
 export function LeaveScreen() {
   const { can, outletId, user } = useShell();
-  const manager = can("staff.manage");
+  const manager = can("staff.schedule"); // approving the outlet's leave is scheduling (Stage A5)
   const [who, setWho] = useState<"me" | "outlet">(manager ? "outlet" : "me");
   const [status, setStatus] = useState(manager ? "PENDING" : "");
   const [open, setOpen] = useState(false);
@@ -469,7 +606,8 @@ export function TasksScreen() {
   const [status, setStatus] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
   const [open, setOpen] = useState(false);
-  const staff = useQuery<{ items: StaffRow[] }>(can("staff.manage") ? "/api/staff" : null, { outletId: outletId ?? undefined, take: 200 });
+  // The team list for assigning tasks is the scheduling view (staff.schedule), as the service checks it.
+  const staff = useQuery<{ items: StaffRow[] }>(can("staff.schedule") ? "/api/staff" : null, { outletId: outletId ?? undefined, take: 200 });
   const staffName = (id: string | null) => (id ? (id === user.id ? "You" : staff.data?.items.find((s) => s.id === id)?.name ?? `#${shortRef(id)}`) : "Unassigned");
   const list = usePaged<Task>(outletId ? "/api/staff/tasks" : null, { outletId: outletId ?? undefined, status: status || undefined, assignedToId: mineOnly ? user.id : undefined });
   const move = (id: string, to: string) => () => api(`/api/staff/tasks/${id}/transition`, { method: "POST", body: { to } });

@@ -23,7 +23,10 @@ import { Role, Priority, AttendanceStatus, type Role as RoleT, type TaskStatus a
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError, ForbiddenError } from "@/server/db/scope";
 import { assertCan, can } from "@/server/auth/rbac";
-import { ORG_WIDE_ROLES, isValidMembershipShape } from "@/server/auth/context";
+import { isValidMembershipShape } from "@/server/auth/context";
+import { assertCanGrant } from "@/server/auth/grants";
+// The grant rules live in server/auth/grants.ts (pure, shared with the role matrix); re-exported for existing callers.
+export { ROLE_RANK, mayGrant } from "@/server/auth/grants";
 import { TASK_TRANSITIONS } from "@/constants/enums";
 import { writeAudit } from "@/server/audit/log";
 import { hashPassword } from "@/server/auth/password";
@@ -35,26 +38,8 @@ import { type Client, type Tx, runInTx, assertTransition } from "@/server/servic
 // Shared with the UI (single source of truth in constants/enums).
 export { TASK_TRANSITIONS };
 
-/** Relative authority of roles. Higher can manage lower. */
-export const ROLE_RANK: Record<RoleT, number> = {
-  SUPER_ADMIN: 100, OWNER: 90, ADMIN: 80, AREA_MANAGER: 70, MANAGER: 50,
-  STORE: 20, KITCHEN: 20, CAPTAIN: 20, CASHIER: 20, ACCOUNTANT: 20, CUSTOMER: 0,
-};
-
-const rank = (role: string) => ROLE_RANK[role as RoleT] ?? 0;
-
 function actor(ctx: AccessContext): string | null {
   return ctx.userId === "system" ? null : ctx.userId;
-}
-
-/**
- * The actor's highest rank that applies at `outletId`. For an organization-wide grant (null) only organization-wide
- * roles count: an outlet role, however senior, never ranks an organization-wide grant (Stage A, A-D2).
- */
-function actorRank(ctx: AccessContext, outletId?: string | null): number {
-  if (ctx.isSuperAdmin) return ROLE_RANK.SUPER_ADMIN;
-  const roles = outletId ? [...ctx.orgRoles, ...(ctx.outletRoles[outletId] ?? [])] : outletId === null ? ctx.orgRoles : ctx.orgRoles.length ? ctx.orgRoles : ctx.roles;
-  return Math.max(0, ...roles.map(rank));
 }
 
 /** Refuse an assignment with an invalid shape: Owner/Admin limited to an outlet, or an outlet role organization-wide. */
@@ -63,20 +48,6 @@ function assertValidShape(role: RoleT, outletId: string | null) {
   const label = role.charAt(0) + role.slice(1).toLowerCase().replace(/_/g, " ");
   if (outletId === null) throw new ValidationError(`${label} works at an outlet: choose the outlet`, { fieldErrors: { outletId: [`${label} works at an outlet: choose the outlet`] } });
   throw new ValidationError(`${label} is an organization-wide role and cannot be limited to one outlet`, { fieldErrors: { outletId: [`${label} is an organization-wide role`] } });
-}
-
-/** May the actor give/take `role` at `outletId` (null = org-wide membership)? */
-function assertCanGrant(ctx: AccessContext, role: RoleT, outletId: string | null) {
-  if (role === "SUPER_ADMIN" && !ctx.isSuperAdmin) throw new ForbiddenError("Only a super admin can grant SUPER_ADMIN");
-  if (outletId === null || ORG_WIDE_ROLES.includes(role)) {
-    assertCan(ctx, "role.manage");
-  } else {
-    assertOutletAccess(ctx, outletId);
-    assertCan(ctx, "staff.manage", outletId);
-  }
-  const mine = actorRank(ctx, outletId);
-  const ceiling = mine >= ROLE_RANK.OWNER ? mine : mine - 1;
-  if (rank(role) > ceiling) throw new ForbiddenError(`Cannot grant ${role}: exceeds your authority`);
 }
 
 type MembershipLite = { outletId: string | null; role: string; active: boolean };

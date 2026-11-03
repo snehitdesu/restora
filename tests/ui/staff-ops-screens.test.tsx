@@ -6,7 +6,7 @@ import { screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RosterScreen, ChecklistsScreen } from "@/features/backoffice/staffOps";
 import { TeamScreen } from "@/features/backoffice/staff";
-import { state, installFetch, teardown, renderAs, posts, gets, ME, OUT_A } from "./harness";
+import { state, installFetch, teardown, renderAs, renderAsRole, roleMatrixFor, posts, gets, ME, OUT_A } from "./harness";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/staff/roster" }));
 beforeEach(installFetch);
@@ -46,7 +46,7 @@ describe("roster", () => {
   ])("this week starts on the outlet's Monday: %s", async (_label, now, expected) => {
     vi.setSystemTime(new Date(now));
     state.routes = { "GET /api/staff/roster": () => grid(), "GET /api/staff/my-shifts": () => [] };
-    renderAs(<RosterScreen />, ["staff.manage"]);
+    renderAsRole(<RosterScreen />, "MANAGER_ONE_OUTLET"); // the roster is scheduling: staff.schedule, the Manager's (Stage A5)
     await screen.findByRole("table", { name: /Roster for the week starting/ });
     expect(gets("/api/staff/roster")[0].query.get("from")).toBe(expected);
     expect(screen.getByRole("button", { name: "This week" })).toBeDisabled();
@@ -63,7 +63,7 @@ describe("roster", () => {
       "POST /api/staff/roster": () => ({ created: true }),
       "DELETE /api/staff/roster/as1": () => ({ removed: true }),
     };
-    renderAs(<RosterScreen />, ["staff.manage"]);
+    renderAsRole(<RosterScreen />, "MANAGER_ONE_OUTLET"); // the roster is scheduling: staff.schedule, the Manager's (Stage A5)
     const table = await screen.findByRole("table", { name: /Roster for the week starting/ });
     expect(gets("/api/staff/roster")[0].query.get("outletId")).toBe(OUT_A);
     expect(gets("/api/staff/roster")[0].query.get("days")).toBe("7");
@@ -89,7 +89,7 @@ describe("roster", () => {
       "GET /api/staff/roster": () => grid(), "GET /api/staff/my-shifts": () => [],
       "POST /api/staff/roster": () => ({ __status: 422, error: { code: "ValidationError", message: "Bala is already on Dinner (18:00–23:00) on 2026-10-12, which overlaps" } }),
     };
-    renderAs(<RosterScreen />, ["staff.manage"]);
+    renderAsRole(<RosterScreen />, "MANAGER_ONE_OUTLET"); // the roster is scheduling: staff.schedule, the Manager's (Stage A5)
     const table = await screen.findByRole("table", { name: /Roster for the week starting/ });
     await userEvent.click(within(table).getByRole("button", { name: `Put someone on Lunch on ${monday}` }));
     const dlg = await screen.findByRole("dialog");
@@ -100,7 +100,7 @@ describe("roster", () => {
 
   it("paging moves a week at a time; no shifts says so and offers to add one", async () => {
     state.routes = { "GET /api/staff/roster": () => ({ ...grid(), days: grid().days.map((d) => ({ ...d, shifts: [] })) }), "GET /api/staff/my-shifts": () => [], "POST /api/staff/shifts": () => ({ id: "s9" }) };
-    renderAs(<RosterScreen />, ["staff.manage"]);
+    renderAsRole(<RosterScreen />, "MANAGER_ONE_OUTLET"); // the roster is scheduling: staff.schedule, the Manager's (Stage A5)
     expect(await screen.findByText("No shifts yet")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Next week" }));
     await waitFor(() => expect(gets("/api/staff/roster").at(-1)!.query.get("from")).toBe(addDays(monday, 7)));
@@ -168,13 +168,13 @@ describe("checklists", () => {
 });
 
 describe("invitation e-mail", () => {
-  const roles = { permissions: [], roles: [{ role: "OWNER", rank: 100, permissions: [], grantable: false }, { role: "CASHIER", rank: 20, permissions: [], grantable: true }] };
+  const roles = roleMatrixFor("OWNER"); // the real matrix the Owner receives
   const team = { items: [{ id: ME, email: "a@x", name: "Asha", phone: null, active: true, lastLoginAt: null, memberships: [] }, { id: "u2", email: "b@x", name: "Bala", phone: null, active: true, lastLoginAt: null, memberships: [{ id: "m1", role: "CASHIER", outletId: OUT_A }] }], nextCursor: null };
   const link = { token: "tok_123", purpose: "SETUP", expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
 
   it("adding someone can e-mail the invitation; the dialog says whether it went and still shows the link", async () => {
     state.routes = { "GET /api/staff/roles": () => roles, "GET /api/staff": () => team, "POST /api/staff": () => ({ id: "u9", email: "new@x", name: "New", setup: link, invite: { sent: true, to: "n***@x", status: "SENT" } }) };
-    renderAs(<TeamScreen />, ["staff.manage"]);
+    renderAsRole(<TeamScreen />, "OWNER");
     await screen.findByRole("table", { name: "Staff" });
     await userEvent.click(screen.getByRole("button", { name: /Add staff/ }));
     const dlg = await screen.findByRole("dialog", { name: "Add staff member" });
@@ -192,7 +192,7 @@ describe("invitation e-mail", () => {
 
   it("without the box ticked nothing about e-mail is sent or shown", async () => {
     state.routes = { "GET /api/staff/roles": () => roles, "GET /api/staff": () => team, "POST /api/staff": () => ({ id: "u9", email: "new@x", name: "New", setup: link }) };
-    renderAs(<TeamScreen />, ["staff.manage"]);
+    renderAsRole(<TeamScreen />, "OWNER");
     await screen.findByRole("table", { name: "Staff" });
     await userEvent.click(screen.getByRole("button", { name: /Add staff/ }));
     const dlg = await screen.findByRole("dialog", { name: "Add staff member" });
@@ -207,7 +207,7 @@ describe("invitation e-mail", () => {
 
   it("the Invite action on a row sends a fresh invitation and reports a failure with the link to copy", async () => {
     state.routes = { "GET /api/staff/roles": () => roles, "GET /api/staff": () => team, "POST /api/staff/users/u2/invite": () => ({ link: { email: "b@x", ...link }, invite: { sent: false, to: "b***@x", status: "FAILED", reason: "Resend is down" } }) };
-    renderAs(<TeamScreen />, ["staff.manage"]);
+    renderAsRole(<TeamScreen />, "OWNER");
     const table = await screen.findByRole("table", { name: "Staff" });
     expect(within(within(table).getByText("Asha").closest("tr")!).queryByRole("button", { name: /invitation/ })).toBeNull(); // not for yourself
     await userEvent.click(within(within(table).getByText("Bala").closest("tr")!).getByRole("button", { name: "E-mail an invitation to Bala" }));

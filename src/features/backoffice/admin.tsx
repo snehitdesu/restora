@@ -41,7 +41,7 @@ function Snapshot({ label, value }: { label: string; value: unknown }) {
 }
 
 export function AuditScreen() {
-  const { outletId, outlet, orgWide } = useShell();
+  const { outletId, outlet, accessScope } = useShell();
   const [scope, setScope] = useState<"outlet" | "all">("outlet");
   const [action, setAction] = useState("");
   const [entityType, setEntityType] = useState("");
@@ -51,7 +51,7 @@ export function AuditScreen() {
   return (
     <>
       <PageHeader title="Audit log" subtitle="Who changed what, with before / after snapshots" />
-      <Tabs label="Scope" value={scope} onChange={setScope} options={[{ value: "outlet", label: outlet?.name ?? "This outlet" }, { value: "all", label: orgWide ? "Organization (all)" : "All my outlets" }]} />
+      <Tabs label="Scope" value={scope} onChange={setScope} options={[{ value: "outlet", label: outlet?.name ?? "This outlet" }, { value: "all", label: accessScope === "organization" ? "Organization (all)" : "All my outlets" }]} />
       <FilterBar>
         <SelectFilter label="Action" value={action} onChange={setAction} options={AuditAction.values} />
         <SearchInput value={entityType} onChange={setEntityType} placeholder="Entity type, e.g. PurchaseOrder" label="Entity type" />
@@ -115,27 +115,39 @@ export function OrganizationScreen() {
 // Outlets
 // ============================================================
 
+/**
+ * The outlet update the dialog sends: only the fields the person changed (a new outlet sends everything), and the
+ * structural ones (code, timezone, GSTIN: they change every invoice afterwards) only with outlet.structure, so a
+ * Manager saving the phone number never touches them (Stage A5; masterData.updateOutlet is the authority).
+ */
+export function outletUpdateBody(d: OutletDraft, outlet: Outlet | undefined, mayStructure: boolean): Record<string, string | undefined> {
+  const ordinary = { name: d.name.trim(), address: opt(d.address), phone: opt(d.phone), openTime: opt(d.openTime), closeTime: opt(d.closeTime) };
+  const structural = { code: d.code.trim(), timezone: d.timezone, gstin: opt(d.gstin) };
+  const before: Record<string, unknown> = outlet ? { name: outlet.name, address: outlet.address ?? undefined, phone: outlet.phone ?? undefined, openTime: outlet.openTime ?? undefined, closeTime: outlet.closeTime ?? undefined, code: outlet.code, timezone: outlet.timezone, gstin: outlet.gstin ?? undefined } : {};
+  const body: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(ordinary)) if (!outlet || v !== before[k]) body[k] = v;
+  if (mayStructure || !outlet) for (const [k, v] of Object.entries(structural)) if (!outlet || v !== before[k]) body[k] = v;
+  return body;
+}
+type OutletDraft = { code: string; name: string; address: string; phone: string; gstin: string; timezone: string; openTime: string; closeTime: string };
+
 function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: () => void; onDone: () => void }) {
-  const { orgWide } = useShell();
+  const { can } = useShell();
+  const structure = can("outlet.structure");
   const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "" });
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: e.target.value });
-  // Structural fields (code, timezone) are org-wide only; send them only when allowed and changed.
-  const body = {
-    name: d.name.trim(), address: opt(d.address), phone: opt(d.phone), gstin: opt(d.gstin), openTime: opt(d.openTime), closeTime: opt(d.closeTime),
-    ...(orgWide && (!outlet || d.code !== outlet.code) ? { code: d.code.trim() } : {}),
-    ...(orgWide && (!outlet || d.timezone !== outlet.timezone) ? { timezone: d.timezone } : {}),
-  };
+  const body = outletUpdateBody(d, outlet, structure);
   return (
     <FormDialog open onClose={onClose} title={outlet ? `Edit ${outlet.name}` : "New outlet"} size="lg" submitLabel={outlet ? "Save" : "Create outlet"}
       onSubmit={() => (outlet ? api(`/api/master/outlets/${outlet.id}`, { method: "PATCH", body }) : api("/api/master/outlets", { method: "POST", body }))} onDone={onDone}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Code" name="code" required hint={!orgWide ? "Changed only by org-wide roles" : undefined}><Input value={d.code} onChange={set("code")} required maxLength={20} disabled={!orgWide} /></Field>
+        <Field label="Code" name="code" required hint={!structure ? "Changed only by the Owner or an Admin" : undefined}><Input value={d.code} onChange={set("code")} required maxLength={20} disabled={!structure} /></Field>
         <Field label="Name" name="name" required><Input value={d.name} onChange={set("name")} required maxLength={120} /></Field>
         <Field label="Phone" name="phone"><Input type="tel" value={d.phone} onChange={set("phone")} maxLength={20} /></Field>
-        <Field label="GSTIN" name="gstin"><Input value={d.gstin} onChange={(e) => setD({ ...d, gstin: e.target.value.toUpperCase() })} maxLength={15} /></Field>
+        <Field label="GSTIN" name="gstin" hint={!structure ? "Changed only by the Owner or an Admin: it is printed on every invoice" : undefined}><Input value={d.gstin} onChange={(e) => setD({ ...d, gstin: e.target.value.toUpperCase() })} maxLength={15} disabled={!structure} /></Field>
         <Field label="Opens" name="openTime"><Input type="time" value={d.openTime} onChange={set("openTime")} /></Field>
         <Field label="Closes" name="closeTime"><Input type="time" value={d.closeTime} onChange={set("closeTime")} /></Field>
-        <Field label="Timezone" name="timezone" hint="Business days follow this zone"><Input value={d.timezone} onChange={set("timezone")} maxLength={60} disabled={!orgWide} /></Field>
+        <Field label="Timezone" name="timezone" hint={structure ? "Business days follow this zone" : "Business days follow this zone; changed only by the Owner or an Admin"}><Input value={d.timezone} onChange={set("timezone")} maxLength={60} disabled={!structure} /></Field>
       </div>
       <Field label="Address" name="address"><Input value={d.address} onChange={set("address")} maxLength={500} /></Field>
     </FormDialog>
@@ -143,12 +155,12 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
 }
 
 export function OutletsScreen() {
-  const { can, orgWide } = useShell();
+  const { can } = useShell();
   const list = useQuery<Outlet[]>("/api/master/outlets");
   const [editing, setEditing] = useState<Outlet | "new" | null>(null);
   return (
     <>
-      <PageHeader title="Outlets" subtitle="Locations in this organization you can access" actions={orgWide && can("org.manage") && <Button variant="primary" onClick={() => setEditing("new")}><Icon name="plus" /> New outlet</Button>} />
+      <PageHeader title="Outlets" subtitle="Locations in this organization you can access" actions={can("org.manage") && <Button variant="primary" onClick={() => setEditing("new")}><Icon name="plus" /> New outlet</Button>} />
       <DataTable label="Outlets" rows={list.data ?? []} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} empty="No outlets"
         columns={[
           { key: "c", header: "Code", cell: (r) => <span className="font-medium text-ink-900">{r.code}</span> },
@@ -161,7 +173,7 @@ export function OutletsScreen() {
             key: "a", header: "", cell: (r) => (
               <div className="flex justify-end gap-1">
                 {can("outlet.manage") && <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>}
-                {orgWide && can("outlet.manage") && (
+                {can("outlet.structure") && (
                   <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "The outlet disappears from outlet pickers; its history is kept.", danger: true, confirmLabel: "Deactivate" } : undefined}
                     success={r.active ? "Outlet deactivated" : "Outlet reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>

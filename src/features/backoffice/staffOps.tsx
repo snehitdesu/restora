@@ -86,7 +86,7 @@ function MyShifts({ from }: { from: string }) {
 
 export function RosterScreen() {
   const { can, outletId, outlet } = useShell();
-  const manage = can("staff.manage");
+  const manage = can("staff.schedule"); // building the roster is scheduling, the Manager's (Stage A5); staff accounts stay staff.manage
   const today = isoDay(new Date(), outlet?.timezone);
   const [from, setFrom] = useState(() => mondayOf(today));
   const [assigning, setAssigning] = useState<Cell | null>(null);

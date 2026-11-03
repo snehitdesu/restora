@@ -11,7 +11,7 @@ import "@testing-library/jest-dom/vitest";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, within, waitFor, renderHook, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { state, installFetch, teardown, renderAs, OUT_A, OUT_B, posts, gets, setValue, fail } from "./harness";
+import { state, installFetch, teardown, renderAs, renderAsRole, OUT_A, OUT_B, posts, gets, setValue, fail } from "./harness";
 import { MenuItemsScreen, MenuItemDetail, MenuCategoriesScreen, ModifiersScreen, ruleText } from "@/features/backoffice/menu";
 import { RecipesScreen, RecipeDetail } from "@/features/backoffice/recipes";
 import { MaterialsScreen, MaterialDetail, VendorsScreen, VendorDetail, UnitsScreen } from "@/features/backoffice/master";
@@ -126,12 +126,13 @@ describe("menu items", () => {
   it("create is for org-wide menu managers; server field errors stay in the dialog; success opens the item", async () => {
     let n = 0;
     state.routes = { "GET /api/menu": () => [], "GET /api/menu/categories": () => cats, "POST /api/menu/items": () => (++n === 1 ? invalid("posCode", "POS code PT is already mapped") : { id: "m9" }) };
-    const { unmount } = renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"]);
+    // Stage A5: the Manager (outlet price and availability, no organization menu) gets no "New item"; the Owner does.
+    const { unmount } = renderAsRole(<MenuItemsScreen />, "MANAGER_ONE_OUTLET");
     await screen.findByText("No menu items yet");
-    expect(screen.queryByRole("button", { name: /New item/ })).not.toBeInTheDocument(); // outlet-level menu.manage only
+    expect(screen.queryByRole("button", { name: /New item/ })).not.toBeInTheDocument();
     unmount();
 
-    renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true });
+    renderAsRole(<MenuItemsScreen />, "OWNER");
     await userEvent.click(await screen.findByRole("button", { name: /New item/ }));
     const d = await dialog();
     await userEvent.type(within(d).getByLabelText(/^Name/), "Veg Biryani");
@@ -161,7 +162,7 @@ describe("menu items", () => {
         "GET /api/menu": () => [], "GET /api/menu/categories": () => [], "GET /api/menu/starter": () => report(),
         "POST /api/menu/starter": () => ({ imported: true, menuItems: 149, report: report() }),
       };
-      renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true, desktop: true });
+      renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { desktop: true });
       await screen.findByRole("heading", { name: "Start with the Coders' Cafe data" });
       const text = (await screen.findByText(/Imports the owner's reviewed Coders' Cafe data/)).textContent!;
       for (const s of ["149 menu items in 16 categories", "prices (as of 2026-10-25) plus 5% tax", "192 recipes, of which 43 are chef-approved and 149 stay drafts", "172 stock materials", "3 suppliers that stay pending", "opening stock for 11 materials (stock count of 2026-10-31)", "tables T01 to T10", "Existing records are never changed"]) expect(text).toContain(s);
@@ -182,14 +183,14 @@ describe("menu items", () => {
 
     it("conflicts are listed and nothing can be imported; the hosted edition never offers it", async () => {
       state.routes = { "GET /api/menu": () => [], "GET /api/menu/categories": () => [], "GET /api/menu/starter": () => report({ materials: ['A material named "SALT" already exists (SKU S1); the import would add a second "Salt"'] }) };
-      const desk = renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true, desktop: true });
+      const desk = renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { desktop: true });
       const alert = await screen.findByRole("alert");
       expect(alert).toHaveTextContent('Not imported: 1 conflict with this restaurant\'s own data.A material named "SALT" already exists');
       expect(screen.queryByRole("button", { name: "Import the Coders' Cafe data" })).not.toBeInTheDocument();
       desk.unmount();
 
       state.calls.length = 0;
-      renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true });
+      renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"]);
       await screen.findByText("No menu items yet");
       expect(screen.queryByText(/Coders' Cafe/)).not.toBeInTheDocument();
       expect(gets("/api/menu/starter")).toHaveLength(0);
@@ -198,7 +199,7 @@ describe("menu items", () => {
 
   it("cuisine tags are cleaned up when sent: lower case, dashes for spaces, no duplicates; an edit can clear them", async () => {
     state.routes = { "GET /api/menu": () => [item({ cuisineTags: "snack,hot" })], "GET /api/menu/categories": () => cats, "POST /api/menu/items": () => ({ id: "m9" }), "PATCH /api/menu/items/m1": () => ({ id: "m1" }) };
-    const first = renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"], { orgWide: true });
+    const first = renderAs(<MenuItemsScreen />, ["menu.view", "menu.manage"]);
     await userEvent.click(await screen.findByRole("button", { name: /New item/ }));
     const d = await dialog();
     await userEvent.type(within(d).getByLabelText(/^Name/), "Masala Dosa");
@@ -215,7 +216,7 @@ describe("menu items", () => {
       "GET /api/menu": () => [item()], "GET /api/menu/categories": () => cats, "GET /api/menu/modifier-groups": () => [group],
       "POST /api/menu/outlets/out-a/items/m1": () => ({}),
     };
-    renderAs(<MenuItemDetail id="m1" />, ["menu.view", "menu.manage"]);
+    renderAsRole(<MenuItemDetail id="m1" />, "MANAGER_ONE_OUTLET"); // the real Manager: menu.price_override + menu.availability, no menu.manage
     await screen.findByRole("heading", { name: /Paneer Tikka/ });
     expect(screen.queryByRole("button", { name: /Edit/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Take off menu/ })).not.toBeInTheDocument();
@@ -240,7 +241,7 @@ describe("menu items", () => {
 
   it("clearing the outlet price sends null (the menu price applies again)", async () => {
     state.routes = { "GET /api/menu": () => [dal], "GET /api/menu/categories": () => cats, "GET /api/menu/modifier-groups": () => [], "POST /api/menu/outlets/out-a/items/m2": () => ({}) };
-    renderAs(<MenuItemDetail id="m2" />, ["menu.view", "menu.manage"]);
+    renderAsRole(<MenuItemDetail id="m2" />, "MANAGER_ONE_OUTLET");
     await userEvent.click(await screen.findByRole("button", { name: "Set price" }));
     const d = await dialog();
     expect(within(d).getByLabelText(/Outlet price/)).toHaveValue(199);
@@ -257,7 +258,7 @@ describe("menu items", () => {
       "GET /api/recipes/menu-items/m1/margin": () => ({ price: 250, cost: 80, margin: 170, foodCostPct: 32, versionId: "v1" }),
       "POST /api/menu/items/m1/variants": () => ({}), "POST /api/menu/items/m1/modifier-groups/g2": () => ({}), "DELETE /api/menu/items/m1/modifier-groups/g1": () => ({}),
     };
-    renderAs(<MenuItemDetail id="m1" />, ["menu.view", "menu.manage", "recipe.view", "reports.view"], { orgWide: true });
+    renderAs(<MenuItemDetail id="m1" />, ["menu.view", "menu.manage", "recipe.view", "reports.view"]);
     expect(await screen.findByText("32.0%")).toBeInTheDocument();
     expect(gets("/api/recipes/menu-items/m1/margin")[0].query.get("outletId")).toBe(OUT_A);
     expect(screen.getByText("Required · choose 1")).toBeInTheDocument();
@@ -289,7 +290,7 @@ describe("menu items", () => {
       "GET /api/menu": () => [item()], "GET /api/menu/categories": () => cats, "GET /api/menu/modifier-groups": () => [],
       "GET /api/recipes/menu-items/m1/margin": () => ({ price: 250, cost: null, plateCost: null, margin: null, foodCostPct: null, overheadPct: 0, overhead: null, versionId: "v1", complete: false, lines: [{ materialId: "x", name: "Paneer", priced: false }] }),
     };
-    renderAs(<MenuItemDetail id="m1" />, ["menu.view", "recipe.view", "reports.view"], { orgWide: true });
+    renderAs(<MenuItemDetail id="m1" />, ["menu.view", "recipe.view", "reports.view"]);
     expect(await screen.findByText("Cost unavailable")).toBeInTheDocument();
     expect(screen.getByText("Ingredient costs not entered at this outlet for Paneer.")).toBeInTheDocument();
     expect(screen.getAllByText("Unknown")).toHaveLength(2);
@@ -316,7 +317,7 @@ describe("menu categories", () => {
 
   it("lists in POS order; viewers get no actions", async () => {
     state.routes = { "GET /api/menu/categories": () => cats };
-    renderAs(<MenuCategoriesScreen />, ["menu.view", "menu.manage"]);
+    renderAsRole(<MenuCategoriesScreen />, "MANAGER_ONE_OUTLET"); // the Manager sees the menu but does not change its structure
     const table = await screen.findByRole("table", { name: "Menu categories" });
     await within(table).findByText("Starters");
     expect(within(table).queryByRole("button")).not.toBeInTheDocument();
@@ -325,7 +326,7 @@ describe("menu categories", () => {
 
   it("create, edit sort order and reactivate", async () => {
     state.routes = { "GET /api/menu/categories": () => cats, "POST /api/menu/categories": () => ({}), "PATCH /api/menu/categories/c1": () => ({}), "PATCH /api/menu/categories/c2": () => ({}) };
-    renderAs(<MenuCategoriesScreen />, ["menu.view", "menu.manage"], { orgWide: true });
+    renderAs(<MenuCategoriesScreen />, ["menu.view", "menu.manage"]);
     await userEvent.click(await screen.findByRole("button", { name: /New category/ }));
     let d = await dialog();
     await userEvent.type(within(d).getByLabelText(/^Name/), "Breads");
@@ -379,7 +380,7 @@ describe("modifiers", () => {
       "GET /api/menu/modifier-groups": () => groups, "POST /api/menu/modifier-groups": () => ({}), "PATCH /api/menu/modifier-groups/g1": () => ({}),
       "POST /api/menu/modifier-groups/g1/options": () => ({}), "PATCH /api/menu/modifier-options/o2": () => ({}),
     };
-    renderAs(<ModifiersScreen />, ["menu.view", "menu.manage"], { orgWide: true });
+    renderAs(<ModifiersScreen />, ["menu.view", "menu.manage"]);
     await userEvent.click(await screen.findByRole("button", { name: /New group/ }));
     let d = await dialog();
     await userEvent.type(within(d).getByLabelText(/^Name/), "Add-ons");
@@ -434,9 +435,9 @@ describe("recipes", () => {
   const pricedCost = { ...cost, complete: true, total: 42.5, pricedSubtotal: 42.5, unpricedCount: 0, lines: [cost.lines[0], { ...cost.lines[1], priced: true, unitCost: 312, cost: 3.12 }] };
   const unpricedCost = { ...cost, pricedSubtotal: 0, unpricedCount: 2, lines: cost.lines.map((l) => ({ ...l, priced: false, unitCost: null, cost: null })) };
 
-  it("list: server search / type filter, array paging, latest version status; create only for org-wide authors", async () => {
+  it("list: server search / type filter, array paging, latest version status; no create for a Manager of one outlet among several (shared catalogue)", async () => {
     state.routes = { "GET /api/recipes": (c) => (c.query.get("cursor") ? [listRow(99)] : Array.from({ length: 25 }, (_, i) => listRow(i, i === 3 ? { versions: [{ id: "x", version: 1, status: "DRAFT", effectiveFrom: at }] } : {}))) };
-    renderAs(<RecipesScreen />, ["recipe.view", "recipe.manage"]);
+    renderAsRole(<RecipesScreen />, "MANAGER_MULTI_OUTLET"); // recipe.manage at its outlet, not at every outlet: no shared-catalogue edits
     const table = await screen.findByRole("table", { name: "Recipes" });
     await within(table).findByText("Recipe 0");
     expect(screen.queryByRole("button", { name: /New recipe/ })).not.toBeInTheDocument();
@@ -456,7 +457,7 @@ describe("recipes", () => {
       "GET /api/master/materials": () => ({ items: [], nextCursor: null }), "GET /api/master/units": () => [],
       "POST /api/recipes": () => ({ recipe: { id: "r7" }, version: { id: "v7" } }),
     };
-    renderAs(<RecipesScreen />, ["recipe.view", "recipe.manage", "menu.view", "master.view"], { orgWide: true });
+    renderAs(<RecipesScreen />, ["recipe.view", "recipe.manage", "menu.view", "master.view"]);
     await screen.findByText("No recipes yet");
     await userEvent.click(screen.getByRole("button", { name: /New recipe/ }));
     const d = await dialog();
@@ -523,7 +524,7 @@ describe("recipes", () => {
       "GET /api/master/materials": () => ({ items: [{ id: "mat3", sku: "RM-3", name: "Onion", active: true, baseUnitId: "kg", baseUnit: { code: "kg" } }], nextCursor: null }),
       "PATCH /api/recipes/versions/v2": () => ({}), "POST /api/recipes/versions/v2/lines": () => ({}), "DELETE /api/recipes/lines/l1": () => ({}), "POST /api/recipes/versions/v2/approve": () => ({}),
     };
-    renderAs(<RecipeDetail id="r1" />, ["recipe.view", "recipe.manage", "recipe.approve", "master.view"], { orgWide: true });
+    renderAs(<RecipeDetail id="r1" />, ["recipe.view", "recipe.manage", "recipe.approve", "master.view"]);
     await screen.findByRole("heading", { name: "Paneer Tikka" });
     expect(screen.queryByRole("button", { name: /New version/ })).not.toBeInTheDocument(); // a draft already exists
     expect(screen.getByRole("button", { name: "Discard draft" })).toBeInTheDocument();
@@ -558,7 +559,7 @@ describe("recipes", () => {
 
   it("approval refused by the server (e.g. sub-recipe without an approved version) is shown in the dialog", async () => {
     state.routes = { "GET /api/recipes/r1": () => recipe(), "GET /api/recipes/versions/v2/cost": () => cost, "POST /api/recipes/versions/v2/approve": () => fail(422, "ValidationError", "Sub-recipe rs has no approved version in effect") };
-    renderAs(<RecipeDetail id="r1" />, ["recipe.view", "recipe.approve"], { orgWide: true });
+    renderAs(<RecipeDetail id="r1" />, ["recipe.view", "recipe.approve"]);
     await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
     const d = await screen.findByRole("dialog", { name: "Approve version 2?" });
     await userEvent.click(within(d).getByRole("button", { name: "Confirm" }));
@@ -568,7 +569,7 @@ describe("recipes", () => {
   it("approved versions are immutable: archive only; a new version copies a chosen version", async () => {
     const approved = recipe([version({ id: "v1", version: 1, status: "APPROVED", approvedAt: at })]);
     state.routes = { "GET /api/recipes/r1": () => approved, "GET /api/recipes/versions/v1/cost": () => cost, "POST /api/recipes/r1/versions": () => ({ id: "v2" }), "GET /api/master/units": () => [] };
-    renderAs(<RecipeDetail id="r1" />, ["recipe.view", "recipe.manage", "recipe.approve"], { orgWide: true });
+    renderAs(<RecipeDetail id="r1" />, ["recipe.view", "recipe.manage", "recipe.approve"]);
     await screen.findByRole("heading", { name: "Paneer Tikka" });
     expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
@@ -622,7 +623,7 @@ describe("materials", () => {
       "GET /api/master/materials": () => ({ items: [], nextCursor: null }), "GET /api/master/material-categories": () => [], "GET /api/master/units": () => units,
       "POST /api/master/materials": () => (++n === 1 ? invalid("sku", 'SKU "RM-9" already exists') : { id: "mat9" }),
     };
-    renderAs(<MaterialsScreen />, ["master.view", "master.manage"], { orgWide: true });
+    renderAs(<MaterialsScreen />, ["master.view", "master.manage"]);
     await screen.findByText("No materials yet");
     await userEvent.click(screen.getByRole("button", { name: /New material/ }));
     const d = await dialog();
@@ -644,7 +645,7 @@ describe("materials", () => {
       "GET /api/master/material-categories": () => [], "GET /api/master/vendors": () => ({ items: [{ id: "v1", name: "Fresh Dairy", active: true }], nextCursor: null }),
       "PATCH /api/master/materials/mat1": () => ({}),
     };
-    renderAs(<MaterialDetail id="mat1" />, ["master.view", "master.manage", "vendor.view"], { orgWide: true });
+    renderAs(<MaterialDetail id="mat1" />, ["master.view", "master.manage", "vendor.view"]);
     await screen.findByRole("heading", { name: "Paneer" });
     expect(screen.getByText("Locked")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Fresh Dairy" })).toHaveAttribute("href", "/master/vendors/v1");
@@ -660,7 +661,7 @@ describe("materials", () => {
 
   it("categories tab lists and creates material categories", async () => {
     state.routes = { "GET /api/master/materials": () => ({ items: [], nextCursor: null }), "GET /api/master/material-categories": () => [{ id: "cat1", name: "Dairy", parentId: null, active: true }], "POST /api/master/material-categories": () => ({}) };
-    renderAs(<MaterialsScreen />, ["master.view", "master.manage"], { orgWide: true });
+    renderAs(<MaterialsScreen />, ["master.view", "master.manage"]);
     await userEvent.click(await screen.findByRole("tab", { name: "Categories" }));
     await screen.findByRole("table", { name: "Material categories" });
     await userEvent.click(screen.getByRole("button", { name: /New category/ }));
@@ -689,24 +690,24 @@ describe("vendors", () => {
     expect(router.push).toHaveBeenCalledWith("/master/vendors/v1");
   });
 
-  it("detail shows server-masked bank details to non-managers and no edit actions", async () => {
-    state.routes = { "GET /api/master/vendors/v1": () => ({ ...vendor(), materials: [{ id: "vl1", vendorId: "v1", materialId: "mat1", lastRate: "320", leadTimeDays: 2, preferred: true, material: { sku: "RM-1", name: "Paneer" } }] }) };
+  it("detail shows server-masked bank details (no digits) with the Owner-only explanation, and no edit actions", async () => {
+    // Stage A5: the server masks bank / IFSC / UPI for everyone without vendor.approve (the Owner's).
+    state.routes = { "GET /api/master/vendors/v1": () => ({ ...vendor({ bankAccount: "••••", bankIfsc: "••••", upiId: "••••", paymentDetailsRestricted: true }), materials: [{ id: "vl1", vendorId: "v1", materialId: "mat1", lastRate: "320", leadTimeDays: 2, preferred: true, material: { sku: "RM-1", name: "Paneer" } }] }) };
     renderAs(<VendorDetail id="v1" />, ["vendor.view"]);
-    expect(await screen.findByText("••••6789")).toBeInTheDocument();
-    expect(screen.getByText(/Bank details are masked/)).toBeInTheDocument();
+    expect(await screen.findByText(/restricted to the Owner/)).toBeInTheDocument();
+    expect(screen.queryByText(/6789/)).not.toBeInTheDocument();
     expect(screen.getByText("Preferred")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Edit|Link material|Deactivate/ })).not.toBeInTheDocument();
   });
 
-  it("managers edit (changed fields only, field errors mapped) and link materials", async () => {
+  it("the Owner edits payment details (changed fields only, field errors mapped)", async () => {
     let n = 0;
     state.routes = {
-      "GET /api/master/vendors/v1": () => ({ ...vendor({ bankAccount: "1234506789", bankIfsc: "HDFC0001234" }), materials: [] }),
-      "GET /api/master/materials": () => ({ items: [{ id: "mat1", sku: "RM-1", name: "Paneer", active: true, baseUnitId: "kg", baseUnit: { code: "kg" } }], nextCursor: null }),
+      "GET /api/master/vendors/v1": () => ({ ...vendor({ bankAccount: "1234506789", bankIfsc: "HDFC0001234", paymentDetailsRestricted: false }), materials: [] }),
+      "GET /api/master/materials": () => ({ items: [], nextCursor: null }),
       "PATCH /api/master/vendors/v1": () => (++n === 1 ? invalid("gstin", "GSTIN must be 15 characters") : {}),
-      "POST /api/master/vendors/v1/materials": () => ({}),
     };
-    renderAs(<VendorDetail id="v1" />, ["vendor.view", "vendor.manage", "master.view"], { orgWide: true });
+    renderAsRole(<VendorDetail id="v1" />, "OWNER");
     expect(await screen.findByText("1234506789")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Edit/ }));
     const d = await dialog();
@@ -717,8 +718,28 @@ describe("vendors", () => {
     await userEvent.click(within(d).getByRole("button", { name: "Save" }));
     expect(await within(d).findByText("GSTIN must be 15 characters")).toBeInTheDocument();
     expect(posts()[0].body).toEqual({ gstin: "27ABC", paymentTerms: "NET30" });
+  });
 
-    await userEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+  it("the Manager edits ordinary details and links materials; payment details and GSTIN are read-only and never sent", async () => {
+    state.routes = {
+      "GET /api/master/vendors/v1": () => ({ ...vendor({ bankAccount: "••••", bankIfsc: "••••", upiId: "••••", paymentDetailsRestricted: true }), materials: [] }),
+      "GET /api/master/materials": () => ({ items: [{ id: "mat1", sku: "RM-1", name: "Paneer", active: true, baseUnitId: "kg", baseUnit: { code: "kg" } }], nextCursor: null }),
+      "PATCH /api/master/vendors/v1": () => ({}),
+      "POST /api/master/vendors/v1/materials": () => ({}),
+    };
+    renderAsRole(<VendorDetail id="v1" />, "MANAGER_ONE_OUTLET");
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    const d = await dialog();
+    expect(within(d).getByLabelText(/^GSTIN/)).toBeDisabled();
+    expect(within(d).queryByLabelText(/^Account number/)).not.toBeInTheDocument();
+    expect(within(d).queryByLabelText(/^IFSC/)).not.toBeInTheDocument();
+    expect(within(d).getByTestId("payment-details-restricted")).toHaveTextContent(/restricted to the Owner/);
+    await userEvent.clear(within(d).getByLabelText(/^Payment terms/));
+    await userEvent.type(within(d).getByLabelText(/^Payment terms/), "NET30");
+    await userEvent.click(within(d).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body).toEqual({ paymentTerms: "NET30" }); // no gstin, bankAccount, bankIfsc or upiId
+
     await userEvent.click(screen.getByRole("button", { name: /Link material/ }));
     const l = await dialog();
     await waitFor(() => expect(within(l).getByRole("option", { name: /Paneer/ })).toBeInTheDocument());
@@ -728,24 +749,27 @@ describe("vendors", () => {
     await userEvent.click(within(l).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(posts()).toHaveLength(2));
     expect(posts()[1]).toMatchObject({ path: "/api/master/vendors/v1/materials", body: { materialId: "mat1", lastRate: 310, preferred: true } });
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
   });
 
   it("deactivation is confirmed and sent as one status change", async () => {
     state.routes = { "GET /api/master/vendors/v1": () => ({ ...vendor(), status: "ACTIVE", materials: [] }), "POST /api/master/vendors/v1/status": () => ({}) };
-    renderAs(<VendorDetail id="v1" />, ["vendor.view", "vendor.manage"], { orgWide: true });
+    renderAs(<VendorDetail id="v1" />, ["vendor.view", "vendor.manage"]);
     await userEvent.click(await screen.findByRole("button", { name: "Deactivate" }));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Deactivate Fresh Dairy?" })).getByRole("button", { name: "Deactivate" }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]).toMatchObject({ method: "POST", path: "/api/master/vendors/v1/status", body: { status: "INACTIVE" } });
   });
 
-  it("a pending vendor shows the buying block; only an org-wide approver sees Approve", async () => {
+  it("a pending vendor shows the buying block; only the Owner sees Approve (vendor.approve, Stage A5)", async () => {
     state.routes = { "GET /api/master/vendors/v1": () => ({ ...vendor(), active: false, status: "PENDING", materials: [] }), "POST /api/master/vendors/v1/status": () => ({}) };
-    const { unmount } = renderAs(<VendorDetail id="v1" />, ["vendor.view", "vendor.manage"], { orgWide: true });
-    expect(await screen.findByText(/Awaiting approval: purchase orders, goods receipts and direct bills/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    unmount();
-    renderAs(<VendorDetail id="v1" />, ["vendor.view", "vendor.manage", "purchase.approve"], { orgWide: true });
+    for (const persona of ["MANAGER_ONE_OUTLET", "ADMIN", "AREA_MANAGER_ORG"] as const) { // purchase.approve is not supplier approval
+      const { unmount } = renderAsRole(<VendorDetail id="v1" />, persona);
+      expect(await screen.findByText(/Awaiting approval: purchase orders, goods receipts and direct bills/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Approve" }), persona).toBeNull();
+      unmount();
+    }
+    renderAsRole(<VendorDetail id="v1" />, "OWNER");
     await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Approve Fresh Dairy?" })).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(posts()).toHaveLength(1));
@@ -769,7 +793,7 @@ describe("units", () => {
 
   it("invalid conversions are stopped before the API: same unit, zero factor, cross-kind without a material", async () => {
     state.routes = { "GET /api/master/units": () => units, "GET /api/master/unit-conversions": () => convs, "GET /api/master/materials": () => ({ items: [{ id: "mat1", sku: "RM-2", name: "Tomato", active: true, baseUnitId: "kg", baseUnit: { code: "kg" } }], nextCursor: null }), "POST /api/master/unit-conversions": () => ({}) };
-    renderAs(<UnitsScreen />, ["master.view", "master.manage"], { orgWide: true });
+    renderAs(<UnitsScreen />, ["master.view", "master.manage"]);
     await userEvent.click(await screen.findByRole("button", { name: /New conversion/ }));
     const d = await dialog();
     const submit = () => userEvent.click(within(d).getByRole("button", { name: "Add conversion" }));
@@ -796,7 +820,7 @@ describe("units", () => {
 
   it("unit edits send changed fields; the server's in-use rule is surfaced", async () => {
     state.routes = { "GET /api/master/units": () => units, "GET /api/master/unit-conversions": () => [], "GET /api/master/materials": () => ({ items: [], nextCursor: null }), "PATCH /api/master/units/kg": () => fail(422, "ValidationError", "A unit in use cannot change its code or kind (it would corrupt quantities)"), "POST /api/master/units": () => ({}) };
-    renderAs(<UnitsScreen />, ["master.view", "master.manage"], { orgWide: true });
+    renderAs(<UnitsScreen />, ["master.view", "master.manage"]);
     const table = await screen.findByRole("table", { name: "Units" });
     await userEvent.click(within((await within(table).findByText("kg")).closest("tr")!).getByRole("button", { name: "Edit" }));
     const d = await dialog();

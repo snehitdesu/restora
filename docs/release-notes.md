@@ -1,5 +1,30 @@
 # RESTORA release notes
 
+## Unreleased: Stage A security hardening (A1–A5), 2026-11-03
+
+Not a release and not a statement of production readiness: later Stage A steps are still open. Code-level changes only:
+no schema change, no migration.
+
+**Changed (who may do what).**
+- Only the Owner approves or re-activates suppliers, lifts a supplier blacklist, changes or sees supplier bank account,
+  IFSC, UPI and GSTIN, approves or retires recipe versions, switches batch production, and sees or downloads the whole
+  customer and loyalty lists. Admins and Area managers no longer do these.
+- Managers no longer create staff accounts, assign roles, issue set-up links, deactivate accounts or reset staff PINs
+  (this applies to every Manager until role templates exist). They keep the roster, shifts, attendance, leave decisions
+  and tasks, and these screens work again for them.
+- Managers (and counter staff) find a guest by the full phone number; the customer list, its search, segments and the
+  referral list are the Owner's.
+- Managers set this outlet's price and mark dishes sold out or not offered; base prices, tax and the menu structure stay
+  with the Owner / Admin.
+- In a restaurant with one outlet the Manager edits materials, units, suppliers (not their bank details) and recipe
+  drafts; with several outlets, only someone who covers every outlet (or an organization-wide role) does.
+
+**Added.** Staff dialogs offer only valid role / outlet combinations and show "This person will be able to…". The Team
+page lists access that does not work (for example a cashier with no outlet) with the fix. A draft recipe shows "awaiting
+Owner approval".
+
+**Fixed.** A Manager saving an outlet's phone or hours no longer fails because the outlet has a GSTIN.
+
 ## Unreleased: everything since 1.0.0-rc.1 (Groups 1-9), 2026-10-09
 
 Not tagged yet: it ships when the release checklist (`docs/release-checklist.md`) is done on the release candidate, in particular the external items

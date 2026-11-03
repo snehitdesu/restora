@@ -196,7 +196,7 @@ describe("importing a spreadsheet", () => {
 
   it("checks first (nothing is saved), lists what each line would do, then imports exactly that", async () => {
     state.routes = materialRoutes((c) => (c.body.commit ? checked({ committed: true, note: "Imported." }) : checked()));
-    renderAs(<MaterialsScreen />, ["master.manage", "master.view"] as never, { orgWide: true });
+    renderAs(<MaterialsScreen />, ["master.manage", "master.view"] as never);
     await userEvent.click(await screen.findByRole("button", { name: "Import" }));
     const dlg = await screen.findByRole("dialog", { name: "Import materials" });
     expect(within(dlg).getByRole("button", { name: "Check file" })).toBeDisabled(); // nothing pasted yet
@@ -221,7 +221,7 @@ describe("importing a spreadsheet", () => {
 
   it("a file with an error cannot be imported until it is fixed; editing the text drops the old check", async () => {
     state.routes = materialRoutes(() => checked({ counts: { create: 1, skip: 0, error: 1 }, note: "Fix the lines marked as errors, then check the file again.", rows: [{ line: 2, label: "Fine", action: "CREATE" }, { line: 3, label: "Broken", action: "ERROR", message: 'unit "nope" is not one of your units' }] }));
-    renderAs(<MaterialsScreen />, ["master.manage", "master.view"] as never, { orgWide: true });
+    renderAs(<MaterialsScreen />, ["master.manage", "master.view"] as never);
     await userEvent.click(await screen.findByRole("button", { name: "Import" }));
     const dlg = await screen.findByRole("dialog", { name: "Import materials" });
     fireEvent.change(within(dlg).getByLabelText(/Or paste the rows/), { target: { value: "Name,Unit\nFine,kg\nBroken,nope\n" } });
@@ -235,7 +235,7 @@ describe("importing a spreadsheet", () => {
 
   it("a file the server cannot read shows why; vendors and the template are offered; a login that cannot manage master data sees no button", async () => {
     state.routes = { "GET /api/master/vendors": () => ({ items: [], nextCursor: null }), "POST /api/master/import/vendors": () => fail(422, "ValidationError", "The file has a header but no rows") };
-    const v = renderAs(<VendorsScreen />, ["vendor.manage", "vendor.view"] as never, { orgWide: true });
+    const v = renderAs(<VendorsScreen />, ["vendor.manage", "vendor.view"] as never);
     await userEvent.click(await screen.findByRole("button", { name: "Import" }));
     const dlg = await screen.findByRole("dialog", { name: "Import vendors" });
     expect(within(dlg).getByRole("button", { name: "Download template" })).toBeInTheDocument();
@@ -245,7 +245,7 @@ describe("importing a spreadsheet", () => {
     v.unmount();
 
     state.routes = { "GET /api/master/materials": () => ({ items: [], nextCursor: null }), "GET /api/master/material-categories": () => [] };
-    renderAs(<MaterialsScreen />, ["master.view"] as never, { orgWide: true });
+    renderAs(<MaterialsScreen />, ["master.view"] as never);
     await screen.findByRole("table", { name: "Materials" });
     expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
@@ -276,7 +276,7 @@ describe("vendor contacts", () => {
       "PATCH /api/master/vendor-contacts/c1": () => contact({ role: "Finance" }),
       "DELETE /api/master/vendor-contacts/c1": () => { contacts = []; return { id: "c1" }; },
     };
-    renderAs(<VendorDetail id="v1" />, ["vendor.view", "vendor.manage", "master.view"] as never, { orgWide: true });
+    renderAs(<VendorDetail id="v1" />, ["vendor.view", "vendor.manage", "master.view"] as never);
     await userEvent.click(await screen.findByRole("button", { name: "Add contact" }));
     const dlg = await screen.findByRole("dialog", { name: "New contact" });
     await userEvent.type(within(dlg).getByLabelText(/Name/), "Rahul");

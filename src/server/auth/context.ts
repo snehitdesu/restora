@@ -31,13 +31,28 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
     include: { memberships: { where: { active: true } } },
   });
   if (!user || !user.active) throw new NotFoundError("User not found or inactive");
+  const outlets = await db.outlet.findMany({
+    where: { organizationId: user.organizationId },
+    select: { id: true, active: true },
+  });
+  return contextFromMemberships({ id: user.id, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin }, user.memberships, outlets);
+}
 
+/**
+ * The access context of a user from their active memberships and their organization's outlets: the pure part of
+ * buildAccessContext (no database), shared by it and by the tests that build screens from real roles (Stage A5).
+ */
+export function contextFromMemberships(
+  user: { id: string; organizationId: string; isSuperAdmin: boolean },
+  memberships: ReadonlyArray<{ role: string; outletId: string | null }>,
+  outlets: ReadonlyArray<{ id: string; active: boolean }>,
+): AccessContext {
   const orgRoles: string[] = [];
   const outletRoles: Record<string, string[]> = {};
   const outletIdSet = new Set<string>();
   const roleSet = new Set<string>();
 
-  for (const m of user.memberships) {
+  for (const m of memberships) {
     if (!isValidMembershipShape(m.role, m.outletId)) continue; // an org-wide outlet role or an outlet-scoped Owner/Admin grants nothing
     roleSet.add(m.role);
     if (m.outletId === null) {
@@ -50,10 +65,6 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
 
   const isOrgWide = user.isSuperAdmin || orgRoles.some((r) => ORG_WIDE_ROLES.includes(r as Role));
 
-  const outlets = await db.outlet.findMany({
-    where: { organizationId: user.organizationId },
-    select: { id: true, active: true },
-  });
   // Org-wide actors implicitly have access to every outlet in their org.
   const outletIds = isOrgWide ? outlets.map((o) => o.id) : [...outletIdSet];
 
