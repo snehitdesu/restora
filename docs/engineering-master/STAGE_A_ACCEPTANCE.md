@@ -130,6 +130,76 @@ Use a test build against a disposable database (never the live Coders' Cafe data
 | Cashier | Navigation / POS | No Team or staff administration; Reports shows only finance reports; Customers is the lookup; POS customer picker finds a guest by full phone |
 | Store or Kitchen | Navigation | Only their screens; no supplier, menu or staff administration actions |
 
+## Qualification after A6 (2026-11-03)
+
+**Status: Stage A is partially complete.** Everything below that says "verified" was actually run; PostgreSQL was not.
+
+### PostgreSQL: still blocked
+
+Checked on the development machine: `TEST_DATABASE_URL` unset; no `.env` with one; no PostgreSQL service, install
+(`C:\Program Files\PostgreSQL`), `psql` or `pg_ctl`; nothing listening on port 5432; no Docker; WSL present only as
+a stub (no distribution installed). Nothing was installed and `npm run test:pg` was not run (it would also regenerate
+the Prisma client for PostgreSQL). Minimum safe setup, either:
+
+1. **CI (recommended):** push `engineering/mega` to a branch the existing `.github/workflows/ci.yml` job `postgres`
+   runs on. It starts a disposable `postgres:16` service in a non-UTC TimeZone and runs migrate deploy, drift checks,
+   typecheck against the PostgreSQL client, the security / concurrency suites and the full suite. Needs the owner's
+   authorization to push (not given).
+2. **Local:** install PostgreSQL 16 (or Docker Desktop), create a role with `CREATEDB` and a FRESH empty database,
+   `export TEST_DATABASE_URL=postgresql://…/aharos_test`, `npm run test:pg`, then `npx prisma generate` to restore the
+   SQLite client (`docs/postgres.md`). Never point it at the live Coders' Cafe database or any database with data.
+
+Unverified until then: the 12 PostgreSQL-only tests, the whole Stage A suite on PostgreSQL, `RATE_LIMIT_STORE=database`
+for the lookup limit, concurrency, DECIMAL precision and the append-only triggers on PostgreSQL.
+
+### Role-based screen qualification: done by the agent on real screens (not a human tester)
+
+The Chrome extension was not connected, so the screens were driven with Playwright (headless Chromium) against a local
+`next start` of the current build on the isolated `prisma/e2e.db` (demo seed; one demo Accountant added to that
+throwaway database for the check). Sign-in through the real login page as Owner, Admin, Area manager, Manager (Central),
+Manager (Jubilee), Accountant, Cashier, Store, Kitchen and Captain; screenshots and page text reviewed.
+
+- Owner: Team with Add staff / Access / Password link / PIN / Invite / Deactivate; supplier Edit / Deactivate / Blacklist;
+  menu Edit / variants / modifiers / outlet price; recipe Make in batches / Archive; customer list; New outlet; reports
+  and the customer export (200).
+- Admin and Area manager: Team present; supplier edit but no approval (server: `vendor.approve` refused); no recipe
+  approval or batch switch; Customers shows the lookup, list and export refused (403).
+- Manager (two-outlet demo organization, so no shared-catalogue edits): Team "Not available"; supplier page read-only with
+  "restricted to the Owner"; outlet Set price / Sold out here / Stop offering here only; Roster with New shift; outlet
+  Edit without Deactivate; Customers lookup. Manager of Central gets 403 on Jubilee orders and the reverse.
+- Accountant: finance, purchasing (read), reports and exports; no staff, outlet settings, menu or recipe screens.
+- Cashier, Store, Kitchen, Captain: only their screens; staff, supplier approval and customer list refused.
+- Refusals read clearly ("Not available — Your role doesn't include access to this screen…"; the catalogue reason).
+- **Navigation probe:** every navigation entry each role is shown was opened (Owner 75, Admin 72, Area manager 72,
+  Managers 69, Store 33, Accountant 34, Kitchen 29, Cashier 28, Captain 17). Three entries opened onto a refused request
+  (BUG-18, fixed): Accountant › Menu engineering (also needs `recipe.view`), Cashier › Vendor payments and Kitchen ›
+  Procurement queue (asked for the supplier list without `vendor.view`). After the fix: no entry for any role opens onto
+  "Not available" or a 403.
+- Role changes on the next request were verified by the automated HTTP tests (T4j), not on screen.
+
+The human checklist above remains for the owner's sign-off (desktop app, the real counter workflow).
+
+### Open findings, classified
+
+| Finding | Classification | Basis |
+|---|---|---|
+| Desktop rate-limit counts are in memory and reset on app restart | Later-stage requirement | Stage A plan: "failed-login monitoring and persistent rate limits" is a later stage; `RATE_LIMIT_STORE=database` exists for hosted |
+| Customer profile by id stays readable with `customer.view`; exact phone numbers can be tried slowly | Approved design | D-39, D-40 |
+| Admin and Area manager hold `staff.manage` | Approved design (unchanged A1–A3 grant; D2 concerned the Manager) | D-33; role templates are a later stage |
+| Screens asking for data the role cannot read (BUG-18) | Usability concern, fixed | no permission boundary changed |
+
+### Results (this qualification)
+
+| Command | Exit | Result |
+|---|---|---|
+| `tsc --noEmit -p .` | 0 | clean |
+| `npm run lint` | 0 | no warnings or errors |
+| `vitest run` (tests/ui + Stage A suites + perimeter + sweep, 59 files) | 1, then 0 | 752 / 753 passed; the one failure was a test with an unrealistic permission set (`purchase.view` without `vendor.view`, which no role has), corrected; `tests/ui/backoffice.test.tsx` then 17 / 17 |
+| `npx next build` (local test build) | 0 | — |
+| Navigation probe, 10 roles | — | 3 problems before the fix, 0 after |
+| `npx playwright test` inventory-procurement, procurement-queue, analytics | 0 | 10 passed |
+| `npm run test:pg` | not run | blocked (above) |
+
 ## Rollback
 
 - Every step is its own commit; revert in reverse order (A6, A5 frontend, A5 backend, A4, A1–A3). No migration was

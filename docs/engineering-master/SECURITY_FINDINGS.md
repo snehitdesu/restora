@@ -98,6 +98,14 @@ Full record: `docs/engineering-master/STAGE_A_ACCEPTANCE.md` (cases T1–T6, res
   Admin and Area manager keep `staff.manage` (D2 removed it from the Manager only); the later stages listed in the
   acceptance record.
 
+## Stage A qualification after A6 (2026-11-03)
+
+Stage A is **partially complete**: PostgreSQL is still unverified (no PostgreSQL test database on the development machine;
+minimum safe setup in `STAGE_A_ACCEPTANCE.md`). Role-based screens were inspected by the agent on the real build
+(headless Chromium, 10 roles, isolated E2E database); every navigation entry now opens without a refused request
+(BUG-18 fixed, usability only). Open items classified there: desktop in-memory rate limits (later stage), customer
+lookup by id (approved, D-39/D-40), Admin / Area manager `staff.manage` (approved, D-33).
+
 ## SQLi / raw SQL (`$queryRawUnsafe` / `$executeRawUnsafe`)
 
 In `src/` (application):

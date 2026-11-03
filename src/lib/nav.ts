@@ -98,7 +98,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/finance/reconciliation", label: "Reconciliation", icon: "scale", permission: "finance.view", section: "Finance", description: "Daily and provider reconciliation" },
 
   { href: "/analytics", label: "Analytics", icon: "chart", anyOf: ["reports.view", "finance.view", "inventory.view", "purchase.view"], section: "Insights", description: "Sales, menu, stock and finance analytics with rule-based insights" },
-  { href: "/analytics/menu-engineering", label: "Menu engineering", icon: "star", permission: "reports.view", section: "Insights", description: "Stars, plow-horses, puzzles and dogs from real sales and costs" },
+  { href: "/analytics/menu-engineering", label: "Menu engineering", icon: "star", permission: "reports.view", anyOf: ["recipe.view"] /* the service also needs recipe.view */, section: "Insights", description: "Stars, plow-horses, puzzles and dogs from real sales and costs" },
   { href: "/analytics/prep-times", label: "Dish prep times", icon: "clock", permission: "kot.view", section: "Insights", description: "How long dishes really take, measured from the KDS" },
   { href: "/analytics/departments", label: "Department costing", icon: "factory", permission: "reports.view", section: "Insights", description: "Department P&L and daily costing" },
   // Shown only to holders of a permission some report needs (REPORT_NAV_PERMISSIONS), so it never opens empty.

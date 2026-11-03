@@ -24,6 +24,7 @@ import { CustomersScreen } from "@/features/backoffice/crm";
 import { LoyaltyScreen } from "@/features/backoffice/growthLoyalty";
 import { TeamScreen, AttendanceScreen, LeaveScreen, TasksScreen } from "@/features/backoffice/staff";
 import { RosterScreen } from "@/features/backoffice/staffOps";
+import { ProcurementQueueScreen } from "@/features/backoffice/procurementQueue";
 
 const router = { replace: vi.fn(), refresh: vi.fn(), push: vi.fn() };
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/" }));
@@ -89,6 +90,15 @@ describe("navigation matches what each person can open", () => {
       expect(nav(p).has("/staff"), p).toBe(false);
       for (const h of ["/staff/roster", "/staff/attendance", "/staff/leave"]) expect(nav(p).has(h), `${p} ${h}`).toBe(true);
     }
+  });
+
+  it("no navigation entry opens onto a refused request: menu engineering needs recipe.view too; a supplier lookup is only asked by someone who may read suppliers (Stage A qualification)", async () => {
+    expect(nav("ACCOUNTANT").has("/analytics/menu-engineering")).toBe(false); // reports.view without recipe.view
+    expect(nav("MANAGER_ONE_OUTLET").has("/analytics/menu-engineering")).toBe(true);
+    state.routes = { "GET /api/procurement/queue": () => ({ items: [], nextCursor: null, counts: {} }) };
+    renderAsRole(<ProcurementQueueScreen />, "KITCHEN");
+    await waitFor(() => expect(gets("/api/procurement/queue").length).toBeGreaterThan(0));
+    expect(gets("/api/master/vendors")).toHaveLength(0); // the kitchen raises indents but does not hold vendor.view
   });
 
   it("outlet structure, organization settings, setup and staff accounts are not on the Accountant's or the Manager's menu; the Owner has them (T4e, Stage A6)", () => {

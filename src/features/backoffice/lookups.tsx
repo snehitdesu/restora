@@ -41,8 +41,14 @@ export function useMaterials(enabled = true) {
   }, [stock.data, stock.loading, stock.error, stock.reload]);
   return viaStock ? fromStock : master;
 }
+/**
+ * The supplier list, only for someone the server lets read it (vendor.view). Screens that just label a supplier id
+ * (vendor payments, the procurement queue) are open to roles without it; they show the short reference instead of
+ * asking for a list that would be refused (Stage A qualification).
+ */
 export function useVendors(enabled = true) {
-  return useAll<VendorRow>(enabled ? "/api/master/vendors" : null);
+  const { can } = useShell();
+  return useAll<VendorRow>(enabled && can("vendor.view") ? "/api/master/vendors" : null);
 }
 export function useUnits(enabled = true) {
   return useQuery<UnitRow[]>(enabled ? "/api/master/units" : null);

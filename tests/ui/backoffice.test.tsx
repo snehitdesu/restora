@@ -297,13 +297,13 @@ describe("procurement (shared document infrastructure)", () => {
   it("offers only transitions that are legal for the status and held by the user", async () => {
     const po = { id: "po1", number: "PO-0001", status: "SUBMITTED", vendorId: "v1", outletId: OUT_A, expectedDate: null, subtotal: "100", tax: "5", total: "105", notes: null, approvedAt: null, createdAt: "2026-09-01T10:00:00Z", lines: [], receipts: [] };
     routes = { ...baseRoutes, "GET /api/procurement/purchase-orders/po1": () => po, "POST /api/procurement/purchase-orders/po1/transition": () => ({}) };
-    const { unmount } = renderAs(<PurchaseOrderDetail id="po1" />, ["purchase.view", "purchase.create"]);
+    const { unmount } = renderAs(<PurchaseOrderDetail id="po1" />, ["purchase.view", "purchase.create", "vendor.view"]); // every role with purchase.view also holds vendor.view (the supplier name needs it)
     await screen.findByText("FreshCo");
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument(); // needs purchase.approve
     expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument(); // not legal from SUBMITTED
     unmount();
 
-    renderAs(<PurchaseOrderDetail id="po1" />, ["purchase.view", "purchase.approve"]);
+    renderAs(<PurchaseOrderDetail id="po1" />, ["purchase.view", "purchase.approve", "vendor.view"]);
     await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0].body).toEqual({ to: "APPROVED" });
