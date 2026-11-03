@@ -210,27 +210,32 @@ describe("roles and staff administration", () => {
     for (const p of ["order.create", "payment.take", "payment.refund", "inventory.adjust", "staff.manage", "kot.update"] as const) expect(can(accountant, p, A)).toBe(false);
   });
 
-  it("a manager grants staff roles at their outlet only, never at or above their own rank, never to themselves", async () => {
+  // Stage A (D2, 2026-11-03): staff accounts and roles are the Owner's; a Manager grants nothing, at any rank or outlet.
+  it("a manager cannot create or grant staff at all; the owner creates staff with a one-time setup link", async () => {
     const mgrId = await user("MANAGER", A, "Boss");
     const mgr = await buildAccessContext(prisma, mgrId);
-    const created = await createStaff(mgr, { email: `acc-${RUN}@p6.test`, name: "New Accountant", role: "ACCOUNTANT", outletId: A });
-    expect(created.setup.token).toBeTruthy(); // one-time setup link, never a password
+    await expect(createStaff(mgr, { email: `acc-m-${RUN}@p6.test`, name: "Refused", role: "ACCOUNTANT", outletId: A })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(createStaff(mgr, { email: `m2-${RUN}@p6.test`, name: "Peer", role: "MANAGER", outletId: A })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(createStaff(mgr, { email: `o-${RUN}@p6.test`, name: "Owner?", role: "OWNER" })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(createStaff(mgr, { email: `b-${RUN}@p6.test`, name: "Elsewhere", role: "CAPTAIN", outletId: B })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(assignMembership(mgr, { userId: mgrId, role: "OWNER" })).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(setUserActive(mgr, mgrId, false)).rejects.toThrow(/your own access/);
-    await assignMembership(mgr, { userId: created.id, role: "CAPTAIN", outletId: A });
+    const owner = await buildAccessContext(prisma, await user("OWNER", null, "Owner"));
+    const created = await createStaff(owner, { email: `acc-${RUN}@p6.test`, name: "New Accountant", role: "ACCOUNTANT", outletId: A });
+    expect(created.setup.token).toBeTruthy(); // one-time setup link, never a password
+    await expect(assignMembership(mgr, { userId: created.id, role: "CAPTAIN", outletId: A })).rejects.toBeInstanceOf(ForbiddenError);
+    await assignMembership(owner, { userId: created.id, role: "CAPTAIN", outletId: A });
     const audit = await prisma.auditLog.findMany({ where: { organizationId: orgId, entityId: created.id } });
     expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(["CREATE", "PASSWORD_LINK"]));
   });
 
   it("a deactivated user cannot build a session context; reactivation restores it", async () => {
     const mgr = await buildAccessContext(prisma, await user("MANAGER", A, "Boss2"));
+    const owner = await buildAccessContext(prisma, await user("OWNER", null, "Owner2"));
     const staffId = await user("CASHIER", A, "Leaver");
-    await setUserActive(mgr, staffId, false);
+    await expect(setUserActive(mgr, staffId, false)).rejects.toBeInstanceOf(ForbiddenError); // Stage A (D2)
+    await setUserActive(owner, staffId, false);
     await expect(buildAccessContext(prisma, staffId)).rejects.toThrow(/inactive/);
-    await setUserActive(mgr, staffId, true);
+    await setUserActive(owner, staffId, true);
     expect((await buildAccessContext(prisma, staffId)).outletIds).toEqual([A]);
   });
 

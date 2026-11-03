@@ -2,13 +2,15 @@
  * Master-data administration: units (+ conversions), material categories,
  * materials, vendors (+ vendor-material links), outlets, floors and tables.
  *
- * Authority:
- *  - Org-wide data (units, categories, materials, vendors) needs master.manage /
- *    vendor.manage held by an ORG-WIDE role — an outlet manager cannot change
- *    data every outlet depends on.
+ * Authority (Stage A scope model, rbac.ts PERMISSION_SCOPE):
+ *  - The shared catalogue (units, categories, materials, vendors, vendor links) needs master.manage / vendor.manage in
+ *    catalogue scope: an organization-wide role, or the permission held at EVERY active outlet. A one-outlet
+ *    restaurant's Manager qualifies; a manager of one outlet among several does not change data the others use.
+ *  - Vendor activation and payment identity (bank account, IFSC, UPI, GSTIN) need vendor.approve (organization
+ *    administration): the classic fraud path is changing a payee and then paying it.
  *  - Outlets: create needs org.manage; contact details can be edited by the
- *    outlet's own manager (outlet.manage there); code / timezone / active need
- *    an org-wide role with outlet.manage (timezone moves business-day boundaries).
+ *    outlet's own manager (outlet.manage there); code / timezone / currency / active / GSTIN / invoice series need
+ *    outlet.structure (organization administration; timezone moves business-day boundaries).
  *  - Floors and tables: outlet.manage at that outlet. Table status: outlet.manage
  *    or order.modify there (front-of-house marks tables clean/available).
  *
@@ -30,10 +32,13 @@ import { isValidTimeZone } from "@/domain/time";
 import { D, money, qty as roundQty, type Decimalish } from "@/domain/money";
 import { textContains } from "@/server/db/search";
 
-export function assertOrgWide(ctx: AccessContext, permission: Permission) {
+/** The shared catalogue: master.manage / vendor.manage in catalogue scope (see the header). */
+export function assertCatalogue(ctx: AccessContext, permission: Extract<Permission, "master.manage" | "vendor.manage">) {
   assertCan(ctx, permission);
-  if (!ctx.isSuperAdmin && !ctx.isOrgWide) throw new ForbiddenError(`${permission} on organization-wide data needs an org-wide role`);
 }
+
+/** Supplier fields that identify who gets paid: changed only with vendor.approve. */
+const VENDOR_PAYMENT_FIELDS = ["bankAccount", "bankIfsc", "upiId", "gstin"] as const;
 
 async function unique<T>(fn: () => Promise<T>, message: string): Promise<T> {
   try {
@@ -64,7 +69,7 @@ const unitSchema = z.object({ code: z.string().trim().min(1).max(12), name: z.st
 
 export async function createUnit(ctx: AccessContext, input: z.input<typeof unitSchema>, db: Client = prisma) {
   const data = unitSchema.parse(input);
-  assertOrgWide(ctx, "master.manage");
+  assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
     const unit = await unique(() => tx.unit.create({ data: { organizationId: ctx.organizationId, ...data } }), `Unit code "${data.code}" already exists`);
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Unit", entityId: unit.id, after: data });
@@ -83,7 +88,7 @@ async function unitInUse(tx: Tx, unitId: string) {
 
 export async function updateUnit(ctx: AccessContext, unitId: string, patch: { code?: string; name?: string; kind?: string; active?: boolean }, db: Client = prisma) {
   const data = unitSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
-  assertOrgWide(ctx, "master.manage");
+  assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
     const unit = await loadOrg(await tx.unit.findUnique({ where: { id: unitId } }), ctx, "Unit");
     const structural = (data.code !== undefined && data.code !== unit.code) || (data.kind !== undefined && data.kind !== unit.kind);
@@ -105,7 +110,7 @@ const conversionSchema = z.object({ fromUnitId: z.string(), toUnitId: z.string()
 /** 1 fromUnit = factor × toUnit. Global conversions must stay within one unit kind. */
 export async function createUnitConversion(ctx: AccessContext, input: z.input<typeof conversionSchema>, db: Client = prisma) {
   const data = conversionSchema.parse(input);
-  assertOrgWide(ctx, "master.manage");
+  assertCatalogue(ctx, "master.manage");
   if (data.fromUnitId === data.toUnitId) throw new ValidationError("Conversion needs two different units");
   return runInTx(db, async (tx) => {
     const [from, to] = await Promise.all([tx.unit.findUnique({ where: { id: data.fromUnitId } }), tx.unit.findUnique({ where: { id: data.toUnitId } })]);
@@ -128,7 +133,7 @@ export async function createUnitConversion(ctx: AccessContext, input: z.input<ty
 
 export async function createMaterialCategory(ctx: AccessContext, input: { name: string; parentId?: string }, db: Client = prisma) {
   const data = z.object({ name: z.string().trim().min(1).max(80), parentId: z.string().optional() }).parse(input);
-  assertOrgWide(ctx, "master.manage");
+  assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
     if (data.parentId) await loadOrg(await tx.materialCategory.findUnique({ where: { id: data.parentId } }), ctx, "Parent category");
     const cat = await unique(() => tx.materialCategory.create({ data: { organizationId: ctx.organizationId, ...data } }), `Category "${data.name}" already exists`);
@@ -172,7 +177,7 @@ async function assertMaterialRefs(tx: Tx, ctx: AccessContext, d: { baseUnitId?: 
 
 export async function createMaterial(ctx: AccessContext, input: z.input<typeof materialInputSchema>, db: Client = prisma) {
   const data = materialInputSchema.parse(input);
-  assertOrgWide(ctx, "master.manage");
+  assertCatalogue(ctx, "master.manage");
   assertParLevel(data.reorderLevel, data.parLevel);
   return runInTx(db, async (tx) => {
     await assertMaterialRefs(tx, ctx, data);
@@ -187,7 +192,7 @@ export async function createMaterial(ctx: AccessContext, input: z.input<typeof m
 
 export async function updateMaterial(ctx: AccessContext, materialId: string, patch: Partial<z.input<typeof materialInputSchema>> & { active?: boolean }, db: Client = prisma) {
   const data = materialInputSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
-  assertOrgWide(ctx, "master.manage");
+  assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
     const m = await loadOrg(await tx.material.findUnique({ where: { id: materialId } }), ctx, "Material");
     if (data.baseUnitId && data.baseUnitId !== m.baseUnitId && (await tx.inventoryLedger.count({ where: { materialId } }))) {
@@ -264,7 +269,10 @@ function maskVendor<T extends { bankAccount: string | null; bankIfsc: string | n
  */
 export async function createVendor(ctx: AccessContext, input: z.input<typeof vendorInputSchema>, db: Client = prisma) {
   const data = vendorInputSchema.parse(input);
-  assertOrgWide(ctx, "vendor.manage");
+  assertCatalogue(ctx, "vendor.manage");
+  // Bank / IFSC / UPI are set by an approver. GSTIN may be recorded at creation: the vendor stays PENDING until an
+  // approver activates it, and changing it later needs vendor.approve (updateVendor).
+  if (data.bankAccount !== undefined || data.bankIfsc !== undefined || data.upiId !== undefined) assertCan(ctx, "vendor.approve");
   return runInTx(db, async (tx) => {
     const v = await unique(() => tx.vendor.create({ data: { organizationId: ctx.organizationId, ...data, creditLimit: money(data.creditLimit), status: "PENDING", active: false, createdById: ctx.userId === "system" ? null : ctx.userId } }), `Vendor "${data.name}" already exists`);
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Vendor", entityId: v.id, after: { name: data.name, gstin: data.gstin, category: data.category ?? null, natureOfSupply: data.natureOfSupply ?? null, status: "PENDING" } });
@@ -275,19 +283,22 @@ export async function createVendor(ctx: AccessContext, input: z.input<typeof ven
 const statusSchema = z.object({ status: VendorStatus.zod, reason: z.string().trim().max(300).optional() });
 
 /**
- * Move a vendor through VENDOR_STATUS_TRANSITIONS. Approving (-> ACTIVE) is the
- * purchase approval gate and needs purchase.approve held org-wide; the other
- * moves need vendor.manage org-wide. Blacklisting needs a reason. Paying dues
- * to an inactive or blacklisted vendor stays possible (money owed is owed).
+ * Move a vendor through VENDOR_STATUS_TRANSITIONS. Activating (-> ACTIVE, whether a
+ * new or an inactive vendor) and lifting a blacklist need vendor.approve: that is the
+ * gate before anyone can buy from, or pay, a vendor. Deactivating and blacklisting
+ * need vendor.manage (catalogue scope) and are safe in that direction. Blacklisting
+ * needs a reason. Paying dues to an inactive or blacklisted vendor stays possible.
  */
 export async function setVendorStatus(ctx: AccessContext, vendorId: string, input: z.input<typeof statusSchema>, db: Client = prisma) {
   const data = statusSchema.parse(input);
-  assertOrgWide(ctx, data.status === "ACTIVE" ? "purchase.approve" : "vendor.manage");
+  assertCatalogue(ctx, "vendor.manage");
+  if (data.status === "ACTIVE") assertCan(ctx, "vendor.approve");
   if (data.status === "BLACKLISTED" && (data.reason ?? "").length < 3) throw new ValidationError("Give a reason for blacklisting the vendor");
   return runInTx(db, async (tx) => {
     const v = await loadOrg(await tx.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
     const from: VendorStatus = VendorStatus.is(v.status) ? v.status : "ACTIVE";
     if (from === data.status) return v;
+    if (from === "BLACKLISTED") assertCan(ctx, "vendor.approve"); // lifting a blacklist
     assertTransition(VENDOR_STATUS_TRANSITIONS, from, data.status, "vendor status");
     const approving = data.status === "ACTIVE";
     const updated = await tx.vendor.update({
@@ -301,7 +312,12 @@ export async function setVendorStatus(ctx: AccessContext, vendorId: string, inpu
 
 export async function updateVendor(ctx: AccessContext, vendorId: string, patch: Partial<z.input<typeof vendorInputSchema>> & { active?: boolean }, db: Client = prisma) {
   const { active, ...data } = vendorInputSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
-  assertOrgWide(ctx, "vendor.manage");
+  assertCatalogue(ctx, "vendor.manage");
+  if (VENDOR_PAYMENT_FIELDS.some((f) => data[f] !== undefined)) {
+    // Compare with the stored values so re-sending an unchanged form never needs an approver.
+    const current = await loadOrg(await db.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
+    if (VENDOR_PAYMENT_FIELDS.some((f) => data[f] !== undefined && data[f] !== current[f])) assertCan(ctx, "vendor.approve");
+  }
   // The old activate / deactivate switch goes through the approval lifecycle.
   if (active !== undefined) {
     const current = await loadOrg(await db.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
@@ -327,7 +343,7 @@ const linkSchema = z.object({ vendorId: z.string(), materialId: z.string(), last
 /** Upsert a vendor-material link; `preferred` makes this the single preferred vendor for the material. */
 export async function linkVendorMaterial(ctx: AccessContext, input: z.input<typeof linkSchema>, db: Client = prisma) {
   const data = linkSchema.parse(input);
-  assertOrgWide(ctx, "vendor.manage");
+  assertCatalogue(ctx, "vendor.manage");
   return runInTx(db, async (tx) => {
     const vendor = await loadOrg(await tx.vendor.findUnique({ where: { id: data.vendorId } }), ctx, "Vendor");
     await loadOrg(await tx.material.findUnique({ where: { id: data.materialId } }), ctx, "Material");
@@ -407,7 +423,7 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.
   const structural = data.code !== undefined || data.timezone !== undefined || data.active !== undefined || data.currency !== undefined || data.gstin !== undefined || data.invoiceSeries !== undefined;
-  if (structural && !ctx.isSuperAdmin && !ctx.isOrgWide) throw new ForbiddenError("Changing an outlet's code, timezone, currency, status, GSTIN or invoice series needs an org-wide role");
+  if (structural) assertCan(ctx, "outlet.structure", outletId);
   return runInTx(db, async (tx) => {
     const o = await loadOrg(await tx.outlet.findUnique({ where: { id: outletId } }), ctx, "Outlet");
     const updated = await unique(() => tx.outlet.update({ where: { id: outletId }, data }), `Outlet code "${data.code}" already exists`);

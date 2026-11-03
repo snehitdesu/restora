@@ -57,7 +57,7 @@ export async function assignShift(ctx: AccessContext, input: z.input<typeof assi
     const shift = await tx.shift.findUnique({ where: { id: data.shiftId } });
     if (!shift || shift.organizationId !== ctx.organizationId) throw new NotFoundError("Shift not found");
     assertOutletAccess(ctx, shift.outletId);
-    assertCan(ctx, "staff.manage", shift.outletId);
+    assertCan(ctx, "staff.schedule", shift.outletId);
     const user = await tx.user.findUnique({ where: { id: data.userId }, select: { id: true, organizationId: true, name: true, active: true } });
     if (!user || user.organizationId !== ctx.organizationId) throw new NotFoundError("User not found");
     if (!user.active) throw new ValidationError(`${user.name} is not active`);
@@ -94,7 +94,7 @@ export async function unassignShift(ctx: AccessContext, assignmentId: string, db
     const a = await tx.shiftAssignment.findUnique({ where: { id: assignmentId }, include: { shift: { select: { name: true } } } });
     if (!a || a.organizationId !== ctx.organizationId) throw new NotFoundError("Roster entry not found");
     assertOutletAccess(ctx, a.outletId);
-    assertCan(ctx, "staff.manage", a.outletId);
+    assertCan(ctx, "staff.schedule", a.outletId);
     await tx.shiftAssignment.delete({ where: { id: a.id } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "ShiftAssignment", entityId: a.id, outletId: a.outletId, before: { shift: a.shift.name, userId: a.userId, date: a.date } });
     return { id: a.id, removed: true };
@@ -110,7 +110,7 @@ export type RosterView = { outletId: string; from: string; days: RosterDay[]; pe
 export async function roster(db: PrismaClient, ctx: AccessContext, input: z.input<typeof rosterSchema>): Promise<RosterView> {
   const q = rosterSchema.parse(input);
   assertOutletAccess(ctx, q.outletId);
-  assertCan(ctx, "staff.manage", q.outletId);
+  assertCan(ctx, "staff.schedule", q.outletId);
   const dates = Array.from({ length: q.days }, (_, i) => addDays(q.from, i));
   const [shifts, rows, leaves, members] = await Promise.all([
     db.shift.findMany({ where: { organizationId: ctx.organizationId, outletId: q.outletId }, orderBy: [{ startTime: "asc" }, { id: "asc" }] }),
@@ -305,7 +305,7 @@ export type HoursRow = { userId: string; name: string; days: number; shifts: num
  */
 export async function staffHours(db: PrismaClient, ctx: AccessContext, input: z.input<typeof hoursSchema>): Promise<{ rows: HoursRow[]; dailyHours: number; from: Date; to: Date }> {
   const f = hoursSchema.parse(input);
-  const ids = authorizedOutletIds(ctx, { outletId: f.outletId }, "staff.manage");
+  const ids = authorizedOutletIds(ctx, { outletId: f.outletId }, "staff.schedule");
   const records = await db.attendance.findMany({
     where: { organizationId: ctx.organizationId, outletId: { in: ids }, checkIn: { gte: f.from, lte: f.to } },
     select: { userId: true, outletId: true, checkIn: true, checkOut: true },

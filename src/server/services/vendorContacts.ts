@@ -7,7 +7,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
-import { assertOrgWide } from "@/server/services/masterData";
+import { assertCatalogue } from "@/server/services/masterData";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, runInTx } from "@/server/services/_workflow";
 
@@ -35,7 +35,7 @@ export async function listVendorContacts(db: typeof prisma, ctx: AccessContext, 
 
 export async function addVendorContact(ctx: AccessContext, vendorId: string, input: z.input<typeof contactSchema>, db: Client = prisma) {
   const data = contactSchema.parse(input);
-  assertOrgWide(ctx, "vendor.manage");
+  assertCatalogue(ctx, "vendor.manage");
   return runInTx(db, async (tx) => {
     await loadVendor(tx, ctx, vendorId);
     if ((await tx.vendorContact.count({ where: { vendorId } })) >= MAX_CONTACTS_PER_VENDOR) throw new ValidationError(`A vendor can have at most ${MAX_CONTACTS_PER_VENDOR} contacts`);
@@ -50,7 +50,7 @@ export async function addVendorContact(ctx: AccessContext, vendorId: string, inp
 
 export async function updateVendorContact(ctx: AccessContext, contactId: string, patch: Partial<z.input<typeof contactSchema>>, db: Client = prisma) {
   const data = contactSchema.partial().parse(patch);
-  assertOrgWide(ctx, "vendor.manage");
+  assertCatalogue(ctx, "vendor.manage");
   return runInTx(db, async (tx) => {
     const c = await tx.vendorContact.findUnique({ where: { id: contactId } });
     if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Contact not found");
@@ -62,7 +62,7 @@ export async function updateVendorContact(ctx: AccessContext, contactId: string,
 }
 
 export async function removeVendorContact(ctx: AccessContext, contactId: string, db: Client = prisma) {
-  assertOrgWide(ctx, "vendor.manage");
+  assertCatalogue(ctx, "vendor.manage");
   return runInTx(db, async (tx) => {
     const c = await tx.vendorContact.findUnique({ where: { id: contactId } });
     if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Contact not found");

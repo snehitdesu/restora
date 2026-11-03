@@ -109,11 +109,14 @@ describe("master reads", () => {
     await expect(listModifierGroups(prisma, storeA)).rejects.toBeInstanceOf(ForbiddenError); // STORE has no menu.view
   });
 
-  it("role matrix: staff managers only; grantable reflects authority", async () => {
+  // Stage A (D2): staff and role administration is the Owner's, so the Manager no longer reads the role matrix.
+  it("role matrix: staff administrators only; grantable reflects authority", async () => {
     await expect(Promise.resolve().then(() => roleMatrix(cashierA))).rejects.toBeInstanceOf(ForbiddenError);
-    const m = roleMatrix(mgrA);
+    await expect(Promise.resolve().then(() => roleMatrix(mgrA))).rejects.toBeInstanceOf(ForbiddenError);
+    const admin: AccessContext = { ...owner, userId: `admin-${RUN}`, roles: ["ADMIN"], orgRoles: ["ADMIN"] };
+    const m = roleMatrix(admin);
     expect(m.roles.find((r) => r.role === "CASHIER")?.grantable).toBe(true);
-    expect(m.roles.find((r) => r.role === "MANAGER")?.grantable).toBe(false); // peers cannot mint peers
+    expect(m.roles.find((r) => r.role === "ADMIN")?.grantable).toBe(false); // peers cannot mint peers
     expect(m.roles.find((r) => r.role === "OWNER")?.grantable).toBe(false);
     expect(roleMatrix(owner).roles.find((r) => r.role === "OWNER")?.grantable).toBe(true);
     expect(m.roles.some((r) => (r.role as string) === "SUPER_ADMIN")).toBe(false);

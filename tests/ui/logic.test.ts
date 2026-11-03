@@ -230,8 +230,10 @@ describe("permission-aware navigation", () => {
     expect(labels(["STORE"])).toEqual(expect.arrayContaining([...stock, ...purchasing]));
     expect(labels(["STORE"])).not.toContain("Vendor payments"); // no finance.view
 
-    expect(labels(["MANAGER"])).toEqual(expect.arrayContaining(["POS", "Reservations", ...stock, ...purchasing, "Staff", "Finance overview", "Reconciliation", "Exports", "Anomalies"]));
+    expect(labels(["MANAGER"])).toEqual(expect.arrayContaining(["POS", "Reservations", ...stock, ...purchasing, "Roster", "Attendance", "Leave", "Finance overview", "Reconciliation", "Exports", "Anomalies"]));
     expect(labels(["MANAGER"])).not.toContain("Audit log"); // no audit.view
+    expect(labels(["MANAGER"])).not.toContain("Staff"); // Stage A (D2): staff accounts and roles are the Owner's
+    expect(labels(["OWNER"])).toContain("Staff");
     expect(labels(["OWNER"])).toContain("Audit log");
   });
 

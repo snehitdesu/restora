@@ -130,23 +130,30 @@ describe("mobile read models over HTTP", () => {
 });
 
 describe("staff administration over HTTP", () => {
+  // Stage A (D2, 2026-11-03): staff accounts and roles are the Owner's. A Manager is refused even after a fresh
+  // password confirmation; the Owner goes through the same confirmation.
   it("needs password re-confirmation; no self-escalation; deactivation ends the session", async () => {
+    const owner = await session(orgId, "OWNER", null);
     const body = { email: `newcap-${RUN}@p6api.test`, name: "New Captain", role: "CAPTAIN", outletId: A };
-    const first = await call(Staff, "POST", "", { token: manager, body });
-    expect([first.status, first.json.error.code]).toEqual([403, "ReauthRequiredError"]);
     expect(await reauth(manager, "staff.manage")).toBe(200);
-    const created = await call(Staff, "POST", "", { token: manager, body });
+    expect((await call(Staff, "POST", "", { token: manager, body })).status).toBe(403);
+    const first = await call(Staff, "POST", "", { token: owner.token, body });
+    expect([first.status, first.json.error.code]).toEqual([403, "ReauthRequiredError"]);
+    expect(await reauth(owner.token, "staff.manage")).toBe(200);
+    const created = await call(Staff, "POST", "", { token: owner.token, body });
     expect(created.status).toBe(200);
     expect(JSON.stringify(created.json)).not.toMatch(/passwordHash/);
     expect((await call(Staff, "POST", "memberships", { token: manager, body: { userId: managerId, role: "OWNER" } })).status).toBe(403);
     expect((await call(Staff, "POST", "memberships", { token: manager, body: { userId: created.json.data.id, role: "MANAGER", outletId: A } })).status).toBe(403);
     expect((await call(Staff, "POST", "memberships", { token: manager, body: { userId: created.json.data.id, role: "CAPTAIN", outletId: B } })).status).toBe(403);
+    expect((await call(Staff, "POST", "memberships", { token: owner.token, body: { userId: owner.id, role: "ADMIN" } })).status).toBe(403); // no self-escalation
     expect((await call(Staff, "GET", "", { token: captain, query: { outletId: A } })).status).toBe(403);
 
     // Deactivating the captain revokes their session: the next request is 401.
-    expect((await call(Staff, "POST", `users/${captainId}/active`, { token: manager, body: { active: false } })).status).toBe(200);
+    expect((await call(Staff, "POST", `users/${captainId}/active`, { token: manager, body: { active: false } })).status).toBe(403);
+    expect((await call(Staff, "POST", `users/${captainId}/active`, { token: owner.token, body: { active: false } })).status).toBe(200);
     expect((await call(Mobile, "GET", "tables", { token: captain, query: { outletId: A } })).status).toBe(401);
-    expect((await call(Staff, "POST", `users/${captainId}/active`, { token: manager, body: { active: true } })).status).toBe(200);
+    expect((await call(Staff, "POST", `users/${captainId}/active`, { token: owner.token, body: { active: true } })).status).toBe(200);
     expect((await call(Mobile, "GET", "tables", { token: captain, query: { outletId: A } })).status).toBe(401); // old session stays revoked
   });
 });

@@ -17,7 +17,7 @@ import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { Station } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
-import { type AccessContext, ForbiddenError, NotFoundError, ValidationError, assertOutletAccess } from "@/server/db/scope";
+import { type AccessContext, NotFoundError, ValidationError, assertOutletAccess } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
@@ -28,9 +28,9 @@ import { D, money, num } from "@/domain/money";
 const price = z.number().nonnegative().max(1_000_000);
 const delta = z.number().min(-1_000_000).max(1_000_000);
 
+/** The organization's menu (items, base prices, tax, variants, modifiers): menu.manage is organization administration (rbac.ts PERMISSION_SCOPE). */
 function assertMenuManager(ctx: AccessContext) {
   assertCan(ctx, "menu.manage");
-  if (!ctx.isSuperAdmin && !ctx.isOrgWide) throw new ForbiddenError("The menu is organization-wide; changes need an org-wide role with menu.manage");
 }
 
 async function unique<T>(fn: () => Promise<T>, message: string): Promise<T> {
@@ -298,11 +298,16 @@ const overrideSchema = z.object({
   soldOut: z.boolean().optional(),
 });
 
-/** Set an outlet's price / offered / sold-out override for one item. */
+/**
+ * Set an outlet's price / offered / sold-out override for one item. The outlet's own price needs
+ * menu.price_override there; offered / sold-out needs menu.availability there (a request with both needs both).
+ */
 export async function setOutletMenuItem(ctx: AccessContext, input: z.input<typeof overrideSchema>, db: Client = prisma) {
   const data = overrideSchema.parse(input);
   assertOutletAccess(ctx, data.outletId);
-  assertCan(ctx, "menu.manage", data.outletId);
+  const availability = data.active !== undefined || data.soldOut !== undefined;
+  if (data.price !== undefined || !availability) assertCan(ctx, "menu.price_override", data.outletId);
+  if (availability) assertCan(ctx, "menu.availability", data.outletId);
   let changed = false;
   return runInTx(db, async (tx) => {
     const outlet = await tx.outlet.findUnique({ where: { id: data.outletId }, select: { organizationId: true } });

@@ -25,6 +25,12 @@ export type AccessContext = {
   /** Owners/admins/area managers with organization-wide reach. */
   isOrgWide: boolean;
   isSuperAdmin: boolean;
+  /**
+   * Active outlets of the organization (set by buildAccessContext). The shared catalogue (materials, units,
+   * suppliers, recipes) may be changed by a user who holds the permission at every one of them (rbac.ts). When
+   * absent, as in hand-built contexts, only an organization-wide role qualifies.
+   */
+  orgOutletIds?: string[];
 };
 
 /** where-clause fragment restricting to the caller's organization. */

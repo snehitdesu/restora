@@ -23,7 +23,7 @@ import { Role, Priority, AttendanceStatus, type Role as RoleT, type TaskStatus a
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError, ForbiddenError } from "@/server/db/scope";
 import { assertCan, can } from "@/server/auth/rbac";
-import { ORG_WIDE_ROLES } from "@/server/auth/context";
+import { ORG_WIDE_ROLES, isValidMembershipShape } from "@/server/auth/context";
 import { TASK_TRANSITIONS } from "@/constants/enums";
 import { writeAudit } from "@/server/audit/log";
 import { hashPassword } from "@/server/auth/password";
@@ -47,11 +47,22 @@ function actor(ctx: AccessContext): string | null {
   return ctx.userId === "system" ? null : ctx.userId;
 }
 
-/** The actor's highest rank that applies at `outletId` (or anywhere, if omitted). */
+/**
+ * The actor's highest rank that applies at `outletId`. For an organization-wide grant (null) only organization-wide
+ * roles count: an outlet role, however senior, never ranks an organization-wide grant (Stage A, A-D2).
+ */
 function actorRank(ctx: AccessContext, outletId?: string | null): number {
   if (ctx.isSuperAdmin) return ROLE_RANK.SUPER_ADMIN;
-  const roles = outletId ? [...ctx.orgRoles, ...(ctx.outletRoles[outletId] ?? [])] : ctx.orgRoles.length ? ctx.orgRoles : ctx.roles;
+  const roles = outletId ? [...ctx.orgRoles, ...(ctx.outletRoles[outletId] ?? [])] : outletId === null ? ctx.orgRoles : ctx.orgRoles.length ? ctx.orgRoles : ctx.roles;
   return Math.max(0, ...roles.map(rank));
+}
+
+/** Refuse an assignment with an invalid shape: Owner/Admin limited to an outlet, or an outlet role organization-wide. */
+function assertValidShape(role: RoleT, outletId: string | null) {
+  if (isValidMembershipShape(role, outletId)) return;
+  const label = role.charAt(0) + role.slice(1).toLowerCase().replace(/_/g, " ");
+  if (outletId === null) throw new ValidationError(`${label} works at an outlet: choose the outlet`, { fieldErrors: { outletId: [`${label} works at an outlet: choose the outlet`] } });
+  throw new ValidationError(`${label} is an organization-wide role and cannot be limited to one outlet`, { fieldErrors: { outletId: [`${label} is an organization-wide role`] } });
 }
 
 /** May the actor give/take `role` at `outletId` (null = org-wide membership)? */
@@ -122,6 +133,7 @@ export async function createStaff(ctx: AccessContext, input: z.input<typeof crea
   const data = createStaffSchema.parse(input);
   return runInTx(db, async (tx) => {
     assertCanGrant(ctx, data.role, data.outletId ?? null);
+    assertValidShape(data.role, data.outletId ?? null);
     if (data.outletId) await assertOutletInOrg(tx, ctx, data.outletId);
     const email = data.email.toLowerCase();
     if (await tx.user.findUnique({ where: { email } })) throw new ValidationError("A user with this email already exists");
@@ -162,9 +174,10 @@ export async function assignMembership(ctx: AccessContext, input: z.input<typeof
     const outletId = data.outletId ?? null;
     assertCanGrant(ctx, data.role, outletId);
     if (outletId) await assertOutletInOrg(tx, ctx, outletId);
-    const user = await loadOrgUser(tx, ctx, data.userId);
+    const user = await loadOrgUser(tx, ctx, data.userId); // another organization's user is "not found" before anything else is said
     if (user.id === ctx.userId) throw new ForbiddenError("You cannot change your own access");
     if (user.isSuperAdmin && !ctx.isSuperAdmin) throw new ForbiddenError("Cannot manage a super admin");
+    assertValidShape(data.role, outletId);
     // Nullable outletId cannot be used in Prisma's compound-unique upsert, so
     // find-then-create/update handles both org-wide (null) and outlet roles.
     const existing = await tx.membership.findFirst({ where: { userId: data.userId, outletId, role: data.role } });
@@ -217,7 +230,7 @@ export async function setUserActive(ctx: AccessContext, userId: string, active: 
 /** Staff visible to the actor: members of their accessible outlets (org-wide actors see everyone). */
 export async function listStaff(db: PrismaClient, ctx: AccessContext, filter: { outletId?: string; take?: number; cursor?: string } = {}) {
   if (filter.outletId) assertOutletAccess(ctx, filter.outletId);
-  assertCan(ctx, "staff.manage", filter.outletId);
+  assertCan(ctx, "staff.schedule", filter.outletId); // a read-only team list for scheduling (Stage A)
   const outletFilter = filter.outletId ? [filter.outletId] : ctx.isOrgWide || ctx.isSuperAdmin ? undefined : ctx.outletIds;
   const take = Math.min(filter.take ?? 50, 200);
   const rows = await db.user.findMany({
@@ -239,7 +252,7 @@ export async function checkIn(ctx: AccessContext, input: { outletId: string; use
   const targetUser = data.userId ?? ctx.userId;
   assertOutletAccess(ctx, data.outletId);
   // Checking in someone else requires staff.manage at that outlet.
-  if (targetUser !== ctx.userId) assertCan(ctx, "staff.manage", data.outletId);
+  if (targetUser !== ctx.userId) assertCan(ctx, "staff.schedule", data.outletId);
   return runInTx(db, async (tx) => {
     await assertOutletInOrg(tx, ctx, data.outletId);
     const user = await loadOrgUser(tx, ctx, targetUser);
@@ -258,7 +271,7 @@ export async function checkOut(ctx: AccessContext, attendanceId: string, db: Cli
     const att = await tx.attendance.findUnique({ where: { id: attendanceId } });
     if (!att || att.organizationId !== ctx.organizationId) throw new NotFoundError("Attendance not found");
     assertOutletAccess(ctx, att.outletId);
-    if (att.userId !== ctx.userId) assertCan(ctx, "staff.manage", att.outletId);
+    if (att.userId !== ctx.userId) assertCan(ctx, "staff.schedule", att.outletId);
     if (att.checkOut) throw new ValidationError("Already checked out");
     const updated = await tx.attendance.update({ where: { id: attendanceId }, data: { checkOut: new Date() } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Attendance", entityId: attendanceId, outletId: att.outletId, after: { checkOut: updated.checkOut } });
@@ -275,7 +288,7 @@ export async function correctAttendance(ctx: AccessContext, attendanceId: string
     const att = await tx.attendance.findUnique({ where: { id: attendanceId } });
     if (!att || att.organizationId !== ctx.organizationId) throw new NotFoundError("Attendance not found");
     assertOutletAccess(ctx, att.outletId);
-    assertCan(ctx, "staff.manage", att.outletId);
+    assertCan(ctx, "staff.schedule", att.outletId);
     if (att.userId === ctx.userId) throw new ForbiddenError("You cannot correct your own attendance");
     const inAt = data.checkIn ?? att.checkIn;
     const outAt = data.checkOut ?? att.checkOut;
@@ -296,7 +309,7 @@ const shiftSchema = z.object({ outletId: z.string(), name: z.string().min(1), st
 export async function createShift(ctx: AccessContext, input: z.input<typeof shiftSchema>, db: Client = prisma) {
   const data = shiftSchema.parse(input);
   assertOutletAccess(ctx, data.outletId);
-  assertCan(ctx, "staff.manage", data.outletId);
+  assertCan(ctx, "staff.schedule", data.outletId);
   if (data.startTime === data.endTime) throw new ValidationError("Shift start and end cannot be equal");
   return runInTx(db, async (tx) => {
     await assertOutletInOrg(tx, ctx, data.outletId);
@@ -334,7 +347,7 @@ async function setLeaveStatus(ctx: AccessContext, leaveId: string, status: "APPR
     const leave = await tx.leaveRequest.findUnique({ where: { id: leaveId } });
     if (!leave || leave.organizationId !== ctx.organizationId) throw new NotFoundError("Leave request not found");
     assertOutletAccess(ctx, leave.outletId);
-    assertCan(ctx, "staff.manage", leave.outletId);
+    assertCan(ctx, "staff.schedule", leave.outletId);
     if (leave.userId === ctx.userId) throw new ForbiddenError("You cannot decide your own leave request");
     if (leave.status !== "PENDING") throw new ValidationError(`Leave request is already ${leave.status}`);
     const updated = await tx.leaveRequest.update({ where: { id: leaveId }, data: { status, approvedById: actor(ctx) } });

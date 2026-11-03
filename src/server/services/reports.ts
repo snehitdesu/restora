@@ -660,7 +660,7 @@ export const REPORTS: Record<string, AnyReport> = {
     ]),
 
   CUSTOMERS: define({
-    id: "CUSTOMERS", title: "Customers", permission: "customer.view", maxRows: 10000, aggregate: false,
+    id: "CUSTOMERS", title: "Customers", permission: "customer.export", maxRows: 10000, aggregate: false,
     schema: baseFilter.refine(rangeOk, RANGE_MSG), // from/to = activity window for order stats
     run: async ({ db, ctx, f, limit, offset }) => {
       const ids = authorizedOutletIds(ctx, { outletId: f.outletId }, "customer.view");
@@ -687,7 +687,7 @@ export const REPORTS: Record<string, AnyReport> = {
     ]),
 
   LOYALTY: define({
-    id: "LOYALTY", title: "Loyalty", permission: "customer.view", maxRows: 10000, aggregate: false,
+    id: "LOYALTY", title: "Loyalty", permission: "customer.export", maxRows: 10000, aggregate: false,
     schema: baseFilter.refine(rangeOk, RANGE_MSG), // from/to = window for earned/redeemed; balance is all-time
     run: async ({ db, ctx, f, limit, offset }) => {
       const ids = authorizedOutletIds(ctx, { outletId: f.outletId }, "customer.view");
@@ -866,7 +866,7 @@ export const REPORTS: Record<string, AnyReport> = {
 
   // Proposal p. 17: overtime and hours feeding payroll. Hours per person from the attendance records.
   STAFF_HOURS: define({
-    id: "STAFF_HOURS", title: "Staff hours and overtime", permission: "staff.manage", maxRows: 2000, aggregate: true,
+    id: "STAFF_HOURS", title: "Staff hours and overtime", permission: "staff.schedule", maxRows: 2000, aggregate: true,
     schema: baseFilter.extend({ dailyHours: z.coerce.number().min(1).max(24).default(8) }).refine(rangeOk, RANGE_MSG),
     run: async ({ db, ctx, f, ...w }) => windowed((await staffHours(db, ctx, { outletId: f.outletId, from: f.from ?? new Date(0), to: f.to ?? new Date(), dailyHours: f.dailyHours })).rows, w),
   })([

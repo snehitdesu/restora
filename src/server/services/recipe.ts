@@ -21,7 +21,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { RECIPE_VERSION_TRANSITIONS, RecipeComponentType, RecipeOutputType, canTransition, type RecipeStatus } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
-import { type AccessContext, ValidationError, NotFoundError, ForbiddenError, assertOutletAccess } from "@/server/db/scope";
+import { type AccessContext, ValidationError, NotFoundError, assertOutletAccess } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { runInTx } from "@/server/services/_workflow";
@@ -243,9 +243,13 @@ export async function assertNoCycleOnAdd(db: Client, ctx: AccessContext, parentR
 // versions are immutable history that past consumption was computed from.
 // ------------------------------------------------------------
 
-function assertOrgWide(ctx: AccessContext, permission: "recipe.manage" | "recipe.approve") {
+/**
+ * Recipes are shared by every outlet. recipe.manage (drafts, versions, lines) follows the catalogue scope: an
+ * organization-wide role, or the permission at every active outlet. recipe.approve (making a version the production
+ * recipe, or retiring one) is organization administration: the Owner approves what the Manager drafts (Stage A, D1).
+ */
+function assertRecipeAuthority(ctx: AccessContext, permission: "recipe.manage" | "recipe.approve") {
   assertCan(ctx, permission);
-  if (!ctx.isSuperAdmin && !ctx.isOrgWide) throw new ForbiddenError(`Recipes are organization-wide; ${permission} needs an org-wide role`);
 }
 
 function actor(ctx: AccessContext): string | null {
@@ -319,7 +323,7 @@ const createRecipeSchema = z.object({
 /** Create a recipe with version 1 as a DRAFT (optionally with lines). */
 export async function createRecipe(ctx: AccessContext, input: Omit<z.input<typeof createRecipeSchema>, "lines"> & { lines?: RecipeLineInput[] }, db: Client = prisma) {
   const data = createRecipeSchema.parse(input);
-  assertOrgWide(ctx, "recipe.manage");
+  assertRecipeAuthority(ctx, "recipe.manage");
   return runInTx(db, async (tx) => {
     if (data.outputType === "MENU_ITEM") {
       if (!data.menuItemId || data.outputMaterialId) throw new ValidationError("MENU_ITEM recipes need menuItemId (and no outputMaterialId)");
@@ -350,7 +354,9 @@ export async function createRecipe(ctx: AccessContext, input: Omit<z.input<typeo
  */
 export async function setRecipeStocked(ctx: AccessContext, recipeId: string, stocked: boolean, db: Client = prisma) {
   z.boolean().parse(stocked);
-  assertOrgWide(ctx, "recipe.manage");
+  // Whether a sub-recipe is produced in batches and held as stock changes how stock is consumed, and the flag is not
+  // versioned or approved: it stays with the approver (the Owner), like approving a version (Stage A, D1).
+  assertRecipeAuthority(ctx, "recipe.approve");
   return runInTx(db, async (tx) => {
     const recipe = await loadRecipe(tx, ctx, recipeId);
     if (recipe.outputType !== "SUB_RECIPE" || !recipe.outputMaterialId) throw new ValidationError("Only sub-recipes can be held as prepared stock");
@@ -382,7 +388,7 @@ const versionSchema = z.object({
 /** Start a new DRAFT version (next number), copying lines/yield from an existing version. */
 export async function createRecipeVersion(ctx: AccessContext, recipeId: string, input: z.input<typeof versionSchema> = {}, db: Client = prisma) {
   const data = versionSchema.parse(input);
-  assertOrgWide(ctx, "recipe.manage");
+  assertRecipeAuthority(ctx, "recipe.manage");
   return runInTx(db, async (tx) => {
     await loadRecipe(tx, ctx, recipeId);
     const draft = await tx.recipeVersion.findFirst({ where: { recipeId, status: "DRAFT" } });
@@ -416,7 +422,7 @@ export async function createRecipeVersion(ctx: AccessContext, recipeId: string, 
 
 export async function updateRecipeVersion(ctx: AccessContext, versionId: string, patch: Omit<z.input<typeof versionSchema>, "copyFromVersionId">, db: Client = prisma) {
   const data = versionSchema.omit({ copyFromVersionId: true }).parse(patch);
-  assertOrgWide(ctx, "recipe.manage");
+  assertRecipeAuthority(ctx, "recipe.manage");
   return runInTx(db, async (tx) => {
     const v = await loadDraft(tx, ctx, versionId);
     const updated = await tx.recipeVersion.update({
@@ -429,7 +435,7 @@ export async function updateRecipeVersion(ctx: AccessContext, versionId: string,
 }
 
 export async function addRecipeLine(ctx: AccessContext, versionId: string, input: RecipeLineInput, db: Client = prisma) {
-  assertOrgWide(ctx, "recipe.manage");
+  assertRecipeAuthority(ctx, "recipe.manage");
   return runInTx(db, async (tx) => {
     const v = await loadDraft(tx, ctx, versionId);
     const line = await insertLine(tx, ctx, v, input);
@@ -439,7 +445,7 @@ export async function addRecipeLine(ctx: AccessContext, versionId: string, input
 }
 
 export async function removeRecipeLine(ctx: AccessContext, lineId: string, db: Client = prisma) {
-  assertOrgWide(ctx, "recipe.manage");
+  assertRecipeAuthority(ctx, "recipe.manage");
   return runInTx(db, async (tx) => {
     const line = await tx.recipeLine.findUnique({ where: { id: lineId } });
     if (!line || line.organizationId !== ctx.organizationId) throw new NotFoundError("Recipe line not found");
@@ -459,7 +465,7 @@ export async function removeRecipeLine(ctx: AccessContext, lineId: string, db: C
  * quantities must first be confirmed (updateRecipeVersion { estimated: false }).
  */
 export async function approveRecipeVersion(ctx: AccessContext, recipeVersionId: string, db: Client = prisma) {
-  assertOrgWide(ctx, "recipe.approve");
+  assertRecipeAuthority(ctx, "recipe.approve");
   return runInTx(db, async (tx) => {
     const version = await loadDraft(tx, ctx, recipeVersionId);
     if (version.estimated) {
@@ -474,17 +480,22 @@ export async function approveRecipeVersion(ctx: AccessContext, recipeVersionId: 
     }
     await explodeRecipe(tx, ctx, recipeVersionId, version.yieldQty); // runtime cycle/unit validation
     const updated = await tx.recipeVersion.update({ where: { id: recipeVersionId }, data: { status: "APPROVED", approvedById: actor(ctx), approvedAt: new Date() } });
-    await writeAudit(tx, ctx, { action: "APPROVE", entityType: "RecipeVersion", entityId: recipeVersionId, before: { status: "DRAFT" }, after: { status: "APPROVED", effectiveFrom: version.effectiveFrom } });
+    // Both people on the record: who drafted the version (requested) and who approved it (the audit actor).
+    await writeAudit(tx, ctx, { action: "APPROVE", entityType: "RecipeVersion", entityId: recipeVersionId, before: { status: "DRAFT" }, after: { status: "APPROVED", effectiveFrom: version.effectiveFrom, requestedById: version.createdById, approvedById: actor(ctx) } });
     return updated;
   });
 }
 
-/** Retire an APPROVED (or abandon a DRAFT) version. History rows are kept, never deleted. */
+/**
+ * Retire an APPROVED (or abandon a DRAFT) version. History rows are kept, never deleted. Discarding a draft is part of
+ * drafting (recipe.manage); retiring a production version is the approver's call (recipe.approve).
+ */
 export async function archiveRecipeVersion(ctx: AccessContext, recipeVersionId: string, db: Client = prisma) {
-  assertOrgWide(ctx, "recipe.approve");
+  assertRecipeAuthority(ctx, "recipe.manage");
   return runInTx(db, async (tx) => {
     const v = await tx.recipeVersion.findUnique({ where: { id: recipeVersionId } });
     if (!v || v.organizationId !== ctx.organizationId) throw new NotFoundError("Recipe version not found");
+    if (v.status !== "DRAFT") assertRecipeAuthority(ctx, "recipe.approve");
     if (!canTransition(RECIPE_VERSION_TRANSITIONS, v.status as RecipeStatus, "ARCHIVED")) throw new ValidationError("Version is already archived");
     const updated = await tx.recipeVersion.update({ where: { id: recipeVersionId }, data: { status: "ARCHIVED" } });
     await writeAudit(tx, ctx, { action: "RECIPE_CHANGE", entityType: "RecipeVersion", entityId: recipeVersionId, before: { status: v.status }, after: { status: "ARCHIVED" } });

@@ -203,8 +203,8 @@ const attendanceQ = pageInput.merge(range).extend({ outletId: z.string().optiona
 /** staff.manage sees the outlet's attendance; anyone can see their own (userId = self). */
 export async function listAttendance(db: PrismaClient, ctx: AccessContext, input: z.input<typeof attendanceQ>) {
   const f = attendanceQ.parse(input);
-  const selfOnly = f.userId === ctx.userId && !can(ctx, "staff.manage", f.outletId);
-  const ids = selfOnly ? (f.outletId ? (assertOutletAccess(ctx, f.outletId), [f.outletId]) : ctx.outletIds) : authorizedOutletIds(ctx, { outletId: f.outletId }, "staff.manage");
+  const selfOnly = f.userId === ctx.userId && !can(ctx, "staff.schedule", f.outletId);
+  const ids = selfOnly ? (f.outletId ? (assertOutletAccess(ctx, f.outletId), [f.outletId]) : ctx.outletIds) : authorizedOutletIds(ctx, { outletId: f.outletId }, "staff.schedule");
   const rows = await db.attendance.findMany({
     where: { organizationId: ctx.organizationId, outletId: { in: ids }, ...(f.userId ? { userId: f.userId } : {}), ...(between(f) ? { checkIn: between(f) } : {}) },
     orderBy: [{ checkIn: "desc" }, { id: "desc" }],
@@ -220,8 +220,8 @@ const leaveQ = pageInput.extend({ outletId: z.string().optional(), status: z.enu
 
 export async function listLeave(db: PrismaClient, ctx: AccessContext, input: z.input<typeof leaveQ>) {
   const f = leaveQ.parse(input);
-  const selfOnly = f.userId === ctx.userId && !can(ctx, "staff.manage", f.outletId);
-  const ids = selfOnly ? (f.outletId ? (assertOutletAccess(ctx, f.outletId), [f.outletId]) : ctx.outletIds) : authorizedOutletIds(ctx, { outletId: f.outletId }, "staff.manage");
+  const selfOnly = f.userId === ctx.userId && !can(ctx, "staff.schedule", f.outletId);
+  const ids = selfOnly ? (f.outletId ? (assertOutletAccess(ctx, f.outletId), [f.outletId]) : ctx.outletIds) : authorizedOutletIds(ctx, { outletId: f.outletId }, "staff.schedule");
   const rows = await db.leaveRequest.findMany({
     where: { organizationId: ctx.organizationId, outletId: { in: ids }, ...(f.status ? { status: f.status } : {}), ...(f.userId ? { userId: f.userId } : {}) },
     orderBy: ORDER,

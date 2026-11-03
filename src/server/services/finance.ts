@@ -17,7 +17,7 @@ import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { PaymentMethod, PettyCashType, ReconciliationStatus } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
-import { type AccessContext, assertOutletAccess, ForbiddenError, ValidationError, NotFoundError } from "@/server/db/scope";
+import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError } from "@/server/db/scope";
 import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan } from "@/server/auth/rbac";
@@ -60,10 +60,9 @@ export async function listExpenseCategories(db: PrismaClient, ctx: AccessContext
 
 const categorySchema = z.object({ name: z.string().trim().min(2).max(40) }).strict();
 
-/** Categories are organization-wide: managed by an org-wide role holding expense.manage. */
+/** Categories are organization configuration: expense.configure (organization administration, rbac.ts PERMISSION_SCOPE). */
 function assertCategoryManager(ctx: AccessContext) {
-  assertCan(ctx, "expense.manage");
-  if (!ctx.isOrgWide && !ctx.isSuperAdmin) throw new ForbiddenError("Expense categories are organization-wide; changes need an org-wide role");
+  assertCan(ctx, "expense.configure");
 }
 
 export async function createExpenseCategory(ctx: AccessContext, input: z.input<typeof categorySchema>, db: Client = prisma) {

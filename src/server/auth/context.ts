@@ -9,6 +9,20 @@ import type { AccessContext } from "@/server/db/scope";
 import { NotFoundError } from "@/server/db/scope";
 
 export const ORG_WIDE_ROLES: Role[] = ["SUPER_ADMIN", "OWNER", "ADMIN", "AREA_MANAGER"];
+/** Roles that only exist organization-wide: never limited to one outlet. */
+export const ORG_ONLY_ROLES: Role[] = ["SUPER_ADMIN", "OWNER", "ADMIN"];
+/** Roles that only exist at an outlet: an organization-wide assignment of one is invalid. */
+export const OUTLET_ROLES: Role[] = ["MANAGER", "STORE", "KITCHEN", "CAPTAIN", "CASHIER", "ACCOUNTANT"];
+
+/**
+ * Is this membership shaped validly? Owner and Admin are organization-wide; outlet roles name an outlet; Area manager
+ * may be either (Stage A, A-D1 / A-D2). The API refuses invalid shapes (staff.ts); a legacy invalid row grants nothing
+ * and is listed for the Owner (adminQueries.listAssignmentIssues).
+ */
+export function isValidMembershipShape(role: string, outletId: string | null): boolean {
+  if (outletId === null) return !OUTLET_ROLES.includes(role as Role);
+  return !ORG_ONLY_ROLES.includes(role as Role);
+}
 
 /** Also usable inside a transaction (an approver's authority is re-read in the acting service's own transaction). */
 export async function buildAccessContext(db: PrismaClient | Prisma.TransactionClient, userId: string): Promise<AccessContext> {
@@ -24,6 +38,7 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
   const roleSet = new Set<string>();
 
   for (const m of user.memberships) {
+    if (!isValidMembershipShape(m.role, m.outletId)) continue; // an org-wide outlet role or an outlet-scoped Owner/Admin grants nothing
     roleSet.add(m.role);
     if (m.outletId === null) {
       orgRoles.push(m.role);
@@ -35,15 +50,12 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
 
   const isOrgWide = user.isSuperAdmin || orgRoles.some((r) => ORG_WIDE_ROLES.includes(r as Role));
 
-  let outletIds = [...outletIdSet];
-  if (isOrgWide) {
-    // Org-wide actors implicitly have access to every outlet in their org.
-    const outlets = await db.outlet.findMany({
-      where: { organizationId: user.organizationId },
-      select: { id: true },
-    });
-    outletIds = outlets.map((o) => o.id);
-  }
+  const outlets = await db.outlet.findMany({
+    where: { organizationId: user.organizationId },
+    select: { id: true, active: true },
+  });
+  // Org-wide actors implicitly have access to every outlet in their org.
+  const outletIds = isOrgWide ? outlets.map((o) => o.id) : [...outletIdSet];
 
   return {
     userId: user.id,
@@ -54,6 +66,7 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
     orgRoles,
     isOrgWide,
     isSuperAdmin: user.isSuperAdmin,
+    orgOutletIds: outlets.filter((o) => o.active).map((o) => o.id),
   };
 }
 

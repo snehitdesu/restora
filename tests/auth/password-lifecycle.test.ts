@@ -88,7 +88,9 @@ describe("password policy", () => {
 
 describe("staff setup link", () => {
   it("createStaff issues a hashed, single-use, expiring SETUP token tied to the new user", async () => {
-    const created = await createStaff(mgrA, { email: `new1-${RUN}@pw.test`, name: "New Cashier", role: "CASHIER", outletId: outletA });
+    // Stage A (D2): staff accounts are the Owner's; a Manager can no longer create them.
+    await expect(createStaff(mgrA, { email: `new1m-${RUN}@pw.test`, name: "Refused", role: "CASHIER", outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError);
+    const created = await createStaff(owner, { email: `new1-${RUN}@pw.test`, name: "New Cashier", role: "CASHIER", outletId: outletA });
     expect(created.setup.purpose).toBe("SETUP");
     expect(created.setup.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const rows = await prisma.passwordToken.findMany({ where: { userId: created.id } });
@@ -96,7 +98,7 @@ describe("staff setup link", () => {
     expect(rows[0].tokenHash).toBe(hashToken(created.setup.token));
     expect(rows[0].tokenHash).not.toContain(created.setup.token);
     expect(rows[0].organizationId).toBe(orgId);
-    expect(rows[0].createdById).toBe(mgrAId);
+    expect(rows[0].createdById).toBe(ownerId);
     const ttl = rows[0].expiresAt.getTime() - rows[0].createdAt.getTime();
     expect(Math.abs(ttl - PASSWORD_TOKEN_TTL_MS.SETUP)).toBeLessThan(5_000);
 
@@ -172,18 +174,21 @@ describe("staff setup link", () => {
     await expect(issuePasswordLink(cashierA, target.id)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(issuePasswordLink(mgrB, target.id)).rejects.toBeInstanceOf(ForbiddenError); // other outlet
     await expect(issuePasswordLink(org2Owner, target.id)).rejects.toBeInstanceOf(NotFoundError); // other org
-    await expect(issuePasswordLink(mgrA, mgrAId)).rejects.toBeInstanceOf(ForbiddenError); // self
+    await expect(issuePasswordLink(mgrA, target.id)).rejects.toBeInstanceOf(ForbiddenError); // Stage A (D2): links are the Owner's
     await expect(issuePasswordLink(mgrA, ownerId)).rejects.toBeInstanceOf(ForbiddenError); // higher rank
-    const link = await issuePasswordLink(mgrA, target.id);
+    await expect(issuePasswordLink(owner, ownerId)).rejects.toBeInstanceOf(ForbiddenError); // self: use change-password
+    const link = await issuePasswordLink(owner, target.id);
     expect(link.purpose).toBe("SETUP");
     await prisma.user.update({ where: { id: target.id }, data: { lastLoginAt: new Date() } });
-    expect((await issuePasswordLink(mgrA, target.id)).purpose).toBe("RESET");
-    expect(await prisma.auditLog.count({ where: { entityId: target.id, action: "PASSWORD_LINK", actorId: mgrAId } })).toBe(2);
+    expect((await issuePasswordLink(owner, target.id)).purpose).toBe("RESET");
+    // createStaff's own SETUP link plus the two issued here, all by the Owner.
+    expect(await prisma.auditLog.count({ where: { entityId: target.id, action: "PASSWORD_LINK", actorId: ownerId } })).toBe(3);
   });
 
   it("is exposed as POST /api/staff/users/:id/password-link behind the session + RBAC router", async () => {
     const target = await createStaff(owner, { email: `new6-${RUN}@pw.test`, name: "Sixth Hire", role: "CASHIER", outletId: outletA });
     const mgrToken = (await createSession(prisma, mgrAId)).token;
+    const ownerToken = (await createSession(prisma, ownerId)).token;
     const cashToken = (await createSession(prisma, cashierA.userId)).token;
     const call = (token: string | null) =>
       StaffApi.POST(
@@ -193,12 +198,16 @@ describe("staff setup link", () => {
     expect((await call(null)).status).toBe(401);
     expect((await call(cashToken)).status).toBe(403);
     // Issuing a password link is a sensitive staff action: it needs a fresh password confirmation.
-    const unconfirmed = await json(await call(mgrToken));
+    const unconfirmed = await json(await call(ownerToken));
     expect(unconfirmed.status).toBe(403);
     expect(unconfirmed.body.error.code).toBe("ReauthRequiredError");
+    // Stage A (D2): even with a fresh confirmation, a Manager may not issue links.
     await prisma.user.update({ where: { id: mgrAId }, data: { passwordHash: await hashPassword(GOOD) } });
     expect((await reauthRoute(req("/api/auth/reauth", { password: GOOD, scope: "staff.manage" }, { cookie: `${SESSION_COOKIE}=${mgrToken}` }))).status).toBe(200);
-    const ok = await json(await call(mgrToken));
+    expect((await json(await call(mgrToken))).status).toBe(403);
+    await prisma.user.update({ where: { id: ownerId }, data: { passwordHash: await hashPassword(GOOD) } });
+    expect((await reauthRoute(req("/api/auth/reauth", { password: GOOD, scope: "staff.manage" }, { cookie: `${SESSION_COOKIE}=${ownerToken}` }))).status).toBe(200);
+    const ok = await json(await call(ownerToken));
     expect(ok.status).toBe(200);
     expect(ok.body.data.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(ok.body.data.email).toBe(target.email);

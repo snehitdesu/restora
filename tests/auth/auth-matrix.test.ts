@@ -82,7 +82,8 @@ const ENDPOINTS: Endpoint[] = [
   { name: "stock", mod: Inventory, path: "stock", perm: "inventory.view", outlet: true },
   { name: "purchase orders", mod: Procurement, path: "purchase-orders", perm: "purchase.view", outlet: true },
   { name: "reservations", mod: Reservations, path: "", perm: "reservation.manage", outlet: true },
-  { name: "staff", mod: Staff, path: "", perm: "staff.manage", outlet: false },
+  // Stage A (D2): the team list is a read-only scheduling view (staff.schedule); account changes need staff.manage.
+  { name: "staff list", mod: Staff, path: "", perm: "staff.schedule", outlet: false },
   { name: "customers", mod: Customers, path: "", perm: "customer.view", outlet: false },
   { name: "audit log", mod: Audit, path: "", perm: "audit.view", outlet: false },
   { name: "menu", mod: Menu, path: "", perm: "menu.view", outlet: false },

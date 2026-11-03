@@ -13,7 +13,12 @@ export const PERMISSIONS = [
   // org / outlet / staff
   "org.manage",
   "outlet.manage",
+  // An outlet's code, timezone, currency, active flag, GSTIN and invoice series (organization administration).
+  "outlet.structure",
+  // Staff accounts and access: create, assign roles, password links and invitations, deactivate, reset PINs.
   "staff.manage",
+  // Shift work at an outlet: attendance, leave decisions, shifts, roster, staff-hours report.
+  "staff.schedule",
   "role.manage",
   // master data
   "master.view",
@@ -21,6 +26,8 @@ export const PERMISSIONS = [
   // vendors + procurement
   "vendor.view",
   "vendor.manage",
+  // Activate or unblock a supplier, and change its bank account, IFSC, UPI id or GSTIN.
+  "vendor.approve",
   "purchase.view",
   "purchase.create",
   // Raise (and submit / cancel) an internal indent: the kitchen asking the store
@@ -44,7 +51,12 @@ export const PERMISSIONS = [
   "recipe.manage",
   "recipe.approve",
   "menu.view",
+  // The organization's menu: items, base prices, tax rates, variants, modifiers, categories.
   "menu.manage",
+  // An outlet's own selling price for a menu item (an override of the base price).
+  "menu.price_override",
+  // An outlet's sold-out / available state for a menu item.
+  "menu.availability",
   // pos / orders
   "order.view",
   "order.create",
@@ -63,9 +75,13 @@ export const PERMISSIONS = [
   "finance.reconcile",
   "finance.petty_cash",
   "expense.manage",
+  // Expense categories (organization configuration).
+  "expense.configure",
   // crm
   "customer.view",
   "customer.manage",
+  // Bulk customer data: the customer and loyalty lists with phone numbers, on screen or downloaded.
+  "customer.export",
   "loyalty.manage",
   // Group 6: coupons, tiers, referrals, campaigns, feedback handling, lifecycle settings (growth.view: read-only reports).
   "growth.view",
@@ -86,15 +102,21 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const ALL: Permission[] = [...PERMISSIONS];
 
+/** Bulk customer data is the Owner's alone (Stage A, D4). */
+const OWNER_ONLY: Permission[] = ["org.manage", "customer.export"];
+
 // Role -> permissions. "*" via ALL for top roles.
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   SUPER_ADMIN: ALL,
   OWNER: ALL,
-  AREA_MANAGER: ALL.filter((p) => p !== "org.manage" && p !== "role.manage"),
-  ADMIN: ALL.filter((p) => p !== "org.manage"),
+  AREA_MANAGER: ALL.filter((p) => !OWNER_ONLY.includes(p) && p !== "role.manage"),
+  ADMIN: ALL.filter((p) => !OWNER_ONLY.includes(p)),
+  // Outlet-scoped. Stage A (2026-11-03): staff accounts and roles moved to the Owner (staff.manage removed; shift work
+  // kept as staff.schedule); recipe versions are approved by the Owner (recipe.approve removed); the organization menu
+  // was never changeable by an outlet role, so menu.manage is replaced by the outlet's own price and availability.
   MANAGER: [
     "outlet.manage",
-    "staff.manage",
+    "staff.schedule",
     "master.view",
     "master.manage",
     "vendor.view",
@@ -116,9 +138,9 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "inventory.approve_adjustment",
     "recipe.view",
     "recipe.manage",
-    "recipe.approve",
     "menu.view",
-    "menu.manage",
+    "menu.price_override",
+    "menu.availability",
     "order.view",
     "order.create",
     "order.modify",
@@ -210,12 +232,59 @@ export function permissionsForRoles(roles: string[]): Set<Permission> {
 }
 
 /**
+ * Where a permission applies (Stage A scope model). Permissions not listed are outlet permissions: held through a role
+ * at that outlet or an organization-wide role (and, checked without an outlet, at any accessible outlet).
+ *
+ *  - "catalogue": the shared operating catalogue (materials, units, suppliers, recipes) used by every outlet. Allowed
+ *    for an organization-wide role holding it, or for a user who holds it at EVERY active outlet of the organization,
+ *    so a one-outlet restaurant's Manager runs it without being made organization-wide.
+ *  - "org-admin": organization administration. Only through an organization-wide role, never an outlet membership.
+ *
+ * The services, the shell (src/lib/auth/shell.ts) and the role screen all ask can(), so they cannot disagree.
+ */
+export type PermissionScope = "outlet" | "catalogue" | "org-admin";
+export const PERMISSION_SCOPE: Partial<Record<Permission, Exclude<PermissionScope, "outlet">>> = {
+  "master.manage": "catalogue",
+  "vendor.manage": "catalogue",
+  "recipe.manage": "catalogue",
+  "org.manage": "org-admin",
+  "role.manage": "org-admin",
+  "outlet.structure": "org-admin",
+  "menu.manage": "org-admin",
+  "recipe.approve": "org-admin",
+  "vendor.approve": "org-admin",
+  "expense.configure": "org-admin",
+  "customer.export": "org-admin",
+};
+export const permissionScope = (p: Permission): PermissionScope => PERMISSION_SCOPE[p] ?? "outlet";
+
+/** Emergency switch for a deployed desktop: RBAC_CATALOGUE_SCOPE=strict restores "organization-wide roles only". */
+const catalogueStrict = () => process.env.RBAC_CATALOGUE_SCOPE === "strict";
+
+/** Holds `permission` at every active outlet of the organization (catalogue scope, non-org-wide actor). */
+function coversEveryOutlet(ctx: AccessContext, permission: Permission): boolean {
+  if (catalogueStrict()) return false;
+  const all = ctx.orgOutletIds;
+  if (!all || all.length === 0) return false;
+  return all.every((o) => ctx.outletIds.includes(o) && permissionsForRoles([...ctx.orgRoles, ...(ctx.outletRoles[o] ?? [])]).has(permission));
+}
+
+/**
  * Does the actor have `permission`? If `outletId` is given, the permission must
  * come from a role held at that outlet (or an org-wide role). Super admins and
- * org-wide actors are checked against their global role set.
+ * org-wide actors are checked against their global role set. Catalogue and
+ * org-admin permissions follow PERMISSION_SCOPE.
  */
 export function can(ctx: AccessContext, permission: Permission, outletId?: string): boolean {
   if (ctx.isSuperAdmin) return true;
+  const scope = PERMISSION_SCOPE[permission];
+  // Org-admin needs an organization-wide role, whose outlets are the whole organization. As before Stage A, a foreign
+  // outlet id is not refused here: the service's own lookup answers 404, so another tenant's outlets stay invisible.
+  if (scope === "org-admin") return ctx.isOrgWide && permissionsForRoles(ctx.orgRoles).has(permission);
+  // Catalogue scope governs organization-level checks (no outlet named): edits to the shared catalogue. A check that
+  // names an outlet (e.g. resolving that outlet's unmapped POS sales) keeps the ordinary outlet rule below, exactly as
+  // before Stage A.
+  if (scope === "catalogue" && !outletId) return ctx.isOrgWide ? permissionsForRoles(ctx.roles).has(permission) : coversEveryOutlet(ctx, permission);
 
   // Roles that apply for this check.
   let roles: string[];
@@ -233,8 +302,21 @@ export function can(ctx: AccessContext, permission: Permission, outletId?: strin
 /** Throw ForbiddenError unless the actor has the permission. */
 export function assertCan(ctx: AccessContext, permission: Permission, outletId?: string): void {
   if (!can(ctx, permission, outletId)) {
+    const scope = PERMISSION_SCOPE[permission];
+    const heldSomewhere = permissionsForRoles(ctx.roles).has(permission);
+    if (scope === "catalogue" && !outletId && heldSomewhere) {
+      throw new ForbiddenError(`Materials, units, suppliers and recipes are shared by every outlet: "${permission}" is needed at every outlet of the organization, or through an organization-wide role`);
+    }
+    if (scope === "org-admin" && heldSomewhere) {
+      throw new ForbiddenError(`"${permission}" is organization administration and needs an organization-wide role`);
+    }
     throw new ForbiddenError(
       `Missing permission "${permission}"${outletId ? ` for outlet ${outletId}` : ""}`
     );
   }
+}
+
+/** Everything the actor can do (at `outletId` when given): what the shell and the role screen show. */
+export function effectivePermissions(ctx: AccessContext, outletId?: string): Permission[] {
+  return PERMISSIONS.filter((p) => can(ctx, p, outletId));
 }

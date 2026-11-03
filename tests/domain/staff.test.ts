@@ -107,14 +107,20 @@ describe("scope of staff mutations", () => {
 });
 
 describe("valid staff management", () => {
-  it("an outlet manager creates, extends, revokes and deactivates staff at their outlet, with audit", async () => {
-    const created = await createStaff(mgrA, { email: `new-${RUN}@x.test`, name: "New Captain", role: "CAPTAIN", outletId: outletA });
-    const m = await assignMembership(mgrA, { userId: created.id, role: "CASHIER", outletId: outletA });
+  // Stage A (D2, 2026-11-03): staff accounts and roles are the Owner's. The Manager keeps a read-only team list for
+  // scheduling (staff.schedule) and cannot create, grant, revoke or deactivate anyone.
+  it("the Owner creates, extends, revokes and deactivates outlet staff, with audit; the Manager cannot", async () => {
+    await expect(createStaff(mgrA, { email: `new-m-${RUN}@x.test`, name: "Refused", role: "CAPTAIN", outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError);
+    const created = await createStaff(owner, { email: `new-${RUN}@x.test`, name: "New Captain", role: "CAPTAIN", outletId: outletA });
+    await expect(assignMembership(mgrA, { userId: created.id, role: "CASHIER", outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError);
+    const m = await assignMembership(owner, { userId: created.id, role: "CASHIER", outletId: outletA });
     expect(m.active).toBe(true);
-    const again = await assignMembership(mgrA, { userId: created.id, role: "CASHIER", outletId: outletA }); // idempotent
+    const again = await assignMembership(owner, { userId: created.id, role: "CASHIER", outletId: outletA }); // idempotent
     expect(again.id).toBe(m.id);
-    expect((await revokeMembership(mgrA, m.id)).active).toBe(false);
-    expect((await setUserActive(mgrA, created.id, false)).active).toBe(false);
+    await expect(revokeMembership(mgrA, m.id)).rejects.toBeInstanceOf(ForbiddenError);
+    expect((await revokeMembership(owner, m.id)).active).toBe(false);
+    await expect(setUserActive(mgrA, created.id, false)).rejects.toBeInstanceOf(ForbiddenError);
+    expect((await setUserActive(owner, created.id, false)).active).toBe(false);
     expect(await prisma.auditLog.count({ where: { entityId: { in: [created.id, m.id] } } })).toBeGreaterThanOrEqual(4);
     const { items } = await listStaff(prisma, mgrA, { outletId: outletA });
     expect(items.some((u) => u.id === cashierAId)).toBe(true);

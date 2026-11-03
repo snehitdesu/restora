@@ -174,12 +174,14 @@ describe("Coders' Cafe starter import", () => {
     }
   });
 
-  it("refuses an outlet manager, who has menu.manage but not an org-wide role", async () => {
+  // Stage A: the organization menu is organization administration; an outlet Manager no longer holds menu.manage at
+  // all (only the outlet's own price and availability), so the refusal is the plain missing-permission one.
+  it("refuses an outlet manager (the organization menu is not an outlet right)", async () => {
     const { org, outlet } = await restaurant("j");
     const manager = await prisma.user.create({ data: { organizationId: org.id, email: `manager-j-${RUN}@starter.test`, name: "Manager", passwordHash: "x" } });
     await prisma.membership.create({ data: { organizationId: org.id, userId: manager.id, outletId: outlet.id, role: "MANAGER" } });
     const ctx = await buildAccessContext(prisma, manager.id);
-    await expect(importCodersCafeStarter(ctx, { outletId: outlet.id }, prisma)).rejects.toThrow(/organization-wide/);
+    await expect(importCodersCafeStarter(ctx, { outletId: outlet.id }, prisma)).rejects.toThrow(/menu\.manage/);
     expect(await prisma.menuCategory.count({ where: { organizationId: org.id } })).toBe(0);
     expect(await prisma.restaurantTable.count({ where: { outletId: outlet.id } })).toBe(0);
     expect(await prisma.auditLog.count({ where: { organizationId: org.id } })).toBe(0);

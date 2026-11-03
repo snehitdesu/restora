@@ -194,12 +194,17 @@ describe("report registry", () => {
   });
 
   it("customer and loyalty reports", async () => {
-    const customers = await getReport(prisma, mgrA, "CUSTOMERS", { outletId: outletA });
+    // Stage A (D4): bulk customer data needs customer.export, the Owner's alone. Outlet staff are refused outright.
+    const owner: AccessContext = { userId: `owner-${RUN}`, organizationId: orgId, outletIds: [outletA, outletB], roles: ["OWNER"], outletRoles: {}, orgRoles: ["OWNER"], isOrgWide: true, isSuperAdmin: false };
+    await expect(getReport(prisma, mgrA, "CUSTOMERS", { outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(getReport(prisma, mgrA, "LOYALTY", { outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(getReport(prisma, mgrB, "CUSTOMERS")).rejects.toBeInstanceOf(ForbiddenError);
+    const customers = await getReport(prisma, owner, "CUSTOMERS", { outletId: outletA });
     expect(customers.rows.find((c) => c.phone === "9000012345")).toMatchObject({ orders: 1, spend: 189 });
-    const loyalty = await getReport(prisma, mgrA, "LOYALTY", { outletId: outletA });
+    const loyalty = await getReport(prisma, owner, "LOYALTY", { outletId: outletA });
     expect(loyalty.rows.find((c) => c.phone === "9000012345")).toMatchObject({ balance: 1, earned: 1, redeemed: 0 });
-    // Outlet B staff never see customers who only ordered at A.
-    expect((await getReport(prisma, mgrB, "CUSTOMERS")).rows.some((c) => c.phone === "9000012345")).toBe(false);
+    // Filtered to outlet B, customers who only ordered at A are not listed.
+    expect((await getReport(prisma, owner, "CUSTOMERS", { outletId: outletB })).rows.some((c) => c.phone === "9000012345")).toBe(false);
     void customerId;
   });
 });
@@ -272,7 +277,9 @@ describe("exports", () => {
   });
 
   it("exports escape customer data safely", async () => {
-    const res = await exportReportCSV(mgrA, "CUSTOMERS", { outletId: outletA });
+    await expect(exportReportCSV(mgrA, "CUSTOMERS", { outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError); // Stage A (D4)
+    const owner: AccessContext = { userId: `owner-${RUN}`, organizationId: orgId, outletIds: [outletA, outletB], roles: ["OWNER"], outletRoles: {}, orgRoles: ["OWNER"], isOrgWide: true, isSuperAdmin: false };
+    const res = await exportReportCSV(owner, "CUSTOMERS", { outletId: outletA });
     expect(res.csv).toContain('"Meera, ""VIP"""');
   });
 

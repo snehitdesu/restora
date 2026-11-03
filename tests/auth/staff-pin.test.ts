@@ -244,11 +244,14 @@ describe("switching at a terminal", () => {
     expect(pin.disabledAt).not.toBeNull();
     expect((await call(Pin, "GET", "profiles", { terminal: cookie })).json.data.profiles.map((p: any) => p.id)).not.toContain(victim);
     expect((await call(Pin, "POST", "switch", { terminal: cookie, body: { userId: victim, pin: "7391" } })).status).toBe(401);
-    // Manager reset (step-up) brings it back with a new PIN.
+    // Stage A (D2): PIN resets are the Owner's. A Manager is refused even after a fresh confirmation.
     const manager = await login(managerId);
-    expect((await call(Pin, "POST", "reset", { token: manager, body: { userId: victim, pin: "6150" } })).status).toBe(403);
     await reauth(manager, "staff.manage");
-    expect((await call(Pin, "POST", "reset", { token: manager, body: { userId: victim, pin: "6150" } })).status).toBe(200);
+    expect((await call(Pin, "POST", "reset", { token: manager, body: { userId: victim, pin: "6150" } })).status).toBe(403);
+    // Owner reset (step-up for staff.manage; the earlier settings.manage confirmation does not count) brings it back.
+    expect((await call(Pin, "POST", "reset", { token: owner, body: { userId: victim, pin: "6150" } })).status).toBe(403);
+    await reauth(owner, "staff.manage");
+    expect((await call(Pin, "POST", "reset", { token: owner, body: { userId: victim, pin: "6150" } })).status).toBe(200);
     const r = await call(Pin, "POST", "switch", { terminal: cookie, body: { userId: victim, pin: "6150" } });
     expect(r.status).toBe(200);
     expect((await prisma.staffPin.findUniqueOrThrow({ where: { userId: victim } })).failedAttempts).toBe(0);

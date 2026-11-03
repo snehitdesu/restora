@@ -73,7 +73,7 @@ export async function universalSearch(db: PrismaClient, ctx: AccessContext, inpu
     jobs.push(db.purchaseOrder.findMany({ where: { organizationId: org, ...orderAccess, number: like }, orderBy: { createdAt: "desc" }, take, select: { id: true, number: true, status: true } })
       .then((rows) => add("purchase-order", "Purchase orders", rows.filter((p) => literal(p.number)).map((p) => ({ id: p.id, title: p.number, subtitle: p.status.toLowerCase(), href: `/procurement/purchase-orders/${p.id}` })))));
   }
-  if (can(ctx, "staff.manage")) {
+  if (can(ctx, "staff.manage") || can(ctx, "staff.schedule")) {
     jobs.push(db.user.findMany({ where: { organizationId: org, OR: [{ name: like }, { email: like }] }, orderBy: { name: "asc" }, take, select: { id: true, name: true, email: true, active: true } })
       .then((rows) => add("staff", "Staff", rows.filter((u) => literal(u.name, u.email)).map((u) => ({ id: u.id, title: u.name, subtitle: [u.email, u.active ? null : "inactive"].filter(Boolean).join(" · "), href: "/staff" })))));
   }

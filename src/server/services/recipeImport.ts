@@ -20,7 +20,7 @@
  */
 import { z } from "zod";
 import { D } from "@/domain/money";
-import { ForbiddenError, ValidationError, type AccessContext } from "@/server/db/scope";
+import { ValidationError, type AccessContext } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { prisma } from "@/server/db/client";
 import { runInTx, type Client } from "@/server/services/_workflow";
@@ -159,8 +159,9 @@ export interface RecipeImportOutcome {
  * with `details.errors` listing every problem; nothing is written then.
  */
 export async function importRecipes(ctx: AccessContext, input: unknown, db: Client = prisma): Promise<RecipeImportOutcome> {
+  // Catalogue scope (rbac.ts): an organization-wide role, or recipe.manage at every active outlet. Imported versions
+  // are DRAFTs; making one the production recipe stays recipe.approve (the Owner).
   assertCan(ctx, "recipe.manage");
-  if (!ctx.isSuperAdmin && !ctx.isOrgWide) throw new ForbiddenError("Recipes are organization-wide; importing them needs an org-wide role with recipe.manage");
   const { recipes } = importInput.parse(input);
   const format = validateRecipeImport(recipes);
   if (format.invalid.length) {

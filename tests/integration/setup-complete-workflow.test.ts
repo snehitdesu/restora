@@ -230,9 +230,16 @@ describe("recipe import, review and approval", () => {
     expect(fmt.json.data.summary).toEqual({ valid: 0, invalid: 3, duplicates: 1 });
   });
 
-  it("only an org-wide role with recipe.manage may import", async () => {
+  // Stage A (2026-11-03): recipes are the shared catalogue. recipe.manage counts through an organization-wide role or at
+  // EVERY active outlet, so this one-outlet organization's Manager may import (tests/auth/stage-a-rbac.test.ts); a
+  // manager of one outlet among several may not. Imported versions stay DRAFT; approval is the Owner's.
+  it("kitchen staff and a manager of one outlet among several cannot import recipes", async () => {
     expect((await call("POST", "/api/setup/recipes/import", { token: kitchen, body: { recipes: good } })).status).toBe(403);
-    expect((await call("POST", "/api/setup/recipes/import", { token: manager, body: { recipes: good } })).status).toBe(403);
+    const multi = (await prisma.organization.create({ data: { name: `Setup multi ${RUN}` } })).id;
+    const m1 = (await prisma.outlet.create({ data: { organizationId: multi, code: `SFM1${RUN}`, name: "Multi 1" } })).id;
+    await prisma.outlet.create({ data: { organizationId: multi, code: `SFM2${RUN}`, name: "Multi 2" } });
+    const partialManager = await session(multi, "MANAGER", m1);
+    expect((await call("POST", "/api/setup/recipes/import", { token: partialManager, body: { recipes: good } })).status).toBe(403);
     expect((await call("POST", "/api/setup/recipes/import", { token: foreignOwner, body: { recipes: good } })).status).toBe(422); // their org has none of these menu items
     expect((await counts(orgId)).recipes).toBe(0);
   });

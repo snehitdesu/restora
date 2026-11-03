@@ -16,7 +16,7 @@ import { type AccessContext, ValidationError } from "@/server/db/scope";
 import { writeAudit } from "@/server/audit/log";
 import { CsvParseError, parseCSV, type ParsedCsv } from "@/domain/csv";
 import { type Client, runInTx } from "@/server/services/_workflow";
-import { assertOrgWide, createMaterial, createMaterialCategory, createVendor, materialInputSchema, vendorInputSchema } from "@/server/services/masterData";
+import { assertCatalogue, createMaterial, createMaterialCategory, createVendor, materialInputSchema, vendorInputSchema } from "@/server/services/masterData";
 
 export const IMPORT_MAX_ROWS = 1000;
 /** The API accepts bodies up to 1 MB. */
@@ -242,7 +242,7 @@ function report(kind: ImportKind, committed: boolean, p: { plans: Array<{ line: 
 export async function importMasterData(ctx: AccessContext, kind: ImportKind, input: z.input<typeof inputSchema>, db: Client = prisma): Promise<ImportReport> {
   kind = kindSchema.parse(kind);
   const { csv, commit } = inputSchema.parse(input);
-  assertOrgWide(ctx, kind === "materials" ? "master.manage" : "vendor.manage");
+  assertCatalogue(ctx, kind === "materials" ? "master.manage" : "vendor.manage");
   const parsed = parseFile(csv);
   const plan = (c: Client) => (kind === "materials" ? planMaterials(c, ctx, parsed) : planVendors(c, ctx, parsed));
 
