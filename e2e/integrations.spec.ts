@@ -70,9 +70,9 @@ test.describe("integrations (Phase 7)", () => {
     await expect(conn.first()).toContainText("MOCK");
 
     const cashier = await apiAs("cashier");
-    const customers = await apiData<{ items: Array<{ id: string; phone: string | null }> } | Array<{ id: string; phone: string | null }>>(cashier, `/api/customers?take=20`);
-    const list = Array.isArray(customers) ? customers : customers.items;
-    const customer = list.find((c) => c.phone && /^[6-9]\d{9}$/.test(c.phone))!;
+    // The counter finds a guest by the full phone number (Stage A5 D-34: listing customers is the Owner's).
+    const [customer] = await apiData<Array<{ id: string; phone: string | null }>>(cashier, "/api/customers?phone=9999900001");
+    expect(customer?.phone).toBe("9999900001");
     const menu = await apiData<Array<{ id: string; name: string }>>(cashier, `/api/menu?outletId=${outlet.id}&activeOnly=true`);
     const placed = await apiCall<{ id: string }>(cashier, "POST", "/api/orders", { outletId: outlet.id, channel: "TAKEAWAY", submit: true, customerId: customer.id, items: [{ menuItemId: menu.find((m) => m.name === "Masala Chai")!.id, qty: 2 }] }, { "idempotency-key": `e2e-msg-${RUN}` });
     const orderId = placed.body!.data.id;

@@ -347,7 +347,10 @@ test.describe("growth (Group 6)", () => {
 
     const manager = await apiAs("manager");
     shared.guestB = (await customerByPhone(PHONE_B)).id;
-    const refs = await apiData<Array<{ referrer: { id: string }; referred: { id: string }; status: string; referrerPoints: number | null; refereePoints: number | null }>>(manager, "/api/growth/referrals");
+    // The list of every referral (both guests' names) is bulk loyalty data: the Owner's (customer.export, Stage A5 D-34).
+    expect((await apiCall(manager, "GET", "/api/growth/referrals")).status).toBe(403);
+    const owner = await apiAs("owner");
+    const refs = await apiData<Array<{ referrer: { id: string }; referred: { id: string }; status: string; referrerPoints: number | null; refereePoints: number | null }>>(owner, "/api/growth/referrals");
     const ref = refs.find((r) => r.referred.id === shared.guestB);
     expect(ref, "referral recorded for the friend").toMatchObject({ referrer: { id: shared.guestA }, status: "REWARDED", referrerPoints: 100, refereePoints: 50 });
     const friendLoyalty = await apiData<{ balance: number }>(manager, `/api/loyalty/customers/${shared.guestB}`);

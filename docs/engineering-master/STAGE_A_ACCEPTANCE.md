@@ -1,0 +1,153 @@
+# Stage A security acceptance (A1–A6)
+
+Stage A of the security remediation: RBAC correctness and authorization consistency. Plan approved 2026-11-03
+(owner decisions D1–D5, then D-32..D-38 in `DECISION_LOG.md`). This file records what was verified, how, and what is
+still open. It is not a release qualification and does not state that RESTORA is production-ready.
+
+## Commits
+
+| Step | Commit | Content |
+|---|---|---|
+| BUG-01 | `24111b5` | One clock per comparison in the money and stock paths |
+| A1–A3 | `d0508c0` | Scope model, valid role assignments, staff split, supplier and customer-data rights |
+| A4 | `fc42800` | Route-level authorization declared on every API route, enforced in production |
+| A5 (backend) | `7ae58d1` | Owner-only `vendor.approve` / `recipe.approve` / `customer.export`; exact customer lookup; supplier masking |
+| A5 (frontend) | `220c2fd` | Screens follow the server; staff scope rules; assignment issues |
+| A6 | this commit | Acceptance tests (T1, T4, T5, T6), customer-lookup rate limit, router refusal reasons, docs |
+
+## Role and permission matrix (verified)
+
+The golden matrix `tests/auth/__golden__/effective-permissions.json` pins every role × permission × context
+(organization-wide; the sole outlet of a one-outlet organization; outlet A of two at A, at B and with no outlet), computed
+by the real `rbac.can()` over real contexts. Totals: Owner 63, Admin 59, Area manager (organization-wide) 58,
+Manager 52, Accountant 13, Store 15, Kitchen 10, Cashier 10, Captain 8; every outlet role holds 0 at an outlet it is
+not assigned to; assignments of an invalid shape hold 0.
+
+| Permission | Owner | Admin | Area mgr | Manager | Others |
+|---|---|---|---|---|---|
+| `org.manage`, `customer.export`, `vendor.approve`, `recipe.approve` | ✓ | – | – | – | – |
+| `role.manage` | ✓ | ✓ | – | – | – |
+| `staff.manage` (accounts, roles, links, deactivation, PIN reset) | ✓ | ✓ | ✓ | – | – |
+| `staff.schedule` (roster, shifts, attendance, leave, team list) | ✓ | ✓ | ✓ | ✓ | – |
+| `menu.manage`, `outlet.structure`, `expense.configure` (organization-wide only) | ✓ | ✓ | ✓ | – | – |
+| `menu.price_override`, `menu.availability` | ✓ | ✓ | ✓ | ✓ | – |
+| `master.manage`, `vendor.manage`, `recipe.manage` (shared catalogue: organization-wide role or every active outlet) | ✓ | ✓ | ✓ | one-outlet only | – |
+
+## Acceptance cases
+
+| ID | What | Where | Result |
+|---|---|---|---|
+| T1 | Golden effective-permission matrix; decisions asserted directly | `tests/auth/effective-permissions.test.ts` | pass |
+| T2 | Every route declares permission / signed-in / public; registry check | `tests/api/route-perimeter.test.ts` | pass (482 routes, 0 undeclared) |
+| T3 | Every route × no session, 9 roles, another outlet, another organization; report and enforce | `tests/api/route-authz-sweep.test.ts` | pass |
+| T4a | One-outlet Manager: units, conversions, categories, materials, suppliers, contacts, links, recipes, drafts, master and recipe imports; audited | `tests/api/stage-a6-acceptance.test.ts`, `tests/auth/stage-a-rbac.test.ts` | pass |
+| T4b | One outlet of two refused (with the reason); both allowed; a third outlet refuses on the next request; assignment restores | `stage-a6-acceptance`, `stage-a-rbac` | pass |
+| T4c | Supplier activation, blacklist, bank / IFSC / UPI / GSTIN: Owner only; no unmasked detail in any supplier response, purchase document, dues, search or report export; audit records the change, not the value | `stage-a6-acceptance`, `tests/api/stage-a5-policy.test.ts`, `tests/domain/master-data.test.ts`, `tests/domain/core-gaps.test.ts` | pass |
+| T4d | Manager: no items, base price, tax, variants, modifiers, categories, organization sold-out; outlet price + availability yes (both needed together); Cashier no; Owner yes | `stage-a6-acceptance`, `stage-a5-policy` | pass |
+| T4e | Manager and Accountant: no GSTIN, invoice series, timezone, code, active state, expense categories; Owner yes; refused changes leave nothing; navigation | `stage-a6-acceptance`, `tests/ui/stage-a5-screens.test.tsx` | pass |
+| T4f | Manager: every account route refused (create, assign, revoke, deactivate, link, invite, PIN reset / revoke, role matrix); shifts, roster, attendance correction, leave decision, task assignment, team list allowed; Owner administers accounts | `stage-a6-acceptance` | pass |
+| T4g | Invalid shapes 422; legacy invalid rows grant nothing; Admin cannot grant Owner; outlet-scoped Area manager cannot grant an organization role | `stage-a6-acceptance`, `stage-a-rbac`, `effective-permissions` | pass |
+| T4h | Manager cannot grant Manager / Admin / Owner, promote self, deactivate or PIN-reset the Owner; nobody changes their own access; Cashier reaches no staff route | `stage-a6-acceptance` | pass |
+| T4i | Foreign material, supplier, recipe, version, menu item, override and customer ids behave exactly like missing ids (404 / empty), nothing named; outlet-A Manager refused at outlet B | `stage-a6-acceptance` | pass |
+| T4j | Role added mid-session works on the next request; removed, refused on the next request | `stage-a6-acceptance`, `tests/auth/auth-matrix.test.ts` | pass |
+| T5 | Shell permissions = `effectivePermissions` at the outlet and at organization level for 11 personas; no `orgWide` authorization in the frontend (static guard); the role matrix's grant hints equal what the assignment API accepts (Owner, Admin, Area manager, outlet Area manager × every role × scope) | `effective-permissions`, `stage-a5-screens`, `stage-a6-acceptance` | pass |
+| T6 | Deliberate behaviour changes reviewed (below) | — | reviewed |
+
+### T6: deliberate behaviour changes
+
+| Change | Decision | Test evidence |
+|---|---|---|
+| One-outlet Manager may import materials, suppliers and recipes | Stage A catalogue scope (A1–A3) | T4a (new); `bulk-import` B4 and `purchasing-routes` keep refusing a Manager of one outlet among two (titles corrected: their organization has two outlets) |
+| Multi-outlet Manager loses shared-catalogue writes | Stage A catalogue scope | T4b; `setup-complete-workflow` recipe import |
+| Starter menu and menu import stay organization-wide (`menu.manage`) | unchanged | `starter-menu`, `setup-complete-workflow` |
+| GSTIN / tax: outlet GSTIN and invoice series need `outlet.structure`; supplier GSTIN changes need `vendor.approve` | A-D4, D-32 | T4c, T4e |
+| Manager no longer finds guests by name in search | D-34 | `tests/api/search-route.test.ts`, `tests/domain/search.test.ts`, E2E `SEARCH-001` (updated) / `SEARCH-003` (new) |
+| Admin and Area manager lose supplier approval and recipe approval | D-32 (supersedes A1–A3) | T1, `core-gaps`, `backoffice-support` |
+
+## Customer privacy boundaries (verified)
+
+- One-guest lookup (`customer.view`): exact full phone (6–15 digits) or customer id; at most one result; no search,
+  paging, partial, empty or wildcard query (422). Universal search returns a customer to a non-Owner only for an exact
+  full phone number or exact e-mail.
+- Lookups by someone without `customer.export` are rate limited per user (60 per 10 minutes, Stage A6): signing in
+  again does not reset it; lookups by id and the exact match in search count too. The Owner is not limited.
+- Customer ids are random (cuid), organization-scoped (another organization's id answers like a missing one) and appear
+  only in operational records the role already sees (orders, reservations, feedback); following them to profiles is
+  slowed by the same limit.
+- Lists, search, segments, referral lists and the CUSTOMERS / LOYALTY reports and exports: `customer.export` (Owner).
+- Feedback lists carry the guest's name only (no phone, no e-mail).
+
+## Supplier financial protection (verified)
+
+Bank account, IFSC and UPI are returned only to `vendor.approve` (Owner) in every supplier response, including write
+responses; others get `••••` (no digits) and `paymentDetailsRestricted`. Purchase documents, vendor dues, search and every
+report export contain no payment detail for the Manager. Changes are audited as "changed" (account: last 4 digits).
+
+## Verification runs (Stage A6)
+
+| Run | Command | Exit | Result |
+|---|---|---|---|
+| Focused security tests | `vitest run` (11 Stage A / privacy / T6 files) | 0 | 472 passed |
+| Typecheck | `tsc --noEmit -p .` | 0 | clean |
+| Lint | `npm run lint` | 0 | no warnings or errors |
+| Route perimeter | `vitest run tests/api/route-perimeter.test.ts` | 0 | 11 passed |
+| Authorization sweep | `vitest run tests/api/route-authz-sweep.test.ts` | 0 | 69 passed |
+| Full suite, SQLite | `vitest run` | 0 | 276 files passed, 1 skipped; 3,341 tests passed, 13 skipped |
+| Full suite, PostgreSQL | `npm run test:pg` | not run | **Blocked**: no PostgreSQL test database on this machine (see below) |
+| Browser E2E (Chromium, SQLite, isolated `prisma/e2e.db`, local `next build`) | `npx playwright test` | 0 | 143 passed (full suite, clean run after the D-41 spec updates; the first run had 4 failures, all decision-backed, and 5 dependent cases not run) |
+
+Skipped in the SQLite run: 12 PostgreSQL-only tests (`common-qr` 1, `guest-checkout-concurrency` 2,
+`decimal-precision` 6, `append-only` 1, `setup-completed-backfill-pg` 2) and 1 POSIX-path test on Windows
+(`shell-policy`).
+
+### PostgreSQL: blocked, not equivalent
+
+No `TEST_DATABASE_URL`, no PostgreSQL server, service, `psql` or Docker on this machine. Unverified on PostgreSQL: the
+12 PostgreSQL-only tests above, and the whole Stage A suite (tenant isolation, case-insensitive search, the
+customer-lookup rate limit with `RATE_LIMIT_STORE=database`, transaction behaviour). SQLite results are not a
+substitute. Run `npm run test:pg` against a disposable PostgreSQL database (`docs/postgres.md`) before a release
+candidate.
+
+## Manual acceptance checklist (to be performed by the developer; not performed by the agent)
+
+Use a test build against a disposable database (never the live Coders' Cafe database).
+
+| Role | Screen | Expect |
+|---|---|---|
+| Owner | People › Team | Add staff: Owner/Admin offer only "Organization-wide"; outlet roles only outlets; "This person will be able to…" shows sensitive items and "Cannot:" |
+| Owner | People › Team | Access that does not work (if any) listed with "Choose outlet" / "Make organization-wide" |
+| Owner | Master data › Vendors › a supplier | Bank details visible; Approve / Re-activate / Lift blacklist present |
+| Owner | Menu › an item | Edit, base price, tax, variants, modifiers present |
+| Owner | Recipes › a draft | Approve and (sub-recipe) Make in batches present |
+| Owner | Customers | Full list with search; Segments in the menu |
+| Manager | Navigation | No Team, Setup, Purchasing rules; Roster, Attendance, Leave, Tasks present; Reports present |
+| Manager | People › Roster / Attendance / Leave | Week grid with New shift; "This outlet" tabs; can approve others' leave |
+| Manager | Master data › Vendors › a supplier | "Restricted to the Owner" explanation; no bank digits; Edit (no bank fields; GSTIN read-only); no Approve / Lift blacklist |
+| Manager | Menu › an item | Set price, Sold out here, Stop offering here; no Edit, no variants / modifiers actions |
+| Manager | Recipes › a draft | "Draft — awaiting Owner approval"; Edit draft and Discard draft; no Approve, no Make in batches |
+| Manager | Customers | "Customer lookup": a partial number is refused; the full number finds one guest; no list |
+| Manager | Settings › Outlets › Edit | GSTIN, code and timezone disabled; changing the phone saves |
+| Cashier | Navigation / POS | No Team or staff administration; Reports shows only finance reports; Customers is the lookup; POS customer picker finds a guest by full phone |
+| Store or Kitchen | Navigation | Only their screens; no supplier, menu or staff administration actions |
+
+## Rollback
+
+- Every step is its own commit; revert in reverse order (A6, A5 frontend, A5 backend, A4, A1–A3). No migration was
+  added at any step, so the previous build runs against the same database.
+- Runtime switch for the catalogue rule: `RBAC_CATALOGUE_SCOPE=strict` (organization-wide roles only).
+- The route gate cannot be switched off in production (`NODE_ENV=production` always enforces), by design; rolling it
+  back means reverting A4.
+- The customer-lookup limit is a code constant (`RATE_POLICIES.customerLookup`); `RATE_LIMIT_DISABLED=true` turns all
+  limits off (not for production).
+
+## Before a release candidate
+
+1. `npm run test:pg` on a disposable PostgreSQL database; investigate any difference from SQLite.
+2. The manual checklist above, on a test build, with the Owner and the Manager.
+3. Release notes reviewed with the Owner (D2 applies to every Manager; Admin / Area manager lose supplier and recipe
+   approval).
+4. Desktop build and the Windows VM checklist (`docs/handover/clean-windows-vm-test-checklist.md`); the installed RC.5
+   contains none of Stage A.
+5. Later stages remain: refund / payment thresholds, vendor payment safeguards, approval centre, stock adjustment and
+   count approval, step-up for financial operations, failed-login monitoring and persistent rate limits, email /
+   recovery unification, Owner MFA, Google sign-in, passkeys, POS terminal / PIN improvements, role templates.

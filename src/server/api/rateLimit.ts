@@ -80,6 +80,10 @@ export const RATE_POLICIES = {
   report: { name: "report", limit: 120, windowMs: 60_000 },
   // The search box fires as people type (debounced); a runaway client is not a person.
   search: { name: "search", limit: 240, windowMs: 60_000 },
+  // One-guest customer lookups (exact phone / id, including the exact match in universal search) by someone without
+  // bulk customer access (customer.export). Keyed by the user, not the session, so signing in again does not reset
+  // it; generous for a counter (one lookup per order) and far too slow to work through a list of phone numbers or ids.
+  customerLookup: { name: "customer-lookup-user", limit: 60, windowMs: 10 * 60_000 },
   // Calls that reach an external provider or device (test connection / test print / test message).
   integrationAction: { name: "integration-action", limit: 30, windowMs: 60_000 },
   // Staff table-QR scanner checks (per user): a person checks a handful of codes; a loop guessing tokens is not a person.

@@ -15,8 +15,12 @@ test.describe("universal search", () => {
     }).toPass({ timeout: 15_000 });
     const box = dlg.getByRole("combobox");
     await expect(box).toBeFocused();
-    await box.fill("E2E Guest");
     const list = dlg.getByRole("listbox", { name: "Results" });
+    // Stage A5 (D-34): the Manager finds a guest by the full phone number, never by name (the customer base is the
+    // Owner's). The name finds no customers; the number finds exactly the guest.
+    const byName = ((await (await page.request.get("/api/search?q=E2E%20Guest")).json()) as { data: { groups: Array<{ type: string }> } }).data.groups;
+    expect(byName.map((g) => g.type)).not.toContain("customer");
+    await box.fill("9999900001");
     await expect(list.getByRole("group", { name: "Customers" }).getByRole("option", { name: /E2E Guest/ })).toBeVisible();
     await page.keyboard.press("Enter");
     await page.waitForURL(/\/customers\/[^/]+$/);
@@ -48,6 +52,15 @@ test.describe("universal search", () => {
     expect(types).toContain("menu");
     expect(types).not.toContain("vendor");
     expect(types).not.toContain("material");
+    await ctx.close();
+  });
+
+  test("SEARCH-003 the Owner searches the customer base by name (bulk customer access, Stage A5 D-34)", async ({ browser }) => {
+    const ctx = await browser.newContext({ storageState: statePath("owner"), viewport: { width: 1440, height: 900 } });
+    const res = await ctx.request.get("/api/search?q=E2E%20Guest");
+    expect(res.status()).toBe(200);
+    const customers = ((await res.json()) as { data: { groups: Array<{ type: string; items: Array<{ title: string }> }> } }).data.groups.find((g) => g.type === "customer");
+    expect(customers?.items.map((i) => i.title)).toContain("E2E Guest");
     await ctx.close();
   });
 });

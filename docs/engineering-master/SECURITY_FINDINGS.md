@@ -74,6 +74,30 @@ step of Stage A; it does not establish production readiness (later stages are tr
   `tests/ui/stage-a5-screens.test.tsx` (screens rendered for real people: shells built by the server's own context and
   permission code, `tests/ui/harness.tsx` `renderAsRole`).
 
+## Stage A acceptance (Stage A6, 2026-11-03)
+
+Full record: `docs/engineering-master/STAGE_A_ACCEPTANCE.md` (cases T1–T6, results, manual checklist, rollback).
+
+- **Closed in A6.** One-guest customer lookups had no rate limit (the A5 note "subject to rate limits" was wrong: the
+  customer routes declared none). Lookups by phone or id, and the exact match in universal search, are now limited per
+  user (60 per 10 minutes) for anyone without `customer.export`; a new session does not reset it; the Owner is not
+  limited. The router's own 403 now gives the same reason as the service (for example the shared-catalogue rule),
+  instead of a bare "Missing permission".
+- **Verified, no change needed.** Customer ids: random, organization-scoped (a foreign id answers like a missing one),
+  only present in operational records the role already sees; universal search has no partial or wildcard path for a
+  non-Owner; feedback lists carry no phone or e-mail; supplier payment details are absent from every supplier response,
+  purchase document, vendor dues, search result and report export for the Manager; foreign material, supplier, recipe,
+  version, menu item, override and customer ids behave exactly like missing ids; permission changes apply on the next
+  request in both directions; the role matrix's grant hints equal what the assignment API accepts.
+- **Server-side `isOrgWide` uses reviewed** (A6 static scan): data scoping (outlet filters), extra conditions beside a
+  permission (`org.manage` / `menu.manage` + organization-wide, now redundant with the org-admin scope; Sheets pull,
+  which also needs `integration.manage`), and entity rules from the plan (export ownership, organization-level anomalies).
+  None widens access. No frontend file uses an organization-wide flag.
+- **Still open.** PostgreSQL verification of Stage A (no PostgreSQL test database on the development machine); the
+  desktop's in-memory rate-limit store resets when the app restarts; an exact phone number can still be tried (slowly);
+  Admin and Area manager keep `staff.manage` (D2 removed it from the Manager only); the later stages listed in the
+  acceptance record.
+
 ## SQLi / raw SQL (`$queryRawUnsafe` / `$executeRawUnsafe`)
 
 In `src/` (application):

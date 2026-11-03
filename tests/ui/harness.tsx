@@ -10,7 +10,6 @@ import { ToastProvider } from "@/components/ui/Toast";
 import type { ShellData } from "@/lib/auth/shell";
 import type { Permission } from "@/server/auth/rbac";
 import { enabledFeatures, type Feature } from "@/lib/edition";
-import { contextFromMemberships } from "@/server/auth/context";
 import { shellPermissions } from "@/lib/auth/shellPermissions";
 import { buildRoleMatrix } from "@/server/auth/grants";
 
@@ -42,9 +41,8 @@ export function teardown() {
   vi.unstubAllGlobals();
 }
 
-export const OUT_A = "out-a";
-export const OUT_B = "out-b";
-export const ME = "u1";
+import { OUT_A, OUT_B, ME, PERSONAS, ctxFor, type Persona } from "../support/personas";
+export { OUT_A, OUT_B, ME, PERSONAS, ctxFor, type Persona };
 
 const SHELL_OUTLETS = [{ id: OUT_A, code: "A1", name: "Andheri", timezone: "Asia/Kolkata" }, { id: OUT_B, code: "B1", name: "Bandra", timezone: "Asia/Kolkata" }];
 
@@ -67,32 +65,10 @@ export const renderAs = (ui: React.ReactNode, permissions: Permission[], opts: {
   render(<ToastProvider><ShellProvider shell={shell(permissions, opts.outletId ?? OUT_A, opts.orgPermissions ?? permissions, opts.desktop, opts.reenabled)}>{ui}</ShellProvider></ToastProvider>);
 
 /**
- * Real people (Stage A5): each persona is a set of memberships in a one- or two-outlet organization. The shell is
- * built by the same code the server runs (context.contextFromMemberships + lib/auth/shellPermissions over the real
- * rbac registry), so a screen test sees exactly what that person would: no hand-written permission table.
+ * Real people (Stage A5): PERSONAS and ctxFor live in tests/support/personas.ts. The shell is built by the same code the
+ * server runs (context.contextFromMemberships + lib/auth/shellPermissions over the real rbac registry), so a screen test
+ * sees exactly what that person would: no hand-written permission table.
  */
-export const PERSONAS = {
-  OWNER: { memberships: [{ role: "OWNER", outletId: null }], outlets: [OUT_A, OUT_B] },
-  ADMIN: { memberships: [{ role: "ADMIN", outletId: null }], outlets: [OUT_A, OUT_B] },
-  AREA_MANAGER_ORG: { memberships: [{ role: "AREA_MANAGER", outletId: null }], outlets: [OUT_A, OUT_B] },
-  AREA_MANAGER_OUTLET: { memberships: [{ role: "AREA_MANAGER", outletId: OUT_A }], outlets: [OUT_A, OUT_B] },
-  /** Coders' Cafe: the Manager of the only outlet (covers the whole shared catalogue). */
-  MANAGER_ONE_OUTLET: { memberships: [{ role: "MANAGER", outletId: OUT_A }], outlets: [OUT_A] },
-  /** The Manager of one outlet among two (no shared-catalogue edits). */
-  MANAGER_MULTI_OUTLET: { memberships: [{ role: "MANAGER", outletId: OUT_A }], outlets: [OUT_A, OUT_B] },
-  STORE: { memberships: [{ role: "STORE", outletId: OUT_A }], outlets: [OUT_A, OUT_B] },
-  KITCHEN: { memberships: [{ role: "KITCHEN", outletId: OUT_A }], outlets: [OUT_A, OUT_B] },
-  CAPTAIN: { memberships: [{ role: "CAPTAIN", outletId: OUT_A }], outlets: [OUT_A, OUT_B] },
-  CASHIER: { memberships: [{ role: "CASHIER", outletId: OUT_A }], outlets: [OUT_A, OUT_B] },
-  ACCOUNTANT: { memberships: [{ role: "ACCOUNTANT", outletId: OUT_A }], outlets: [OUT_A, OUT_B] },
-} as const satisfies Record<string, { memberships: ReadonlyArray<{ role: string; outletId: string | null }>; outlets: readonly string[] }>;
-export type Persona = keyof typeof PERSONAS;
-
-/** The access context the server would build for a persona (the real context.contextFromMemberships). */
-export function ctxFor(persona: Persona) {
-  const p = PERSONAS[persona];
-  return contextFromMemberships({ id: ME, organizationId: "org-1", isSuperAdmin: false }, p.memberships, p.outlets.map((id) => ({ id, active: true })));
-}
 
 /** What GET /api/staff/roles answers this persona (the real grants.buildRoleMatrix): mock that route with it. */
 export const roleMatrixFor = (persona: Persona) => buildRoleMatrix(ctxFor(persona));

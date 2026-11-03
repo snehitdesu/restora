@@ -146,9 +146,9 @@ describe("B3. vendors", () => {
 });
 
 describe("B4. who may, and what a file may be", () => {
-  it("B4 only organization-wide managers of master data import; another restaurant's rows never count as existing", async () => {
+  it("B4 importing master data is shared-catalogue work: a Manager of one outlet among two (this organization has two) and a cashier are refused; another restaurant's rows never count as existing", async () => {
     await expect(run("materials", `Name,Unit\nX,${kgCode}\n`, false, env.cashier)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(run("materials", `Name,Unit\nX,${kgCode}\n`, false, env.manager)).rejects.toBeInstanceOf(ForbiddenError); // an outlet manager is not org-wide
+    await expect(run("materials", `Name,Unit\nX,${kgCode}\n`, false, env.manager)).rejects.toBeInstanceOf(ForbiddenError); // Stage A: holds master.manage at outlet A only, not at every outlet (a one-outlet Manager may: tests/api/stage-a6-acceptance.test.ts T4a)
     await expect(run("vendors", "Name\nX\n", true, member(env.orgId, "CAPTAIN", env.outletA))).rejects.toBeInstanceOf(ForbiddenError);
     const other = await makeEnv("Gbj");
     await prisma.material.create({ data: { organizationId: other.orgId, sku: "SHARED-1", name: "Shared", baseUnitId: (await prisma.unit.create({ data: { organizationId: other.orgId, code: `u${uniq()}`, name: "u", kind: "COUNT" } })).id } });

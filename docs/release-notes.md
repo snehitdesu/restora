@@ -25,6 +25,18 @@ Owner approval".
 
 **Fixed.** A Manager saving an outlet's phone or hours no longer fails because the outlet has a GSTIN.
 
+**Security (A6).** Looking a guest up by phone number (or opening one by id) is limited to 60 lookups per 10 minutes
+for everyone except the Owner, so the customer list cannot be rebuilt one number at a time; the counter's normal use is
+far below it. A refused action now says why (for example, that suppliers and materials are shared by every outlet).
+
+**Verification.** SQLite: full suite passed (3,341 tests; 13 skipped: 12 PostgreSQL-only, 1 POSIX-only). PostgreSQL:
+**not yet run** (no PostgreSQL test database was available); required before a release candidate. Record:
+`docs/engineering-master/STAGE_A_ACCEPTANCE.md`.
+
+**Rollback.** Each Stage A step is a separate commit with no migration; reverting in reverse order restores the previous
+behaviour against the same database. `RBAC_CATALOGUE_SCOPE=strict` restores "organization-wide roles only" for the
+shared catalogue without reinstalling.
+
 ## Unreleased: everything since 1.0.0-rc.1 (Groups 1-9), 2026-10-09
 
 Not tagged yet: it ships when the release checklist (`docs/release-checklist.md`) is done on the release candidate, in particular the external items

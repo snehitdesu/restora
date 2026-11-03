@@ -99,7 +99,7 @@ test.describe("captain (phone)", () => {
 test.describe("manager (phone)", () => {
   test.use({ storageState: statePath("manager") });
 
-  test("MOB-002 today, live, alerts and staff administration", async ({ page }) => {
+  test("MOB-002 today, live and alerts; no staff administration (Stage A, D2)", async ({ page }) => {
     await page.goto("/manager");
     await expect(page.getByText("Net sales")).toBeVisible();
     await expect(page.getByRole("list", { name: "Payment methods" }).or(page.getByText("No payments yet."))).toBeVisible();
@@ -110,7 +110,17 @@ test.describe("manager (phone)", () => {
     await expect(page.getByRole("region", { name: "Inventory alerts" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Finance alerts" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Insights" })).toContainText(/rules over/);
+    // Staff accounts are the Owner's (staff.manage); the Manager's phone has no Staff tab.
+    await expect(page.getByRole("button", { name: /Staff/ })).toHaveCount(0);
+  });
+});
 
+test.describe("owner (phone)", () => {
+  test.use({ storageState: statePath("owner") });
+
+  test("MOB-002b staff administration on the phone is the Owner's: add, set-up link, deactivate", async ({ page }) => {
+    await page.goto("/manager");
+    await expect(page.getByText("Net sales")).toBeVisible();
     await page.getByRole("button", { name: /Staff/ }).tap();
     await expect(page.getByRole("list", { name: "Staff members" })).toContainText("captain@demo.local");
     await page.getByRole("button", { name: /^Add$/ }).tap();

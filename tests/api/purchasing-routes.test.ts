@@ -129,7 +129,7 @@ describe("GET /api/inventory/expiring", () => {
 });
 
 describe("POST /api/master/import/:kind", () => {
-  it("checks without writing, then imports; only organization-wide managers of master data may", async () => {
+  it("checks without writing, then imports; refused for a Manager of one outlet among two (shared catalogue) and for outlet staff", async () => {
     const csv = `Name,SKU,Unit,Category\nImport Rt A,IRT-${uniq()},${kgCode},Spices\nImport Rt B,IRT-${uniq()},${kgCode},Spices\n`;
     expect((await call(Master, "POST", "import/materials", { body: { csv } })).status).toBe(401);
     for (const role of ["manager", "store", "cashier", "kitchen"]) expect((await call(Master, "POST", "import/materials", { session: s[role], body: { csv } })).status, role).toBe(403);

@@ -10,7 +10,8 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ValidationError, NotFoundError, assertOutletAccess } from "@/server/db/scope";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
-import { assertCan } from "@/server/auth/rbac";
+import { assertCan, can } from "@/server/auth/rbac";
+import { enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { D, money, num } from "@/domain/money";
@@ -102,6 +103,9 @@ export async function findCustomer(db: PrismaClient, ctx: AccessContext, args: {
   const phone = args.phone?.trim();
   if (args.id !== undefined || args.phone !== undefined) {
     if (args.search !== undefined || args.cursor !== undefined) throw new ValidationError("A customer lookup takes one exact id or phone number, without search or paging");
+    if (phone !== undefined && phone !== "" && !id && !EXACT_PHONE.test(phone)) throw new ValidationError("Enter the guest's full phone number");
+    // Without bulk access, lookups are counted per user (Stage A6): one at a time is a lookup, many are enumeration.
+    if (!can(ctx, "customer.export")) await enforceRateLimit(RATE_POLICIES.customerLookup, ctx.userId);
     if (id) {
       const c = await db.customer.findUnique({ where: { id } });
       return c && c.organizationId === ctx.organizationId ? [c] : [];

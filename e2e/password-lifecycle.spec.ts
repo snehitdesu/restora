@@ -42,12 +42,19 @@ async function setPasswordVia(page: Page, link: string, password: string) {
   await page.getByRole("button", { name: "Set password" }).click();
 }
 
+// Stage A (D2): staff accounts, set-up links and password resets are the Owner's (staff.manage); the Manager runs shifts.
 test.describe.serial("account provisioning and password lifecycle", () => {
-  test.use({ storageState: statePath("manager") });
+  test.use({ storageState: statePath("owner") });
   const email = `e2e-cashier-${RUN}@example.test`;
   let setupLink = "";
 
-  test("PWD-001 manager adds staff and receives a one-time setup link", async ({ page }) => {
+  test("PWD-001 the Owner adds staff and receives a one-time setup link; the Manager cannot reach staff accounts", async ({ page, browser }) => {
+    const mgr = await browser.newContext({ storageState: statePath("manager"), viewport: { width: 1440, height: 900 } });
+    const mp = await mgr.newPage();
+    await mp.goto("/staff");
+    await expect(mp.getByRole("heading", { name: "Not available" })).toBeVisible();
+    expect((await mp.request.post("/api/staff", { data: { name: "X", email: `x-${RUN}@example.test`, role: "CASHIER" }, headers: { origin: new URL(mp.url()).origin } })).status()).toBe(403);
+    await mgr.close();
     await page.goto("/staff");
     await page.getByRole("button", { name: "Add staff" }).click();
     const dialog = page.getByRole("dialog", { name: "Add staff member" });
@@ -117,7 +124,7 @@ test.describe.serial("account provisioning and password lifecycle", () => {
     await Promise.all([a.context.close(), b.context.close(), c.context.close()]);
   });
 
-  test("PWD-004 manager issues a reset link; using it replaces the password and revokes sessions", async ({ page, browser }) => {
+  test("PWD-004 the Owner issues a reset link; using it replaces the password and revokes sessions", async ({ page, browser }) => {
     const staff = await freshPage(browser);
     await signInAs(staff.page, email, SECOND);
     await expect(staff.page).toHaveURL(/\/dashboard$/);

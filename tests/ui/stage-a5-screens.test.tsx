@@ -91,6 +91,13 @@ describe("navigation matches what each person can open", () => {
     }
   });
 
+  it("outlet structure, organization settings, setup and staff accounts are not on the Accountant's or the Manager's menu; the Owner has them (T4e, Stage A6)", () => {
+    for (const p of ["ACCOUNTANT", "CASHIER"] as const) for (const h of ["/settings/outlets", "/settings/organization", "/setup", "/staff", "/settings/purchasing"]) expect(nav(p).has(h), `${p} ${h}`).toBe(false);
+    for (const h of ["/setup", "/staff", "/settings/purchasing"]) expect(nav("MANAGER_ONE_OUTLET").has(h), h).toBe(false);
+    expect(nav("MANAGER_ONE_OUTLET").has("/settings/outlets")).toBe(true); // contact details and hours; structure is refused (outlet dialog test)
+    for (const h of ["/settings/outlets", "/settings/organization", "/setup", "/staff", "/settings/purchasing", "/audit"]) expect(nav("OWNER").has(h), h).toBe(true);
+  });
+
   it("Reports only for someone who can open a report; Segments only for the Owner; customer lookup for counter staff", () => {
     expect(nav("CAPTAIN").has("/reports")).toBe(false); // customer.view opens no report
     for (const p of ["OWNER", "MANAGER_ONE_OUTLET", "CASHIER", "ACCOUNTANT", "STORE"] as const) expect(nav(p).has("/reports"), p).toBe(true);

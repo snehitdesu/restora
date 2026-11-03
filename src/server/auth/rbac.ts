@@ -312,23 +312,26 @@ let assertProbe: ((e: AssertProbeEvent) => void) | null = null;
 /** Test hook (Stage A4 route sweep): observe every assertCan a request performs. Never set in production code. */
 export function __setAssertProbe(probe: ((e: AssertProbeEvent) => void) | null): void { assertProbe = probe; }
 
+/**
+ * Why `permission` is refused, in words: the shared-catalogue and organization-administration reasons when the actor
+ * holds the permission somewhere (so "you lack it" would be misleading), otherwise the plain missing permission.
+ * Used by assertCan and by the router's route check, so both layers explain a refusal the same way.
+ */
+export function explainRefusal(ctx: AccessContext, permission: Permission, outletId?: string): string {
+  const scope = PERMISSION_SCOPE[permission];
+  const heldSomewhere = permissionsForRoles(ctx.roles).has(permission);
+  if (scope === "catalogue" && !outletId && heldSomewhere) {
+    return `Materials, units, suppliers and recipes are shared by every outlet: "${permission}" is needed at every outlet of the organization, or through an organization-wide role`;
+  }
+  if (scope === "org-admin" && heldSomewhere) return `"${permission}" is organization administration and needs an organization-wide role`;
+  return `Missing permission "${permission}"${outletId ? ` for outlet ${outletId}` : ""}`;
+}
+
 /** Throw ForbiddenError unless the actor has the permission. */
 export function assertCan(ctx: AccessContext, permission: Permission, outletId?: string): void {
   const allowed = can(ctx, permission, outletId);
   assertProbe?.({ permission, outletId, allowed });
-  if (!allowed) {
-    const scope = PERMISSION_SCOPE[permission];
-    const heldSomewhere = permissionsForRoles(ctx.roles).has(permission);
-    if (scope === "catalogue" && !outletId && heldSomewhere) {
-      throw new ForbiddenError(`Materials, units, suppliers and recipes are shared by every outlet: "${permission}" is needed at every outlet of the organization, or through an organization-wide role`);
-    }
-    if (scope === "org-admin" && heldSomewhere) {
-      throw new ForbiddenError(`"${permission}" is organization administration and needs an organization-wide role`);
-    }
-    throw new ForbiddenError(
-      `Missing permission "${permission}"${outletId ? ` for outlet ${outletId}` : ""}`
-    );
-  }
+  if (!allowed) throw new ForbiddenError(explainRefusal(ctx, permission, outletId));
 }
 
 /** Everything the actor can do (at `outletId` when given): what the shell and the role screen show. */

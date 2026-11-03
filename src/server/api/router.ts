@@ -34,7 +34,7 @@ import { recordServerError } from "@/server/observability/alerts";
 import { beginRequest } from "@/server/ops/lifecycle";
 import { isFeatureEnabled } from "@/server/config/edition";
 import type { Feature } from "@/lib/edition";
-import { can, PERMISSIONS, PERMISSION_SCOPE, type Permission } from "@/server/auth/rbac";
+import { can, explainRefusal, PERMISSIONS, PERMISSION_SCOPE, type Permission } from "@/server/auth/rbac";
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 export type HandlerArgs = { ctx: AccessContext; user: CurrentUser; params: Record<string, string>; query: Record<string, string>; body: unknown; req: NextRequest; deviceId?: string };
@@ -80,14 +80,17 @@ let routeGateProbe: ((d: RouteGateDecision) => void) | null = null;
 export function __setRouteGateProbe(probe: ((d: RouteGateDecision) => void) | null): void { routeGateProbe = probe; }
 
 /** Evaluate a route's declaration for the signed-in caller. */
-function routeGate(r: Pick<Route, "permission" | "access">, ctx: AccessContext, outletId: string | undefined): { declared: string; allowed: boolean; missing?: string } {
+function routeGate(r: Pick<Route, "permission" | "access">, ctx: AccessContext, outletId: string | undefined): { declared: string; allowed: boolean; missing?: string; reason?: string } {
   if (r.access === "signed-in") return { declared: "signed-in", allowed: true };
   if (!r.permission) return { declared: "undeclared", allowed: false, missing: "an authorization declaration" };
   const perms = (Array.isArray(r.permission) ? r.permission : [r.permission]) as Permission[];
   // Catalogue permissions (materials, units, suppliers, recipes) govern the organization's shared catalogue, and
   // their services check them at organization level: the gate does the same, whatever outlet the request names.
-  const allowed = perms.some((p) => can(ctx, p, PERMISSION_SCOPE[p] === "catalogue" ? undefined : outletId));
-  return { declared: perms.join("|"), allowed, missing: perms.join(" or ") };
+  const at = (p: Permission) => (PERMISSION_SCOPE[p] === "catalogue" ? undefined : outletId);
+  const allowed = perms.some((p) => can(ctx, p, at(p)));
+  // One declared permission: explain the refusal as the service would (Stage A6), e.g. the shared-catalogue rule.
+  const reason = !allowed && perms.length === 1 ? explainRefusal(ctx, perms[0], at(perms[0])) : undefined;
+  return { declared: perms.join("|"), allowed, missing: perms.join(" or "), reason };
 }
 
 const MAX_BODY = 1_000_000;
@@ -310,7 +313,7 @@ export function createRouter(routes: Route[], opts: { resource?: string; feature
         routeGateProbe?.({ method, route: hit.r.path, declared: gate.declared, outletId, allowed: gate.allowed, mode });
         if (!gate.allowed) {
           if (mode === "enforce") {
-            const denied = new ForbiddenError(`Missing permission ${gate.missing}${outletId ? ` for outlet ${outletId}` : ""}`);
+            const denied = new ForbiddenError(gate.reason ?? `Missing permission ${gate.missing}${outletId ? ` for outlet ${outletId}` : ""}`);
             (denied as ForbiddenError & { details?: unknown }).details = { layer: "route" };
             throw denied;
           }

@@ -10,6 +10,7 @@ import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { AccessContext } from "@/server/db/scope";
 import { can } from "@/server/auth/rbac";
+import { enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
 import { textContains } from "@/server/db/search";
 
 export const SEARCH_MIN_CHARS = 2;
@@ -51,6 +52,7 @@ export async function universalSearch(db: PrismaClient, ctx: AccessContext, inpu
     const digits = q.replace(/[\s()-]/g, "");
     const exact = /^\+?[0-9]{6,15}$/.test(digits) ? { phone: digits } : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q) ? { email: q.toLowerCase() } : null;
     if (exact) {
+      await enforceRateLimit(RATE_POLICIES.customerLookup, ctx.userId); // counted like any one-guest lookup (Stage A6)
       jobs.push(db.customer.findFirst({ where: { organizationId: org, ...exact }, select: { id: true, name: true, phone: true, email: true } })
         .then((c) => add("customer", "Customers", c ? [customerItem(c)] : [])));
     }
