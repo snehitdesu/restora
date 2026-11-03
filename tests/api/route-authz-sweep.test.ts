@@ -19,7 +19,7 @@ import fs from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { prisma } from "@/server/db/client";
 import { hashToken, createSession } from "@/server/auth/session";
-import { __setAssertProbe, PERMISSION_SCOPE, type AssertProbeEvent, type Permission } from "@/server/auth/rbac";
+import { __setAssertProbe, OWNER_ONLY, PERMISSION_SCOPE, type AssertProbeEvent, type Permission } from "@/server/auth/rbac";
 import { __setRouteGateProbe, type RouteGateDecision } from "@/server/api/router";
 import { REPORTS } from "@/server/services/reports";
 import { call, sessionFor } from "./routeSupport";
@@ -233,7 +233,7 @@ describe("Stage A4 route sweep — enforce mode (the gate refuses before the han
   });
 
   it("the Owner is never refused by the router; the Admin only where every declared permission is Owner-only", () => {
-    const ownerOnly = new Set(["org.manage", "customer.export"]);
+    const ownerOnly = new Set<string>(OWNER_ONLY); // the registry's Owner-only list (Stage A5 added vendor.approve and recipe.approve)
     const owner = results.filter((r) => r.mode === "enforce" && r.caller === "OWNER" && r.layer === "route").map(keyOf);
     const admin = results.filter((r) => r.mode === "enforce" && r.caller === "ADMIN" && r.layer === "route" && !declaredPerms(r).every((p) => ownerOnly.has(p))).map(keyOf);
     expect(owner).toEqual([]);

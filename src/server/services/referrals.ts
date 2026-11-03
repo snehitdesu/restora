@@ -128,7 +128,7 @@ export async function reverseReferralRewardTx(tx: Tx, ctx: AccessContext, orderI
 }
 
 export async function listReferrals(db: PrismaClient, ctx: AccessContext, filter: { status?: string; take?: number } = {}) {
-  assertCan(ctx, "growth.view");
+  assertCan(ctx, "customer.export"); // every referral with both guests' names: bulk loyalty data (Stage A5, D4)
   const rows = await db.referral.findMany({ where: { organizationId: ctx.organizationId, ...(filter.status ? { status: filter.status } : {}) }, orderBy: { createdAt: "desc" }, take: Math.min(filter.take ?? 100, 200) });
   const ids = [...new Set(rows.flatMap((r) => [r.referrerCustomerId, r.referredCustomerId]))];
   const names = new Map((await db.customer.findMany({ where: { organizationId: ctx.organizationId, id: { in: ids } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));

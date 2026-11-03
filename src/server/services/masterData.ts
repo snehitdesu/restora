@@ -257,10 +257,18 @@ export const vendorInputSchema = z.object({
   notes: z.string().max(1000).optional(),
 });
 
-/** Bank / UPI details are only visible to vendor managers. */
-function maskVendor<T extends { bankAccount: string | null; bankIfsc: string | null; upiId?: string | null }>(ctx: AccessContext, v: T): T {
-  if (can(ctx, "vendor.manage")) return v;
-  return { ...v, bankAccount: v.bankAccount ? `••••${v.bankAccount.slice(-4)}` : null, bankIfsc: v.bankIfsc ? "••••" : null, ...(v.upiId !== undefined ? { upiId: v.upiId ? "••••" : null } : {}) };
+/** What a restricted reader sees for a payment detail that is on file (no digits of it). */
+export const VENDOR_DETAIL_ON_FILE = "••••";
+
+/**
+ * Supplier bank account, IFSC and UPI id are the Owner's (vendor.approve, Stage A5): every vendor this service returns
+ * passes through here, so a Manager editing a phone number or deactivating a supplier never receives them. A restricted
+ * reader learns only whether a detail is on file, and `paymentDetailsRestricted` tells the screen to explain why.
+ */
+export function maskVendor<T extends { bankAccount: string | null; bankIfsc: string | null; upiId?: string | null }>(ctx: AccessContext, v: T): T & { paymentDetailsRestricted: boolean } {
+  if (can(ctx, "vendor.approve")) return { ...v, paymentDetailsRestricted: false };
+  const onFile = (x: string | null | undefined) => (x ? VENDOR_DETAIL_ON_FILE : null);
+  return { ...v, bankAccount: onFile(v.bankAccount), bankIfsc: onFile(v.bankIfsc), ...(v.upiId !== undefined ? { upiId: onFile(v.upiId) } : {}), paymentDetailsRestricted: true };
 }
 
 /**
@@ -276,7 +284,7 @@ export async function createVendor(ctx: AccessContext, input: z.input<typeof ven
   return runInTx(db, async (tx) => {
     const v = await unique(() => tx.vendor.create({ data: { organizationId: ctx.organizationId, ...data, creditLimit: money(data.creditLimit), status: "PENDING", active: false, createdById: ctx.userId === "system" ? null : ctx.userId } }), `Vendor "${data.name}" already exists`);
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Vendor", entityId: v.id, after: { name: data.name, gstin: data.gstin, category: data.category ?? null, natureOfSupply: data.natureOfSupply ?? null, status: "PENDING" } });
-    return v;
+    return maskVendor(ctx, v);
   });
 }
 
@@ -297,7 +305,7 @@ export async function setVendorStatus(ctx: AccessContext, vendorId: string, inpu
   return runInTx(db, async (tx) => {
     const v = await loadOrg(await tx.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
     const from: VendorStatus = VendorStatus.is(v.status) ? v.status : "ACTIVE";
-    if (from === data.status) return v;
+    if (from === data.status) return maskVendor(ctx, v);
     if (from === "BLACKLISTED") assertCan(ctx, "vendor.approve"); // lifting a blacklist
     assertTransition(VENDOR_STATUS_TRANSITIONS, from, data.status, "vendor status");
     const approving = data.status === "ACTIVE";
@@ -306,12 +314,14 @@ export async function setVendorStatus(ctx: AccessContext, vendorId: string, inpu
       data: { status: data.status, active: approving, statusReason: data.reason ?? null, ...(approving ? { approvedById: ctx.userId === "system" ? null : ctx.userId, approvedAt: new Date() } : {}) },
     });
     await writeAudit(tx, ctx, { action: approving ? "APPROVE" : "UPDATE", entityType: "Vendor", entityId: vendorId, before: { status: from }, after: { status: data.status, reason: data.reason } });
-    return updated;
+    return maskVendor(ctx, updated);
   });
 }
 
 export async function updateVendor(ctx: AccessContext, vendorId: string, patch: Partial<z.input<typeof vendorInputSchema>> & { active?: boolean }, db: Client = prisma) {
-  const { active, ...data } = vendorInputSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  // A form that shows the masked placeholder sends it back unchanged: that is "no change", never a new value.
+  const unmasked = Object.fromEntries(Object.entries(patch ?? {}).filter(([k, v]) => !((VENDOR_PAYMENT_FIELDS as readonly string[]).includes(k) && v === VENDOR_DETAIL_ON_FILE)));
+  const { active, ...data } = vendorInputSchema.partial().extend({ active: z.boolean().optional() }).parse(unmasked);
   assertCatalogue(ctx, "vendor.manage");
   if (VENDOR_PAYMENT_FIELDS.some((f) => data[f] !== undefined)) {
     // Compare with the stored values so re-sending an unchanged form never needs an approver.
@@ -326,13 +336,16 @@ export async function updateVendor(ctx: AccessContext, vendorId: string, patch: 
   }
   return runInTx(db, async (tx) => {
     const v = await loadOrg(await tx.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
-    if (!Object.keys(data).length) return v;
+    if (!Object.keys(data).length) return maskVendor(ctx, v);
     const updated = await unique(() => tx.vendor.update({ where: { id: vendorId }, data: { ...data, ...(data.creditLimit !== undefined ? { creditLimit: money(data.creditLimit) } : {}) } }), `Vendor "${data.name}" already exists`);
     // Bank / UPI changes are a classic fraud vector: audit them without storing the details.
     const bankChanged = data.bankAccount !== undefined && data.bankAccount !== v.bankAccount;
     const upiChanged = data.upiId !== undefined && data.upiId !== v.upiId;
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Vendor", entityId: vendorId, before: { name: v.name, status: v.status, category: v.category, natureOfSupply: v.natureOfSupply }, after: { ...data, bankAccount: bankChanged ? `changed to ••••${data.bankAccount!.slice(-4)}` : undefined, upiId: upiChanged ? "changed" : undefined } });
-    return updated;
+    const ifscChanged = data.bankIfsc !== undefined && data.bankIfsc !== v.bankIfsc;
+    const gstinChanged = data.gstin !== undefined && data.gstin !== v.gstin;
+    // Payment details are recorded as "changed" (account: last 4 digits) with who and when, never in full.
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Vendor", entityId: vendorId, before: { name: v.name, status: v.status, category: v.category, natureOfSupply: v.natureOfSupply, gstin: gstinChanged ? v.gstin : undefined }, after: { ...data, bankAccount: bankChanged ? `changed to ••••${data.bankAccount!.slice(-4)}` : undefined, bankIfsc: ifscChanged ? "changed" : undefined, upiId: upiChanged ? "changed" : undefined, gstin: gstinChanged ? data.gstin : undefined, paymentDetailsChanged: bankChanged || ifscChanged || upiChanged || gstinChanged || undefined } });
+    return maskVendor(ctx, updated);
   });
 }
 

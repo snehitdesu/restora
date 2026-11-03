@@ -60,9 +60,10 @@ describe("materials", () => {
     expect((await updateMaterial(admin, egg.id, { baseUnitId: pc })).baseUnitId).toBe(pc); // no stock yet
     await createUnitConversion(admin, { fromUnitId: pc, toUnitId: g, factor: 50, materialId: egg.id }); // material-specific cross-kind is fine
 
-    vendorId = (await createVendor(admin, { name: `Grain Co ${RUN}`, gstin: "29ABCDE1234F1ZW", bankAccount: "123456789012", bankIfsc: "HDFC0001234" })).id;
+    // Bank details at creation and approval are the Owner's (vendor.approve, Stage A5).
+    vendorId = (await createVendor(owner, { name: `Grain Co ${RUN}`, gstin: "29ABCDE1234F1ZW", bankAccount: "123456789012", bankIfsc: "HDFC0001234" })).id;
     // New vendors start PENDING; buying from them (below) needs approval first.
-    await setVendorStatus(admin, vendorId, { status: "ACTIVE" });
+    await setVendorStatus(owner, vendorId, { status: "ACTIVE" });
     const grn = await createGRN(owner, { outletId: outletA, vendorId, lines: [{ materialId: riceId, qty: 10, rate: 50 }] });
     await postGRN(owner, grn.id);
     await expect(updateMaterial(admin, riceId, { baseUnitId: g })).rejects.toThrow(/Base unit cannot change/);
@@ -79,12 +80,17 @@ describe("vendors", () => {
     await expect(createVendor(admin, { name: "Bad", gstin: "short" })).rejects.toBeInstanceOf(ZodError);
     await expect(createVendor(mgrA, { name: "Nope" })).rejects.toBeInstanceOf(ForbiddenError); // MANAGER has vendor.manage but only at an outlet
     const masked = (await listVendors(prisma, storeA, { search: "Grain" })).items[0];
-    expect(masked.bankAccount).toBe("••••9012");
-    expect((await listVendors(prisma, admin, { search: "Grain" })).items[0].bankAccount).toBe("123456789012");
-    await updateVendor(admin, vendorId, { bankAccount: "999988887777" });
-    const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "Vendor", entityId: vendorId, action: "UPDATE" } });
+    expect(masked.bankAccount).toBe("••••"); // on file, no digits
+    expect((await listVendors(prisma, admin, { search: "Grain" })).items[0]).toMatchObject({ bankAccount: "••••", bankIfsc: "••••", paymentDetailsRestricted: true }); // Admin: masked (Stage A5)
+    expect((await listVendors(prisma, owner, { search: "Grain" })).items[0]).toMatchObject({ bankAccount: "123456789012", bankIfsc: "HDFC0001234" });
+    await expect(updateVendor(admin, vendorId, { bankAccount: "999988887777" })).rejects.toThrow(/vendor.approve/);
+    expect((await updateVendor(admin, vendorId, { phone: "9876543210", bankAccount: "••••" })).phone).toBe("9876543210"); // the masked placeholder sent back is "no change"
+    await updateVendor(owner, vendorId, { bankAccount: "999988887777", bankIfsc: "ICIC0004321" });
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "Vendor", entityId: vendorId, action: "UPDATE", actorId: owner.userId } });
     expect(audit.after).toContain("••••7777");
     expect(audit.after).not.toContain("999988887777");
+    expect(audit.after).not.toContain("ICIC0004321"); // IFSC recorded as changed, not in full
+    expect(audit.after).toContain("paymentDetailsChanged");
 
     const v2 = (await createVendor(admin, { name: `Second ${RUN}` })).id;
     await linkVendorMaterial(admin, { vendorId, materialId: riceId, preferred: true, lastRate: 50 });

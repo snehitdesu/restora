@@ -94,7 +94,9 @@ describe("R3. the reward", () => {
     await earnPoints(env.owner, { orderId: order.orderId });
     expect(await loyaltyBalance(prisma, env.owner, r2.id)).toBe(100);
     expect(await referralSummary(prisma, env.manager)).toMatchObject({ rewarded: 1, rejected: 1, pointsGiven: 150 });
-    expect((await listReferrals(prisma, env.manager, { status: "REWARDED" }))[0]).toMatchObject({ referrer: { name: "Gita" }, referred: { name: "Hari" } });
+    // Every referral with both guests' names is bulk loyalty data: the Owner's (customer.export, Stage A5).
+    expect((await listReferrals(prisma, env.owner, { status: "REWARDED" }))[0]).toMatchObject({ referrer: { name: "Gita" }, referred: { name: "Hari" } });
+    await expect(listReferrals(prisma, env.manager, { status: "REWARDED" })).rejects.toThrow(/customer.export/);
 
     // refunding the qualifying order takes the reward back (capped at what each still has)
     const pay = await prisma.payment.findFirstOrThrow({ where: { orderId: order.orderId } });

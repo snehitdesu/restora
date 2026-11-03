@@ -102,8 +102,16 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const ALL: Permission[] = [...PERMISSIONS];
 
-/** Bulk customer data is the Owner's alone (Stage A, D4). */
-const OWNER_ONLY: Permission[] = ["org.manage", "customer.export"];
+/**
+ * The Owner's alone (no Admin, Area manager or outlet role holds them):
+ *  - org.manage: the organization itself.
+ *  - customer.export: bulk customer and loyalty data, on screen or exported (Stage A, D4).
+ *  - vendor.approve: activating / re-activating a supplier, lifting a blacklist, supplier bank / IFSC / UPI / GSTIN
+ *    changes, and seeing those payment details unmasked (Stage A5, supersedes A1-A3 where Admin / Area manager held it).
+ *  - recipe.approve: approving or retiring a production recipe version and the stocked switch (Stage A5, likewise).
+ * SUPER_ADMIN (the platform operator, never a restaurant role) keeps ALL as before.
+ */
+export const OWNER_ONLY: Permission[] = ["org.manage", "customer.export", "vendor.approve", "recipe.approve"];
 
 // Role -> permissions. "*" via ALL for top roles.
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {

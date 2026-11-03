@@ -60,12 +60,16 @@ describe("universal search", () => {
     expect(r.groups.find((g) => g.type === "order")!.items[0].id).toBe(o.id);
   });
 
-  it("only what the login may open: a cashier gets customers, menu, orders and tables but not materials, vendors, recipes, staff or purchase data", async () => {
+  it("only what the login may open: a cashier gets menu, orders and tables (a guest only by full phone) but not materials, vendors, recipes, staff or purchase data", async () => {
     const r = await find(env.cashier, "zesty");
-    expect(types(r).sort()).toEqual(["customer", "menu"]);
+    expect(types(r).sort()).toEqual(["menu"]); // Stage A5: a name finds no guests for anyone but the Owner
+    expect(types(await find(env.cashier, "9333300001"))).toContain("customer"); // the full number is an individual lookup
+    expect(types(await find(env.cashier, "93333"))).not.toContain("customer"); // a partial number is not
     expect(types(await find(env.kitchen, "zesty"))).toEqual(["menu"]); // the kitchen sees the menu
     const manager = await find(env.manager, "zesty");
-    expect(types(manager)).toEqual(expect.arrayContaining(["customer", "menu", "material", "vendor"]));
+    expect(types(manager)).toEqual(expect.arrayContaining(["menu", "material", "vendor"]));
+    expect(types(manager)).not.toContain("customer");
+    expect(types(await find(env.owner, "zesty"))).toContain("customer"); // the Owner searches the customer base
   });
 
   it("outlet-bound logins only see their outlets' tables and orders; org-wide roles see all", async () => {

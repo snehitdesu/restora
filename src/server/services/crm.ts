@@ -16,7 +16,9 @@ import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { D, money, num } from "@/domain/money";
 import { textContains } from "@/server/db/search";
 
-const phone = z.string().trim().regex(/^\+?[0-9]{6,15}$/, "Phone must be 6-15 digits");
+/** A complete phone number as customers are stored (6-15 digits, optional +). Lookups must give one in full. */
+const EXACT_PHONE = /^\+?[0-9]{6,15}$/;
+const phone = z.string().trim().regex(EXACT_PHONE, "Phone must be 6-15 digits");
 const customerSchema = z.object({
   name: z.string().trim().min(1),
   phone: phone.optional(),
@@ -86,16 +88,30 @@ export async function upsertCustomerByPhone(ctx: AccessContext, input: z.input<t
   });
 }
 
+/**
+ * Customer lookup vs bulk access (Stage A5, D4).
+ *  - Exact lookup (customer.view): one customer by its exact id or exact phone number. At most one result, no
+ *    cursor or count. This is what the POS, reservations and feedback screens use.
+ *  - Listing / searching (customer.export, the Owner's): the paged customer list, with substring search. Anyone else
+ *    asking without an exact key is refused, so the customer database cannot be enumerated (empty, partial, prefix
+ *    or wildcard queries are not lookups).
+ */
 export async function findCustomer(db: PrismaClient, ctx: AccessContext, args: { id?: string; phone?: string; search?: string; take?: number; cursor?: string }) {
   assertCan(ctx, "customer.view");
-  if (args.id) {
-    const c = await db.customer.findUnique({ where: { id: args.id } });
-    return c && c.organizationId === ctx.organizationId ? [c] : [];
-  }
-  if (args.phone) {
-    const c = await db.customer.findUnique({ where: { organizationId_phone: { organizationId: ctx.organizationId, phone: args.phone } } });
+  const id = args.id?.trim();
+  const phone = args.phone?.trim();
+  if (args.id !== undefined || args.phone !== undefined) {
+    if (args.search !== undefined || args.cursor !== undefined) throw new ValidationError("A customer lookup takes one exact id or phone number, without search or paging");
+    if (id) {
+      const c = await db.customer.findUnique({ where: { id } });
+      return c && c.organizationId === ctx.organizationId ? [c] : [];
+    }
+    if (!phone || !EXACT_PHONE.test(phone)) throw new ValidationError("Enter the guest's full phone number");
+    const c = await db.customer.findUnique({ where: { organizationId_phone: { organizationId: ctx.organizationId, phone } } });
     return c ? [c] : [];
   }
+  // No exact key: this is a list of the customer database.
+  assertCan(ctx, "customer.export");
   return db.customer.findMany({
     where: {
       organizationId: ctx.organizationId,
@@ -166,7 +182,8 @@ export function segmentFor(orders: number, spend: number, lastOrderAt: Date | nu
 
 /** Segment a page of customers with ONE grouped order query (no per-customer N+1). */
 export async function segmentCustomers(db: PrismaClient, ctx: AccessContext, opts: { take?: number; cursor?: string } = {}) {
-  assertCan(ctx, "customer.view");
+  // A page of the customer base with each guest's segment: bulk customer data (Stage A5, D4).
+  assertCan(ctx, "customer.export");
   const take = Math.min(opts.take ?? 200, 500);
   const customers = await db.customer.findMany({
     where: { organizationId: ctx.organizationId },

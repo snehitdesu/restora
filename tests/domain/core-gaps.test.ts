@@ -37,13 +37,16 @@ afterAll(async () => { await prisma.$disconnect(); });
 
 describe("MD-16 vendor approval lifecycle", () => {
   it("a new vendor starts PENDING and cannot be bought from until approved", async () => {
-    const v = await createVendor(admin, { name: `Fresh Farms ${RUN}`, upiId: "freshfarms@okaxis" });
+    // Payment details at creation need vendor.approve: the Owner's (Stage A5); an Admin is refused.
+    await expect(createVendor(admin, { name: `Fresh Farms X ${RUN}`, upiId: "freshfarms@okaxis" })).rejects.toThrow(/vendor.approve/);
+    const v = await createVendor(owner, { name: `Fresh Farms ${RUN}`, upiId: "freshfarms@okaxis" });
     expect(v).toMatchObject({ status: "PENDING", active: false });
     await expect(createPurchaseOrder(owner, { outletId: A, vendorId: v.id, lines: [{ materialId: tomato, qty: 10, rate: 32 }] })).rejects.toThrow(/awaiting approval/);
     await expect(createGRN(owner, { outletId: A, vendorId: v.id, lines: [{ materialId: tomato, qty: 10, rate: 32 }] })).rejects.toThrow(/awaiting approval/);
     await expect(createPurchaseBill(owner, { outletId: A, vendorId: v.id, lines: [{ materialId: tomato, qty: 10, rate: 32 }] })).rejects.toThrow(/awaiting approval/);
 
-    // An outlet manager is not an org-wide approver; a STORE login cannot approve either.
+    // Only the Owner approves (Stage A5): not an Admin, an outlet manager or a STORE login.
+    await expect(setVendorStatus(admin, v.id, { status: "ACTIVE" })).rejects.toThrow(/vendor.approve/);
     await expect(setVendorStatus(mgrA, v.id, { status: "ACTIVE" })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(setVendorStatus(storeA, v.id, { status: "ACTIVE" })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(setVendorStatus(foreign, v.id, { status: "ACTIVE" })).rejects.toThrow();
@@ -79,20 +82,25 @@ describe("MD-16 vendor approval lifecycle", () => {
 
     // BLACKLISTED -> ACTIVE directly is illegal; it goes back to PENDING first.
     await expect(setVendorStatus(owner, v.id, { status: "ACTIVE" })).rejects.toThrow(/Illegal vendor status transition/);
-    expect((await setVendorStatus(admin, v.id, { status: "PENDING", reason: "Re-evaluating" })).status).toBe("PENDING");
+    // Lifting a blacklist is the Owner's (vendor.approve, Stage A5); an Admin is refused.
+    await expect(setVendorStatus(admin, v.id, { status: "PENDING", reason: "Re-evaluating" })).rejects.toThrow(/vendor.approve/);
+    expect((await setVendorStatus(owner, v.id, { status: "PENDING", reason: "Re-evaluating" })).status).toBe("PENDING");
     expect((await setVendorStatus(owner, v.id, { status: "ACTIVE" })).status).toBe("ACTIVE");
   });
 
-  it("the legacy active switch follows the lifecycle; bank and UPI are masked without vendor.manage", async () => {
-    const v = await createVendor(admin, { name: `Dairy ${RUN}`, bankAccount: "123456789012", bankIfsc: "HDFC0001234", upiId: "dairy@okhdfc" });
+  it("the legacy active switch follows the lifecycle; bank, IFSC and UPI are seen only by the Owner (vendor.approve)", async () => {
+    const v = await createVendor(owner, { name: `Dairy ${RUN}`, bankAccount: "123456789012", bankIfsc: "HDFC0001234", upiId: "dairy@okhdfc" });
     await expect(updateVendor(admin, v.id, { active: true })).rejects.toThrow(/approve it instead/);
     await setVendorStatus(owner, v.id, { status: "ACTIVE" });
-    expect((await updateVendor(admin, v.id, { active: false })).status).toBe("INACTIVE");
+    const deactivated = await updateVendor(admin, v.id, { active: false });
+    expect(deactivated.status).toBe("INACTIVE");
+    expect(deactivated).toMatchObject({ bankAccount: "••••", bankIfsc: "••••", upiId: "••••", paymentDetailsRestricted: true }); // write responses are masked too
     expect((await updateVendor(owner, v.id, { active: true })).status).toBe("ACTIVE");
 
     const forStore = await getVendor(prisma, storeA, v.id);
-    expect(forStore).toMatchObject({ bankAccount: "••••9012", bankIfsc: "••••", upiId: "••••" });
-    expect((await getVendor(prisma, admin, v.id)).upiId).toBe("dairy@okhdfc");
+    expect(forStore).toMatchObject({ bankAccount: "••••", bankIfsc: "••••", upiId: "••••", paymentDetailsRestricted: true }); // no digits at all
+    expect(await getVendor(prisma, admin, v.id)).toMatchObject({ bankAccount: "••••", bankIfsc: "••••", upiId: "••••", paymentDetailsRestricted: true });
+    expect(await getVendor(prisma, owner, v.id)).toMatchObject({ bankAccount: "123456789012", bankIfsc: "HDFC0001234", upiId: "dairy@okhdfc", paymentDetailsRestricted: false });
     await expect(createVendor(admin, { name: `Bad UPI ${RUN}`, upiId: "not a upi" })).rejects.toThrow();
 
     const pending = await listVendors(prisma, admin, { status: "PENDING", search: RUN });

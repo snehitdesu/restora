@@ -83,8 +83,11 @@ describe("R1. staff API: sign-in, roles, tenants, origin", () => {
       expect((await staff("POST", "tiers", role, { code: "X", name: "X", minSpend: 0, earnMultiplierPct: 100 })).status).toBe(403);
     }
     for (const role of ["manager", "owner"]) {
-      for (const p of reads) expect((await staff("GET", p, role)).status, `${role} GET ${p}`).toBe(200);
+      for (const p of reads.filter((x) => x !== "referrals")) expect((await staff("GET", p, role)).status, `${role} GET ${p}`).toBe(200);
     }
+    // The referral list names both guests: bulk loyalty data, Owner only (customer.export, Stage A5).
+    expect((await staff("GET", "referrals", "owner")).status).toBe(200);
+    expect((await staff("GET", "referrals", "manager")).status).toBe(403);
     // The people at the counter can still see and keep a guest's consent (customer.view / customer.manage), not kitchen.
     expect((await staff("GET", `customers/${customerId}/consent`, "cashier")).status).toBe(200);
     expect((await staff("POST", `customers/${customerId}/consent`, "cashier", { channels: [{ channel: "SMS", marketing: true }] })).status).toBe(200);

@@ -26,7 +26,7 @@ import * as Master from "@/app/api/master/[[...path]]/route";
 
 const RUN = Date.now().toString(36);
 let orgId: string, outletA: string;
-let admin: AccessContext, mgrA: AccessContext, org2: AccessContext;
+let admin: AccessContext, owner: AccessContext, mgrA: AccessContext, org2: AccessContext;
 let kg: string, g: string, flour: string, dough: string, pizza: string;
 let doughRecipe: string, pizzaRecipe: string, pizzaV1: string;
 let kitchenToken: string, mgrToken: string, adminToken: string;
@@ -50,6 +50,8 @@ beforeAll(async () => {
   orgId = (await prisma.organization.create({ data: { name: `BO Org ${RUN}` } })).id;
   outletA = (await prisma.outlet.create({ data: { organizationId: orgId, code: `BA${RUN}`, name: "A" } })).id;
   admin = { userId: "admin", organizationId: orgId, outletIds: [outletA], roles: ["ADMIN"], outletRoles: {}, orgRoles: ["ADMIN"], isOrgWide: true, isSuperAdmin: false };
+  // Recipe approval and bulk customer search are the Owner's (Stage A5): those steps use owner, the rest stay with admin.
+  owner = { userId: "owner", organizationId: orgId, outletIds: [outletA], roles: ["OWNER"], outletRoles: {}, orgRoles: ["OWNER"], isOrgWide: true, isSuperAdmin: false };
   mgrA = { userId: "mgr", organizationId: orgId, outletIds: [outletA], roles: ["MANAGER"], outletRoles: { [outletA]: ["MANAGER"] }, orgRoles: [], isOrgWide: false, isSuperAdmin: false };
   org2 = systemContext((await prisma.organization.create({ data: { name: `BO Org2 ${RUN}` } })).id, []);
   kg = (await createUnit(admin, { code: "kg", name: "Kilogram", kind: "WEIGHT" })).id;
@@ -103,7 +105,8 @@ describe("recipe reads for the back office", () => {
   it("resolve names, units and output; list supports search and carries version summaries", async () => {
     const d = await createRecipe(admin, { name: `Dough ${RUN}`, outputType: "SUB_RECIPE", outputMaterialId: dough, yieldQty: 1, yieldUnitId: kg, lines: [{ componentType: "MATERIAL", materialId: flour, qty: 600, unitId: g }] });
     doughRecipe = d.recipe.id;
-    await approveRecipeVersion(admin, d.version.id);
+    await expect(approveRecipeVersion(admin, d.version.id)).rejects.toThrow(/recipe.approve/); // Admin no longer approves (Stage A5)
+    await approveRecipeVersion(owner, d.version.id);
     const p = await createRecipe(admin, { name: `Margherita ${RUN}`, outputType: "MENU_ITEM", menuItemId: pizza, lines: [{ componentType: "SUB_RECIPE", subRecipeId: doughRecipe, qty: 0.25 }] });
     pizzaRecipe = p.recipe.id;
     pizzaV1 = p.version.id;
@@ -150,12 +153,13 @@ describe("recipe reads for the back office", () => {
 
   it("the shared transition table matches the service", async () => {
     expect(RECIPE_VERSION_TRANSITIONS).toEqual({ DRAFT: ["APPROVED", "ARCHIVED"], APPROVED: ["ARCHIVED"], ARCHIVED: [] });
-    await approveRecipeVersion(admin, pizzaV1);
+    await approveRecipeVersion(owner, pizzaV1);
     const v2 = await createRecipeVersion(admin, pizzaRecipe);
     await archiveRecipeVersion(admin, v2.id); // DRAFT -> ARCHIVED (abandon)
-    await archiveRecipeVersion(admin, pizzaV1); // APPROVED -> ARCHIVED
-    await expect(archiveRecipeVersion(admin, pizzaV1)).rejects.toBeInstanceOf(ValidationError); // ARCHIVED is terminal
-    await expect(approveRecipeVersion(admin, v2.id)).rejects.toBeInstanceOf(ValidationError);
+    await expect(archiveRecipeVersion(admin, pizzaV1)).rejects.toThrow(/recipe.approve/); // retiring a production version: Owner only
+    await archiveRecipeVersion(owner, pizzaV1); // APPROVED -> ARCHIVED
+    await expect(archiveRecipeVersion(owner, pizzaV1)).rejects.toBeInstanceOf(ValidationError); // ARCHIVED is terminal
+    await expect(approveRecipeVersion(owner, v2.id)).rejects.toBeInstanceOf(ValidationError);
   });
 });
 
@@ -176,7 +180,8 @@ describe("search", () => {
     await createCustomer(admin, { name: `Meera Iyer ${RUN}`, phone: `97${Date.now().toString().slice(-8)}` });
     for (const q of ["flour", "FLOUR", "Flour"]) expect((await listMaterials(prisma, admin, { search: q })).items.map((m) => m.id)).toContain(flour);
     expect((await listVendors(prisma, admin, { search: `fresh farms ${RUN}`.toUpperCase() })).items).toHaveLength(1);
-    expect(await findCustomer(prisma, admin, { search: `meera iyer ${RUN}` })).toHaveLength(1);
+    expect(await findCustomer(prisma, owner, { search: `meera iyer ${RUN}` })).toHaveLength(1);
+    await expect(findCustomer(prisma, admin, { search: `meera iyer ${RUN}` })).rejects.toThrow(/customer.export/); // searching the customer base: Owner only
     expect((await listRecipes(prisma, admin, { search: `DOUGH ${RUN}`.toLowerCase() })).map((r) => r.id)).toEqual([doughRecipe]);
   });
 });

@@ -42,7 +42,8 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "POST", path: "customers/:id/referral", permission: "customer.manage", handler: ({ ctx, params, body }) => attachReferral(ctx, params.id, z.object({ code: z.string().min(4).max(20) }).parse(body).code) },
   { method: "GET", path: "consent/summary", permission: "growth.view", handler: ({ ctx }) => consentSummary(prisma, ctx) },
 
-  { method: "GET", path: "referrals", permission: "growth.view", handler: ({ ctx, query }) => listReferrals(prisma, ctx, z.object({ status: z.enum(["PENDING", "REWARDED", "REJECTED"]).optional(), take }).parse(query)) },
+  // Every referral with both guests' names: bulk loyalty data (Stage A5, D4), Owner only.
+  { method: "GET", path: "referrals", permission: "customer.export", handler: ({ ctx, query }) => listReferrals(prisma, ctx, z.object({ status: z.enum(["PENDING", "REWARDED", "REJECTED"]).optional(), take }).parse(query)) },
   { method: "GET", path: "referrals/summary", permission: "growth.view", handler: ({ ctx }) => referralSummary(prisma, ctx) },
 
   { method: "GET", path: "campaigns", permission: "growth.view", handler: ({ ctx, query }) => listCampaigns(prisma, ctx, z.object({ status: z.string().max(20).optional(), take }).parse(query)) },

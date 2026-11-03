@@ -40,9 +40,20 @@ export async function universalSearch(db: PrismaClient, ctx: AccessContext, inpu
   const orderAccess = outletFilter(ctx);
 
   const jobs: Array<Promise<void>> = [];
-  if (can(ctx, "customer.view")) {
+  const customerItem = (c: { id: string; name: string; phone: string | null; email: string | null }): SearchItem => ({ id: c.id, title: c.name, subtitle: [c.phone, c.email].filter(Boolean).join(" · ") || null, href: `/customers/${c.id}` });
+  if (can(ctx, "customer.export")) {
+    // Bulk customer access (the Owner's, Stage A5 D4): substring search over the customer base.
     jobs.push(db.customer.findMany({ where: { organizationId: org, OR: [{ name: like }, { phone: { contains: q.replace(/[\s()+-]/g, "") || q } }, { email: like }] }, orderBy: { name: "asc" }, take, select: { id: true, name: true, phone: true, email: true } })
-      .then((rows) => add("customer", "Customers", rows.filter((c) => literal(c.name, c.phone, c.email)).map((c) => ({ id: c.id, title: c.name, subtitle: [c.phone, c.email].filter(Boolean).join(" · ") || null, href: `/customers/${c.id}` })))));
+      .then((rows) => add("customer", "Customers", rows.filter((c) => literal(c.name, c.phone, c.email)).map(customerItem))));
+  } else if (can(ctx, "customer.view")) {
+    // Individual lookup only: one guest by their full phone number or exact e-mail; never a partial match, so the
+    // customer database cannot be enumerated through search.
+    const digits = q.replace(/[\s()-]/g, "");
+    const exact = /^\+?[0-9]{6,15}$/.test(digits) ? { phone: digits } : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q) ? { email: q.toLowerCase() } : null;
+    if (exact) {
+      jobs.push(db.customer.findFirst({ where: { organizationId: org, ...exact }, select: { id: true, name: true, phone: true, email: true } })
+        .then((c) => add("customer", "Customers", c ? [customerItem(c)] : [])));
+    }
   }
   if (can(ctx, "menu.view")) {
     jobs.push(db.menuItem.findMany({ where: { organizationId: org, name: like }, orderBy: { name: "asc" }, take, select: { id: true, name: true, active: true, category: { select: { name: true } } } })

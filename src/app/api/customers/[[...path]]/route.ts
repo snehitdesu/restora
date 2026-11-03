@@ -10,7 +10,8 @@ const page = z.object({ take: z.coerce.number().int().positive().max(200).option
 export const { GET, POST, PATCH } = createRouter([
   { method: "GET", path: "", permission: "customer.view", handler: ({ ctx, query }) => findCustomer(prisma, ctx, page.extend({ phone: z.string().optional(), search: z.string().max(100).optional() }).parse(query)) },
   { method: "POST", path: "", permission: "customer.manage", handler: ({ ctx, body }) => createCustomer(ctx, body as never) },
-  { method: "GET", path: "segments", permission: "customer.view", handler: ({ ctx, query }) => segmentCustomers(prisma, ctx, page.parse(query)) },
+  // Bulk customer data (Stage A5, D4): Owner only. GET "" is an exact lookup for customer.view, a list only with customer.export (crm.findCustomer).
+  { method: "GET", path: "segments", permission: "customer.export", handler: ({ ctx, query }) => segmentCustomers(prisma, ctx, page.parse(query)) },
   { method: "GET", path: "feedback", permission: "customer.view", handler: ({ ctx, query }) => listFeedback(prisma, ctx, page.extend({ outletId: z.string().optional() }).parse(query)) },
   { method: "POST", path: "feedback", permission: "customer.manage", handler: ({ ctx, body }) => createFeedback(ctx, body as never) },
   { method: "GET", path: ":id", permission: "customer.view", handler: async ({ ctx, params }) => (await findCustomer(prisma, ctx, { id: params.id }))[0] ?? null },

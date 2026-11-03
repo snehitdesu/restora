@@ -21,11 +21,14 @@ beforeAll(async () => {
 afterAll(async () => { await prisma.$disconnect(); });
 
 describe("GET /api/search", () => {
-  it("needs a session; managers get customers and menu, the kitchen only the menu, another restaurant nothing", async () => {
+  it("needs a session; a manager finds a guest only by their full phone number (Stage A5), the kitchen only the menu, another restaurant nothing", async () => {
     expect((await call(Search, "GET", "?q=quokka")).status).toBe(401);
     const m = await call(Search, "GET", "?q=quokka", { session: s.manager });
     expect(m.status).toBe(200);
-    expect(m.json.data.groups.map((g: { type: string }) => g.type)).toEqual(["customer", "menu"]);
+    expect(m.json.data.groups.map((g: { type: string }) => g.type)).toEqual(["menu"]); // a name is not a lookup: no customer list
+    expect((await call(Search, "GET", "?q=94444", { session: s.manager })).json.data.groups.map((g: { type: string }) => g.type)).toEqual([]); // nor a partial number
+    const exact = await call(Search, "GET", "?q=9444400001", { session: s.manager });
+    expect(exact.json.data.groups.find((g: { type: string }) => g.type === "customer").items.map((i: { title: string }) => i.title)).toEqual(["Quokka Guest"]);
     expect((await call(Search, "GET", "?q=quokka", { session: s.kitchen })).json.data.groups.map((g: { type: string }) => g.type)).toEqual(["menu"]);
     expect((await call(Search, "GET", "?q=quokka", { session: s.foreign })).json.data.groups).toEqual([]);
   });

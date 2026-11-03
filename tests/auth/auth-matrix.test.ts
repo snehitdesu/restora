@@ -74,7 +74,7 @@ async function call(module: object, method: string, path: string, opts: { token?
 }
 
 /** Endpoint, the permission its service requires, and whether it is read per outlet (?outletId=). */
-type Endpoint = { name: string; mod: object; path: string; perm: Permission; outlet: boolean };
+type Endpoint = { name: string; mod: object; path: string; perm: Permission; outlet: boolean; query?: Record<string, string> };
 const ENDPOINTS: Endpoint[] = [
   { name: "orders", mod: Orders, path: "", perm: "order.view", outlet: true },
   { name: "kitchen tickets", mod: Kitchen, path: "kots", perm: "kot.view", outlet: true },
@@ -84,7 +84,9 @@ const ENDPOINTS: Endpoint[] = [
   { name: "reservations", mod: Reservations, path: "", perm: "reservation.manage", outlet: true },
   // Stage A (D2): the team list is a read-only scheduling view (staff.schedule); account changes need staff.manage.
   { name: "staff list", mod: Staff, path: "", perm: "staff.schedule", outlet: false },
-  { name: "customers", mod: Customers, path: "", perm: "customer.view", outlet: false },
+  // Stage A5 (D4): listing the customer base is the Owner's; one guest by their full phone is a lookup for customer.view.
+  { name: "customer list", mod: Customers, path: "", perm: "customer.export", outlet: false },
+  { name: "customer lookup", mod: Customers, path: "", perm: "customer.view", outlet: false, query: { phone: "9000000001" } },
   { name: "audit log", mod: Audit, path: "", perm: "audit.view", outlet: false },
   { name: "menu", mod: Menu, path: "", perm: "menu.view", outlet: false },
   { name: "recipes", mod: Recipes, path: "", perm: "recipe.view", outlet: false },
@@ -130,7 +132,7 @@ afterAll(async () => {
 describe("role × endpoint authorization (server-side, real routes)", () => {
   const cases = ALL_ROLES.flatMap((role) => ENDPOINTS.map((ep) => ({ role, ep, allowed: ROLE_PERMISSIONS[role].includes(ep.perm) })));
   it.each(cases.map((c) => [c.role, c.ep.name, c.allowed ? "allowed" : "denied", c] as const))("%s → %s: %s", async (_r, _n, _a, c) => {
-    const res = await call(c.ep.mod, "GET", c.ep.path, { token: tokens[c.role], query: c.ep.outlet ? { outletId: outletA } : {} });
+    const res = await call(c.ep.mod, "GET", c.ep.path, { token: tokens[c.role], query: { ...(c.ep.outlet ? { outletId: outletA } : {}), ...(c.ep.query ?? {}) } });
     if (c.allowed) expect(res.status, JSON.stringify(res.json?.error)).toBe(200);
     else expect(res.status, JSON.stringify(res.json?.error)).toBe(403);
   });
