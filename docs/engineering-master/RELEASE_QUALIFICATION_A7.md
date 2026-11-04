@@ -19,6 +19,24 @@ headless Chromium driven by the agent (not a human); **human** = owner sign-off 
   `gh auth login`, then the agent can dispatch and monitor it.
 - Until that job passes, Stage A stays **partially complete**.
 
+### Update 2026-11-04: run 41701120666 not started (GitHub Actions billing)
+
+The owner dispatched `ci` on `engineering/mega`. GitHub refused to start the jobs: "recent account payments have failed
+or your spending limit needs to be increased". The repository `snehitdesu/restora` is owned by a personal account (type
+User), so the restriction is that account's GitHub billing (a failed payment, or included private-repository minutes used up
+with a $0 Actions budget). It is not caused by the workflow. No runner started and no job executed, so **PostgreSQL is still
+unqualified**. The agent cannot see the run or the billing (the repository is private and there is no authenticated `gh`),
+and billing is not changed on the owner's behalf.
+
+Owner action: https://github.com/settings/billing (payment method, failed payments, Actions usage, budgets / spending
+limit). Rough billed minutes per full run on a private repository:
+- Linux jobs: about 120 billed minutes.
+- Windows desktop: about 40 minutes × 2.
+- Two macOS jobs: about 40 minutes × 10 each, so most of a full run's cost.
+
+A manual run with `scope = qualification` (D-43) skips only the macOS jobs. The `full` scope still runs everything,
+and `main` and pull requests always run in full.
+
 ## P1 Human desktop sign-off: PENDING (human)
 
 Checklist: `STAGE_A_ACCEPTANCE.md` (human section). The installed RC.5 contains none of Stage A and an engineering build
