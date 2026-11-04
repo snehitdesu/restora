@@ -108,6 +108,10 @@ customer-lookup rate limit with `RATE_LIMIT_STORE=database`, transaction behavio
 substitute. Run `npm run test:pg` against a disposable PostgreSQL database (`docs/postgres.md`) before a release
 candidate.
 
+> Historical (Stage A6). Superseded on 2026-11-04: the Stage A suite and the `RATE_LIMIT_STORE=database` customer-lookup
+> limit later passed locally on Windows on PostgreSQL. See "PostgreSQL qualification, local Windows" and "Windows desktop
+> and database rate limit" below. Simultaneous HTTP lookups at the limit remain unverified.
+
 ## Manual acceptance checklist (to be performed by the developer; not performed by the agent)
 
 Use a test build against a disposable database (never the live Coders' Cafe database).
@@ -151,6 +155,9 @@ the Prisma client for PostgreSQL). Minimum safe setup, either:
 
 Unverified until then: the 12 PostgreSQL-only tests, the whole Stage A suite on PostgreSQL, `RATE_LIMIT_STORE=database`
 for the lookup limit, concurrency, DECIMAL precision and the append-only triggers on PostgreSQL.
+
+> Historical (2026-11-03). Superseded on 2026-11-04: these later passed locally on Windows (sections below). Simultaneous
+> HTTP customer lookups at the limit remain unverified.
 
 ### Role-based screen qualification: done by the agent on real screens (not a human tester)
 
@@ -217,13 +224,40 @@ cleanup in `RELEASE_QUALIFICATION_A7.md`. Evidence: `C:\Users\cheta\RestoraTestV
 | Browser E2E on PostgreSQL (`npx playwright test`, fresh `aharos_e2e_r1`) | 0 | **143 passed, 0 failed, 0 skipped** |
 
 This covers what "PostgreSQL: still blocked" and "PostgreSQL: blocked, not equivalent" above listed as unverified. The
-12 PostgreSQL-only tests and the whole Stage A suite now ran on PostgreSQL. Exception: `RATE_LIMIT_STORE=database` was
-not set, so the database-backed lookup limit remains unverified.
+12 PostgreSQL-only tests and the whole Stage A suite now ran on PostgreSQL. `RATE_LIMIT_STORE=database` was not set in
+that run; it was qualified separately (below).
 
-**Stage A remains partially complete.**
-- The GitHub Linux CI run is still blocked by account billing; no job executed, and a local Windows pass is not that run.
-- Human desktop sign-off is pending.
-- The Windows desktop VM checks and macOS have not been run.
+## Windows desktop and database rate limit, local Windows (2026-11-04)
+
+Automated qualification on commit `2d7e64d` (Stage A code identical to `4a74388`). Full tables, coverage and evidence
+are in `RELEASE_QUALIFICATION_A7.md`.
+
+| Check | Exit | Result |
+|---|---|---|
+| `npm run desktop:build` (with secret scan) | 0 | Built; scan clean (no `.env` in the disposable worktree) |
+| `npm run desktop:e2e` (temporary data folders, print double) | 0 | **12 passed, 0 failed, 0 skipped**: passed locally on Windows |
+| `npx electron-builder --dir --publish never` | 0 | Unpacked app only; no installer, not published |
+| `npm run desktop:verify` | 0 | **42 / 42 passed**: passed locally on Windows |
+| Live `%APPDATA%\Aharos` and the installed RC.5, before vs after | — | 194 files: 0 added, 0 removed, 0 modified; installed executables identical |
+| Customer lookup with `RATE_LIMIT_STORE=database` on PostgreSQL (four targeted files) | 1 | **Not a passing run** (exit 1): 372 passed, 1 failed. The failure is the default-store test, run while the database store was set globally, so its precondition was untrue (an environment / configuration mismatch, not an application defect). The customer-lookup and shared-store tests in this run passed. |
+| `tests/api/rate-limit-store.test.ts` alone, both rate-limit variables unset | 0 | **7 / 7 passed** |
+
+What the rate-limit runs verified on PostgreSQL:
+- The 61st lookup returned 429.
+- Signing in again did not reset it.
+- Lookup by ID and search were both limited.
+- The Owner was exempt.
+- Counters are stored as `policy:sha256`, with no email or IP.
+- Store-level concurrency: 40 simultaneous hits counted exactly.
+
+**Simultaneous HTTP customer lookups at the limit remain unverified.**
+
+**Stage A remains partially complete.** Automated results are not human acceptance. Still outstanding:
+- Human desktop role-by-role acceptance (the manual checklist above).
+- The real Epson TM-T88V printer and the cash drawer.
+- Installer and test VM qualification, including the offline and restore-drill checks.
+- The GitHub Linux CI run, still blocked by account billing; no job executed, and a local Windows pass is not that run.
+- macOS qualification.
 
 ## Rollback
 

@@ -1,7 +1,7 @@
 # Release qualification after Stage A6 (A7), 2026-11-04
 
-Written at `4a74388`; `engineering/mega` is now at `a5c6406` (= `origin/engineering/mega`; application code unchanged,
-only `ci.yml` and docs). The local PostgreSQL qualification below ran on `a5c6406`.
+Written at `4a74388`; `engineering/mega` is now at `2d7e64d976a63f6dd90d4e555d2afd9463158ebb` (= `origin/engineering/mega`;
+application code unchanged since `4a74388`, only `ci.yml` and docs). The local PostgreSQL qualification below ran on `a5c6406`.
 **Release verdict: NO-GO. Not production-ready.**
 Nothing here was merged, deployed, packaged, signed or installed. The live Coders' Cafe database was not touched.
 
@@ -102,7 +102,8 @@ logs come from tests that deliberately check error classification, and those tes
 - Databases created with `prisma db execute` instead of `createdb`; the cluster was initialised with `--locale=C`.
 - The full suite ran with Vitest's default worker count.
 - Linux-only behaviour, such as case-sensitive paths and `playwright install --with-deps`, is **not** covered.
-- `RATE_LIMIT_STORE=database` was not set, so the database-backed lookup limit is still unverified on PostgreSQL.
+- `RATE_LIMIT_STORE=database` was not set in this run. It was qualified separately on 2026-11-04 (see "PostgreSQL
+  database-backed rate limit" below), apart from simultaneous HTTP lookups at the limit.
 
 **Evidence:** `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-qual-pg-a5c6406\` holds:
 - `steps.tsv`: every stage with exit code, start and finish times (UTC; the hand-written S11 `INTERRUPTED` row is in IST)
@@ -119,10 +120,99 @@ logs come from tests that deliberately check error classification, and those tes
 
 **Still not covered:**
 - GitHub Linux CI (blocked by billing).
-- Windows desktop build, E2E and packaged-app verification. This needs the test VM; it must not run on the Coders' Cafe
-  host, and the VM's licence has expired.
+- The Windows desktop build, E2E and packaged-app checks were later run on the unpacked build (see "Windows desktop
+  qualification" below). Still not covered: the installer and the test VM (install, upgrade, offline, restore drill). The
+  VM's licence has expired, and installers must not run on the Coders' Cafe host.
+- The real Epson TM-T88V printer and the cash drawer.
 - macOS arm64 and x64 (needs a Mac).
 - Human desktop sign-off (P1).
+
+### Windows desktop qualification, unpacked build (2026-11-04)
+
+**Status: Passed locally on Windows (desktop, unpacked).** This is automated qualification only. It is not installer, test
+VM, real-printer, GitHub Linux CI or human acceptance qualification.
+
+- **Commit:** `2d7e64d976a63f6dd90d4e555d2afd9463158ebb` (application code identical to `4a74388` / `a5c6406`).
+- **Worktree:** a disposable detached worktree `C:\Users\cheta\Documents\restora-worktrees\qual-desktop-2d7e64d`, using
+  Node.js 22.23.4. The development worktree was not used.
+- **Memory rule:** at least 6 GB free RAM before every heavy step. One start of `desktop:build` was blocked at 5.93 GB and
+  ran after RAM recovered. The lowest free RAM traced during D03–D05 was 6.34 GB; the build (D02) was only checked before
+  it started.
+- **Live-data protection:** a read-only SHA-256 fingerprint of every file in `%APPDATA%\Aharos`, taken before and after,
+  plus the installed `C:\Program Files\Aharos` executables.
+
+| Step | Command | Exit | Result |
+|---|---|---|---|
+| D01 | `npm ci` | 0 | Dependencies installed |
+| D02 | `npm run desktop:build` | 0 | Next standalone payload built. Secret scan "clean (0 .env value(s) checked)": the disposable worktree has no `.env`, so there were no `.env` values to compare. |
+| D03 | `npx playwright install chromium && npm run desktop:e2e` | 0 | **12 passed, 0 failed, 0 skipped** (4.1 min). Each spec uses a temporary `AHAROS_DATA_DIR`; test 1 asserts the app's `userData` is that folder. |
+| D04 | `npx electron-builder --dir --publish never` | 0 | Unpacked app in `dist-desktop\win-unpacked` only. No installer, nothing published. The executable is `NotSigned` (no certificate configured). |
+| D05 | `npm run desktop:verify` | 0 | **42 / 42 packaged-app checks passed** |
+
+- **Desktop E2E covers:** first run; a POS order through KOT and the kitchen display to payment; the Printers screen; USB
+  KOT and receipt printing **through a print double**, not a real printer; every desktop menu entry; renderer and IPC
+  isolation; permissions through the desktop shell and logout; restart with a verified automatic backup; Owner-only
+  restore; security headers / CSP; and the two Coders' Cafe starter tests.
+- **Package verification covers:**
+  - all 6 Electron fuses as expected, and the install secret protected by DPAPI;
+  - upgrade from a synthetic previous-release database: migrations applied, verified pre-migration backup, Owner sign-in,
+    restaurant rows unchanged;
+  - a second launch on the same data folder exits;
+  - a hard kill and restart, with database integrity OK afterwards;
+  - a simulated restaurant day (13 checks);
+  - first run, including a run killed before the key store was saved;
+  - `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS --require`, `--inspect` and `--remote-debugging-port` all refused;
+  - a tampered `app.asar` rejected.
+- **Live data unchanged:**
+  - `%APPDATA%\Aharos`: 194 files, 46,665,179 bytes, both before and after. **0 added, 0 removed, 0 modified**, and the
+    two CSV snapshots are byte-identical.
+  - The installed `Aharos.exe` and `Uninstall Aharos.exe` (rc.5) have identical SHA-256 hashes before and after.
+  - RC.5 was not running when checked before and after the runs (not monitored continuously).
+- **Not tested:** the real Epson TM-T88V printer and the cash drawer, the installer, the test VM, offline behaviour and a
+  restore drill.
+- **Evidence:** `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-desktop-2d7e64d\` holds `steps.tsv`, the D01–D05 logs, memory traces,
+  `D03-artifacts`, `D03-temp-data-dirs.txt`, `appdata-before.csv`, `appdata-after.csv`, `appdata-comparison.txt`
+  and `installed-app-before.txt` / `installed-app-after.txt`.
+
+### PostgreSQL database-backed rate limit (2026-11-04)
+
+**Status: Passed locally on Windows, except simultaneous HTTP lookups at the limit (unverified).**
+
+- **Commit:** `2d7e64d`, in the disposable worktree `qual-rl-2d7e64d`, with Node.js 22.23.4.
+- **Database:** the disposable PostgreSQL 16.14 cluster on 127.0.0.1:55433, with new empty databases `aharos_rl_2d7e64d`
+  and `aharos_rl2_2d7e64d`. `RATE_LIMIT_STORE` and `RATE_LIMIT_DISABLED` were cleared from the shell first.
+
+| Run | Command | Exit | Result |
+|---|---|---|---|
+| R05 | `RATE_LIMIT_STORE=database TEST_DATABASE_URL=…/aharos_rl_2d7e64d npx vitest run` on `tests/api/stage-a6-acceptance.test.ts tests/api/rate-limit-store.test.ts tests/auth/auth-matrix.test.ts tests/api/security.test.ts` | 1 | **Not a passing run** (exit 1): 372 passed, 1 failed. stage-a6-acceptance 22/22, auth-matrix 332/332, security 12/12, rate-limit-store 6/7. The one failure is an environment / configuration mismatch (below). |
+| R06 | Read-only query of `RateLimitWindow` | 0 | 42 rows. 0 keys contain "@" or an IP pattern. Every real key is `policy:sha256`; the 6 others are the store tests' synthetic `test:*` keys. |
+| R10 | `TEST_DATABASE_URL=…/aharos_rl2_2d7e64d npx vitest run tests/api/rate-limit-store.test.ts`, with both variables unset | 0 | **7 / 7 passed** |
+
+- **R05 failure, explained:** "memory is the default…" (`rate-limit-store.test.ts:76`) asserts that the store is the
+  in-memory one when `RATE_LIMIT_STORE` is unset. R05 set it globally, so that precondition was untrue. This is a
+  mismatch with the run's setup, not an application defect. With both variables unset the same test passed (R10, 7/7).
+  No test was changed.
+- **Customer-lookup limit through PostgreSQL:**
+  - The 61st lookup returned HTTP 429.
+  - Signing in again did not reset the count.
+  - Lookup by ID and the exact match in search were both limited.
+  - The Owner's 65 lookups all returned 200 (exempt).
+  - The database holds 7 `customer-lookup-user:<sha256>` rows, one with count 64: 60 allowed plus 4 refused.
+- **Concurrency:** verified at the store level only. 40 simultaneous hits from two store instances counted exactly 1–40,
+  and the 11th login across instances returned 429. **Simultaneous HTTP customer lookups at the 60-per-10-minutes limit
+  remain unverified.**
+- **Test-isolation note:** `tests/auth/auth-matrix.test.ts` deletes `RATE_LIMIT_STORE` after its shared-store section,
+  so its later tests use the in-memory store.
+- **Evidence:** `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-ratelimit-db-2d7e64d\` holds `steps.tsv` and the R01–R11 logs. The full R05 output is in
+  `R05-vitest-ratelimit-db.log`, the row inspection in `R06-inspect-ratelimit-rows.log`, and the 7/7 run in
+  `R10-rate-limit-store-default.log`.
+
+### Cleanup after the November 4 runs
+
+- The disposable PostgreSQL is stopped and nothing is listening on its port.
+- The worktrees `qual-pg-a5c6406`, `qual-desktop-2d7e64d` and `qual-rl-2d7e64d`, the scratch cluster and the temporary
+  desktop data folder are **kept** for the owner's review.
+- Nothing was committed or pushed by these runs.
 
 ## P1 Human desktop sign-off: PENDING (human)
 
@@ -176,9 +266,10 @@ files skip there. Not run: any live gateway (never, by policy).
 
 Executed: the backup, backup-schedule, upgrade-restore and backup-health suites (included in the 369 above).
 Open gaps: PostgreSQL-path behaviour on GitHub Linux CI (blocked; passed locally on Windows, P0),
-`RATE_LIMIT_STORE=database` on PostgreSQL (not set in the local run, so unverified), and a persistent rate-limit store on
-the desktop (later stage). A restore
-drill on the test VM is not run.
+`RATE_LIMIT_STORE=database` on PostgreSQL (passed locally on Windows on 2026-11-04, apart from simultaneous HTTP lookups
+at the limit, which remain unverified), and a persistent rate-limit store on the desktop (later stage). Restart, verified
+backup, Owner-only restore and crash recovery passed in the unpacked desktop qualification (automated). Not run: a restore
+drill on the test VM, and offline behaviour.
 
 ## P6 Feature hardening (reservations, forecasting, RFQs): NOT STARTED
 
@@ -186,5 +277,8 @@ drill on the test VM is not run.
 
 ## P8 Release qualification: BLOCKED
 
-PostgreSQL passed locally on Windows (P0). Still missing: the GitHub Linux CI pass (blocked by billing), human sign-off (P1), the headed `/lock` / discount smoke and the PG items in
+PostgreSQL, the unpacked Windows desktop build and the database-backed rate limit passed locally on Windows (automated;
+simultaneous HTTP lookups at the limit unverified). Still missing: the GitHub Linux CI pass (blocked by billing), human
+sign-off (P1), the real printer and cash drawer, the installer / test VM qualification with offline and restore-drill
+checks, macOS, the headed `/lock` / discount smoke and the PG items in
 `RELEASE_READINESS.md`, and owner approval to merge or publish an RC. No release candidate is published.
