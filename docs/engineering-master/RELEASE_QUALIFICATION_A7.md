@@ -103,7 +103,8 @@ logs come from tests that deliberately check error classification, and those tes
 - The full suite ran with Vitest's default worker count.
 - Linux-only behaviour, such as case-sensitive paths and `playwright install --with-deps`, is **not** covered.
 - `RATE_LIMIT_STORE=database` was not set in this run. It was qualified separately on 2026-11-04 (see "PostgreSQL
-  database-backed rate limit" below), apart from simultaneous HTTP lookups at the limit.
+  database-backed rate limit" below); simultaneous HTTP lookups at the limit passed later (see "Final rate-limit
+  concurrency qualification").
 
 **Evidence:** `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-qual-pg-a5c6406\` holds:
 - `steps.tsv`: every stage with exit code, start and finish times (UTC; the hand-written S11 `INTERRUPTED` row is in IST)
@@ -125,7 +126,7 @@ logs come from tests that deliberately check error classification, and those tes
   VM's licence has expired, and installers must not run on the Coders' Cafe host.
 - The real Epson TM-T88V printer and the cash drawer.
 - macOS arm64 and x64 (needs a Mac).
-- Human desktop sign-off (P1).
+- Human desktop sign-off (P1). See the later sections for the owner walkthrough (MC-01 to MC-15) and HA-S4.
 
 ### Windows desktop qualification, unpacked build (2026-11-04)
 
@@ -176,7 +177,8 @@ VM, real-printer, GitHub Linux CI or human acceptance qualification.
 
 ### PostgreSQL database-backed rate limit (2026-11-04)
 
-**Status: Passed locally on Windows, except simultaneous HTTP lookups at the limit (unverified).**
+**Status: Passed locally on Windows.** Simultaneous HTTP lookups at the limit were not covered by this run (unverified
+at the time); they passed later in "Final rate-limit concurrency qualification".
 
 - **Commit:** `2d7e64d`, in the disposable worktree `qual-rl-2d7e64d`, with Node.js 22.23.4.
 - **Database:** the disposable PostgreSQL 16.14 cluster on 127.0.0.1:55433, with new empty databases `aharos_rl_2d7e64d`
@@ -198,9 +200,9 @@ VM, real-printer, GitHub Linux CI or human acceptance qualification.
   - Lookup by ID and the exact match in search were both limited.
   - The Owner's 65 lookups all returned 200 (exempt).
   - The database holds 7 `customer-lookup-user:<sha256>` rows, one with count 64: 60 allowed plus 4 refused.
-- **Concurrency:** verified at the store level only. 40 simultaneous hits from two store instances counted exactly 1–40,
-  and the 11th login across instances returned 429. **Simultaneous HTTP customer lookups at the 60-per-10-minutes limit
-  remain unverified.**
+- **Concurrency:** verified at the store level only in this run. 40 simultaneous hits from two store instances counted
+  exactly 1–40, and the 11th login across instances returned 429. Simultaneous HTTP customer lookups at the
+  60-per-10-minutes limit were not covered here; see "Final rate-limit concurrency qualification".
 - **Test-isolation note:** `tests/auth/auth-matrix.test.ts` deletes `RATE_LIMIT_STORE` after its shared-store section,
   so its later tests use the in-memory store.
 - **Evidence:** `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-ratelimit-db-2d7e64d\` holds `steps.tsv` and the R01–R11 logs. The full R05 output is in
@@ -214,11 +216,148 @@ VM, real-printer, GitHub Linux CI or human acceptance qualification.
   desktop data folder are **kept** for the owner's review.
 - Nothing was committed or pushed by these runs.
 
+### Desktop acceptance in the isolated environment (2026-11-04)
+
+**Status: 45 agent-executed PASS + 1 Owner visual confirmation PASS, 0 FAIL, 4 NOT TESTED.**
+This is not human acceptance (see P1).
+Source: `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-human-acceptance\ACCEPTANCE-REPORT.md`.
+
+- **Environment:** commit `2d7e64d`.
+  - HA-00 ran on the packaged unpacked build. The other tests drove the same app code (`build\desktop\app`) through
+    the worktree's Electron runtime, because the packaged executable refuses automation (fuses, D05).
+  - Data: scratch folder `C:\Users\cheta\RestoraTestVM\scratch-desktop\accept-2d7e64d`, with synthetic restaurant
+    "HA Test Cafe (synthetic)".
+  - Roles: Owner, Admin, Manager, Cashier, Kitchen, Accountant, Store and Captain (all synthetic).
+- **Results:**
+  - **45 PASS were agent-executed.**
+  - **HA-00 is the Owner's visual confirmation** (PASS) that the setup wizard opened.
+  - **0 FAIL.**
+  - **4 NOT TESTED:** HA-S4 (then), HA-F6, HA-F9, HA-H1.
+- **First-run failures, recorded as found:**
+  - HA-M3a and HA-F7 failed on missing script prerequisites (no unit of measure; the RFQ needs an Idempotency-Key) and
+    passed in a follow-up run.
+  - HA-C6 expected the wrong result: the Cashier holds `reservation.manage` by design. Corrected expectation, not a
+    defect.
+  - HA-UI's text check was faulty; the PASS rests on the screenshots.
+- **Defects:** none found in the application. Observations O-1 to O-4 are in the report:
+  - O-1: the version label is still "1.0.0-rc.5";
+  - O-2: a new restaurant has no units;
+  - O-3: RFQ creation requires an Idempotency-Key;
+  - O-4: the Manager supplier page shows Deactivate / Blacklist, as designed.
+- **Live data:**
+  - During the first runs, read-only fingerprints of `%APPDATA%\Aharos` were identical before and after (194 files,
+    0 changed).
+  - From the walkthrough onwards, at the owner's instruction, the live data was not accessed at all. Isolation then
+    rests on scratch-side evidence only.
+- **HA-F6 and HA-F9:** not re-run here. Automated D05 (stock to the gram) and D03 (backup, restore) cover them as
+  supporting evidence only. That is not a human restore drill.
+
+### Owner walkthrough MC-01 to MC-15 (2026-11-04)
+
+**Status: owner-reported PASS for all 15 rows** of the manual checklist in `STAGE_A_ACCEPTANCE.md`, on the scratch
+install.
+- The agent did not observe the walkthrough and received no per-row observations or screenshots. These results rest on
+  the owner's report alone and were not independently inspected.
+- The agent's supporting automated evidence for each row is the cross-reference prepared before the walkthrough
+  (HA-O3, HA-O4, HA-M6, HA-M8, and so on); it is not a substitute for the owner's result.
+- Limitation: MC-02 (access that does not work) could show only the empty state, because the synthetic data has no
+  broken assignments.
+
+### HA-S4 shared-POS PIN switching (2026-11-04)
+
+**Status: PASS, agent-executed through the application UI** (Playwright on the worktree Electron runtime, the same app
+code as `2d7e64d`). This is not a person at the packaged app's counter.
+Source: `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-human-acceptance\HA-S4-REPORT.md`.
+Results: `ha-s4-results.json` (main run) and `ha-s4b-results.json` (S4-08b rerun), in the same folder.
+
+- **What passed:**
+  - The Owner set a till PIN and enrolled one terminal, "HA Test till", through the password step-up.
+  - The Cashier and the Manager set their own PINs.
+  - Lock on the POS ended the session; the lock screen shows names and roles only.
+  - A wrong PIN gave the uniform "PIN incorrect".
+  - Owner → Cashier → Manager → Owner switches each ended the previous session (old cookie 401).
+  - The Cashier's restricted screen showed "Not available", and the server refused (403).
+  - The Manager's permissions were correct.
+  - A refund from a PIN session still required the account password, and the PIN was not accepted as the password.
+  - The Owner's permissions were restored.
+  - 15 checks in total.
+- **Recorded as found:**
+  - The main run's automatic checks reported S4-08b and B-01 as FAIL, because the script read the wrong element (the
+    route announcer, the navigation text).
+  - S4-08b passed in a separate targeted rerun.
+  - B-01 (Backups screen: "Backed up", backups folder inside the scratch install) passed on the screenshot.
+  - Attempts 1–3 stopped on script defects. The terminal was enrolled once, in attempt 3, and never re-enrolled.
+- **Still outstanding:** PIN switching by a person on the packaged app at the real counter.
+
+### Final rate-limit concurrency qualification (2026-11-04)
+
+**Status: PASS (Test A and Test B), agent-executed, local Windows**, in new disposable environments created through
+legitimate flows:
+- **Test A:** the desktop setup wizard.
+- **Test B:** production `migrate deploy` plus the documented `bootstrap:owner`.
+
+In both, the Owner created the Cashier, who set a password through a one-time link. Data was synthetic only.
+
+Evidence folder: `C:\Users\cheta\RestoraTestVM\final-rate-limit-qualification\evidence\`
+- `test-a-desktop.json`, `test-a-desktop.log`
+- `test-b-postgres.json`, `test-b-postgres.log`, `test-b-next-server.log`
+- the two failed Test B attempts: `test-b-postgres-attempt1-pgctl-hang.log`,
+  `test-b-postgres-attempt2-outlet-code.log`, `test-b-postgres-attempt2.json`
+
+Environments:
+- **Test A:** `2d7e64d` app code; new scratch data `final-rate-limit-qualification\desktop-data`; in-memory limiter
+  (the desktop forces `RATE_LIMIT_STORE=memory`).
+- **Test B:** `next start` of the PostgreSQL build in `qual-pg-a5c6406` (code identical to `2d7e64d`); new cluster
+  `final-rate-limit-qualification\pgdata` on 127.0.0.1:55434; database `aharos_rl_final`; `RATE_LIMIT_STORE=database`.
+
+**Policy** (`RATE_POLICIES.customerLookup`): 60 lookups per 10 minutes per signed-in user without `customer.export`.
+It is a fixed window beginning with the first hit, and refused requests count toward the limit. Each test used a new
+Cashier in a new environment, so the window and key were clean.
+
+| Measure | Test A (desktop, in-memory) | Test B (PostgreSQL, database) |
+|---|---|---|
+| Simultaneous lookups | 70 | 70 |
+| HTTP 200 | **60** | **60** |
+| HTTP 429 | **10** | **10** |
+| Other statuses | 0 | 0 |
+| 429 error code | `RateLimitError` | `RateLimitError` |
+| Retry-After | 600 s (all 10) | 600 s (all 10) |
+| Customer data in 429s | none | none |
+| Counter rows | 0 (in memory) | 1 row, count **70** |
+| Lookup rows before | n/a | 0 |
+| Keys with e-mail / IP | n/a | 0 |
+| Next Cashier lookup | 429 (600 s) | 429 (599 s) |
+| Owner lookup after | 200 (exempt) | 200 (exempt) |
+
+Notes:
+- **The 200s:** in both tests all 60 returned the same synthetic customer (one distinct id).
+- **Test B counter:** the row's key has the form `customer-lookup-user:<sha256>`. Its count of 70 is 60 allowed plus 10
+  refused.
+
+Recorded as found, both in Test B and both script or setup issues, not application defects:
+- Attempt 1: `pg_ctl start` hung on a captured output pipe. The cluster had started; it was reused.
+- Attempt 2: `bootstrap:owner` correctly refused the outlet code "rlp01" (codes must be upper case). Nothing was
+  written; the empty, migrated database was reused.
+
+This closes the earlier gap "simultaneous HTTP customer lookups at the limit" for local Windows.
+It is not GitHub Linux CI.
+
 ## P1 Human desktop sign-off: PENDING (human)
 
 Checklist: `STAGE_A_ACCEPTANCE.md` (human section). The installed RC.5 contains none of Stage A and an engineering build
 must not be installed into Coders' Cafe, so the sign-off needs either the test VM (`RESTORA-Test-Win11`) or a future
 approved release candidate. Agent browser inspection of 10 roles is recorded there and is **not** human approval.
+
+Update 2026-11-04:
+- The owner reported PASS for the 15-row manual checklist (MC-01 to MC-15) on the isolated scratch install. That is the
+  owner's report; the agent did not observe it.
+- HA-S4 passed agent-executed through the UI.
+
+Still pending:
+- HA-H1 (Epson TM-T88V and cash drawer, supervised session);
+- PIN switching by a person at the real counter;
+- a restore rehearsal through the native Windows dialogs;
+- the **final Owner sign-off**.
 
 ## P2 Remaining Stage A findings: classified (no code change)
 
@@ -266,10 +405,11 @@ files skip there. Not run: any live gateway (never, by policy).
 
 Executed: the backup, backup-schedule, upgrade-restore and backup-health suites (included in the 369 above).
 Open gaps: PostgreSQL-path behaviour on GitHub Linux CI (blocked; passed locally on Windows, P0),
-`RATE_LIMIT_STORE=database` on PostgreSQL (passed locally on Windows on 2026-11-04, apart from simultaneous HTTP lookups
-at the limit, which remain unverified), and a persistent rate-limit store on the desktop (later stage). Restart, verified
-backup, Owner-only restore and crash recovery passed in the unpacked desktop qualification (automated). Not run: a restore
-drill on the test VM, and offline behaviour.
+`RATE_LIMIT_STORE=database` on PostgreSQL (passed locally on Windows on 2026-11-04, including simultaneous HTTP lookups
+at the limit in the final concurrency tests), and a persistent rate-limit store on the desktop (later stage). Restart,
+verified backup, Owner-only restore and crash recovery passed in the unpacked desktop qualification (automated; not a
+human restore drill). Not run: a restore rehearsal through the native Windows dialogs, a restore drill on the test VM,
+and offline behaviour.
 
 ## P6 Feature hardening (reservations, forecasting, RFQs): NOT STARTED
 
@@ -277,8 +417,26 @@ drill on the test VM, and offline behaviour.
 
 ## P8 Release qualification: BLOCKED
 
-PostgreSQL, the unpacked Windows desktop build and the database-backed rate limit passed locally on Windows (automated;
-simultaneous HTTP lookups at the limit unverified). Still missing: the GitHub Linux CI pass (blocked by billing), human
-sign-off (P1), the real printer and cash drawer, the installer / test VM qualification with offline and restore-drill
-checks, macOS, the headed `/lock` / discount smoke and the PG items in
-`RELEASE_READINESS.md`, and owner approval to merge or publish an RC. No release candidate is published.
+Qualification results completed locally on Windows:
+- PostgreSQL core qualification;
+- the unpacked Windows desktop build (E2E 12/12, packaged checks 42/42);
+- the database-backed rate limit;
+- the final rate-limit concurrency tests A and B;
+- the isolated desktop acceptance: 45 agent-executed PASS + 1 Owner visual confirmation PASS, 0 FAIL, 4 NOT TESTED.
+- HA-S4 (UI-driven).
+
+The owner reported PASS for MC-01 to MC-15.
+
+Still missing:
+- the GitHub Linux CI pass (blocked by billing);
+- HA-H1 (real Epson TM-T88V and cash drawer);
+- a restore rehearsal through the native Windows dialogs;
+- installer / test-VM qualification;
+- offline qualification;
+- macOS;
+- PIN switching by a person at the real counter;
+- the version bump (O-1);
+- the headed `/lock` / discount smoke and the PG items in `RELEASE_READINESS.md`;
+- the final Owner sign-off, and owner approval to merge or publish an RC.
+
+No release candidate is published.

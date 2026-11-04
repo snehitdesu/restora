@@ -110,9 +110,9 @@ candidate.
 
 > Historical (Stage A6). Superseded on 2026-11-04: the Stage A suite and the `RATE_LIMIT_STORE=database` customer-lookup
 > limit later passed locally on Windows on PostgreSQL. See "PostgreSQL qualification, local Windows" and "Windows desktop
-> and database rate limit" below. Simultaneous HTTP lookups at the limit remain unverified.
+> and database rate limit" below. Simultaneous HTTP lookups at the limit passed later in the final concurrency tests.
 
-## Manual acceptance checklist (to be performed by the developer; not performed by the agent)
+## Manual acceptance checklist (owner-reported walkthrough; not independently observed by the agent)
 
 Use a test build against a disposable database (never the live Coders' Cafe database).
 
@@ -156,8 +156,8 @@ the Prisma client for PostgreSQL). Minimum safe setup, either:
 Unverified until then: the 12 PostgreSQL-only tests, the whole Stage A suite on PostgreSQL, `RATE_LIMIT_STORE=database`
 for the lookup limit, concurrency, DECIMAL precision and the append-only triggers on PostgreSQL.
 
-> Historical (2026-11-03). Superseded on 2026-11-04: these later passed locally on Windows (sections below). Simultaneous
-> HTTP customer lookups at the limit remain unverified.
+> Historical (2026-11-03). Superseded on 2026-11-04: these later passed locally on Windows (sections below), including
+> simultaneous HTTP customer lookups at the limit in the final concurrency tests.
 
 ### Role-based screen qualification: done by the agent on real screens (not a human tester)
 
@@ -250,14 +250,62 @@ What the rate-limit runs verified on PostgreSQL:
 - Counters are stored as `policy:sha256`, with no email or IP.
 - Store-level concurrency: 40 simultaneous hits counted exactly.
 
-**Simultaneous HTTP customer lookups at the limit remain unverified.**
+Simultaneous HTTP customer lookups at the limit were not covered by these runs; they passed in the final concurrency
+tests (next section).
+
+## Acceptance and final rate-limit tests (2026-11-04)
+
+Covers the desktop acceptance, the owner walkthrough, HA-S4 and the final rate-limit concurrency tests. Full details
+are in `RELEASE_QUALIFICATION_A7.md`.
+
+In this section:
+- **agent** means the agent drove the app in an isolated scratch environment;
+- **owner-reported** means the owner's own result, not observed by the agent.
+
+| Item | Type | Result |
+|---|---|---|
+| Desktop acceptance (HA-*) | agent + HA-00 Owner visual | 46 PASS, 0 FAIL, 4 NOT TESTED |
+| Manual checklist MC-01 to MC-15 | owner-reported | PASS (15 / 15) |
+| HA-S4 shared-POS PIN switching | agent, through the UI | PASS (15 checks) |
+| Rate-limit concurrency Test A | agent, desktop in-memory | **PASS** |
+| Rate-limit concurrency Test B | agent, fresh PostgreSQL | **PASS** |
+| HA-H1 Epson TM-T88V, cash drawer | — | NOT TESTED |
+
+Details for each row:
+- **Desktop acceptance:**
+  - 45 PASS agent-executed, plus HA-00 confirmed by the Owner on screen.
+  - The 4 NOT TESTED at the time: HA-S4, HA-F6, HA-F9, HA-H1.
+  - First-run script failures and corrected expectations are recorded in
+    `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-human-acceptance\ACCEPTANCE-REPORT.md`.
+- **MC-01 to MC-15:**
+  - The owner's own report of 2026-11-04; not observed or independently inspected by the agent.
+  - MC-02 could show only the empty state.
+- **HA-S4:**
+  - S4-08b passed on a targeted rerun; B-01 passed on the screenshot.
+  - Evidence: `HA-S4-REPORT.md`, `ha-s4-results.json` and `ha-s4b-results.json`, in the same folder.
+  - PIN switching by a person on the packaged app at the real counter is still outstanding.
+- **Test A:**
+  - 70 simultaneous lookups: 60 × HTTP 200, 10 × HTTP 429, 0 other.
+  - Retry-After 600 s; no customer data in the refusals.
+  - Evidence: `C:\Users\cheta\RestoraTestVM\final-rate-limit-qualification\evidence\test-a-desktop.json`.
+- **Test B:**
+  - 70 simultaneous lookups: 60 × HTTP 200, 10 × HTTP 429, 0 other.
+  - Retry-After 600 s; database counter row count 70; no e-mail or IP in rate-limit keys.
+  - Evidence: `test-b-postgres.json`, in the same folder.
+- **HA-H1:** pending a supervised session.
+
+Rate-limit policy: 60 lookups per 10 minutes per signed-in user without `customer.export`. It is a fixed window
+beginning with the first hit, and refused requests count toward the limit.
 
 **Stage A remains partially complete.** Automated results are not human acceptance. Still outstanding:
-- Human desktop role-by-role acceptance (the manual checklist above).
-- The real Epson TM-T88V printer and the cash drawer.
-- Installer and test VM qualification, including the offline and restore-drill checks.
+- HA-H1: the real Epson TM-T88V printer and the cash drawer (supervised session).
+- A restore rehearsal through the native Windows dialogs. The automated backup / restore tests are not a human restore
+  drill.
+- Installer and test VM qualification, including the offline checks.
+- PIN switching by a person on the packaged app at the real counter.
 - The GitHub Linux CI run, still blocked by account billing; no job executed, and a local Windows pass is not that run.
 - macOS qualification.
+- The final Owner sign-off.
 
 ## Rollback
 
