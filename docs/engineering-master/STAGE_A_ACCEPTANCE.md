@@ -200,6 +200,31 @@ The human checklist above remains for the owner's sign-off (desktop app, the rea
 | `npx playwright test` inventory-procurement, procurement-queue, analytics | 0 | 10 passed |
 | `npm run test:pg` | not run | blocked (above) |
 
+## PostgreSQL qualification, local Windows (2026-11-04)
+
+**Passed locally on Windows** on commit `a5c6406` (Stage A code identical to `4a74388`), PostgreSQL 16.14 and
+Node.js 22.23.4. Disposable worktree and cluster, 127.0.0.1:55433, fresh databases, never the live Coders' Cafe data.
+Same commands as `ci.yml` jobs `postgres` and `web-e2e-postgres`; full stage table, skipped-test list, differences and
+cleanup in `RELEASE_QUALIFICATION_A7.md`. Evidence: `C:\Users\cheta\RestoraTestVM\evidence\2026-11-04-qual-pg-a5c6406\`.
+
+| Check | Exit | Result |
+|---|---|---|
+| `npm run db:pg:deploy`, `migrate status`, both drift checks | 0 | Applied; up to date; no difference |
+| Typecheck (PostgreSQL client), lint | 0 | Clean |
+| Security / tenant isolation / payments / idempotency / concurrency / Decimal (`ci.yml` file list) | 0 | 723 passed, 14 skipped, 0 failed |
+| Full suite on PostgreSQL | 0 | 3,250 passed, 105 skipped (by design on PostgreSQL: SQLite / desktop-engine, SQLite backup and restore; plus 1 POSIX-path test skipped on Windows), 0 failed |
+| Production build against PostgreSQL | 0 | Built |
+| Browser E2E on PostgreSQL (`npx playwright test`, fresh `aharos_e2e_r1`) | 0 | **143 passed, 0 failed, 0 skipped** |
+
+This covers what "PostgreSQL: still blocked" and "PostgreSQL: blocked, not equivalent" above listed as unverified. The
+12 PostgreSQL-only tests and the whole Stage A suite now ran on PostgreSQL. Exception: `RATE_LIMIT_STORE=database` was
+not set, so the database-backed lookup limit remains unverified.
+
+**Stage A remains partially complete.**
+- The GitHub Linux CI run is still blocked by account billing; no job executed, and a local Windows pass is not that run.
+- Human desktop sign-off is pending.
+- The Windows desktop VM checks and macOS have not been run.
+
 ## Rollback
 
 - Every step is its own commit; revert in reverse order (A6, A5 frontend, A5 backend, A4, A1–A3). No migration was
