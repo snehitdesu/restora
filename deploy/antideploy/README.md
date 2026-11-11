@@ -11,7 +11,7 @@ hosted deployment says nothing about the desktop release, whose verdict is in `d
 |---|---|
 | Image | `Dockerfile` at the repository root (Node 22, `npm ci`, `npm run build` with `PRISMA_CLIENT=postgresql`) |
 | Start | `node scripts/hosted-migrate.mjs && next start -H 0.0.0.0 -p $PORT` |
-| Migrations | `prisma migrate deploy --schema prisma/postgres/schema.prisma` on the database's **direct** endpoint (Prisma Migrate's advisory lock cannot live behind Neon's transaction pooler); committed history only, never `db push` |
+| Migrations | Antideploy's migration step runs `npx prisma migrate deploy` before the release (the upload has `prisma/migrations`); the upload's `prisma.config.ts` gives it `prisma/postgres/schema.prisma`, `prisma/migrations` and the database's **direct** endpoint (Prisma Migrate's advisory lock cannot live behind Neon's transaction pooler). At start-up `scripts/hosted-migrate.mjs` runs the same `migrate deploy` (normally nothing is pending). Committed history only, never `db push`: see "Prisma migrations on Antideploy" |
 | Database | the application's own Antideploy Postgres (Neon, Singapore). The platform sets `DATABASE_URL` (pooled) |
 | Installer downloads | `/download/<target>` signs a 10-minute link to `releases/<version>/<file>` in the application's private bucket `app.files` (platform-set `AWS_*` / `BUCKET_NAME`). `RESTORA_DOWNLOAD_BASE_URL` must stay unset |
 | Site address | `NEXT_PUBLIC_SITE_URL` is compiled in at build time (platform value, or the Dockerfile default) |
@@ -23,7 +23,8 @@ node deploy/antideploy/build-upload.mjs --out <dir> --ref <commit>     # from a 
 node deploy/antideploy/build-upload.mjs --out <dir> --worktree         # the working tree as it stands
 ```
 
-The builder stages only what the image needs (`INCLUDE` in `build-upload.mjs`) from a git tree, puts the invented
+The builder stages only what the image needs (`INCLUDE` in `build-upload.mjs`) from a git tree, lays out the Prisma
+migration folder Antideploy looks for (next section), puts the invented
 stand-ins in `synthetic/` where the real Coders' Cafe files are (`prisma/coders-cafe/`: one restaurant's recipes,
 suppliers, GSTINs, opening stock; the hosted edition never reads them, they only let the server type-check), and
 **refuses** (exit 1, nothing written) if the staged files contain any value from the real café files, an environment
@@ -32,6 +33,37 @@ file, a database, a key or a secret-looking value, or exceed Antideploy's limits
 never put a `.env` in the upload: Antideploy imports one into the application's variables.
 
 Two uploads built from the same commit have the same manifest; compare them to prove what was deployed.
+
+## Prisma migrations on Antideploy
+
+Antideploy chooses its migration command itself: `npx prisma migrate deploy` when the upload has a Prisma migrations
+folder, `npx prisma db push` when it has none ("Migrations" in antideploy.com/blog/how-to-deploy-an-express-api-with-a-database,
+checked 2026-11-11). It looks for the conventional `prisma/migrations`: the dd65819 upload carried only
+`prisma/postgres/migrations` and the platform ran `db push` (deployment `90ca9053`, refused at schema validation). It runs
+the command as root in a one-off machine of the built image, in `/app`, with the application's variables.
+
+The repository's `prisma/migrations` is the SQLite (desktop) history, so the builder lays out the upload itself, in the
+stage only:
+
+| Upload path | Content |
+|---|---|
+| `prisma/schema.prisma` | the committed SQLite schema, unchanged |
+| `prisma/migrations/` | exact copies of the committed `prisma/postgres/migrations` (lock file `provider = "postgresql"`), every file checked by SHA-256 against its git blob; `prisma/postgres/migrations` itself is not shipped |
+| `prisma/postgres/schema.prisma` | `scripts/pg-schema.mjs` output (the image build regenerates the same bytes) |
+| `prisma.config.ts` | `HOSTED_PRISMA_CONFIG` in `build-upload.mjs`; policy in `scripts/hosted-prisma-config.ts` |
+
+The hosted config (Prisma 6.19 reads `prisma.config.ts` from the working directory, with `.env` loading off):
+
+- schema `prisma/postgres/schema.prisma`, history `prisma/migrations`, no seed;
+- `migrate deploy` and `migrate status` run on the direct endpoint (`directDatabaseUrl`, the same function as
+  `scripts/hosted-migrate.mjs`);
+- `generate`, `validate` and `version` are allowed (the image build needs `generate`);
+- every other command, `db push` first of all, exits 1 while the config loads: before Prisma reads a schema or opens a
+  connection. If Antideploy ever runs `db push`, the deploy fails at its migration step and the previous version keeps
+  serving. It never "succeeds" doing nothing.
+
+A deploy is right only if the migration step's log shows `npx prisma migrate deploy`, `Loaded Prisma config from
+prisma.config.ts` and `Prisma schema loaded from prisma/postgres/schema.prisma`.
 
 ## Deploying (owner approval required each time)
 

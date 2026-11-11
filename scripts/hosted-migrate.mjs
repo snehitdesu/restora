@@ -2,8 +2,10 @@
  * Hosted (Antideploy) start-up step: apply the committed PostgreSQL migrations, then let the server start.
  * The Dockerfile runs `node scripts/hosted-migrate.mjs && exec next start ...`, so a failed migration stops the start.
  *
- * - Committed history only: `prisma migrate deploy --schema prisma/postgres/schema.prisma` (prisma/postgres/migrations).
- *   Never `db push`, never `migrate dev` / `reset`, never a seed.
+ * - Committed history only: `prisma migrate deploy --schema prisma/postgres/schema.prisma`. In the image that history is
+ *   prisma/migrations, the upload builder's SHA-256-verified copy of prisma/postgres/migrations, selected by the hosted
+ *   prisma.config.ts (scripts/hosted-prisma-config.ts). Prisma finding no migration at all is a failure, never "up to
+ *   date". Never `db push`, never `migrate dev` / `reset`, never a seed.
  * - Prisma Migrate holds a session-level advisory lock for the whole run, which a transaction-mode pooler (Neon's
  *   "-pooler" endpoint, the DATABASE_URL the platform gives the app) cannot keep, so the migration runs on the DIRECT
  *   endpoint. The running app keeps the pooled DATABASE_URL.
@@ -65,6 +67,9 @@ export function directDatabaseUrl(env = process.env) {
 /** Masks every URL in Prisma's output (it prints the host and database name, never the password; this is belt and braces). */
 export const maskUrls = (s) => s.replace(/\b(postgres(?:ql)?|https?):\/\/[^\s"'<>]+/gi, (_, p) => `${p}://<redacted>`);
 
+/** Prisma's output for an empty or missing migration history: it exits 0 having applied nothing. */
+export const noMigrationsFound = (output) => /\bNo migrations? found\b/i.test(output);
+
 function runMigrateOnce(url) {
   const cli = createRequire(import.meta.url).resolve("prisma/build/index.js");
   return new Promise((resolve) => {
@@ -92,6 +97,10 @@ export async function main(env = process.env) {
   for (let attempt = 0; ; attempt++) {
     console.log(`hosted-migrate: applying committed PostgreSQL migrations (attempt ${attempt + 1})`);
     const { code, output } = await runMigrateOnce(url);
+    if (code === 0 && noMigrationsFound(output)) {
+      console.error("hosted-migrate: Prisma found no migration to apply (the history is empty or missing); the server is not started");
+      return 1;
+    }
     if (code === 0) {
       console.log("hosted-migrate: migrations are up to date");
       return 0;

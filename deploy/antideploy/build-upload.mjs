@@ -12,6 +12,17 @@
  * are never staged. Their place is taken by the invented stand-ins in deploy/antideploy/synthetic/ from the same tree;
  * the hosted edition never reads them (the import endpoints are desktop-only), they only let the server type-check.
  *
+ * Prisma layout (stage only; README "Prisma migrations on Antideploy"). Antideploy runs `npx prisma migrate deploy`
+ * before a release when the upload has a prisma/migrations folder, and `npx prisma db push` when it has none. The
+ * repository's prisma/migrations is the SQLite (desktop) history and is never staged; instead the stage gets:
+ *   - prisma/migrations: exact copies of the committed prisma/postgres/migrations, each checked by SHA-256 against its
+ *     git blob (prisma/postgres/migrations itself is not shipped: one history in the image);
+ *   - prisma/postgres/schema.prisma: scripts/pg-schema.mjs of the staged tree (the image build writes the same bytes);
+ *   - prisma.config.ts: HOSTED_PRISMA_CONFIG, whose policy is scripts/hosted-prisma-config.ts (that schema and that
+ *     history, migrations on the direct endpoint, `db push` and every other writing command refused before Prisma
+ *     reads a schema or connects).
+ * prisma/schema.prisma stays the committed SQLite schema, byte for byte.
+ *
  * Fails closed (exit 1, no archive written) when the staged upload has:
  *   - a value from the real café files: every GSTIN, phone number, e-mail address, supplier name and long text
  *     (recipe methods, notes) found in them, read in memory and never printed, must be absent from every staged file;
@@ -44,6 +55,7 @@ export const INCLUDE = [
   "scripts/prisma-generate-for-target.mjs",
   "scripts/pg-schema.mjs",
   "scripts/hosted-migrate.mjs",
+  "scripts/hosted-prisma-config.ts",
   "package.json",
   "package-lock.json",
   "next.config.mjs",
@@ -57,6 +69,19 @@ export const INCLUDE = [
 const SYNTHETIC_DIR = "deploy/antideploy/synthetic";
 /** The real café files that src/ imports, each replaced by its stand-in. */
 export const CAFE_FILES = ["prisma/coders-cafe/menu.ts", "prisma/coders-cafe/source/review.ts", "prisma/coders-cafe/source/coders_cafe_recipes.json"];
+
+/** The committed PostgreSQL history, the conventional folder Antideploy looks for, and the generated PostgreSQL schema. */
+export const PG_HISTORY = "prisma/postgres/migrations";
+export const HOSTED_HISTORY = "prisma/migrations";
+export const HOSTED_PG_SCHEMA = "prisma/postgres/schema.prisma";
+/** The upload's prisma.config.ts. Never committed at the repository root (it would switch local Prisma to PostgreSQL). */
+export const HOSTED_PRISMA_CONFIG = `// HOSTED ONLY: written into the Antideploy upload by deploy/antideploy/build-upload.mjs. The repository root has no
+// Prisma config on purpose (development, tests and the desktop app keep the SQLite schema and its migrations).
+// Schema prisma/postgres/schema.prisma, history prisma/migrations, refused commands: scripts/hosted-prisma-config.ts.
+import { hostedPrismaConfig } from "./scripts/hosted-prisma-config";
+
+export default hostedPrismaConfig();
+`;
 
 const FORBIDDEN_NAME = [
   [/(^|\/)\.env($|\.)/i, "environment file"],
@@ -162,6 +187,72 @@ export function realCafeMarkers({ menuTs, reviewTs, recipesJson }) {
   return markers;
 }
 
+/**
+ * Builds the hosted Prisma layout in the stage (see the header): prisma/migrations from the committed PostgreSQL history
+ * (every file checked by SHA-256 against its git blob), prisma/postgres/schema.prisma, prisma.config.ts. Problems are
+ * pushed to `problems`; returns what was staged, for the manifest.
+ */
+function stageHostedPrisma(stage, root, tree, problems) {
+  const at = (p) => path.join(stage, ...p.split("/"));
+  const blob = (p) => git(["show", `${tree}:${p}`], { cwd: root, encoding: "buffer" });
+  if (fs.existsSync(at(HOSTED_HISTORY))) problems.push(`${HOSTED_HISTORY} came from the tree: the SQLite history must never be staged`);
+
+  // The committed PostgreSQL history: relative path -> SHA-256 of its git blob.
+  const committed = new Map();
+  for (const entry of git(["ls-tree", "-r", "-z", "--full-tree", tree, "--", PG_HISTORY], { cwd: root }).split("\0").filter(Boolean)) {
+    const [meta, file] = entry.split("\t");
+    const [, type, id] = meta.split(" ");
+    if (type === "blob") committed.set(file.slice(PG_HISTORY.length + 1), sha256(git(["cat-file", "blob", id], { cwd: root, encoding: "buffer" })));
+  }
+  const migrations = [...new Set([...committed.keys()].filter((f) => f.includes("/")).map((f) => f.split("/")[0]))].sort();
+  if (migrations.length === 0) problems.push(`${PG_HISTORY} has no committed migration`);
+  for (const m of migrations) if (!committed.has(`${m}/migration.sql`)) problems.push(`${PG_HISTORY}/${m} has no migration.sql`);
+  if (!committed.has("migration_lock.toml")) problems.push(`${PG_HISTORY}/migration_lock.toml is missing`);
+
+  const stagedHistory = fs.existsSync(at(PG_HISTORY)) ? walk(at(PG_HISTORY)).sort() : [];
+  if (JSON.stringify(stagedHistory) !== JSON.stringify([...committed.keys()].sort())) problems.push(`${PG_HISTORY}: the staged files are not exactly the committed ones`);
+  let verified = 0;
+  for (const [rel, expected] of committed) {
+    const from = path.join(at(PG_HISTORY), ...rel.split("/"));
+    const to = path.join(at(HOSTED_HISTORY), ...rel.split("/"));
+    if (!fs.existsSync(from)) continue;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+    if (sha256(fs.readFileSync(to)) === expected) verified++;
+    else problems.push(`${HOSTED_HISTORY}/${rel}: SHA-256 differs from the committed ${PG_HISTORY}/${rel}`);
+  }
+  if (verified !== committed.size) problems.push(`${HOSTED_HISTORY}: ${verified} of ${committed.size} files verified`);
+  fs.rmSync(at(PG_HISTORY), { recursive: true, force: true });
+  const lock = fs.existsSync(at(`${HOSTED_HISTORY}/migration_lock.toml`)) ? fs.readFileSync(at(`${HOSTED_HISTORY}/migration_lock.toml`), "utf8") : "";
+  if (!/^\s*provider\s*=\s*"postgresql"\s*$/m.test(lock)) problems.push(`${HOSTED_HISTORY}/migration_lock.toml does not say provider = "postgresql"`);
+
+  // prisma/schema.prisma ships unchanged (SQLite); the PostgreSQL schema is generated from it by the staged pg-schema.mjs.
+  const sqlite = fs.existsSync(at("prisma/schema.prisma")) ? fs.readFileSync(at("prisma/schema.prisma")) : Buffer.alloc(0);
+  if (sha256(sqlite) !== sha256(blob("prisma/schema.prisma"))) problems.push("prisma/schema.prisma differs from the committed SQLite schema");
+  if (!/provider\s*=\s*"sqlite"/.test(sqlite.toString("utf8"))) problems.push("prisma/schema.prisma is not the SQLite schema");
+  try {
+    execFileSync(process.execPath, ["scripts/pg-schema.mjs"], { cwd: stage, stdio: "pipe" });
+  } catch (e) {
+    problems.push(`scripts/pg-schema.mjs failed: ${String(e.stderr ?? e.message).trim().split("\n").at(-1)}`);
+  }
+  const pg = fs.existsSync(at(HOSTED_PG_SCHEMA)) ? fs.readFileSync(at(HOSTED_PG_SCHEMA), "utf8") : "";
+  if (!pg.startsWith("// GENERATED by scripts/pg-schema.mjs") || !/provider\s*=\s*"postgresql"/.test(pg)) problems.push(`${HOSTED_PG_SCHEMA} was not generated`);
+
+  fs.writeFileSync(at("prisma.config.ts"), HOSTED_PRISMA_CONFIG);
+  if (!fs.existsSync(at("scripts/hosted-prisma-config.ts"))) problems.push("scripts/hosted-prisma-config.ts is missing (prisma.config.ts imports it)");
+
+  return {
+    config: "prisma.config.ts",
+    schema: HOSTED_PG_SCHEMA,
+    migrations: HOSTED_HISTORY,
+    migrationCount: migrations.length,
+    newestMigration: migrations.at(-1) ?? null,
+    filesVerifiedBySha256: verified,
+    sqliteSchemaSha256: sha256(sqlite),
+    postgresSchemaSha256: sha256(Buffer.from(pg, "utf8")),
+  };
+}
+
 /** A value's fingerprint for --explain: its kind, length and hash prefix, never the value. */
 const fingerprint = (value) => `len ${value.length}, sha256 ${sha256(value).slice(0, 12)}`;
 
@@ -206,6 +297,7 @@ export function build(argv = process.argv.slice(2)) {
     }
   }
   fs.rmSync(path.join(stage, "deploy"), { recursive: true, force: true });
+  const hostedPrisma = stageHostedPrisma(stage, root, tree, problems);
 
   const files = walk(stage).sort();
   const cafeStaged = files.filter((f) => f.startsWith("prisma/coders-cafe/"));
@@ -249,6 +341,7 @@ export function build(argv = process.argv.slice(2)) {
     bytes: total,
     topLevel: [...new Set(files.map((f) => f.split("/")[0]))].sort(),
     synthetic: CAFE_FILES.map((f) => ({ path: f, sha256: manifest.find((m) => m.path === f)?.sha256 ?? null })),
+    hostedPrisma,
     checks: { realCafeMarkers: markers.size, forbiddenNamePatterns: FORBIDDEN_NAME.length, secretPatterns: SECRET_CONTENT.length + 1, problems: problems.length },
   };
   if (problems.length) {

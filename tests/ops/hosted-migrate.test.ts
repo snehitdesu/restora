@@ -4,7 +4,7 @@
  * Every credential below is invented.
  */
 import { describe, expect, it } from "vitest";
-import { directDatabaseUrl, HostedMigrateError, maskUrls } from "../../scripts/hosted-migrate.mjs";
+import { directDatabaseUrl, HostedMigrateError, maskUrls, noMigrationsFound } from "../../scripts/hosted-migrate.mjs";
 
 const POOLED = "postgresql://neondb_owner:npg_FAKE0pass@ep-quiet-sun-a1b2c3d4-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
 
@@ -55,6 +55,13 @@ describe("hosted-migrate: direct database URL", () => {
       expect(error, JSON.stringify(Object.keys(env))).toBeInstanceOf(HostedMigrateError);
       expect((error as Error).message).not.toContain("secret-value");
     }
+  });
+
+  it("treats an empty or missing history as a failure, never as up to date", () => {
+    expect(noMigrationsFound("No migration found in prisma/migrations")).toBe(true);
+    expect(noMigrationsFound("No migrations found in prisma\\migrations")).toBe(true);
+    expect(noMigrationsFound("32 migrations found in prisma/migrations\n\nNo pending migrations to apply.")).toBe(false);
+    expect(noMigrationsFound("All migrations have been successfully applied.")).toBe(false);
   });
 
   it("masks every URL in passed-through output", () => {
