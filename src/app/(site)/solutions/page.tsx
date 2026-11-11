@@ -5,7 +5,7 @@ import { SOLUTIONS, moduleBySlug } from "@/site/content";
 
 export const metadata: Metadata = {
   title: "Solutions",
-  description: "How full-service restaurants, cafés, quick service, delivery kitchens, prep kitchens and multi-outlet restaurant businesses use RESTORA.",
+  description: "How full-service restaurants, cafés, quick service, delivery kitchens and prep kitchens use RESTORA.",
   alternates: { canonical: "/solutions" },
 };
 

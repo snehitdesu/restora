@@ -15,7 +15,7 @@ const args = process.argv.slice(2);
 const BASE = args.find((a) => !a.startsWith("--")) ?? "http://localhost:3100";
 const opt = (k) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const SHOTS = opt("shots");
-const PAGES = (opt("pages") ?? "/,/product,/product/pos,/product/qr-ordering,/product/kitchen,/product/inventory,/product/procurement,/product/finance,/product/analytics,/product/staff,/product/integrations,/solutions,/download,/resources,/resources/release-notes,/security,/privacy,/terms").split(",");
+const PAGES = (opt("pages") ?? "/,/product,/product/pos,/product/kitchen,/product/inventory,/product/procurement,/product/finance,/product/analytics,/product/staff,/product/integrations,/solutions,/download,/resources,/resources/release-notes,/security,/privacy,/terms").split(",");
 const SIZES = (opt("sizes") ?? "390x844,393x852,430x932,768x1024,1024x768,1280x720,1366x768,1440x900,1536x864,1920x1080").split(",").map((s) => s.split("x").map(Number));
 const REDUCED = args.includes("--reduced");
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });

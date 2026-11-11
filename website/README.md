@@ -1,5 +1,11 @@
 # RESTORA website
 
+> **Superseded for deployment (2026-11-11).** The live site is served by the restaurant app itself
+> (`src/site`, `src/app/(site)`, byte-identical copies of the files here when this note was written), deployed as one
+> server on Antideploy: see `deploy/antideploy/README.md` in the repository root. Change the site there; edits made
+> only in this folder never reach the live site. This folder is kept as the source of the earlier website-only
+> deployment.
+
 The public marketing website for RESTORA Desktop. It is its own Next.js app with its own `package.json`,
 lockfile, Tailwind setup and tests, and is deployed on its own.
 

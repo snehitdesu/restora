@@ -6,7 +6,7 @@ import { MODULES } from "@/site/content";
 
 export const metadata: Metadata = {
   title: "Product",
-  description: "The RESTORA restaurant operating system: POS, QR ordering, kitchen display, inventory, procurement, finance, analytics, staff roles and integrations.",
+  description: "The RESTORA Desktop restaurant operating system: POS, kitchen display, inventory, procurement, finance, analytics, staff roles and integrations.",
   alternates: { canonical: "/product" },
 };
 

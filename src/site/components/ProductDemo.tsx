@@ -5,7 +5,7 @@ import { TabList, useTabs } from "@/site/components/Tabs";
 
 /**
  * "See RESTORA in action": a small simulation of one service, in the browser.
- * It follows the real RESTORA flow (guest order → KOT on the kitchen display →
+ * It follows the real RESTORA flow (order at the POS → KOT on the kitchen display →
  * payment → manager's numbers) with the demo menu's prices and 5% tax, but it
  * talks to no server and processes nothing. The UI says so.
  */
@@ -43,7 +43,7 @@ const NEXT: Record<KotStatus, { to: KotStatus; label: string } | null> = {
   Served: null,
 };
 
-const ROLES = ["Guest", "Kitchen", "Cashier", "Manager"] as const;
+const ROLES = ["POS", "Kitchen", "Cashier", "Manager"] as const;
 
 export function ProductDemo() {
   const [role, setRole] = useState(0);
@@ -144,12 +144,12 @@ export function ProductDemo() {
       </p>
 
       <div className="min-h-[30rem] px-5 py-7 sm:px-7">
-        {/* Guest */}
+        {/* POS */}
         <div {...panelProps(0)} className="outline-none">
           {role === 0 && (
             <div className="s-fade-swap grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <div>
-                <p className="s-small">Scanned the QR code on table {table} · Demo Restaurant</p>
+                <p className="s-small">New order for table {table} · Demo Restaurant</p>
                 <h3 className="s-h4 mt-1 text-xl">Menu</h3>
                 <ul className="mt-4 divide-y divide-[color:var(--s-rule)] border-y border-[color:var(--s-rule)]">
                   {MENU.map((m) => {
@@ -211,7 +211,7 @@ export function ProductDemo() {
                     </>
                   )}
                   <button type="button" className="s-btn s-btn-primary mt-5 w-full" onClick={place} disabled={!cart.length} aria-disabled={!cart.length}>
-                    Place order
+                    Send to kitchen
                   </button>
                 </div>
                 {orders.length > 0 && (
@@ -233,7 +233,7 @@ export function ProductDemo() {
             <div className="s-fade-swap">
               <p className="s-small">Kitchen display · all stations · one ticket per station</p>
               {kotsInKitchen.length === 0 ? (
-                <Empty text="No tickets. Place an order as the guest first." action="Order as the guest" onAction={() => setRole(0)} />
+                <Empty text="No tickets. Take an order at the POS first." action="Open the POS" onAction={() => setRole(0)} />
               ) : (
                 <div className="mt-5 grid gap-4 md:grid-cols-3">
                   {([["New", ["New"]], ["In progress", ["Accepted", "Preparing"]], ["Ready", ["Ready"]]] as [string, KotStatus[]][]).map(([col, states]) => (
@@ -282,7 +282,7 @@ export function ProductDemo() {
             <div className="s-fade-swap">
               <p className="s-small">POS · bills</p>
               {orders.length === 0 ? (
-                <Empty text="No orders yet. Place one as the guest." action="Order as the guest" onAction={() => setRole(0)} />
+                <Empty text="No orders yet. Take one at the POS." action="Open the POS" onAction={() => setRole(0)} />
               ) : (
                 <ul className="mt-5 grid gap-4 md:grid-cols-2">
                   {orders.map((o) => {

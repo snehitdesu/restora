@@ -14,7 +14,7 @@ export default function TermsPage() {
 
       <h2>2. The software</h2>
       <p>
-        RESTORA is restaurant management software provided as a Windows desktop application and as a web application. The current release is a release candidate; see the <Link href="/resources/release-notes">release notes</Link>.
+        RESTORA Desktop is restaurant management software provided as a Windows desktop application. The current release is being verified; see the <Link href="/resources/release-notes">release notes</Link>.
       </p>
 
       <h2>3. Licence and pricing</h2>
@@ -33,7 +33,7 @@ export default function TermsPage() {
       </p>
 
       <h2>6. Third-party services</h2>
-      <p>Payment gateways, messaging providers and printers are provided by third parties under their own terms. RESTORA is not responsible for their availability.</p>
+      <p>Card terminals, messaging and email providers, and printers are provided by third parties under their own terms. RESTORA is not responsible for their availability.</p>
 
       <h2>7. Warranty and liability</h2>
       <p>

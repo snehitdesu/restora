@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Screen } from "@/site/components/Screen";
 import { ChainStack, type ChainCard } from "@/site/components/ChainStack";
 import { ScrollProgress } from "@/site/components/ScrollProgress";
@@ -10,29 +9,16 @@ import { PlatformDownload } from "@/site/components/PlatformDownload";
 import { MoreLink, SectionIntro } from "@/site/components/Section";
 import { INTEGRATIONS, SOLUTIONS, STATUS_LABEL } from "@/site/content";
 import { downloadState } from "@/site/release";
-import { WEB_APP_PATH } from "@/site/config";
 import { RestoraMark } from "@/site/components/Logo";
 
 const WIDE = "(min-width: 1280px) 720px, (min-width: 1024px) 56vw, 100vw";
 
 const CHAIN: ChainCard[] = [
   {
-    key: "qr",
-    label: "Table QR",
-    title: "A guest scans the table and orders.",
-    body: "Each table has its own QR code. Guests open the live menu on their phone, build a cart and place the order. Staff accept it, or the guest pays online first.",
-    media: (
-      <div className="s-duo">
-        <Screen name="guest-menu" sizes="(min-width: 1024px) 260px, 44vw" />
-        <Screen name="guest-cart" sizes="(min-width: 1024px) 260px, 44vw" />
-      </div>
-    ),
-  },
-  {
     key: "pos",
     label: "POS",
-    title: "Staff order at the POS or on the floor.",
-    body: "Cashiers use the POS; captains take rounds on their phone. Every order is tied to its table, covers and customer, with modifiers and discounts.",
+    title: "Staff take the order at the POS.",
+    body: "Pick the table or start a takeaway. Every order is tied to its table, covers and customer, with modifiers and discounts.",
     media: <Screen name="pos" sizes={WIDE} />,
   },
   {
@@ -40,21 +26,16 @@ const CHAIN: ChainCard[] = [
     label: "KOT and KDS",
     tone: "espresso",
     title: "The kitchen gets one ticket per station.",
-    body: "Sending an order creates a KOT for each station: kitchen, bakery or bar. The kitchen display moves it from new to in progress to ready, and the captain app shows it.",
+    body: "Sending an order creates a KOT for each station: kitchen, bakery or bar. The kitchen display moves it from new to in progress to ready.",
     media: <Screen name="kitchen" sizes={WIDE} />,
   },
   {
     key: "pay",
     label: "Payment",
     tone: "sand",
-    title: "Settle by cash, UPI, card or online.",
-    body: "Split and partial payments, refunds and bills, with GST-ready invoices numbered without gaps for each financial year. Managers see the day's takings live.",
-    media: (
-      <div className="s-pair">
-        <Screen name="finance" className="w-full" sizes={WIDE} />
-        <Screen name="manager" sizes="(min-width: 1024px) 190px, 26vw" />
-      </div>
-    ),
+    title: "Settle at the counter: cash, card or UPI.",
+    body: "Split and partial payments, refunds and bills, with GST-ready invoices numbered without gaps for each financial year. The money desk shows the day's takings by method.",
+    media: <Screen name="finance" sizes={WIDE} />,
   },
   {
     key: "stock",
@@ -72,21 +53,19 @@ const CHAIN: ChainCard[] = [
   },
 ];
 
-const RAIL = ["Guest", "Order", "KOT", "Kitchen", "Payment", "Stock", "Books", "Numbers"];
+const RAIL = ["Table", "Order", "KOT", "Kitchen", "Payment", "Stock", "Books", "Numbers"];
 const delay = (ms: number) => ({ "--delay": `${ms}ms` }) as React.CSSProperties;
 
 const WHY = [
   { title: "One connected system", body: "Orders, kitchen, stock, purchasing, money and reports share one database. A sale is entered once and every module sees it." },
   { title: "Order-to-inventory connection", body: "Settled orders consume ingredients through approved, versioned recipes. Items sold without a recipe are queued, not silently ignored." },
-  { title: "Finance you can reconcile", body: "Expected against counted cash, gap-free invoice numbers, gateway reconciliation and a daily close that refuses to run while orders are open." },
+  { title: "Finance you can reconcile", body: "Expected against counted cash, gap-free invoice numbers, daily reconciliation and a daily close that refuses to run while orders are open." },
   { title: "Role-based by design", body: "Each role sees its own screen and permissions per outlet. Refunds, voids and settings need a fresh password confirmation." },
   { title: "Built for bad connections", body: "Orders, payments and stock movements carry idempotency keys, so a retry after a dropped connection never charges or posts twice." },
-  { title: "Desktop and web", body: "Run RESTORA in the browser against your server, or install it on a Windows computer with everything stored locally." },
+  { title: "Runs on your own computer", body: "RESTORA Desktop installs on a Windows computer and keeps the restaurant's records in a database on that computer, with automatic, verified backups." },
 ];
 
 export default function HomePage() {
-  // The desktop app serves this same build and opens "/": it goes straight to the operator app.
-  if (process.env.AHAROS_STANDALONE === "1" || process.env.AHAROS_DESKTOP === "1") redirect("/dashboard");
   const dl = downloadState();
 
   return (
@@ -97,7 +76,7 @@ export default function HomePage() {
           <Link href="/resources/release-notes" className="s-chip s-arrive">
             <span className="s-chip-tag s-num">{dl.version}</span>
             <span>
-              <span className="hidden sm:inline">RESTORA for </span>Windows and the web
+              <span className="hidden sm:inline">RESTORA Desktop for </span>Windows
             </span>
             <span className="s-arrow" aria-hidden>
               →
@@ -139,17 +118,11 @@ export default function HomePage() {
             <div className="s-layer s-layer-main s-arrive" style={delay(480)}>
               <Screen name="pos" priority className="w-full" sizes="(min-width: 1280px) 980px, (min-width: 1024px) 76vw, 100vw" />
             </div>
-            <div className="s-layer s-layer-guest s-arrive hidden lg:block" style={delay(780)}>
-              <Screen name="guest-cart" className="w-full" sizes="(min-width: 1024px) 180px, 1px" />
-            </div>
-            <div className="s-layer s-layer-captain s-arrive" style={delay(880)}>
-              <Screen name="captain" className="w-full" sizes="(min-width: 1024px) 180px, 30vw" />
-            </div>
           </div>
         </ScrollProgress>
 
         <div className="s-wrap mt-12 lg:mt-16">
-          <p className="s-caption m-0">Real RESTORA screens with sample data: the POS, the kitchen display, a guest menu and the captain app.</p>
+          <p className="s-caption m-0">Real RESTORA screens with sample data: the POS and the kitchen display.</p>
           <div className="mt-12 border-y border-[color:var(--s-rule)] py-6">
             <ol className="s-rail s-reveal" aria-label="What one order sets off">
               {RAIL.map((r, i) => (
@@ -208,7 +181,7 @@ export default function HomePage() {
             {[
               ["Tables and covers", "Floors and tables with live free or occupied status. Occupied tables open their running order."],
               ["Orders and rounds", "Menu with variants and modifiers, rounds fired to the kitchen, discounts and open orders."],
-              ["Payments", "Cash, UPI, card and online. Split and partial payments, and refunds with a manager's confirmation."],
+              ["Payments", "Cash, card terminal and UPI at the counter. Split and partial payments, and refunds with a manager's confirmation."],
               ["Bills and KOT printing", "Bills and receipts, and KOTs printed to network ESC/POS printers per station."],
             ].map(([t, d], i) => (
               <div key={t} style={{ "--i": i } as React.CSSProperties}>
@@ -223,44 +196,17 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* ---------------- QR ordering: editorial split ---------------- */}
-      <section aria-labelledby="qr-title" className="s-section overflow-hidden">
-        <div className="s-wrap grid items-center gap-14 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:gap-20">
-          <div className="s-qr-phones s-reveal order-2 lg:order-1">
-            <Screen name="guest-menu" sizes="(min-width: 1024px) 280px, 46vw" />
-            <Screen name="guest-cart" sizes="(min-width: 1024px) 280px, 46vw" />
-          </div>
-          <div className="order-1 lg:order-2">
-            <SectionIntro id="qr-title" eyebrow="QR ordering" compact title="Every table is an ordering point." lead="Guests scan the QR code on their table and order from your live menu. The order enters the same engine as the POS, so the kitchen, the bill and the stock all see it." />
-            <ol className="s-numbered s-reveal mt-10">
-              {["Scan", "Menu", "Cart", "Order", "Payment"].map((s, i) => (
-                <li key={s} style={{ "--i": i } as React.CSSProperties}>
-                  <span className="s-num" aria-hidden>
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
-                  {s}
-                </li>
-              ))}
-            </ol>
-            <p className="s-small s-reveal mt-6 max-w-lg">Payment before the order is optional and uses your payment gateway. Without it, staff accept the order and the guest pays at the end.</p>
-            <p className="mt-10">
-              <MoreLink href="/product/qr-ordering">Explore QR ordering</MoreLink>
-            </p>
-          </div>
-        </div>
-      </section>
-
       {/* ---------------- Kitchen: ticket lifecycle ---------------- */}
       <section aria-labelledby="kitchen-title" className="s-section s-band">
         <div className="s-wrap">
-          <SectionIntro id="kitchen-title" eyebrow="Kitchen" align="split" title="From order to kitchen, without the chaos." lead="Every round becomes a kitchen order ticket for each station that prepares it. The kitchen display moves it along, and the floor sees each change." />
+          <SectionIntro id="kitchen-title" eyebrow="Kitchen" align="split" title="From order to kitchen, without the chaos." lead="Every round becomes a kitchen order ticket for each station that prepares it. The kitchen display moves it along until it is ready." />
           <ScrollProgress className="s-ticket-rail" start={0.8} end={0.75} style={{ "--n": 4 } as React.CSSProperties}>
             <ol aria-label="The life of a kitchen order ticket">
               {[
                 ["KOT", "One ticket per station, printed automatically if a printer is set up."],
                 ["Accept", "The station takes the ticket. Each one shows table, covers and minutes waiting."],
                 ["Preparing", "In progress until the dish is done."],
-                ["Ready", "The captain app shows it, so food goes out hot."],
+                ["Ready", "Marked ready on the display, so food goes out hot."],
               ].map(([t, d], i) => (
                 <li key={t} style={{ "--i": i } as React.CSSProperties}>
                   <span className="s-num s-ticket-rail-n">{String(i + 1).padStart(2, "0")}</span>
@@ -303,7 +249,7 @@ export default function HomePage() {
                 <li>Versioned, approved recipes and sub-recipes with plate costing</li>
                 <li>Consumption on every settled sale</li>
                 <li>Wastage with reasons, stock counts with variance</li>
-                <li>Transfers, issues and production batches</li>
+                <li>Issues to departments and production batches</li>
               </ul>
               <p className="mt-8">
                 <MoreLink href="/product/inventory">Explore inventory</MoreLink>
@@ -367,7 +313,7 @@ export default function HomePage() {
               <p className="s-body s-reveal mt-5 text-[1.0625rem]">Payments, invoices, expenses and cash in one place. Close the day against counted cash and read profit and loss for any period.</p>
               <ul className="s-ticks s-reveal mt-7">
                 <li>GST-ready invoices and credit notes, numbered without gaps per financial year</li>
-                <li>Payments and refunds by method, with gateway reconciliation</li>
+                <li>Payments and refunds by method, with daily reconciliation</li>
                 <li>Expenses and petty cash</li>
                 <li>Cash drawer: float, expected, counted, variance</li>
                 <li>Daily closing, profit and loss, vendor dues</li>
@@ -427,7 +373,7 @@ export default function HomePage() {
       {/* ---------------- Interactive demo ---------------- */}
       <section id="demo" aria-labelledby="demo-title" className="s-section s-band scroll-mt-16">
         <div className="s-wrap">
-          <SectionIntro id="demo-title" eyebrow="Interactive demonstration" align="split" title="See RESTORA in action." lead="Order as a guest, cook it as the kitchen, take the payment as the cashier, then read the numbers as the manager." />
+          <SectionIntro id="demo-title" eyebrow="Interactive demonstration" align="split" title="See RESTORA in action." lead="Take the order at the POS, cook it as the kitchen, take the payment as the cashier, then read the numbers as the manager." />
           <div className="s-reveal mt-12">
             <ProductDemo />
           </div>
@@ -477,7 +423,7 @@ export default function HomePage() {
                 <span className="s-eyebrow mb-4 block">Integrations</span>
                 Connect RESTORA to the tools around your restaurant.
               </h3>
-              <p className="s-body s-reveal text-[1.0625rem]">Every connection is labelled with its real status. Mock adapters are for testing and are refused in production.</p>
+              <p className="s-body s-reveal text-[1.0625rem]">Every connection is labelled with its real status.</p>
             </div>
             <div className="s-reveal mt-10 overflow-hidden rounded-[var(--s-radius)] bg-[color:var(--s-surface)] shadow-[0_0_0_1px_rgb(36_24_15/0.1)]">
               <table className="w-full text-left">
@@ -509,7 +455,7 @@ export default function HomePage() {
                 </tbody>
               </table>
             </div>
-            <p className="s-small s-reveal mt-5">Live: works with real accounts or devices. Sandbox: test credentials. Mock: simulated, for testing only. Coming later: not available yet.</p>
+            <p className="s-small s-reveal mt-5">Live: works with real accounts or devices. Sandbox: tested with test credentials, not yet with a live account. Coming later: not available yet.</p>
             <p className="mt-8">
               <MoreLink href="/product/integrations">Explore integrations</MoreLink>
             </p>
@@ -525,10 +471,10 @@ export default function HomePage() {
             <h2 id="download-title" className="s-display mx-auto mt-10 max-w-[13ch]">
               Your restaurant. One operating system<span className="s-accent-on-dark">.</span>
             </h2>
-            <p className="s-lead mx-auto mt-6 max-w-xl">Install RESTORA on a Windows computer, or open it in the browser.</p>
+            <p className="s-lead mx-auto mt-6 max-w-xl">Install RESTORA Desktop on the Windows computer at your counter.</p>
           </div>
           <div className="s-reveal s-light-island mt-16">
-            <PlatformDownload {...dl} webHref={WEB_APP_PATH} compact />
+            <PlatformDownload {...dl} compact />
           </div>
           <p className="mt-10 text-center">
             <MoreLink href="/download">Release details, checksums and requirements</MoreLink>

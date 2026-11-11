@@ -12,14 +12,13 @@ export default function PrivacyPage() {
         <strong>[To be completed: legal name, registered address and contact of the business that operates RESTORA.]</strong>
       </p>
       <p>
-        RESTORA is software that a restaurant runs for itself, on its own server or on its own Windows computer. The restaurant decides what data it records about its staff and guests and is responsible for it. This policy will describe both the website and the software once it is completed.
+        RESTORA Desktop is software that a restaurant runs for itself, on its own Windows computer. Its data stays on that computer; this website never receives it. The restaurant decides what data it records about its staff and guests and is responsible for it. This policy will describe both the website and the software once it is completed.
       </p>
 
       <h2>This website</h2>
       <ul>
         <li>The public pages set no cookies and use no analytics, advertising or third-party scripts. Fonts and images are served from this site.</li>
         <li>The interactive demonstration runs in your browser. Nothing you do in it is sent anywhere.</li>
-        <li>Signing in to RESTORA Web sets a session cookie that is needed to keep you signed in.</li>
         <li>The web server may keep standard request logs. <strong>[To be completed: hosting provider and log retention.]</strong></li>
       </ul>
 
@@ -29,18 +28,18 @@ export default function PrivacyPage() {
         <li>Staff accounts: name, email, role and sign-in history. Passwords are stored only as salted hashes.</li>
         <li>Guests and customers: name, phone, email, orders, loyalty, feedback and reservations, when the restaurant records them.</li>
         <li>Orders, payments, invoices and the records that tax and accounting rules require.</li>
-        <li>Integration credentials (payment gateway, messaging), stored encrypted.</li>
+        <li>Integration credentials (messaging), stored encrypted.</li>
       </ul>
-      <p>Card details are not stored by RESTORA. Online payments are handled by the restaurant&apos;s payment gateway.</p>
+      <p>Card details are not stored by RESTORA. Card payments are taken on the restaurant&apos;s own card terminal and only recorded in RESTORA.</p>
 
       <h2>Sharing</h2>
       <p>
-        RESTORA sends data to third parties only when the restaurant turns on an integration: the payment gateway for online payments, and the messaging provider for order and payment messages to guests. See <Link href="/product/integrations">Integrations</Link>.
+        RESTORA sends data to third parties only when the restaurant turns on an integration: the messaging provider for order and payment messages to guests, and the email provider for password-reset links. See <Link href="/product/integrations">Integrations</Link>.
       </p>
 
       <h2>Retention</h2>
       <p>
-        The software does not delete business records by itself. Exported files are removed after a configurable period (seven days by default). How long the restaurant keeps its own records is its decision. <strong>[To be completed: retention commitments, if any, for a hosted service.]</strong>
+        The software does not delete business records by itself. Exported files are removed after a configurable period (seven days by default). How long the restaurant keeps its own records is its decision.
       </p>
 
       <h2>Your requests</h2>

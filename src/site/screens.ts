@@ -6,8 +6,9 @@
  */
 import meta from "./screens-meta.json";
 
-const desktop = (title: string, alt: string) => ({ device: "desktop" as const, title, alt });
-const phone = (title: string, alt: string) => ({ device: "phone" as const, title, alt });
+/** Phone-framed screens (the deferred phone apps and guest pages) are not shown on this site; Screen still supports them. */
+type Device = "desktop" | "phone";
+const desktop = (title: string, alt: string) => ({ device: "desktop" as Device, title, alt });
 
 const defs = {
   dashboard: desktop("Dashboard", "RESTORA dashboard for one outlet: net sales today, open orders, kitchen tickets, reservations, open tables, low stock and open anomalies."),
@@ -34,10 +35,6 @@ const defs = {
   staff: desktop("Team", "Team screen: staff with roles per outlet, last sign-in, status and access controls."),
   integrations: desktop("Integrations", "Integrations settings: connections with provider, mode and status."),
   printers: desktop("Printers", "Receipt and KOT printer settings."),
-  captain: phone("Captain", "Captain app on a phone: table board with free and occupied tables, running totals and kitchen status."),
-  manager: phone("Manager", "Manager app on a phone: today's net sales, orders, discounts, refunds, outstanding amount and payments by method."),
-  "guest-menu": phone("Guest menu", "Guest menu opened from a table QR code: categories, dishes with veg and non-veg marks, prices and Add buttons."),
-  "guest-cart": phone("Guest menu", "Guest menu with three dishes added and a View cart bar showing the item count and total."),
 } as const;
 
 export type ScreenName = keyof typeof defs;

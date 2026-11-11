@@ -9,30 +9,23 @@ const ROLES: { role: string; screen: ScreenName; title: string; body: string; po
   {
     role: "Owner",
     screen: "dashboard",
-    title: "The whole business, outlet by outlet.",
+    title: "The whole restaurant at a glance.",
     body: "Today's sales, open orders, kitchen load, reservations, free tables, low stock and anomalies on one dashboard, with every module one click away.",
-    points: ["Every outlet and module", "Analytics, finance and reports", "Settings, integrations and staff access"],
+    points: ["Every module", "Analytics, finance and reports", "Settings, printers and staff access"],
   },
   {
     role: "Manager",
-    screen: "manager",
-    title: "The live day in your pocket.",
-    body: "The manager app shows net sales, open orders, outstanding amounts and payments by method as the day runs, with alerts and the staff on shift.",
-    points: ["Live sales and payments", "Alerts and anomalies", "Approves refunds and voids"],
+    screen: "finance",
+    title: "The day, closed properly.",
+    body: "The money desk shows the day's sales and payments by method, the cash drawer against counted cash, expenses and what is owed to vendors, until the day is closed.",
+    points: ["Sales and payments by method", "Cash drawer and daily close", "Approves refunds and voids"],
   },
   {
     role: "Cashier",
     screen: "pos",
     title: "Orders and payments, fast.",
-    body: "The POS puts the menu, the table and the bill on one screen. Send rounds to the kitchen and take cash, UPI, card or online payments.",
+    body: "The POS puts the menu, the table and the bill on one screen. Send rounds to the kitchen and take cash, card or UPI at the counter.",
     points: ["Dine-in, takeaway, delivery", "Split and partial payments", "Bills and receipts"],
-  },
-  {
-    role: "Captain",
-    screen: "captain",
-    title: "Take the order at the table.",
-    body: "The captain app is a phone-first table board: free and occupied tables, running totals, kitchen status and rounds, without walking back to the counter.",
-    points: ["Table board", "Rounds to the kitchen", "Bill requests"],
   },
   {
     role: "Kitchen",
@@ -57,7 +50,6 @@ export function RoleSwitcher() {
         ))}
       </TabList>
       {ROLES.map((r, i) => {
-        const phone = r.screen === "manager" || r.screen === "captain";
         return (
           <div key={r.role} {...panelProps(i)} className="mt-10 outline-none">
             {active === i && (
@@ -71,12 +63,8 @@ export function RoleSwitcher() {
                     ))}
                   </ul>
                 </div>
-                <div className={phone ? "flex justify-center" : ""}>
-                  {phone ? (
-                    <Screen name={r.screen} className="w-[min(18rem,72vw)]" sizes="288px" />
-                  ) : (
-                    <Screen name={r.screen} className="w-full" sizes="(min-width: 1280px) 800px, (min-width: 1024px) 64vw, 100vw" />
-                  )}
+                <div>
+                  <Screen name={r.screen} className="w-full" sizes="(min-width: 1280px) 800px, (min-width: 1024px) 64vw, 100vw" />
                 </div>
               </div>
             )}

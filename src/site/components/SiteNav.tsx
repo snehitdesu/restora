@@ -54,9 +54,6 @@ export function SiteNav() {
         </ul>
 
         <div className="ml-auto flex items-center gap-3">
-          <Link href="/login" className="s-nav-link hidden whitespace-nowrap sm:inline">
-            Sign in
-          </Link>
           <Link href="/download" className="s-btn s-btn-dark s-btn-sm hidden sm:inline-flex">
             Download
           </Link>
@@ -86,11 +83,6 @@ export function SiteNav() {
                 </Link>
               </li>
             ))}
-            <li className="s-rule">
-              <Link href="/login" className="block py-4 font-display text-2xl font-semibold text-[color:var(--s-ink)] no-underline">
-                Sign in
-              </Link>
-            </li>
           </ul>
           <Link href="/download" className="s-btn s-btn-primary mt-4 w-full">
             Download RESTORA

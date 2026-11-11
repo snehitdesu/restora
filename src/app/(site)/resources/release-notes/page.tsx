@@ -5,16 +5,26 @@ import { release } from "@/site/release";
 
 export const metadata: Metadata = {
   title: "Release notes",
-  description: `RESTORA ${release.version} release notes: what is included, what changed, upgrade notes and known limitations.`,
+  description: `RESTORA Desktop ${release.version} release notes: what is included, upgrade notes and known limitations.`,
   alternates: { canonical: "/resources/release-notes" },
 };
 
-/** Public summary of docs/release-notes.md. */
+/** Public summary of the restaurant app's docs/release-notes.md and docs/archived-features.md. */
 export default function ReleaseNotesPage() {
   return (
-    <ProsePage eyebrow="Release notes" title={`RESTORA ${release.version}`} intro="Release candidate, 5 October 2026. The first complete version of the restaurant operating system.">
-      <h2>What RESTORA 1.0 is</h2>
-      <p>A restaurant operating system for one restaurant business with one or more outlets, as a web application on PostgreSQL and a Windows desktop application with an embedded database on a single computer.</p>
+    <ProsePage
+      eyebrow="Release notes"
+      title={`RESTORA Desktop ${release.version}`}
+      intro={
+        release.verified
+          ? "The restaurant operating system for one Windows computer."
+          : release.testBuild
+            ? "This release has not passed release verification. It is offered for download only as an unverified test build; see its known limits on the download page."
+            : "This release is being verified and is not available for download yet."
+      }
+    >
+      <h2>What RESTORA Desktop is</h2>
+      <p>A restaurant operating system for one restaurant, installed on a Windows computer: the app, its local server and its database all run on that computer.</p>
       <table>
         <thead>
           <tr>
@@ -24,16 +34,14 @@ export default function ReleaseNotesPage() {
         </thead>
         <tbody>
           {[
-            ["POS", "Dine-in, takeaway and delivery orders; menu with variants and modifiers; rounds; discounts; split and partial payments; refunds; bills and receipts; safe retries."],
-            ["QR ordering", "Guest menu and ordering from a table QR code, optional online prepayment, order tracking, staff acceptance."],
+            ["POS", "Dine-in, takeaway and delivery orders; menu with variants and modifiers; rounds; discounts; split and partial payments by cash, card terminal and UPI; refunds; bills and receipts; safe retries."],
             ["Kitchen", "KOTs per station; kitchen display (accept, preparing, ready, served); voids; automatic KOT printing."],
-            ["Captain and manager apps", "Phone-first table board, rounds and bill requests; the manager's live day, alerts and staff."],
-            ["Inventory", "Materials, units and conversions; versioned recipes with approval and costing; recipe-based consumption; opening stock, adjustments, transfers, issues, stock counts, wastage and production; append-only ledger at weighted average cost."],
+            ["Inventory", "Materials, units and conversions; versioned recipes with approval and costing; recipe-based consumption; opening stock, adjustments, issues, stock counts, wastage and production; append-only ledger at weighted average cost."],
             ["Procurement", "Indents, purchase orders, goods receipts, vendor bills, vendor payments, dues and aging."],
             ["Finance", "GST-ready invoices and credit notes, gap-free per financial year; expenses; petty cash; cash drawer with expected cash and variance; daily reconciliation and closing; profit and loss."],
             ["Analytics and reports", "Sales, menu, inventory and finance analytics; reports with CSV and background exports."],
-            ["Integrations", "Razorpay (contract-tested), network ESC/POS printers and cash drawer, Twilio SMS and WhatsApp (contract-tested), CSV and Tally XML accounting export, aggregator webhooks (mock adapters)."],
-            ["Security", "Roles per outlet and organisation, step-up re-authentication, session security, security headers, audit log, encrypted integration secrets."],
+            ["Hardware and integrations", "Network ESC/POS printers and cash drawer, Twilio SMS and WhatsApp (contract-tested, needs internet), CSV and Tally XML accounting export."],
+            ["Security and data", "Roles per outlet, step-up re-authentication, session security, audit log, encrypted integration secrets, local backups and restore."],
           ].map(([a, b]) => (
             <tr key={a}>
               <td>
@@ -45,44 +53,36 @@ export default function ReleaseNotesPage() {
         </tbody>
       </table>
 
-      <h2>New in this release</h2>
-      <ul>
-        <li>The new RESTORA identity and design system, with a new icon and installer name.</li>
-        <li>Order placement holds up under concurrent load: in testing, 200 of 200 simultaneous kitchen orders succeeded.</li>
-        <li>New database indexes make bills and rounds faster on large databases.</li>
-        <li>A database outage now returns a clear &quot;unavailable&quot; answer and the app reconnects by itself.</li>
-        <li>A table is released only when its last open order closes, so several QR orders per table no longer free it early.</li>
-      </ul>
-
       <h2>Upgrading</h2>
       <ul>
-        <li>Web: one additive database migration (indexes only). Run it in a quiet window on large databases.</li>
-        <li>Desktop: installs as RESTORA and upgrades earlier installations in place, keeping their data. You may need to sign in once more.</li>
+        <li>RESTORA Desktop upgrades an earlier installation in place and keeps its data. Make a backup before upgrading.</li>
+        <li>You may need to sign in once more after the upgrade.</li>
       </ul>
 
       <h2>Known limitations</h2>
       <ul>
-        <li>One app instance per web deployment.</li>
+        <li>Windows only; one computer per installation.</li>
         <li>No multi-factor authentication.</li>
-        <li>The Windows installer is not code-signed in this candidate.</li>
-        <li>Password-reset email is sent through Resend when it is configured. Otherwise a manager issues the link. There is no SMS delivery.</li>
-        <li>The Razorpay and Twilio adapters have not yet run against live accounts.</li>
-        <li>The macOS app is configured but not yet verified on a Mac.</li>
+        <li>The Windows installer is not code-signed yet, so SmartScreen may warn.</li>
+        <li>Password-reset email needs an email provider and an internet connection. Otherwise the owner or a manager issues the link.</li>
+        <li>The Twilio messaging adapter has not yet run against a live account.</li>
       </ul>
 
       <h2>Compliance limitations</h2>
       <p>RESTORA produces GST-ready records. It is not a certified GST invoicing system: no e-invoicing (IRN or signed QR), no digital signature, no debit notes or invoice cancellation, and no GSTR filing. There is no consent capture or erasure workflow for guest data yet. Professional review is required.</p>
 
-      <h2>Not in 1.0</h2>
+      <h2>Not in RESTORA Desktop</h2>
       <ul>
-        <li>Several separate restaurant businesses in one account.</li>
-        <li>Live Swiggy and Zomato connections, Petpooja import, and live accounting sync with Tally, Zoho or QuickBooks.</li>
+        <li>Guest QR ordering and online payment gateways.</li>
+        <li>Captain and manager phone apps.</li>
+        <li>Live Swiggy and Zomato connections, and live accounting sync with Tally, Zoho or QuickBooks.</li>
+        <li>Coupons, campaigns and referrals.</li>
+        <li>Several restaurant businesses in one installation.</li>
         <li>E-invoicing and GST returns.</li>
-        <li>Dark mode.</li>
       </ul>
 
       <p>
-        <Link href="/download">Download RESTORA {release.version}</Link>
+        <Link href="/download">{release.verified ? `Download RESTORA Desktop ${release.version}` : "Download and installation"}</Link>
       </p>
     </ProsePage>
   );

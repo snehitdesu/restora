@@ -1,6 +1,20 @@
 {
   "version": "1.0.0-rc.5",
   "generatedAt": "2026-11-02",
+  "verified": false,
+  "verifiedNote": "rc.5 (source 54cd145, built 2026-11-01 12:45 IST, unsigned; record: docs/desktop-release-rc5.md in the restaurant app) has not yet passed the clean Windows machine checklist (docs/handover/clean-windows-vm-test-checklist.md). Set verified to true only after that checklist passes and the files are hosted.",
+  "unverifiedTestBuild": {
+    "offered": true,
+    "approvedBy": "owner, 2026-11-02: offer the recorded rc.5 installer as a clearly labelled unverified test build",
+    "targets": ["windows"],
+    "knownLimits": [
+      "It has not passed release verification: clean installation, upgrade from the previous version and data preservation have not been tested on a fresh Windows computer.",
+      "First run imports a 64-item starter menu only. The reviewed Coders' Cafe recipes, opening stock and suppliers are not included.",
+      "With tax charged and no GSTIN set, the tax summary reports no tax and the accounting export does not balance.",
+      "Printed receipts show CGST and SGST even when no GSTIN is set, and can be a paisa off when splitting the tax.",
+      "The installer is not code-signed, so Windows SmartScreen asks for confirmation."
+    ]
+  },
   "windows": {
     "installer": {
       "file": "RESTORA-Setup-1.0.0-rc.5.exe",
@@ -14,9 +28,5 @@
       "sha256": "4b0013987fbdd74d2f31e2867b4596fc55569b423a30fd5a2d53fdbde8333dea",
       "builtAt": "2026-11-01"
     }
-  },
-  "mac": {
-    "arm64": null,
-    "x64": null
   }
 }

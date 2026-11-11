@@ -14,8 +14,9 @@ export default function ResourcesPage() {
     {
       title: "Get started",
       items: [
-        ["/download", "Download", "Windows desktop app and RESTORA Web."],
-        ["/download#requirements", "System requirements", "What each platform needs."],
+        ["/download", "Download", "RESTORA Desktop for Windows."],
+        ["/download#install", "Installation", "From download to the first order."],
+        ["/download#requirements", "System requirements", "The computer and the optional hardware."],
         ["/#demo", "Interactive demonstration", "Try the flow from table to numbers in your browser."],
       ],
     },

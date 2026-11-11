@@ -11,10 +11,8 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3
 export const SITE_NAME = "RESTORA";
 export const SITE_TAGLINE = "The Operating System for Restaurants";
 export const SITE_DESCRIPTION =
-  "RESTORA is restaurant management software that runs POS, QR ordering, kitchen display, inventory, procurement, finance and analytics as one connected system, on the web and as a Windows desktop app.";
+  "RESTORA is restaurant management software for Windows that runs POS, kitchen display, inventory, recipes, procurement, finance and analytics as one connected system on the restaurant's own computer.";
 
-/** Where "Open RESTORA" (the web application) sends visitors. Same deployment by default. */
-export const WEB_APP_PATH = "/login";
 
 export const NAV = [
   { href: "/product", label: "Product" },
@@ -28,7 +26,6 @@ export const FOOTER = [
     title: "Product",
     links: [
       { href: "/product/pos", label: "POS" },
-      { href: "/product/qr-ordering", label: "QR ordering" },
       { href: "/product/kitchen", label: "Kitchen (KOT and KDS)" },
       { href: "/product/inventory", label: "Inventory" },
       { href: "/product/procurement", label: "Procurement" },
@@ -42,7 +39,7 @@ export const FOOTER = [
     title: "Get RESTORA",
     links: [
       { href: "/download", label: "Download" },
-      { href: WEB_APP_PATH, label: "Open RESTORA Web" },
+      { href: "/download#install", label: "Installation" },
       { href: "/#demo", label: "Interactive demo" },
       { href: "/solutions", label: "Solutions" },
     ],
