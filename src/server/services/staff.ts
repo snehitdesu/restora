@@ -22,7 +22,7 @@ import { z } from "zod";
 import { Role, Priority, AttendanceStatus, type Role as RoleT, type TaskStatus as TaskStatusT } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError, ForbiddenError } from "@/server/db/scope";
-import { assertCan, can } from "@/server/auth/rbac";
+import { assertCan, can, permissionsForRoles } from "@/server/auth/rbac";
 import { isValidMembershipShape } from "@/server/auth/context";
 import { assertCanGrant } from "@/server/auth/grants";
 // The grant rules live in server/auth/grants.ts (pure, shared with the role matrix); re-exported for existing callers.
@@ -83,6 +83,15 @@ async function assertOutletInOrg(tx: Tx, ctx: AccessContext, outletId: string) {
 }
 
 /** Does the user hold an active membership giving access to `outletId`? */
+/**
+ * Whether a person's roles at an outlet (outlet roles there, or organization-wide roles) include `permission`.
+ * Used to refuse handing work to someone whose role can never see it.
+ */
+async function userHoldsAt(tx: Tx, ctx: AccessContext, userId: string, outletId: string, permission: Parameters<typeof can>[1]) {
+  const ms = await tx.membership.findMany({ where: { organizationId: ctx.organizationId, userId, active: true, OR: [{ outletId }, { outletId: null }] }, select: { role: true } });
+  return permissionsForRoles(ms.map((m) => m.role)).has(permission);
+}
+
 async function userCanWorkAt(tx: Tx, ctx: AccessContext, userId: string, outletId: string) {
   const m = await tx.membership.findFirst({
     where: { organizationId: ctx.organizationId, userId, active: true, OR: [{ outletId }, { outletId: null }] },
@@ -402,6 +411,11 @@ export async function createTask(ctx: AccessContext, input: z.input<typeof taskS
   return runInTx(db, async (tx) => {
     await assertOutletInOrg(tx, ctx, data.outletId);
     if (data.assignedToId && !(await userCanWorkAt(tx, ctx, data.assignedToId, data.outletId))) throw new ValidationError("Assignee has no active membership at this outlet");
+    // A task given to a role without task access (Cashier, Captain, Accountant) could never be seen or finished by them.
+    if (data.assignedToId && !(await userHoldsAt(tx, ctx, data.assignedToId, data.outletId, "task.view"))) {
+      const who = await tx.user.findUnique({ where: { id: data.assignedToId }, select: { name: true } });
+      throw new ValidationError(`${who?.name ?? "That person"} cannot see tasks at this outlet (their role has no access to Tasks). Assign it to someone who can, or leave it unassigned.`, { fieldErrors: { assignedToId: ["This person's role cannot see tasks"] } });
+    }
     const task = await tx.task.create({ data: { organizationId: ctx.organizationId, outletId: data.outletId, title: data.title, description: data.description, assignedToId: data.assignedToId, priority: data.priority, dueAt: data.dueAt, status: "OPEN", createdById: actor(ctx) } });
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Task", entityId: task.id, outletId: data.outletId, after: { title: data.title, assignedToId: data.assignedToId } });
     return task;

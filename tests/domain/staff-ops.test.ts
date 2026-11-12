@@ -142,7 +142,8 @@ describe("C. checklists", () => {
 
   it("C2 starting it makes one task per item; starting it again makes none; an item added later is added alone", async () => {
     const t = await createChecklistTemplate(manager, { outletId: env.outletA, name: `Closing ${uniq()}`, kind: "CLOSING", items });
-    const gina = await person("Gina");
+    // A cook: a role that sees tasks (since 2026-11-13 a checklist cannot go to a role without task access, see C4).
+    const gina = await person("Gina", "KITCHEN");
     const first = await startChecklist(manager, t.id, { assignedToId: gina.id });
     expect(first).toMatchObject({ date: today(), created: 3, existing: 0 });
     const tasks = await prisma.task.findMany({ where: { runDate: today(), templateItemId: { in: t.items.map((i) => i.id) } }, orderBy: { createdAt: "asc" } });
@@ -179,6 +180,10 @@ describe("C. checklists", () => {
     await expect(startChecklist(manager, t.id, { date: addDays(today(), 45) })).rejects.toThrow(/30 days/);
     const atB = await person("Hari", "CAPTAIN", env.outletB);
     await expect(startChecklist(manager, t.id, { assignedToId: atB.id })).rejects.toThrow(/no active role/);
+    // Someone whose role cannot see tasks could never work through the checklist: refused, nothing created.
+    const till = await person("Tia", "CASHIER");
+    await expect(startChecklist(manager, t.id, { assignedToId: till.id })).rejects.toThrow(/cannot see tasks/);
+    expect(await prisma.task.count({ where: { templateItemId: { in: t.items.map((i) => i.id) } } })).toBe(0);
     await expect(startChecklist(env.cashier, t.id)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(startChecklist(env.foreign, t.id)).rejects.toBeInstanceOf(NotFoundError);
     await updateChecklistTemplate(manager, t.id, { active: false });

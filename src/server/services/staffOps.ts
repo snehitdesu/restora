@@ -14,7 +14,7 @@ import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, NotFoundError, ValidationError } from "@/server/db/scope";
-import { assertCan } from "@/server/auth/rbac";
+import { assertCan, permissionsForRoles } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { D, num } from "@/domain/money";
 import { localDate } from "@/domain/time";
@@ -42,6 +42,12 @@ function interval(day: string, startTime: string, endTime: string): [number, num
 
 async function worksAt(tx: Tx | PrismaClient, ctx: AccessContext, userId: string, outletId: string) {
   return Boolean(await tx.membership.findFirst({ where: { organizationId: ctx.organizationId, userId, active: true, OR: [{ outletId }, { outletId: null }] }, select: { id: true } }));
+}
+
+/** Whether the person's roles at the outlet can see tasks; checklist tasks given to anyone else could never be done. */
+async function seesTasksAt(tx: Tx | PrismaClient, ctx: AccessContext, userId: string, outletId: string) {
+  const ms = await tx.membership.findMany({ where: { organizationId: ctx.organizationId, userId, active: true, OR: [{ outletId }, { outletId: null }] }, select: { role: true } });
+  return permissionsForRoles(ms.map((m) => m.role)).has("task.view");
 }
 
 // ============================================================
@@ -266,6 +272,7 @@ export async function startChecklist(ctx: AccessContext, templateId: string, inp
     if (date < today) throw new ValidationError("A checklist cannot be started for a day that has passed");
     if (date > addDays(today, 30)) throw new ValidationError("A checklist can be started at most 30 days ahead");
     if (data.assignedToId && !(await worksAt(tx, ctx, data.assignedToId, t.outletId))) throw new ValidationError("The person has no active role at this outlet");
+    if (data.assignedToId && !(await seesTasksAt(tx, ctx, data.assignedToId, t.outletId))) throw new ValidationError("That person's role cannot see tasks at this outlet (no access to Tasks), so they could not work through this checklist. Assign it to someone who can, or leave it unassigned.");
     const have = new Set((await tx.task.findMany({ where: { templateItemId: { in: t.items.map((i) => i.id) }, runDate: date }, select: { templateItemId: true } })).map((x) => x.templateItemId));
     let created = 0;
     for (const item of t.items) {

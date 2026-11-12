@@ -197,4 +197,13 @@ describe("tasks", () => {
     await expect(createTask(mgrA, { outletId: outletA, title: "x", assignedToId: (await prisma.user.findFirstOrThrow({ where: { email: `mgrb-${RUN}@staff.test` } })).id })).rejects.toBeInstanceOf(ValidationError);
     await expect(transitionTask(mgrB, task.id, "IN_PROGRESS")).rejects.toBeInstanceOf(ForbiddenError);
   });
+
+  it("refuses to assign a task to a role that cannot see tasks (it could never be started or finished)", async () => {
+    const before = await prisma.task.count({ where: { organizationId: mgrA.organizationId } });
+    await expect(createTask(mgrA, { outletId: outletA, title: "Restock napkins", assignedToId: cashierAId })).rejects.toThrow(/cannot see tasks at this outlet/);
+    expect(await prisma.task.count({ where: { organizationId: mgrA.organizationId } })).toBe(before);
+    // Roles with task access, and unassigned tasks, are unaffected.
+    expect((await createTask(mgrA, { outletId: outletA, title: "Clean hood", assignedToId: kitchenAId })).assignedToId).toBe(kitchenAId);
+    expect((await createTask(mgrA, { outletId: outletA, title: "Anyone" })).assignedToId).toBeNull();
+  });
 });
