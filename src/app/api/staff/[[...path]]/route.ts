@@ -3,7 +3,7 @@ import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { TaskStatus } from "@/constants/enums";
 import {
-  listStaff, createStaff, assignMembership, revokeMembership, setUserActive, issuePasswordLink,
+  listStaff, createStaff, assignMembership, revokeMembership, setUserActive, issuePasswordLink, revokePasswordLink,
   checkIn, checkOut, correctAttendance, listShifts, createShift, requestLeave, approveLeave, rejectLeave,
   listTasks, createTask, transitionTask, cancelTask,
 } from "@/server/services/staff";
@@ -41,6 +41,7 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: "users/:id/active", permission: ["staff.manage", "role.manage"], reauth: "staff.manage", handler: ({ ctx, params, body }) => setUserActive(ctx, params.id, z.object({ active: z.boolean() }).parse(body).active) },
   { method: "POST", path: "users/:id/invite", permission: ["staff.manage", "role.manage"], reauth: "staff.manage", handler: ({ ctx, params }) => sendStaffInvite(ctx, params.id) },
   { method: "POST", path: "users/:id/password-link", permission: ["staff.manage", "role.manage"], reauth: "staff.manage", handler: ({ ctx, params }) => issuePasswordLink(ctx, params.id) },
+  { method: "DELETE", path: "users/:id/password-link", permission: ["staff.manage", "role.manage"], reauth: "staff.manage", handler: ({ ctx, params }) => revokePasswordLink(ctx, params.id) },
   { method: "POST", path: "attendance/check-in", access: "signed-in", /* the caller's own check-in; checking in someone else needs staff.schedule in the service */ handler: ({ ctx, body }) => checkIn(ctx, body as never) },
   { method: "POST", path: "attendance/:id/check-out", access: "signed-in", /* the caller's own check-out; checking out someone else needs staff.schedule in the service */ handler: ({ ctx, params }) => checkOut(ctx, params.id) },
   { method: "PATCH", path: "attendance/:id", permission: "staff.schedule", handler: ({ ctx, params, body }) => correctAttendance(ctx, params.id, body as never) },

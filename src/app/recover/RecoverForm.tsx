@@ -73,7 +73,8 @@ export function RecoverForm() {
       <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy} disabled={!hydrated}>
         Recover account
       </Button>
-      <p className="text-xs text-ink-500">Not an owner, or no codes? Ask an owner or manager to issue you a password link from Staff.</p>
+      <p className="text-xs text-ink-500">Not an owner? Ask the owner or an administrator to issue you a password link from Team.</p>
+      <Link href="/recover/support" className="block text-center text-sm font-medium text-brand-700 hover:underline">Owner without codes? Recover with RESTORA support</Link>
     </form>
   );
 }

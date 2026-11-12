@@ -765,6 +765,18 @@ ipcMain.handle("aharos:testPrint", async (e, raw: unknown) => {
   return result;
 });
 
+/** Open the owner recovery page in the main window. It only navigates: every check is the server's. */
+async function openOwnerRecovery() {
+  if (!mainWindow || mainWindow.isDestroyed() || !origin) return;
+  if (await signedInOwner()) {
+    await dialog.showMessageBox(mainWindow, { type: "info", title: "Owner account recovery", message: "You are signed in as an owner.", detail: "To change your password or create recovery codes, open Account security from the menu under your name." });
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  await mainWindow.loadURL(`${origin}/recover/support`).catch((e) => log.warn(`Owner recovery page could not be opened: ${e instanceof Error ? e.message : String(e)}`));
+}
+
 // ---------------- menu & lifecycle ----------------
 
 function buildMenu() {
@@ -791,6 +803,8 @@ function buildMenu() {
           ],
         },
         { label: "Open Logs Folder", click: () => void shell.openPath(paths.logs) },
+        // A locked-out owner: recovery codes, or a request that RESTORA support authorizes (the server verifies it).
+        { label: "Owner Account Recovery…", click: () => void openOwnerRecovery() },
         { type: "separator" },
         // macOS application-menu conventions (⌘H, ⌥⌘H); ⌘Q comes with the quit role.
         ...(isMac ? ([{ role: "hide", label: "Hide RESTORA" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }] as MenuItemConstructorOptions[]) : []),

@@ -23,7 +23,8 @@ import type { IntegrationMode } from "@/integrations/payment/types";
 export type MessageChannel = "SMS" | "WHATSAPP" | "EMAIL";
 export const MESSAGE_CHANNELS = ["SMS", "WHATSAPP", "EMAIL"] as const;
 /** `to` is an E.164 number for SMS / WhatsApp and an e-mail address for EMAIL; `subject` is used by EMAIL only. */
-export type OutboundMessage = { channel: MessageChannel; to: string; body: string; subject?: string };
+/** `html` (EMAIL only) is an optional HTML part beside the plain-text `body`. */
+export type OutboundMessage = { channel: MessageChannel; to: string; body: string; subject?: string; html?: string };
 export type SendOutcome = { providerRef: string; status: "SENT" | "QUEUED" };
 export type StatusUpdate = { providerRef: string; status: "SENT" | "DELIVERED" | "FAILED"; error?: string };
 
@@ -190,7 +191,7 @@ export class ResendEmailProvider implements MessagingProvider {
     const raw = await requestJson<unknown>(this.fetchImpl, `${RESEND_API}/emails`, {
       method: "POST", attempts: 1, timeoutMs: 10000,
       headers: { Authorization: `Bearer ${this.creds.apiKey}`, "Content-Type": "application/json", ...(opts.idempotencyKey ? { "Idempotency-Key": opts.idempotencyKey.slice(0, 256) } : {}) },
-      body: JSON.stringify({ from: this.creds.from, to: [msg.to], subject: msg.subject ?? "A message from the restaurant", text: msg.body, ...(this.creds.replyTo ? { reply_to: this.creds.replyTo } : {}) }),
+      body: JSON.stringify({ from: this.creds.from, to: [msg.to], subject: msg.subject ?? "A message from the restaurant", text: msg.body, ...(msg.html ? { html: msg.html } : {}), ...(this.creds.replyTo ? { reply_to: this.creds.replyTo } : {}) }),
     });
     const m = resendSent.safeParse(raw);
     if (!m.success) throw new IntegrationError("MALFORMED", "Resend returned an unexpected response", false);

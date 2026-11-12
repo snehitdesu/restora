@@ -16,7 +16,8 @@ import { UnauthorizedError, ValidationError } from "@/server/db/scope";
 import { hashToken } from "@/server/auth/session";
 import { issuePasswordToken, findUsablePasswordToken, consumePasswordToken, INVALID_TOKEN_MESSAGE } from "@/server/auth/passwordTokens";
 import { runInTx } from "@/server/services/_workflow";
-import { EmailDeliveryError, EmailNotConfiguredError, securityMailer, verificationMessage, verifyEmailUrl } from "@/server/auth/securityMail";
+import { EmailDeliveryError, EmailNotConfiguredError, verificationMessage, verifyEmailUrl } from "@/server/auth/securityMail";
+import { accountMailerFor } from "@/server/auth/accountMail";
 
 type Meta = { ip?: string; userAgent?: string };
 
@@ -32,17 +33,18 @@ export async function requestEmailVerification(db: PrismaClient, userId: string,
   const user = await db.user.findUnique({ where: { id: userId } });
   if (!user || !user.active) throw new UnauthorizedError();
   if (user.emailVerifiedAt) return { status: "already_verified", email: user.email };
-  const mailer = securityMailer();
-  if (!mailer) {
+  const mailer = await accountMailerFor(db, user.organizationId);
+  const baseUrl = mailer?.baseUrl;
+  if (!mailer || !baseUrl) {
     log.warn("email verification requested but email delivery is not configured", { event: "email_verification_unconfigured", userId });
     throw new EmailNotConfiguredError();
   }
   const issued = await issuePasswordToken(db, { organizationId: user.organizationId, userId, purpose: "VERIFY_EMAIL", createdById: userId });
   try {
-    await mailer.send(verificationMessage({ to: user.email, name: user.name, link: verifyEmailUrl(mailer.baseUrl, issued.token), expiresAt: issued.expiresAt }));
+    await mailer.send(verificationMessage({ to: user.email, name: user.name, link: verifyEmailUrl(baseUrl, issued.token), expiresAt: issued.expiresAt }));
   } catch (e) {
     log.error("email verification delivery failed", { event: "email_verification_failed", userId, error: e instanceof Error ? e.name : "Error" });
-    await db.passwordToken.updateMany({ where: { tokenHash: hashToken(issued.token), usedAt: null }, data: { usedAt: new Date() } });
+    await db.passwordToken.updateMany({ where: { tokenHash: hashToken(issued.token), usedAt: null }, data: { usedAt: new Date(), revokedAt: new Date() } });
     await audit(db, { organizationId: user.organizationId, actorId: userId, action: "EMAIL_VERIFICATION_FAILED", entityId: userId, ...meta });
     throw new EmailDeliveryError();
   }

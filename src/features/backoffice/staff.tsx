@@ -24,7 +24,9 @@ import { DateRangeFilter, FilterBar, SelectFilter, rangeToQuery, type DateRange 
 import { ActionButton } from "@/components/ui/Confirm";
 
 type Membership = { id: string; role: string; outletId: string | null };
-export type StaffRow = { id: string; email: string; name: string; phone: string | null; active: boolean; lastLoginAt: string | null; memberships: Membership[] };
+/** The person's latest password link as the server reports it to someone who may issue one (never the link itself). */
+export type PasswordLinkInfo = { purpose: "SETUP" | "RESET"; status: "PENDING" | "USED" | "EXPIRED" | "REVOKED"; issuedBy: "manager" | "self"; createdAt: string; expiresAt: string; usedAt: string | null };
+export type StaffRow = { id: string; email: string; name: string; phone: string | null; active: boolean; lastLoginAt: string | null; memberships: Membership[]; passwordLink?: PasswordLinkInfo | null };
 /** One permission, described by the server (server/auth/permissionInfo.ts). */
 export type PermissionInfo = { permission: string; label: string; scope: "outlet" | "catalogue" | "org-admin"; sensitive: boolean; ownerOnly: boolean; condition: string | null };
 export type AssignmentScope = "organization" | "outlet";
@@ -203,6 +205,27 @@ export function AssignmentIssuesPanel({ onFixed }: { onFixed: () => void }) {
 /** What happened to the invitation e-mail, when one was asked for. */
 export type InviteOutcome = { sent: boolean; to: string; status: "SENT" | "FAILED" | "NOT_SENT"; reason?: string };
 
+const LINK_TONE: Record<PasswordLinkInfo["status"], string> = {
+  PENDING: "border-warn-200 bg-warn-50 text-warn-700",
+  USED: "border-ok-200 bg-ok-50 text-ok-700",
+  EXPIRED: "border-ink-200 bg-ink-50 text-ink-600",
+  REVOKED: "border-ink-200 bg-ink-50 text-ink-600",
+};
+
+/** What became of the person's latest password link: waiting (with its expiry), used, expired or cancelled. */
+export function PasswordLinkStatus({ link }: { link: PasswordLinkInfo | null | undefined }) {
+  if (!link) return <span className="text-ink-400">—</span>;
+  const kind = link.purpose === "SETUP" ? "Setup" : "Reset";
+  const label = link.status === "PENDING" ? `${kind} link waiting` : link.status === "USED" ? `${kind} link used` : link.status === "EXPIRED" ? `${kind} link expired` : `${kind} link cancelled`;
+  const detail = link.status === "PENDING" ? `Expires ${formatDateTime(link.expiresAt)}` : link.status === "USED" && link.usedAt ? `Used ${formatDateTime(link.usedAt)}` : link.status === "EXPIRED" ? `Expired ${formatDateTime(link.expiresAt)}` : `Issued ${formatDateTime(link.createdAt)}`;
+  return (
+    <span data-testid="password-link-status" data-status={link.status}>
+      <span className={`inline-block rounded-md border px-1.5 py-0.5 text-xs font-medium ${LINK_TONE[link.status]}`}>{label}</span>
+      <span className="block text-xs text-ink-500">{detail}{link.issuedBy === "self" ? " · requested by email" : ""}</span>
+    </span>
+  );
+}
+
 /** Shows a one-time setup/reset link exactly once; the server never returns it again. */
 export function PasswordLinkDialog({ link, invite, onClose }: { link: PasswordLink; invite?: InviteOutcome; onClose: () => void }) {
   const url = `${window.location.origin}/set-password#token=${link.token}`;
@@ -313,15 +336,23 @@ export function TeamScreen() {
           { key: "r", header: "Roles", cell: (r) => <span className="text-ink-700">{r.memberships.map((m) => `${humanize(m.role)} · ${outletLabel(m.outletId)}`).join(", ") || "—"}</span> },
           { key: "l", header: "Last login", cell: (r) => formatDateTime(r.lastLoginAt) },
           { key: "s", header: "Status", cell: (r) => <ActiveBadge active={r.active} /> },
+          { key: "p", header: "Password link", cell: (r) => (r.id === me.id ? null : <PasswordLinkStatus link={r.passwordLink} />) },
           {
             key: "a", header: "", cell: (r) =>
               r.id === me.id ? null : (
                 <div className="flex justify-end gap-1">
                   <Button size="sm" onClick={() => setManaging(r.id)} disabled={!roles.data}>Access</Button>
                   {r.active && (
-                    <ActionButton size="sm" action={async () => setShown({ link: await api<PasswordLink>(`/api/staff/users/${r.id}/password-link`, { method: "POST" }) })}
+                    <ActionButton size="sm" action={async () => { setShown({ link: await api<PasswordLink>(`/api/staff/users/${r.id}/password-link`, { method: "POST" }) }); list.reload(); }}
                       confirm={{ title: `Issue password link for ${r.name}?`, message: "Creates a one-time link they use to set a new password. Any earlier link stops working; their current password keeps working until the link is used.", confirmLabel: "Issue link" }}>
                       Password link
+                    </ActionButton>
+                  )}
+                  {r.passwordLink?.status === "PENDING" && (
+                    <ActionButton size="sm" aria-label={`Cancel the password link for ${r.name}`} action={() => api(`/api/staff/users/${r.id}/password-link`, { method: "DELETE" })}
+                      confirm={{ title: `Cancel the password link for ${r.name}?`, message: "The link stops working at once. Their current password is not changed.", danger: true, confirmLabel: "Cancel link" }}
+                      success="Link cancelled" onDone={list.reload}>
+                      Cancel link
                     </ActionButton>
                   )}
                   {r.active && <Button size="sm" onClick={() => setPinFor(r)} aria-label={`Till PIN for ${r.name}`}>PIN</Button>}

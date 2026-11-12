@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     const input = resetRequestSchema.parse(body);
     const meta = { ip, userAgent: req.headers.get("user-agent") ?? undefined };
     runAfterResponse("password-reset-request", () => requestPasswordReset(prisma, input, meta));
-    return ok(resetRequestOutcome(), 202);
+    return ok(await resetRequestOutcome(prisma), 202);
   } catch (e) {
     return fail(e);
   }

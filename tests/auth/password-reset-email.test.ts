@@ -187,7 +187,8 @@ describe("Resend password-reset delivery", () => {
     expect(tokens).toHaveLength(1);
     expect(tokens[0].usedAt).not.toBeNull();
     expect(JSON.parse(audits[0].after)).toMatchObject({ delivered: false });
-    expect(audits).toHaveLength(1);
+    // The request row, then the failure as its own row (the audit log is append-only): never a "delivered" row.
+    expect(audits.map((a) => a.action)).toEqual(["PASSWORD_RESET_REQUEST", "PASSWORD_RESET_DELIVERY_FAILED"]);
     const logged = errorSpy.mock.calls.flat().map(String).join("\n");
     expect(logged).not.toContain(API_KEY);
     expect(logged).not.toContain(token!);

@@ -51,7 +51,9 @@ export function ForgotPasswordForm() {
           </Button>
         </form>
       )}
+      <Link href="/set-password" className="block text-center text-sm font-medium text-brand-700 hover:underline">Enter a reset code</Link>
       <Link href="/recover" className="block text-center text-sm font-medium text-brand-700 hover:underline">Owner? Use a recovery code</Link>
+      <Link href="/recover/support" className="block text-center text-sm font-medium text-brand-700 hover:underline">Owner without codes? Recover with RESTORA support</Link>
       <Link href="/login" className="block text-center text-sm font-medium text-brand-700 hover:underline">Back to sign in</Link>
     </div>
   );

@@ -5,6 +5,8 @@
  * Resend returns an email id; any other outcome throws, and the caller must
  * not record the link as delivered.
  */
+import { brandedEmail, escapeHtml, mailTime } from "@/server/auth/mailTemplate";
+
 export const RESEND_EMAILS_URL = "https://api.resend.com/emails";
 
 export class PasswordEmailError extends Error {
@@ -67,9 +69,7 @@ export function resendPasswordProblems(env: NodeJS.ProcessEnv = process.env): st
   return problems;
 }
 
-export function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-}
+export { escapeHtml };
 
 /** Same fragment shape the set-password page reads. The fragment is not sent to the server. */
 export function passwordResetUrl(baseUrl: string, token: string): string {
@@ -89,19 +89,32 @@ export async function sendPasswordResetEmail(
 ): Promise<void> {
   const cfg = resendPasswordConfig(env);
   if (!cfg) throw new PasswordEmailError("Password reset email is not configured");
-  const link = passwordResetUrl(cfg.baseUrl, msg.token);
-  const expires = msg.expiresAt.toISOString();
-  const text = [
-    "Reset your RESTORA password",
-    "",
-    `${msg.name}, use this link to choose a new password. It expires at ${expires} and works once.`,
-    "",
-    link,
-    "",
-    "If you did not ask for this, you can ignore this email.",
-  ].join("\n");
-  const html = `<p>${escapeHtml(msg.name)}, use this link to choose a new password. It expires at ${escapeHtml(expires)} and works once.</p><p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p><p>If you did not ask for this, you can ignore this email.</p>`;
-  await postResendEmail(cfg, { to: msg.to, subject: "Reset your RESTORA password", text, html }, fetchImpl, "Password reset email was not accepted");
+  await postResendEmail(cfg, passwordResetMessage({ ...msg, baseUrl: cfg.baseUrl }), fetchImpl, "Password reset email was not accepted");
+}
+
+/**
+ * The reset message. `localOnly` is the installed desktop app: its link only
+ * opens on the RESTORA computer, so the message also carries the reset code to
+ * paste into the app (Forgot password, then "Enter a reset code").
+ */
+export function passwordResetMessage(m: { to: string; name: string; token: string; expiresAt: Date; baseUrl: string; localOnly?: boolean }): ResendMessage {
+  const link = passwordResetUrl(m.baseUrl, m.token);
+  const { text, html } = brandedEmail({
+    title: "Reset your RESTORA password",
+    lines: [
+      `${m.name}, we received a request to reset the password for ${m.to}.`,
+      m.localOnly
+        ? `Open the link below on the computer that runs RESTORA, or open RESTORA there, choose "Forgot password", then "Enter a reset code" and paste the code. Either works once and expires at ${mailTime(m.expiresAt)}.`
+        : `Use the button below to choose a new password. The link works once and expires at ${mailTime(m.expiresAt)}.`,
+    ],
+    action: { label: "Choose a new password", url: link },
+    ...(m.localOnly ? { code: { label: "Reset code", value: m.token } } : {}),
+    footer: [
+      "If you did not ask for this, you can ignore this email: your password stays as it is.",
+      "RESTORA never asks for your password or this link by phone or chat.",
+    ],
+  });
+  return { to: m.to, subject: "Reset your RESTORA password", text, html };
 }
 
 export type ResendMessage = { to: string; subject: string; text: string; html: string };

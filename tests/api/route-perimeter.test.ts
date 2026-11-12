@@ -61,6 +61,8 @@ const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = 
   "auth/reauth/route.ts": { access: "signed-in", how: "session cookie + the caller's password; grants step-up on that session" },
   "auth/security/route.ts": { access: "signed-in", how: "session cookie; the caller's own security summary" },
   "auth/recovery/route.ts": { access: "public", how: "one-time Owner recovery code (rate limited)" },
+  "auth/recovery/assisted/request/route.ts": { access: "public", how: "asks for an Owner recovery request code; changes nothing and answers the same for any email (rate limited)" },
+  "auth/recovery/assisted/complete/route.ts": { access: "public", how: "authorization signed by the RESTORA support key for that request (Ed25519, verified against the compiled-in public key; rate limited)" },
   "auth/recovery-codes/route.ts": { access: "signed-in", how: "session cookie; the caller's own recovery codes" },
   "auth/password/reset/route.ts": { access: "public", how: "requests a reset link; answers the same whether or not the email exists" },
   "auth/password/complete/route.ts": { access: "public", how: "one-time password-link token" },

@@ -28,7 +28,7 @@ export const PASSWORD_TOKEN_TTL_MS: Record<PasswordTokenPurpose, number> = {
 };
 
 /** The single message for unknown, expired, used or retired tokens (nothing to distinguish them). */
-export const INVALID_TOKEN_MESSAGE = "This link is invalid or has expired. Ask your manager for a new one.";
+export const INVALID_TOKEN_MESSAGE = "This link is invalid or has expired. Ask the owner or an administrator for a new one.";
 
 /** Raw tokens are base64url of 32 bytes (43 chars); anything else is rejected before a DB lookup. */
 export const RAW_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -49,10 +49,23 @@ export async function issuePasswordToken<P extends PasswordTokenPurpose>(
   return { token, purpose: input.purpose, expiresAt };
 }
 
-/** Mark the user's unused tokens as used (superseded / password already changed). Default: password tokens only. */
-export async function retireUserTokens(db: Client, userId: string, now = new Date(), purposes: readonly PasswordTokenPurpose[] = PASSWORD_PURPOSES): Promise<number> {
-  const res = await db.passwordToken.updateMany({ where: { userId, usedAt: null, purpose: { in: [...purposes] } }, data: { usedAt: now } });
+/**
+ * Retire the user's unused tokens (superseded, cancelled, or the password was changed another way). They are marked
+ * used so no check anywhere accepts them, and `revokedAt` records that they never set a password. Default: password
+ * tokens only. `revokedById` is the person who cancelled them, when a person did.
+ */
+export async function retireUserTokens(db: Client, userId: string, now = new Date(), purposes: readonly PasswordTokenPurpose[] = PASSWORD_PURPOSES, revokedById: string | null = null): Promise<number> {
+  const res = await db.passwordToken.updateMany({ where: { userId, usedAt: null, purpose: { in: [...purposes] } }, data: { usedAt: now, revokedAt: now, revokedById } });
   return res.count;
+}
+
+export type PasswordLinkStatus = "PENDING" | "USED" | "EXPIRED" | "REVOKED";
+
+/** What became of a link. A cancelled or superseded link is REVOKED even after its expiry time has passed. */
+export function passwordLinkStatus(t: { usedAt: Date | null; revokedAt: Date | null; expiresAt: Date }, now = new Date()): PasswordLinkStatus {
+  if (t.revokedAt) return "REVOKED";
+  if (t.usedAt) return "USED";
+  return t.expiresAt.getTime() <= now.getTime() ? "EXPIRED" : "PENDING";
 }
 
 /**

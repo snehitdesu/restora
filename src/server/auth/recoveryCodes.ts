@@ -140,7 +140,7 @@ export async function generateRecoveryCodes(db: PrismaClient, userId: string, me
     return { user, codes, now };
   });
   const { user, codes, now } = result;
-  const notice = noticePlan(user);
+  const notice = await noticePlan(db, user);
   runAfterResponse("recovery-codes-notice", () =>
     deliverSecurityNotice(db, user, "recovery_codes_generated", recoveryCodesMessage({ to: user.email, name: user.name, at: now, count: codes.length }), meta));
   return { codes: codes.map(formatRecoveryCode), generatedAt: now, notice };
@@ -190,7 +190,7 @@ export async function redeemRecoveryCode(db: PrismaClient, input: z.input<typeof
     });
     return { now, remaining, sessionsRevoked: revoked.count };
   });
-  const notice = noticePlan(user);
+  const notice = await noticePlan(db, user);
   runAfterResponse("password-changed-notice", () =>
     deliverSecurityNotice(db, user, "password_changed", passwordChangedMessage({ to: user.email, name: user.name, method: "recovery_code", at: done.now, ip: meta.ip, remainingCodes: done.remaining }), meta));
   return { email: user.email, remaining: done.remaining, sessionsRevoked: done.sessionsRevoked, notice };

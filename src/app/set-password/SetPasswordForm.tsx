@@ -4,7 +4,16 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api/client";
 import { Button } from "@/components/ui/Button";
-import { PasswordInput, FormAlert, PASSWORD_HINT, passwordErrorMessage, readFields, focusFirstEmpty } from "@/components/auth/PasswordFields";
+import { PasswordInput, FormAlert, PASSWORD_HINT, passwordErrorMessage, readFields, focusFirstEmpty, inputClass } from "@/components/auth/PasswordFields";
+
+/** A reset code is the token of a link: 43 URL-safe characters. A pasted link is accepted too. */
+function codeFrom(input: string): string | null {
+  const s = input.trim();
+  const fromLink = /#token=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(s)?.[1];
+  if (fromLink) return fromLink;
+  const bare = s.replace(/\s+/g, "");
+  return /^[A-Za-z0-9_-]{43}$/.test(bare) ? bare : null;
+}
 
 export function SetPasswordForm() {
   const [token, setToken] = useState<string | null | undefined>(undefined);
@@ -50,11 +59,25 @@ export function SetPasswordForm() {
     );
   }
   if (!token) {
+    // No link was opened: the person holds a reset code (from a reset email read on another device, or from a manager).
+    const useCode = (e: React.FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+      const code = codeFrom(readFields(e.currentTarget, "reset-code")["reset-code"] ?? "");
+      if (!code) return setError("That is not a complete reset code. Paste the whole code, or the whole link, from your email or from the person who issued it.");
+      setError(null);
+      setToken(code);
+    };
     return (
-      <div className="space-y-4">
-        <FormAlert>This link is incomplete. Open the full link you were given, or ask your manager for a new one.</FormAlert>
+      <form method="post" onSubmit={useCode} className="space-y-4" noValidate>
+        <div>
+          <label htmlFor="reset-code" className="block text-sm font-medium text-ink-700">Reset code or link</label>
+          <textarea id="reset-code" name="reset-code" rows={3} spellCheck={false} autoComplete="off" required className={`${inputClass} h-auto py-2.5 font-mono text-[13px] leading-5`} />
+          <p className="mt-1 text-xs text-ink-500">Paste the reset code from your password reset email, or the link the owner or an administrator gave you. It works once.</p>
+        </div>
+        {error && <FormAlert>{error}</FormAlert>}
+        <Button type="submit" variant="primary" size="lg" className="w-full">Continue</Button>
         <Link href="/login" className="block text-center text-sm font-medium text-brand-700 hover:underline">Back to sign in</Link>
-      </div>
+      </form>
     );
   }
   return (

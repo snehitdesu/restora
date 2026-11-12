@@ -244,7 +244,7 @@ export function SecurityPanel() {
               <Button type="button" variant="secondary" loading={busy === "email"} onClick={sendVerification}>Send confirmation email</Button>
             ) : (
               <FormAlert tone="error">
-                Email delivery is not configured on this server, so a confirmation email cannot be sent. An administrator must set RESEND_API_KEY, RESEND_FROM and PUBLIC_BASE_URL. {emailDelivery.problems.join(". ")}
+                Email delivery is not set up, so a confirmation email cannot be sent. Connect an e-mail provider under Integrations › Messaging (or, on a hosted server, set RESEND_API_KEY, RESEND_FROM and PUBLIC_BASE_URL). {emailDelivery.problems.join(". ")}
               </FormAlert>
             )}
           </>
@@ -287,7 +287,7 @@ export function SecurityPanel() {
             {codesError && <FormAlert>{codesError}</FormAlert>}
           </>
         ) : (
-          <p className="text-sm text-ink-600">Recovery codes are for organization owners. If you lose your password, an owner or manager can issue you a one-time password link from Staff.</p>
+          <p className="text-sm text-ink-600">Recovery codes are for organization owners. If you lose your password, the owner or an administrator can issue you a one-time password link from Team.</p>
         )}
       </section>
 

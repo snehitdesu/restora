@@ -73,6 +73,12 @@ export const RATE_POLICIES = {
   recoveryRedeemPerIp: { name: "recovery-ip", limit: 10, windowMs: 15 * 60_000 },
   recoveryRedeemPerEmail: { name: "recovery-email", limit: 5, windowMs: 60 * 60_000 },
   recoveryGeneratePerUser: { name: "recovery-gen-user", limit: 5, windowMs: 60 * 60_000 },
+  // Support-authorized Owner recovery: both steps are anonymous. Asking is cheap but must not flood support or the
+  // audit log; completing needs a 512-bit signature, so these limits bound noise, not guessing.
+  ownerRecoveryRequestPerIp: { name: "owner-recovery-req-ip", limit: 10, windowMs: 15 * 60_000 },
+  ownerRecoveryRequestPerEmail: { name: "owner-recovery-req-email", limit: 3, windowMs: 60 * 60_000 },
+  ownerRecoveryCompletePerIp: { name: "owner-recovery-ip", limit: 10, windowMs: 15 * 60_000 },
+  ownerRecoveryCompletePerEmail: { name: "owner-recovery-email", limit: 5, windowMs: 60 * 60_000 },
   emailVerifyRequestPerUser: { name: "email-verify-user", limit: 3, windowMs: 60 * 60_000 },
   emailVerifyPerIp: { name: "email-verify-ip", limit: 20, windowMs: 15 * 60_000 },
   webhook: { name: "webhook", limit: 600, windowMs: 60_000 },

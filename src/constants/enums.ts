@@ -292,10 +292,13 @@ export const AuditAction = makeEnum([
   "IMPORT",
   "BOOTSTRAP",
   "PASSWORD_LINK",
+  "PASSWORD_LINK_REVOKED",
   "PASSWORD_SET",
   "PASSWORD_RESET_REQUEST",
   // a reset link accepted by the mail provider (a separate row: the audit log is append-only)
   "PASSWORD_RESET_DELIVERED",
+  // a reset link the mail provider did not accept (the link was cancelled)
+  "PASSWORD_RESET_DELIVERY_FAILED",
   "PASSWORD_CHANGE",
   // background export lifecycle ("EXPORT" = export completed)
   "EXPORT_REQUESTED",

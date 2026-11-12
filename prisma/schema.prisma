@@ -135,6 +135,7 @@ model User {
   sessions       Session[]
   passwordTokens PasswordToken[]
   recoveryCodes  RecoveryCode[]
+  ownerRecoveryRequests OwnerRecoveryRequest[]
   staffPin       StaffPin?
 
   @@unique([email])
@@ -202,6 +203,9 @@ model PasswordToken {
   usedAt         DateTime?
   createdById    String?
   createdAt      DateTime  @default(now())
+  // Set (with usedAt) when a link was cancelled or superseded rather than used. Null on a link that set a password.
+  revokedAt      DateTime?
+  revokedById    String?
 
   @@index([userId, usedAt])
   @@index([organizationId])
@@ -218,6 +222,24 @@ model RecoveryCode {
   batchId        String
   codeHash       String    @unique
   usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, usedAt])
+}
+
+// Support-authorized Owner recovery (server/auth/assistedRecovery.ts). A locked-out Owner asks for a request
+// code; RESTORA support signs it offline after checking who is asking; the signed authorization (verified against
+// the public key built into the app) lets that Owner choose a new password once. The nonce is not a secret: it is
+// shown on screen and is useless without the signature.
+model OwnerRecoveryRequest {
+  id             String    @id @default(cuid())
+  organizationId String
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nonce          String    @unique
+  expiresAt      DateTime
+  usedAt         DateTime?
+  failedAttempts Int       @default(0)
   createdAt      DateTime  @default(now())
 
   @@index([userId, usedAt])

@@ -32,7 +32,7 @@ import { writeAudit } from "@/server/audit/log";
 import { hashPassword } from "@/server/auth/password";
 import { revokeAllForUser } from "@/server/auth/session";
 import { dropPinOnAccessLoss } from "@/server/auth/staffPin";
-import { issuePasswordToken, retireUserTokens } from "@/server/auth/passwordTokens";
+import { issuePasswordToken, retireUserTokens, passwordLinkStatus, PASSWORD_PURPOSES, type PasswordLinkStatus } from "@/server/auth/passwordTokens";
 import { type Client, type Tx, runInTx, assertTransition } from "@/server/services/_workflow";
 
 // Shared with the UI (single source of truth in constants/enums).
@@ -137,6 +137,57 @@ export async function issuePasswordLink(ctx: AccessContext, userId: string, db: 
   });
 }
 
+/**
+ * Cancel a user's outstanding password link(s) (one a manager issued, or one they asked for by email). Same authority
+ * as issuing one. Their current password is untouched. Cancelling when nothing is outstanding is refused, so the
+ * answer always describes something that happened.
+ */
+export async function revokePasswordLink(ctx: AccessContext, userId: string, db: Client = prisma) {
+  return runInTx(db, async (tx) => {
+    const user = await loadOrgUser(tx, ctx, userId);
+    assertCanManageUser(ctx, user);
+    const now = new Date();
+    const open = await tx.passwordToken.count({ where: { userId, usedAt: null, expiresAt: { gt: now }, purpose: { in: [...PASSWORD_PURPOSES] } } });
+    if (open === 0) throw new ValidationError("There is no outstanding password link to cancel");
+    const revoked = await retireUserTokens(tx, userId, now, PASSWORD_PURPOSES, actor(ctx));
+    await writeAudit(tx, ctx, { action: "PASSWORD_LINK_REVOKED", entityType: "User", entityId: userId, after: { revoked } });
+    return { userId, revoked };
+  });
+}
+
+/** The latest password link of a user, as a manager may see it: never the token or its hash. */
+export type PasswordLinkView = { purpose: "SETUP" | "RESET"; status: PasswordLinkStatus; issuedBy: "manager" | "self"; createdAt: Date; expiresAt: Date; usedAt: Date | null };
+
+/**
+ * The most recent password link of each listed user, for the people this actor may manage (the same rule as issuing a
+ * link). Everyone else maps to nothing: a manager learns nothing about an owner's or a peer's links.
+ */
+async function passwordLinksFor(db: PrismaClient, ctx: AccessContext, userIds: string[]): Promise<Map<string, PasswordLinkView>> {
+  const out = new Map<string, PasswordLinkView>();
+  if (!userIds.length) return out;
+  const users = await db.user.findMany({ where: { id: { in: userIds }, organizationId: ctx.organizationId }, select: { id: true, isSuperAdmin: true, memberships: { select: { outletId: true, role: true, active: true } } } });
+  const manageable = users.filter((u) => {
+    try {
+      assertCanManageUser(ctx, u);
+      return true;
+    } catch {
+      return false;
+    }
+  }).map((u) => u.id);
+  if (!manageable.length) return out;
+  const tokens = await db.passwordToken.findMany({
+    where: { organizationId: ctx.organizationId, userId: { in: manageable }, purpose: { in: [...PASSWORD_PURPOSES] } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { userId: true, purpose: true, createdAt: true, expiresAt: true, usedAt: true, revokedAt: true, createdById: true },
+  });
+  const now = new Date();
+  for (const t of tokens) {
+    if (out.has(t.userId)) continue;
+    out.set(t.userId, { purpose: t.purpose as "SETUP" | "RESET", status: passwordLinkStatus(t, now), issuedBy: t.createdById ? "manager" : "self", createdAt: t.createdAt, expiresAt: t.expiresAt, usedAt: t.revokedAt ? null : t.usedAt });
+  }
+  return out;
+}
+
 const membershipSchema = z.object({ userId: z.string(), role: Role.zod, outletId: z.string().optional() });
 
 export async function assignMembership(ctx: AccessContext, input: z.input<typeof membershipSchema>, db: Client = prisma) {
@@ -212,7 +263,11 @@ export async function listStaff(db: PrismaClient, ctx: AccessContext, filter: { 
     take: take + 1,
     ...(filter.cursor ? { cursor: { id: filter.cursor }, skip: 1 } : {}),
   });
-  const items = rows.slice(0, take);
+  const page = rows.slice(0, take);
+  // Link status is for the people who can issue links; the read-only scheduling list does not carry it.
+  const mayManage = can(ctx, "role.manage") || (filter.outletId ? can(ctx, "staff.manage", filter.outletId) : ctx.isSuperAdmin || ctx.outletIds.some((o) => can(ctx, "staff.manage", o)));
+  const links = mayManage ? await passwordLinksFor(db, ctx, page.map((r) => r.id)) : new Map<string, PasswordLinkView>();
+  const items = page.map((r) => ({ ...r, passwordLink: links.get(r.id) ?? null }));
   return { items, nextCursor: rows.length > take ? items[items.length - 1].id : null };
 }
 

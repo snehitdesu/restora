@@ -12,7 +12,8 @@ import { hashPassword, verifyPassword } from "@/server/auth/password";
 import { hashToken } from "@/server/auth/session";
 import { runInTx, type Tx } from "@/server/services/_workflow";
 import { issuePasswordToken, retireUserTokens, findUsablePasswordToken, consumePasswordToken, INVALID_TOKEN_MESSAGE } from "@/server/auth/passwordTokens";
-import { resendPasswordDelivery } from "@/server/auth/passwordResetMail";
+import { passwordResetMessage, resendPasswordDelivery } from "@/server/auth/passwordResetMail";
+import { accountMailerFor, resetEmailAvailable } from "@/server/auth/accountMail";
 import { runAfterResponse } from "@/server/api/afterResponse";
 import { deliverSecurityNotice, noticePlan, passwordChangedMessage, type NoticeOutcome } from "@/server/auth/securityMail";
 
@@ -64,19 +65,19 @@ export async function completePasswordToken(db: PrismaClient, input: z.input<typ
     await audit(tx, { organizationId: row.organizationId, actorId: row.userId, action: "PASSWORD_SET", entityId: row.userId, after: { purpose: row.purpose, sessionsRevoked: revoked.count }, ...meta });
     return { email: row.user.email, purpose: row.purpose as "SETUP" | "RESET", now };
   });
-  const notice = notifyPasswordChanged(db, row.user, "reset_link", done.now, meta);
+  const notice = await notifyPasswordChanged(db, row.user, "reset_link", done.now, meta);
   return { email: done.email, purpose: done.purpose, notice };
 }
 
 /** Schedule the "your password was changed" notice; returns what the person should expect. */
-function notifyPasswordChanged(
+async function notifyPasswordChanged(
   db: PrismaClient,
   user: { id: string; organizationId: string; email: string; name: string; emailVerifiedAt: Date | null },
   method: "change" | "reset_link",
   at: Date,
   meta: Meta,
-): NoticeOutcome {
-  const plan = noticePlan(user);
+): Promise<NoticeOutcome> {
+  const plan = await noticePlan(db, user);
   runAfterResponse("password-changed-notice", () =>
     deliverSecurityNotice(db, user, "password_changed", passwordChangedMessage({ to: user.email, name: user.name, method, at, ip: meta.ip }), meta));
   return plan;
@@ -88,7 +89,7 @@ export const resetRequestSchema = z.object({ email: z.string().email().max(200) 
 
 /** The public response, identical for existing, unknown and inactive accounts (no account enumeration). */
 export const RESET_ACCEPTED_MESSAGE =
-  "If an active account with a confirmed email address exists for that email, a reset link will be sent to it. If nothing arrives, ask your manager to issue a password link (owners can also use a recovery code).";
+  "If an active account with a confirmed email address exists for that email, a reset link will be sent to it. If nothing arrives, ask the owner or an administrator to issue a password link from Team (owners can use a recovery code, or RESTORA support).";
 
 /**
  * The response when this deployment has no reset email at all. Whether email is
@@ -97,14 +98,26 @@ export const RESET_ACCEPTED_MESSAGE =
  * be sent would leave the person waiting for nothing.
  */
 export const RESET_MANAGER_MESSAGE =
-  "Password reset by email is not set up for this workspace, so no email was sent. Ask your owner or manager to issue a password link from Staff.";
+  "Password reset by email is not set up for this workspace, so no email was sent. Ask the owner or an administrator to issue a password link from Team. Owners can use a recovery code, or ask RESTORA support for a recovery authorization.";
 
 export type ResetDelivery = "email" | "manager";
 
-/** What the forgot-password page may promise. Same answer for every email address. */
-export function resetRequestOutcome(): { delivery: ResetDelivery; message: string } {
+/**
+ * What the forgot-password page may promise. Same answer for every email address: it depends on the deployment
+ * (server settings, or on a desktop the one restaurant's connected e-mail provider), never on an account.
+ */
+export async function resetRequestOutcome(db: PrismaClient): Promise<{ delivery: ResetDelivery; message: string }> {
   registerPasswordResetDelivery();
-  return delivery ? { delivery: "email", message: RESET_ACCEPTED_MESSAGE } : { delivery: "manager", message: RESET_MANAGER_MESSAGE };
+  const email = delivery !== null || (await resetEmailAvailable(db).catch(() => false));
+  return email ? { delivery: "email", message: RESET_ACCEPTED_MESSAGE } : { delivery: "manager", message: RESET_MANAGER_MESSAGE };
+}
+
+/** The organization's own sender (Integrations › Messaging) as a link delivery, or null when it has none or no usable address. */
+async function organizationLinkDelivery(db: PrismaClient, organizationId: string): Promise<PasswordLinkDelivery | null> {
+  const mailer = await accountMailerFor(db, organizationId).catch(() => null);
+  const baseUrl = mailer?.baseUrl;
+  if (!mailer || !baseUrl) return null;
+  return (msg) => mailer.send(passwordResetMessage({ ...msg, baseUrl, localOnly: mailer.localOnly }));
 }
 
 /**
@@ -153,7 +166,8 @@ export async function requestPasswordReset(db: PrismaClient, input: z.input<type
     await audit(db as unknown as Tx, { organizationId: user.organizationId, actorId: null, action: "PASSWORD_RESET_REQUEST", entityId: user.id, after: { delivered: false, reason: "email_not_verified" }, ...meta });
     return;
   }
-  const send = delivery;
+  // The same rule the public page applies (resetRequestOutcome): what was promised is what is attempted.
+  const send = delivery ?? ((await resetEmailAvailable(db).catch(() => false)) ? await organizationLinkDelivery(db, user.organizationId) : null);
   const issued = await runInTx(db, async (tx) => {
     const t = send ? await issuePasswordToken(tx, { organizationId: user.organizationId, userId: user.id, purpose: "RESET", createdById: null }) : null;
     // The request row says delivered: false; a PASSWORD_RESET_DELIVERED row follows once Resend
@@ -168,9 +182,12 @@ export async function requestPasswordReset(db: PrismaClient, input: z.input<type
     log.error("password reset delivery failed", { event: "password_reset_delivery_failed", userId: user.id, error: e instanceof Error ? e.name : "Error" });
     // Only the link that was not delivered: a concurrent request may already have
     // issued (and delivered) a newer one, which must keep working.
-    await db.passwordToken.updateMany({ where: { tokenHash: hashToken(issued.token.token), usedAt: null }, data: { usedAt: new Date() } }).catch((err) => {
+    const failedAt = new Date();
+    await db.passwordToken.updateMany({ where: { tokenHash: hashToken(issued.token.token), usedAt: null }, data: { usedAt: failedAt, revokedAt: failedAt } }).catch((err) => {
       log.error("password reset token could not be retired after a failed delivery", { event: "password_reset_retire_failed", userId: user.id, error: err instanceof Error ? err.name : "Error" });
     });
+    // Owners and managers see the failure in the audit log; the public page never claimed the email was sent.
+    await audit(db as unknown as Tx, { organizationId: user.organizationId, actorId: null, action: "PASSWORD_RESET_DELIVERY_FAILED", entityId: user.id, after: { delivered: false, reason: "provider_rejected" }, ...meta }).catch(() => undefined);
     return;
   }
   // The audit log is append-only (database triggers): the delivery is recorded as its own row.
@@ -213,5 +230,5 @@ export async function changePassword(
     await audit(tx, { organizationId: user.organizationId, actorId: user.id, action: "PASSWORD_CHANGE", entityId: user.id, after: { sessionsRevoked: revoked.count }, ...meta });
     return { sessionsRevoked: revoked.count, now };
   });
-  return { sessionsRevoked: done.sessionsRevoked, notice: notifyPasswordChanged(db, user, "change", done.now, meta) };
+  return { sessionsRevoked: done.sessionsRevoked, notice: await notifyPasswordChanged(db, user, "change", done.now, meta) };
 }
