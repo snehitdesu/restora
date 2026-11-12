@@ -219,7 +219,12 @@ const invalid = () => new ValidationError(INVALID_AUTHORIZATION_MESSAGE, { field
 /**
  * Replace the Owner's password with a support authorization for their open
  * request. Every way the pair can be wrong reads the same; a wrong code for a
- * real open request counts toward closing it and is audited.
+ * real open request is counted on it and audited, and never closes it.
+ *
+ * Exactly-once: the request whose nonce the signature verified (`matched`) is
+ * the one consumed, by a conditional update inside the transaction (still
+ * unused, still unexpired). Of two simultaneous completions one finds nothing
+ * to consume and the whole transaction, password included, rolls back.
  */
 export async function completeOwnerRecovery(db: PrismaClient, input: z.input<typeof recoveryCompleteSchema>, meta: Meta = {}): Promise<{ email: string; sessionsRevoked: number; notice: NoticeOutcome }> {
   assertAvailable();
@@ -262,12 +267,13 @@ export async function completeOwnerRecovery(db: PrismaClient, input: z.input<typ
     }
     throw invalid();
   }
+  const matched = request!; // `usable` holds only with a request whose signature verified
   // The policy is checked before the request is consumed, so a rejected password does not waste the authorization.
   assertPasswordPolicy(newPassword, { email: user.email, name: user.name });
   const passwordHash = await hashPassword(newPassword);
   const done = await runInTx(db, async (tx) => {
     const at = new Date();
-    const spent = await tx.ownerRecoveryRequest.updateMany({ where: { id: request.id, usedAt: null, expiresAt: { gt: at } }, data: { usedAt: at } });
+    const spent = await tx.ownerRecoveryRequest.updateMany({ where: { id: matched.id, usedAt: null, expiresAt: { gt: at } }, data: { usedAt: at } });
     if (spent.count !== 1 || !(await isRecoveryEligible(tx, user.id))) throw invalid();
     // The account is recovered: its other open requests have no further use.
     await tx.ownerRecoveryRequest.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: at } });
@@ -278,7 +284,7 @@ export async function completeOwnerRecovery(db: PrismaClient, input: z.input<typ
     await tx.auditLog.create({
       data: {
         organizationId: user.organizationId, actorId: user.id, action: "OWNER_RECOVERY_COMPLETED", entityType: "User", entityId: user.id,
-        after: JSON.stringify({ requestId: request.id, authorizedByKey: keyId, authorizationFingerprint: createHash("sha256").update(auth.signature).digest("hex").slice(0, 16), authorizationExpiresAt: authExpiresAt, sessionsRevoked: revoked.count, recoveryCodesDeleted: codes.count }),
+        after: JSON.stringify({ requestId: matched.id, authorizedByKey: keyId, authorizationFingerprint: createHash("sha256").update(auth.signature).digest("hex").slice(0, 16), authorizationExpiresAt: authExpiresAt, sessionsRevoked: revoked.count, recoveryCodesDeleted: codes.count }),
         ip: meta.ip, userAgent: meta.userAgent,
       },
     });

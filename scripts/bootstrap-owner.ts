@@ -12,6 +12,15 @@
  *                              prefer --password-stdin so it is not left in the env)
  *   DATABASE_URL              (as for the app; Prisma also reads .env)
  *
+ * Which database: the hosted restaurant lives in PostgreSQL; an installed desktop has its own SQLite file and
+ * its own first-run wizard. The two are separate restaurants even with the same owner email. To make sure a
+ * hosted bootstrap can never land in a SQLite file (or the reverse), name the database you mean:
+ *
+ *   npm run bootstrap:owner -- --expect-provider postgresql      (or BOOTSTRAP_EXPECT_PROVIDER=postgresql)
+ *
+ * With it, the script refuses before reading the password unless DATABASE_URL is that kind of database.
+ * The kind of database (never its address or credentials) is printed either way.
+ *
  * Refuses to run if any organization or user exists. Never prints the password.
  * Exit codes: 0 created, 1 bad/missing configuration or input, 2 already initialized, 3 unexpected error.
  */
@@ -25,6 +34,26 @@ const REQUIRED = ["BOOTSTRAP_ORG_NAME", "BOOTSTRAP_OUTLET_NAME", "BOOTSTRAP_OUTL
 function fail(code: number, message: string): never {
   process.stderr.write(`bootstrap: ${message}\n`);
   process.exit(code);
+}
+
+type Provider = "postgresql" | "sqlite";
+const PROVIDER_NAME: Record<Provider, string> = { postgresql: "PostgreSQL (hosted RESTORA)", sqlite: "SQLite (a local file, as RESTORA Desktop uses)" };
+
+/** The kind of database DATABASE_URL names, from its scheme only. Nothing else about the URL is read or printed. */
+function databaseProvider(url: string | undefined): Provider | null {
+  const v = url?.trim() ?? "";
+  if (/^postgres(ql)?:\/\//i.test(v)) return "postgresql";
+  if (/^file:/i.test(v)) return "sqlite";
+  return null;
+}
+
+function expectedProvider(): Provider | null {
+  const at = process.argv.indexOf("--expect-provider");
+  const raw = (at >= 0 ? process.argv[at + 1] : process.env.BOOTSTRAP_EXPECT_PROVIDER)?.trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === "postgresql" || raw === "postgres") return "postgresql";
+  if (raw === "sqlite") return "sqlite";
+  return fail(1, `--expect-provider must be "postgresql" or "sqlite"`);
 }
 
 async function readStdin(): Promise<string> {
@@ -80,9 +109,19 @@ async function readPassword(): Promise<string> {
 async function main() {
   const missing = REQUIRED.filter((k) => !process.env[k]?.trim());
   if (missing.length) fail(1, `missing required configuration: ${missing.join(", ")}`);
+
+  // Prisma loads .env when the client is created, so the URL is read after that.
+  const prisma = new PrismaClient({ log: ["error"] });
+  const expected = expectedProvider();
+  const actual = databaseProvider(process.env.DATABASE_URL);
+  if (expected && actual !== expected) {
+    await prisma.$disconnect();
+    fail(1, `this run is for ${PROVIDER_NAME[expected]}, but DATABASE_URL is ${actual ? PROVIDER_NAME[actual] : "not set to a PostgreSQL or SQLite database"}. Nothing was created.`);
+  }
+  process.stdout.write(`bootstrap: target database is ${actual ? PROVIDER_NAME[actual] : "of an unrecognized kind"}${expected ? " (as expected)" : ""}.
+`);
   const ownerPassword = await readPassword();
 
-  const prisma = new PrismaClient({ log: ["error"] });
   try {
     const result = await bootstrapOwner(prisma, {
       organizationName: process.env.BOOTSTRAP_ORG_NAME!,

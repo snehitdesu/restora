@@ -9,7 +9,7 @@ import {
 } from "@/server/services/staff";
 import { roleMatrix, listAssignmentIssues, listAttendance, listLeave } from "@/server/services/adminQueries";
 import { assignShift, unassignShift, roster, myShifts, createChecklistTemplate, updateChecklistTemplate, listChecklistTemplates, startChecklist } from "@/server/services/staffOps";
-import { emailPasswordLink, sendStaffInvite } from "@/server/services/staffInvite";
+import { emailPasswordLink, inviteOptions, sendStaffInvite } from "@/server/services/staffInvite";
 import { getDiscountPolicy, updateDiscountPolicy } from "@/server/services/orderDiscountPolicy";
 
 export const runtime = "nodejs";
@@ -29,6 +29,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
     },
   },
   { method: "GET", path: "roles", permission: ["staff.manage", "role.manage"], handler: async ({ ctx }) => roleMatrix(ctx) },
+  // Read-only: the address a setup link is built on and whether an invitation e-mail can be sent (names settings, never values).
+  { method: "GET", path: "invite-options", permission: ["staff.manage", "role.manage"], handler: ({ ctx }) => inviteOptions(ctx) },
   // Read-only: assignments that grant nothing (invalid scope, inactive outlet), with the fixes this actor may make (Stage A5).
   { method: "GET", path: "assignment-issues", permission: ["staff.manage", "role.manage"], handler: ({ ctx }) => listAssignmentIssues(prisma, ctx) },
   // Staff discount limits (off until the Owner enforces them); the reply includes the caller's own limit at the outlet.

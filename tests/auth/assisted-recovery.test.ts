@@ -255,6 +255,59 @@ describe("completing", () => {
     // Storing a request for a non-owner is refused at the source too.
     expect(await recordRecoveryRequest(prisma, mgr.email, newRecoveryRequest().nonce, new Date(Date.now() + 1000))).toBe(false);
   });
+
+  it("two simultaneous completions of one authorization: exactly one wins, and the account holds the winner's password", async () => {
+    const o = await owner("race");
+    const issued = await openRequest(o.email);
+    const authorization = authorize(issued.requestCode, o.email);
+    const passwords = ["Tandoor#Night101", "Monsoon#Curry202"];
+    const results = await Promise.allSettled(passwords.map((newPassword) => completeOwnerRecovery(prisma, { email: o.email, authorization, newPassword })));
+    const won = results.map((r, i) => (r.status === "fulfilled" ? i : -1)).filter((i) => i >= 0);
+    expect(won, JSON.stringify(results.map((r) => (r.status === "rejected" ? String(r.reason?.message) : "ok")))).toHaveLength(1);
+    const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    // The loser is refused as an invalid authorization, or as a write conflict the client retries (and is then refused): never applied.
+    expect(String(lost.reason?.message)).toMatch(/do not match an open recovery request|Too many simultaneous updates|write conflict|deadlock|could not serialize/i);
+    const after = await prisma.user.findUniqueOrThrow({ where: { id: o.id } });
+    expect(await verifyPassword(passwords[won[0]], after.passwordHash)).toBe(true);
+    expect(await verifyPassword(passwords[1 - won[0]], after.passwordHash)).toBe(false);
+    expect(await audits(o.id, "OWNER_RECOVERY_COMPLETED")).toHaveLength(1);
+    expect(await prisma.ownerRecoveryRequest.count({ where: { userId: o.id, usedAt: null } })).toBe(0);
+    // A retry by the loser changes nothing.
+    await expect(completeOwnerRecovery(prisma, { email: o.email, authorization, newPassword: passwords[1 - won[0]] })).rejects.toThrow(INVALID_AUTHORIZATION_MESSAGE);
+    expect(await verifyPassword(passwords[won[0]], (await prisma.user.findUniqueOrThrow({ where: { id: o.id } })).passwordHash)).toBe(true);
+  });
+
+  it("after one recovery succeeds, a second authorization that support had also signed is dead", async () => {
+    const o = await owner("second");
+    const first = await openRequest(o.email);
+    const second = await openRequest(o.email);
+    const authFirst = authorize(first.requestCode, o.email);
+    const authSecond = authorize(second.requestCode, o.email);
+    // The authorization picks its own request: the older one is consumed although a newer one is open.
+    await completeOwnerRecovery(prisma, { email: o.email, authorization: authFirst, newPassword: NEW });
+    const [done] = await audits(o.id, "OWNER_RECOVERY_COMPLETED");
+    const firstRow = await prisma.ownerRecoveryRequest.findFirstOrThrow({ where: { userId: o.id, nonce: first.requestCode.replace(/-/g, "") } });
+    expect(JSON.parse(done.after!).requestId).toBe(firstRow.id);
+    // Every other open request of the account was closed with it, so the second authorization can no longer be used.
+    await expect(completeOwnerRecovery(prisma, { email: o.email, authorization: authSecond, newPassword: "Second#Pass303" })).rejects.toThrow(INVALID_AUTHORIZATION_MESSAGE);
+    expect(await verifyPassword(NEW, (await prisma.user.findUniqueOrThrow({ where: { id: o.id } })).passwordHash)).toBe(true);
+    expect(await audits(o.id, "OWNER_RECOVERY_COMPLETED")).toHaveLength(1);
+    // Nothing was created along the way: still one account with that email, in the same organization.
+    expect(await prisma.user.count({ where: { email: o.email } })).toBe(1);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: o.id } })).organizationId).toBe(orgId);
+  });
+
+  it("an authorization for one owner's request never works for another account", async () => {
+    const a = await owner("mine");
+    const b = await owner("theirs");
+    const issuedA = await openRequest(a.email);
+    await openRequest(b.email);
+    const authorization = authorize(issuedA.requestCode, a.email);
+    await expect(completeOwnerRecovery(prisma, { email: b.email, authorization, newPassword: NEW })).rejects.toThrow(INVALID_AUTHORIZATION_MESSAGE);
+    expect(await verifyPassword(GOOD, (await prisma.user.findUniqueOrThrow({ where: { id: b.id } })).passwordHash)).toBe(true);
+    // And it still works for the account it was signed for.
+    await completeOwnerRecovery(prisma, { email: a.email, authorization, newPassword: NEW });
+  });
 });
 
 describe("routes", () => {

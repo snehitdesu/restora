@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// RESTORA support: authorize ONE Owner recovery request (docs/owner-recovery.md).
+// RESTORA support: authorize ONE Owner recovery request (docs/password-recovery.md).
 //
 //   node scripts/owner-recovery/authorize.mjs --key <owner-recovery-private.pem> --request <request code>
 //        --email <owner email> [--hours 24] [--ticket <reference>] [--yes]

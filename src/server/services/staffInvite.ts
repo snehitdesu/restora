@@ -8,26 +8,76 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/client";
-import { type AccessContext, ValidationError } from "@/server/db/scope";
+import { type AccessContext, ForbiddenError, ValidationError } from "@/server/db/scope";
+import { can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { maskEmail, normalizeEmail } from "@/integrations/messaging";
 import { IntegrationError, safeMessage } from "@/integrations/http";
 import { effectiveMode, messagingFor, recordHealth } from "@/server/services/integrations";
 import { guestBaseUrl } from "@/server/services/masterData";
 import { issuePasswordLink } from "@/server/services/staff";
+import { currentEdition } from "@/server/config/edition";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
 export type PasswordLinkSent = { userId: string; email: string; name?: string; token: string; purpose: "SETUP" | "RESET"; expiresAt: Date | string };
 export type InviteOutcome = { sent: boolean; to: string; deliveryId: string | null; status: "SENT" | "FAILED" | "NOT_SENT"; reason?: string };
 
+export const NO_PUBLIC_ADDRESS_MESSAGE = "The public address of this app (PUBLIC_BASE_URL) is not set, so a link that works from the person's own phone cannot be built";
+export const NO_EMAIL_PROVIDER_MESSAGE = "No e-mail provider is connected (Integrations > Messaging). Copy the link and send it yourself.";
+
+/**
+ * The origin a password link is built on: the operator's PUBLIC_BASE_URL, reduced to its origin. Never a request's Host header
+ * (a forged one would put an attacker's address into a credential link). Null when it is unset or not an address a link may use.
+ */
+export function passwordLinkBase(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = env.PUBLIC_BASE_URL?.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+    if (url.username || url.password) return null;
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 /** Everything that can be checked before a link is issued, so a missing provider or address does not cost the user their old link. */
 async function inviteSetup(ctx: AccessContext, db: PrismaClient) {
   const base = guestBaseUrl();
-  if (!base) throw new ValidationError("The public address of this app (PUBLIC_BASE_URL) is not set, so a link that works from the person's own phone cannot be built");
+  if (!base) throw new ValidationError(NO_PUBLIC_ADDRESS_MESSAGE);
   const m = await messagingFor(db, ctx.organizationId, "EMAIL");
-  if (!m) throw new ValidationError("No e-mail provider is connected (Integrations > Messaging). Copy the link and send it yourself.");
+  if (!m) throw new ValidationError(NO_EMAIL_PROVIDER_MESSAGE);
   return { base, m };
+}
+
+export type InviteOptions = {
+  /** The origin to build the copyable link on (PUBLIC_BASE_URL), or null: the screen then uses the address it is open on. */
+  linkBase: string | null;
+  /** True on the installed desktop app without a public address: a link only opens on the RESTORA computer itself. */
+  linkLocalOnly: boolean;
+  /** Whether "Invite" can e-mail the link right now, and when it cannot, why (settings are named, never their values). */
+  email: { available: boolean; reason?: string };
+};
+
+/**
+ * What the Team screen can offer for getting a setup link to a person, decided before anyone clicks: the address the link is
+ * built on and whether an invitation e-mail can be sent at all. The copyable one-time link works either way.
+ */
+export async function inviteOptions(ctx: AccessContext, db: PrismaClient = prisma): Promise<InviteOptions> {
+  // The service checks for itself (the route declares the same): it describes this deployment's e-mail set-up.
+  if (!can(ctx, "staff.manage") && !can(ctx, "role.manage")) throw new ForbiddenError('Missing permission "staff.manage"');
+  const linkBase = passwordLinkBase();
+  const linkLocalOnly = !linkBase && currentEdition() === "desktop";
+  let reason: string | undefined;
+  try {
+    await inviteSetup(ctx, db);
+  } catch (e) {
+    reason = e instanceof ValidationError ? e.message : "E-mail delivery could not be checked. Copy the link and send it yourself.";
+  }
+  return { linkBase, linkLocalOnly, email: reason ? { available: false, reason } : { available: true } };
 }
 
 /** E-mail a link that already exists (the one just shown to the creator). */

@@ -3,7 +3,8 @@
 How anyone gets back into RESTORA after losing a password, on the installed desktop app and on the hosted
 deployment. Code: `src/server/auth/` (`account.ts`, `passwordTokens.ts`, `accountMail.ts`, `recoveryCodes.ts`,
 `assistedRecovery.ts`). Tests: `tests/auth/password-*.test.ts`, `tests/auth/owner-recovery.test.ts`,
-`tests/auth/assisted-recovery.test.ts`, `tests/desktop/rc1-owner-recovery.test.ts`.
+`tests/auth/assisted-recovery.test.ts`, `tests/desktop/rc1-owner-recovery.test.ts`,
+`desktop/e2e/recovery.spec.ts`. Adding staff and using several devices: `docs/multi-device-and-staff-access.md`.
 
 ## The four ways back in
 
@@ -137,6 +138,17 @@ For each request:
 
 If the code is refused: it was typed wrong, the request is older than 72 hours, the authorization has expired,
 or the email is not that installation's owner email. Attempts are limited to 5 per hour per email.
+
+### How the desktop end-to-end test signs without the support key
+
+`desktop/e2e/recovery.spec.ts` drives the real desktop app through a recovery on synthetic data. The support
+private key is never used by a test. The suite creates a throwaway key pair with `keygen.mjs` in a temp folder
+outside the repository, copies the unpacked build (`build/desktop`) there, and replaces the compiled-in public key
+**in that copy only**. It signs with `authorize.mjs` and the throwaway key, then proves that the unmodified build
+refuses the same kind of authorization, checks that the repository's build is byte-for-byte unchanged, and
+deletes the temp folder (key, ledger, patched copy, data) and verifies it is gone. No switch, environment variable
+or file was added to make a build trust another key. A packaged build cannot be tested this way and the suite
+skips for it.
 
 ### What is deliberately not offered
 

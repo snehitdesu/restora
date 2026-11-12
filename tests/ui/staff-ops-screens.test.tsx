@@ -205,6 +205,55 @@ describe("invitation e-mail", () => {
     expect(within(await screen.findByRole("dialog", { name: "Password setup link" })).queryByTestId("invite-status")).toBeNull();
   });
 
+  it("when the server says e-mail is unavailable, the screen says why before anyone clicks, offers no e-mail, and still hands over the link", async () => {
+    const options = { linkBase: "https://app.restora.test", linkLocalOnly: false, email: { available: false, reason: "No e-mail provider is connected (Integrations > Messaging). Copy the link and send it yourself." } };
+    state.routes = { "GET /api/staff/roles": () => roles, "GET /api/staff": () => team, "GET /api/staff/invite-options": () => options, "POST /api/staff": () => ({ id: "u9", email: "new@x", name: "New", setup: link }) };
+    renderAsRole(<TeamScreen />, "OWNER");
+    const table = await screen.findByRole("table", { name: "Staff" });
+    expect(await screen.findByTestId("invite-email-status")).toHaveTextContent("Invitation e-mail is not available: No e-mail provider is connected (Integrations > Messaging). Copy the link and send it yourself. Adding staff still works");
+    expect(within(within(table).getByText("Bala").closest("tr")!).getByRole("button", { name: "E-mail an invitation to Bala" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: /Add staff/ }));
+    const dlg = await screen.findByRole("dialog", { name: "Add staff member" });
+    const box = within(dlg).getByLabelText(/E-mail them the invitation/) as HTMLInputElement;
+    expect(box).toBeDisabled();
+    expect(box.checked).toBe(false);
+    expect(within(dlg).getByTestId("invite-email-unavailable")).toHaveTextContent("Invitation e-mail is not available");
+    await userEvent.type(within(dlg).getByLabelText(/^Name/), "New");
+    await userEvent.type(within(dlg).getByLabelText(/^Email/), "new@x.test");
+    await userEvent.selectOptions(within(dlg).getByLabelText(/^Role/), "CASHIER");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body).not.toHaveProperty("emailInvite");
+    const shown = await screen.findByRole("dialog", { name: "Password setup link" });
+    // Built on the app's public address, not on wherever this screen happens to be open; nothing claims an e-mail went out.
+    expect((within(shown).getByTestId("password-link") as HTMLInputElement).value).toBe("https://app.restora.test/set-password#token=tok_123");
+    expect(within(shown).getByTestId("password-link-anywhere")).toBeInTheDocument();
+    expect(within(shown).queryByTestId("invite-status")).toBeNull();
+  });
+
+  it("without a public address the link uses this screen's address, and a loopback address is called what it is", async () => {
+    const options = { linkBase: null, linkLocalOnly: true, email: { available: false, reason: "The public address of this app (PUBLIC_BASE_URL) is not set, so a link that works from the person's own phone cannot be built" } };
+    state.routes = { "GET /api/staff/roles": () => roles, "GET /api/staff": () => team, "GET /api/staff/invite-options": () => options, "POST /api/staff/users/u2/password-link": () => ({ userId: "u2", email: "b@x", ...link }) };
+    renderAsRole(<TeamScreen />, "OWNER");
+    const table = await screen.findByRole("table", { name: "Staff" });
+    expect(await screen.findByTestId("invite-email-status")).toHaveTextContent("cannot be built. Adding staff still works");
+    await userEvent.click(within(within(table).getByText("Bala").closest("tr")!).getByRole("button", { name: "Password link" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: /Issue password link for Bala/ })).getByRole("button", { name: "Issue link" }));
+    const shown = await screen.findByRole("dialog", { name: "Password setup link" });
+    expect((within(shown).getByTestId("password-link") as HTMLInputElement).value).toBe(`${window.location.origin}/set-password#token=tok_123`);
+    expect(window.location.origin).toMatch(/^http:\/\/localhost/);
+    expect(within(shown).getByTestId("password-link-local")).toHaveTextContent("This link only opens on this computer");
+  });
+
+  it("when the server says e-mail is available, nothing is disabled and no warning is shown", async () => {
+    state.routes = { "GET /api/staff/roles": () => roles, "GET /api/staff": () => team, "GET /api/staff/invite-options": () => ({ linkBase: "https://app.restora.test", linkLocalOnly: false, email: { available: true } }) };
+    renderAsRole(<TeamScreen />, "OWNER");
+    const table = await screen.findByRole("table", { name: "Staff" });
+    await waitFor(() => expect(state.calls.some((c) => c.path === "/api/staff/invite-options")).toBe(true));
+    expect(within(within(table).getByText("Bala").closest("tr")!).getByRole("button", { name: "E-mail an invitation to Bala" })).toBeEnabled();
+    expect(screen.queryByTestId("invite-email-status")).toBeNull();
+  });
+
   it("the Invite action on a row sends a fresh invitation and reports a failure with the link to copy", async () => {
     state.routes = { "GET /api/staff/roles": () => roles, "GET /api/staff": () => team, "POST /api/staff/users/u2/invite": () => ({ link: { email: "b@x", ...link }, invite: { sent: false, to: "b***@x", status: "FAILED", reason: "Resend is down" } }) };
     renderAsRole(<TeamScreen />, "OWNER");

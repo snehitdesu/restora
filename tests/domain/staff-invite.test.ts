@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest
 import { prisma } from "@/server/db/client";
 import { ForbiddenError, ValidationError } from "@/server/db/scope";
 import { createStaff } from "@/server/services/staff";
-import { emailPasswordLink, sendStaffInvite } from "@/server/services/staffInvite";
+import { emailPasswordLink, inviteOptions, passwordLinkBase, sendStaffInvite } from "@/server/services/staffInvite";
 import { findUsablePasswordToken } from "@/server/auth/passwordTokens";
 import { MockMessagingProvider } from "@/integrations/messaging";
 import { makeEnv, connectMock, uniq, type Env } from "./growthSupport";
@@ -103,5 +103,53 @@ describe("I. invitation e-mail", () => {
     const again = await emailPasswordLink(env.owner, link);
     expect(again).toMatchObject({ sent: true });
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("J. what the Team screen is told before anyone clicks", () => {
+  it("J1 the link origin is the operator's PUBLIC_BASE_URL, reduced to its origin, and never anything else", () => {
+    const base = (v: string | undefined) => passwordLinkBase({ PUBLIC_BASE_URL: v } as unknown as NodeJS.ProcessEnv);
+    expect(base("https://restora-download.antideploy.app")).toBe("https://restora-download.antideploy.app");
+    expect(base("https://restora-download.antideploy.app/")).toBe("https://restora-download.antideploy.app");
+    expect(base("  https://app.restora.test/some/path?x=1  ")).toBe("https://app.restora.test");
+    expect(base("http://localhost:3210")).toBe("http://localhost:3210");
+    // Not usable for a credential link: plain http on a public host, embedded credentials, not a URL, unset.
+    expect(base("http://app.restora.test")).toBeNull();
+    expect(base("https://user:secret@app.restora.test")).toBeNull();
+    expect(base("javascript:alert(1)")).toBeNull();
+    expect(base("app.restora.test")).toBeNull();
+    expect(base("")).toBeNull();
+    expect(base(undefined)).toBeNull();
+  });
+
+  it("J2 with a public address and a connected provider, e-mail is offered", async () => {
+    vi.stubEnv("PUBLIC_BASE_URL", "https://app.restora.test/");
+    await connectMock(env.orgId);
+    expect(await inviteOptions(env.owner)).toEqual({ linkBase: "https://app.restora.test", linkLocalOnly: false, email: { available: true } });
+  });
+
+  it("J3 without an e-mail provider it says so, and the copyable link still has its public address", async () => {
+    const lone = await makeEnv("Gsk");
+    vi.stubEnv("PUBLIC_BASE_URL", "https://app.restora.test");
+    const o = await inviteOptions(lone.owner);
+    expect(o.linkBase).toBe("https://app.restora.test");
+    expect(o.email).toEqual({ available: false, reason: expect.stringMatching(/No e-mail provider is connected/) });
+    // Adding the person still yields a working one-time link to copy.
+    const created = await createStaff(lone.owner, { email: email("Uma"), name: "Uma", role: "CASHIER", outletId: lone.outletA });
+    expect(await usable(created.setup.token)).toBe(true);
+  });
+
+  it("J4 without a public address it names the setting (never a value) and marks a desktop link as this-computer-only", async () => {
+    vi.stubEnv("PUBLIC_BASE_URL", "");
+    const hosted = await inviteOptions(env.owner);
+    expect(hosted).toMatchObject({ linkBase: null, linkLocalOnly: false, email: { available: false, reason: expect.stringMatching(/PUBLIC_BASE_URL/) } });
+    vi.stubEnv("AHAROS_DESKTOP", "1");
+    expect(await inviteOptions(env.owner)).toMatchObject({ linkBase: null, linkLocalOnly: true, email: { available: false } });
+  });
+
+  it("J5 only people who may manage staff accounts are told (the service refuses by itself, not only the route)", async () => {
+    await expect(inviteOptions(env.cashier)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(inviteOptions(env.kitchen)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(inviteOptions(env.manager)).rejects.toBeInstanceOf(ForbiddenError);
   });
 });

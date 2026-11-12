@@ -35,6 +35,12 @@ const nextConfig = {
     // Lint is run explicitly via `npm run lint`; do not fail production build on lint.
     ignoreDuringBuilds: true,
   },
+  // The desktop app serves this same build and opens "/": it goes straight to the operator app
+  // (sign-in when there is no session), never to the public website's home page. Decided at build
+  // time (AHAROS_STANDALONE is the desktop build), so the hosted server keeps the website at "/".
+  async redirects() {
+    return process.env.AHAROS_STANDALONE === "1" ? [{ source: "/", destination: "/dashboard", permanent: false }] : [];
+  },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

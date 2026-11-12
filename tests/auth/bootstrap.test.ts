@@ -150,11 +150,35 @@ describe.skipIf(pg)("bootstrap-owner CLI", () => {
     expect(r.out).not.toContain(weak);
   }, 120_000);
 
+  it("refuses, before anything is created, when the database is not the kind the operator named", async () => {
+    const wrong = spawnSync(process.execPath, [tsxCli, "scripts/bootstrap-owner.ts", "--password-stdin", "--expect-provider", "postgresql"], { input: `${PASSWORD}
+`, env: env(), encoding: "utf8", timeout: 90_000 });
+    expect(wrong.status).toBe(1);
+    expect(`${wrong.stdout}${wrong.stderr}`).toContain("this run is for PostgreSQL (hosted RESTORA), but DATABASE_URL is SQLite");
+    expect(`${wrong.stdout}${wrong.stderr}`).toContain("Nothing was created");
+    expect(`${wrong.stdout}${wrong.stderr}`).not.toContain(url.replace(/^file:/, ""));
+    const viaEnv = run(`${PASSWORD}
+`, { BOOTSTRAP_EXPECT_PROVIDER: "postgresql" });
+    expect(viaEnv.code).toBe(1);
+    const junk = run(`${PASSWORD}
+`, { BOOTSTRAP_EXPECT_PROVIDER: "oracle" });
+    expect(junk.code).toBe(1);
+    expect(junk.out).toContain('--expect-provider must be "postgresql" or "sqlite"');
+    const c = new PrismaClient({ datasources: { db: { url } } });
+    try {
+      expect(await c.user.count()).toBe(0);
+      expect(await c.organization.count()).toBe(0);
+    } finally {
+      await c.$disconnect();
+    }
+  }, 180_000);
+
   it("creates the owner once (in production mode), never prints the password, then refuses", async () => {
     const first = run(`${PASSWORD}\n`);
     expect(first.out).not.toContain(PASSWORD);
     expect(first.code, first.out).toBe(0);
     expect(first.out).toContain("meera@cli.example");
+    expect(first.out).toContain("target database is SQLite");
     const c = new PrismaClient({ datasources: { db: { url } } });
     try {
       const owner = await c.user.findUniqueOrThrow({ where: { email: "meera@cli.example" } });

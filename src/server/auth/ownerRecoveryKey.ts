@@ -4,7 +4,7 @@
  *
  * Only PUBLIC keys live here. The matching private key is held by RESTORA
  * support, offline, and is never in this repository, a build or a deployment
- * (scripts/owner-recovery/keygen.mjs creates a pair; docs/owner-recovery.md).
+ * (scripts/owner-recovery/keygen.mjs creates a pair; docs/password-recovery.md).
  * The list is compiled into the app on purpose: an environment variable or a
  * settings file could be changed by anyone at the restaurant's computer, which
  * would turn "authorized by support" into "authorized by whoever is there".

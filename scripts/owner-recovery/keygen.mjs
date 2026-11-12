@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Create the RESTORA support key pair for support-authorized Owner recovery (docs/owner-recovery.md).
+// Create the RESTORA support key pair for support-authorized Owner recovery (docs/password-recovery.md).
 //
 //   node scripts/owner-recovery/keygen.mjs --out <folder outside the repository>
 //

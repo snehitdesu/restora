@@ -226,9 +226,19 @@ export function PasswordLinkStatus({ link }: { link: PasswordLinkInfo | null | u
   );
 }
 
+/** What the server can offer for getting a link to the person (GET /api/staff/invite-options). */
+export type InviteOptions = { linkBase: string | null; linkLocalOnly: boolean; email: { available: boolean; reason?: string } };
+
+const LOOPBACK = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+/** The server's reason as one sentence (some end with a full stop, some do not). */
+const sentence = (reason: string | undefined) => (reason ? `${reason.trim().replace(/\.$/, "")}.` : "");
+
 /** Shows a one-time setup/reset link exactly once; the server never returns it again. */
-export function PasswordLinkDialog({ link, invite, onClose }: { link: PasswordLink; invite?: InviteOutcome; onClose: () => void }) {
-  const url = `${window.location.origin}/set-password#token=${link.token}`;
+export function PasswordLinkDialog({ link, invite, options, onClose }: { link: PasswordLink; invite?: InviteOutcome; options?: InviteOptions; onClose: () => void }) {
+  // The app's public address when the server has one (it opens from any device); otherwise the address this screen is open on.
+  const origin = options?.linkBase ?? window.location.origin;
+  const url = `${origin}/set-password#token=${link.token}`;
+  const localOnly = LOOPBACK.test(origin);
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -246,12 +256,16 @@ export function PasswordLinkDialog({ link, invite, onClose }: { link: PasswordLi
         ? <p role="status" className="mb-3 rounded-md border border-ok-200 bg-ok-50 px-3 py-2 text-sm text-ok-700" data-testid="invite-status">Invitation e-mailed to {invite.to}. You can still copy the link below.</p>
         : <p role="status" className="mb-3 rounded-md border border-warn-200 bg-warn-50 px-3 py-2 text-sm text-warn-700" data-testid="invite-status">The invitation e-mail was not sent{invite.reason ? `: ${invite.reason}` : ""}. Copy the link below and send it yourself.</p>)}
       <Field label="Link" name="link"><Input readOnly value={url} onFocus={(e) => e.currentTarget.select()} data-testid="password-link" /></Field>
+      {localOnly
+        ? <p role="note" className="mt-2 rounded-md border border-warn-200 bg-warn-50 px-3 py-2 text-xs text-warn-700" data-testid="password-link-local">This link only opens on this computer: RESTORA here has no public address. The person sets their password on this computer, then signs in here.</p>
+        : <p className="mt-2 text-xs text-ink-500" data-testid="password-link-anywhere">The person can open this link on their own phone or computer, choose a password and sign in from there.</p>}
       <p className="mt-2 text-xs text-ink-500">This link is shown only now. Issuing a new link cancels this one.</p>
     </Dialog>
   );
 }
 
-export function NewStaffDialog({ open, onClose, onDone, matrix }: { open: boolean; onClose: () => void; onDone: (link: PasswordLink, invite?: InviteOutcome) => void; matrix: RoleMatrix }) {
+export function NewStaffDialog({ open, onClose, onDone, matrix, options }: { open: boolean; onClose: () => void; onDone: (link: PasswordLink, invite?: InviteOutcome) => void; matrix: RoleMatrix; options?: InviteOptions }) {
+  const emailOff = options ? !options.email.available : false;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -260,7 +274,7 @@ export function NewStaffDialog({ open, onClose, onDone, matrix }: { open: boolea
   const [emailInvite, setEmailInvite] = useState(false);
   return (
     <FormDialog open={open} onClose={onClose} title="Add staff member" submitLabel="Add" description="The server checks that you may grant this role at this scope."
-      onSubmit={() => api<{ email: string; setup: Omit<PasswordLink, "email">; invite?: InviteOutcome }>("/api/staff", { method: "POST", body: { name: name.trim(), email: email.trim(), phone: opt(phone), role, outletId: outletOf(scope), ...(emailInvite ? { emailInvite: true } : {}) } })}
+      onSubmit={() => api<{ email: string; setup: Omit<PasswordLink, "email">; invite?: InviteOutcome }>("/api/staff", { method: "POST", body: { name: name.trim(), email: email.trim(), phone: opt(phone), role, outletId: outletOf(scope), ...(emailInvite && !emailOff ? { emailInvite: true } : {}) } })}
       onDone={(r) => { setName(""); setEmail(""); setPhone(""); setRole(""); setScope(""); onDone({ email: r.email, ...r.setup }, r.invite); }}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name" name="name" required><Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} /></Field>
@@ -269,7 +283,8 @@ export function NewStaffDialog({ open, onClose, onDone, matrix }: { open: boolea
         <RoleScopeFields roles={matrix.roles} role={role} scope={scope} onChange={(r, sc) => { setRole(r); setScope(sc); }} />
       </div>
       <PermissionSummary matrix={matrix} role={role} scope={scope} />
-      <Checkbox label="E-mail them the invitation (needs an e-mail provider under Integrations)" checked={emailInvite} onChange={setEmailInvite} name="emailInvite" />
+      <Checkbox label="E-mail them the invitation (needs an e-mail provider under Integrations)" checked={emailInvite && !emailOff} onChange={setEmailInvite} name="emailInvite" disabled={emailOff} />
+      {emailOff && <p className="mt-1 text-xs text-ink-500" data-testid="invite-email-unavailable">Invitation e-mail is not available: {sentence(options?.email.reason)} You still get a one-time setup link to copy.</p>}
     </FormDialog>
   );
 }
@@ -322,6 +337,9 @@ export function TeamScreen() {
   const [pinFor, setPinFor] = useState<StaffRow | null>(null);
   const [shown, setShown] = useState<{ link: PasswordLink; invite?: InviteOutcome } | null>(null);
   const roles = useQuery<RoleMatrix>("/api/staff/roles");
+  // Unknown (still loading, or an older server) leaves every action as it was; the server decides again on each request.
+  const invite = useQuery<InviteOptions>("/api/staff/invite-options");
+  const emailOff = invite.data ? !invite.data.email.available : false;
   const list = usePaged<StaffRow>("/api/staff", { outletId: scope === "outlet" ? outletId ?? undefined : undefined });
   const managed = list.items.find((u) => u.id === managing);
   return (
@@ -329,6 +347,11 @@ export function TeamScreen() {
       <PageHeader title="Team" subtitle="Staff, roles and outlet access" actions={<Button variant="primary" onClick={() => setOpen(true)} disabled={!roles.data}><Icon name="plus" /> Add staff</Button>} />
       <PeopleNav />
       <AssignmentIssuesPanel onFixed={list.reload} />
+      {emailOff && (
+        <p role="note" className="mb-3 rounded-md border border-ink-200 bg-ink-50 px-3 py-2 text-sm text-ink-700" data-testid="invite-email-status">
+          Invitation e-mail is not available: {sentence(invite.data?.email.reason)} Adding staff still works: <span className="font-medium">Password link</span> gives you a one-time link to send to the person.
+        </p>
+      )}
       <Tabs label="Scope" value={scope} onChange={setScope} options={[{ value: "outlet", label: "This outlet" }, { value: "all", label: "All my outlets" }]} />
       <DataTable label="Staff" rows={list.items} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} empty="No staff"
         columns={[
@@ -357,7 +380,7 @@ export function TeamScreen() {
                   )}
                   {r.active && <Button size="sm" onClick={() => setPinFor(r)} aria-label={`Till PIN for ${r.name}`}>PIN</Button>}
                   {r.active && (
-                    <ActionButton size="sm" aria-label={`E-mail an invitation to ${r.name}`} action={async () => { const r2 = await api<{ link: PasswordLink; invite: InviteOutcome }>(`/api/staff/users/${r.id}/invite`, { method: "POST" }); setShown({ link: r2.link, invite: r2.invite }); }}
+                    <ActionButton size="sm" disabled={emailOff} title={emailOff ? `Invitation e-mail is not available: ${sentence(invite.data?.email.reason)} Use "Password link" instead.` : undefined} aria-label={`E-mail an invitation to ${r.name}`} action={async () => { const r2 = await api<{ link: PasswordLink; invite: InviteOutcome }>(`/api/staff/users/${r.id}/invite`, { method: "POST" }); setShown({ link: r2.link, invite: r2.invite }); }}
                       confirm={{ title: `E-mail an invitation to ${r.name}?`, message: "Sends a one-time link to set a password to their address and cancels any earlier link. Needs an e-mail provider connected under Integrations.", confirmLabel: "Send invitation" }}>
                       Invite
                     </ActionButton>
@@ -370,8 +393,8 @@ export function TeamScreen() {
           },
         ]} />
       <Pager {...list} />
-      {roles.data && <NewStaffDialog open={open} onClose={() => setOpen(false)} onDone={(l, invite) => { setShown({ link: l, invite }); list.reload(); }} matrix={roles.data} />}
-      {shown && <PasswordLinkDialog link={shown.link} invite={shown.invite} onClose={() => setShown(null)} />}
+      {roles.data && <NewStaffDialog open={open} onClose={() => setOpen(false)} onDone={(l, sent) => { setShown({ link: l, invite: sent }); list.reload(); }} matrix={roles.data} options={invite.data} />}
+      {shown && <PasswordLinkDialog link={shown.link} invite={shown.invite} options={invite.data} onClose={() => setShown(null)} />}
       {managed && roles.data && <AccessDialog user={managed} matrix={roles.data} onClose={() => setManaging(null)} onChanged={list.reload} />}
       {pinFor && <StaffPinDialog user={pinFor} onClose={() => setPinFor(null)} />}
       {can("org.manage") && <DiscountLimitsCard />}
