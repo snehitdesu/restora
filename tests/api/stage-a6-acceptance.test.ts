@@ -237,7 +237,10 @@ describe("T4f: staff accounts are not the Manager's; scheduling is", () => {
     ok(await call(Staff, "PATCH", `attendance/${checkIn.json.data.id}`, { session: t, body: { status: "LATE", note: "Bus strike" } }), "correct attendance");
     const leave = await call(Staff, "POST", "leave", { session: a.cashier.token, body: { outletId: A1, fromDate: "2026-11-20", toDate: "2026-11-21", reason: "Family" } }); ok(leave, "leave request");
     ok(await call(Staff, "POST", `leave/${leave.json.data.id}/approve`, { session: t }), "leave decision");
-    ok(await call(Staff, "POST", "tasks", { session: t, body: { outletId: A1, title: "Deep clean", assignedToId: target } }), "assign task");
+    // Tasks go to someone who can see them (the Cashier's role cannot: refused since 2026-11-13); a cook can.
+    const toCashier = await call(Staff, "POST", "tasks", { session: t, body: { outletId: A1, title: "Deep clean", assignedToId: target } });
+    expect(toCashier.status, JSON.stringify(toCashier.json).slice(0, 300)).toBe(422);
+    ok(await call(Staff, "POST", "tasks", { session: t, body: { outletId: A1, title: "Deep clean", assignedToId: a.kitchen.id } }), "assign task");
     ok(await call(Staff, "GET", `?outletId=${A1}`, { session: t }), "team list for scheduling");
 
     await stepUp(a.owner.token, "staff.manage");
