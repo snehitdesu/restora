@@ -29,7 +29,7 @@ const status = z.object({ status: z.string().optional() });
 const dispatchBody = z.object({ lines: z.array(z.object({ lineId: z.string(), dispatchedQty: z.number().nonnegative() })).max(200).optional() });
 const receiveBody = z.object({ lines: z.array(z.object({ lineId: z.string(), receivedQty: z.number().nonnegative(), damagedQty: z.number().nonnegative().optional() })).max(200).optional() });
 const countStart = z.object({ materialIds: z.array(z.string()).max(2000).optional() });
-const countEntries = z.object({ entries: z.array(z.object({ materialId: z.string(), physicalQty: z.number().nonnegative(), unitId: z.string().optional() })).min(1).max(2000) });
+const countEntries = z.object({ entries: z.array(z.object({ materialId: z.string(), physicalQty: z.number().nonnegative("Physical quantity cannot be negative"), unitId: z.string().optional() })).min(1).max(2000) });
 /** Idempotency-Key header: a retried create returns the original document. */
 const idemKey = (req: { headers: Headers }) => req.headers.get("idempotency-key") ?? undefined;
 

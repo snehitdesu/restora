@@ -191,6 +191,18 @@ async function requestOnce<T>(path: string, opts: RequestOptions): Promise<T> {
 }
 
 /** Human-readable message for any thrown value. */
+/**
+ * A request rejected by input validation carries the generic message "Validation failed" and the reasons in
+ * `details` (zod's flatten: formErrors, fieldErrors). Screens that show the error as one line (ErrorState, toasts)
+ * would otherwise say only "Validation failed": give them the first actual reason.
+ */
+function specificValidationMessage(e: ApiError): string | null {
+  if (e.message && e.message !== "Validation failed") return null;
+  const d = e.details as { formErrors?: string[]; fieldErrors?: Record<string, string[] | undefined> } | undefined;
+  const reasons = [...(d?.formErrors ?? []), ...Object.values(d?.fieldErrors ?? {}).flatMap((v) => v ?? [])].filter(Boolean);
+  return reasons[0] ?? null;
+}
+
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) {
     switch (e.kind) {
@@ -199,6 +211,7 @@ export function describeError(e: unknown): string {
       case "forbidden": return e.message || "You don't have permission to do that here.";
       case "rate_limited": return `Too many requests. Try again in ${e.retryAfterSeconds ?? 60}s.`;
       case "server": return "Something went wrong on the server. Please try again.";
+      case "validation": return specificValidationMessage(e) ?? e.message;
       default: return e.message;
     }
   }

@@ -44,6 +44,11 @@ describe("API client", () => {
     const offline = await api("/api/x").catch((x: ApiError) => x) as ApiError;
     expect(offline.kind).toBe("network");
     expect(describeError(new ApiError(500, "X", "stack trace leak"))).toBe("Something went wrong on the server. Please try again.");
+    // A validation error shown on one line gives the server's actual reason, not "Validation failed".
+    expect(describeError(new ApiError(422, "ValidationError", "Validation failed", { formErrors: [], fieldErrors: { entries: ["Physical quantity cannot be negative"] } }))).toBe("Physical quantity cannot be negative");
+    expect(describeError(new ApiError(422, "ValidationError", "Validation failed", { formErrors: ["Pick a vendor"], fieldErrors: { qty: ["Required"] } }))).toBe("Pick a vendor");
+    expect(describeError(new ApiError(422, "ValidationError", "Validation failed"))).toBe("Validation failed");
+    expect(describeError(new ApiError(422, "ValidationError", "Insufficient stock of Rice", { fieldErrors: { qty: ["x"] } }))).toBe("Insufficient stock of Rice");
   });
 });
 

@@ -123,13 +123,25 @@ export async function listVendorPayments(db: PrismaClient, ctx: AccessContext, i
 
 // ---------------- stock ----------------
 
+/**
+ * The name and code of each outlet a transfer names. A transfer links two outlets of the same organization, and a
+ * person at one end may have no access to the other: without this the screen could only show an internal id for it.
+ * Only the label is shared (no address, tax id or anything else about the other outlet).
+ */
+async function withOutletLabels<T extends { fromOutletId: string; toOutletId: string }>(db: PrismaClient, ctx: AccessContext, rows: T[]) {
+  const ids = [...new Set(rows.flatMap((r) => [r.fromOutletId, r.toOutletId]))];
+  const outlets = ids.length ? await db.outlet.findMany({ where: { organizationId: ctx.organizationId, id: { in: ids } }, select: { id: true, name: true, code: true } }) : [];
+  const label = (id: string) => { const o = outlets.find((x) => x.id === id); return o ? { name: o.name, code: o.code } : null; };
+  return rows.map((r) => ({ ...r, fromOutlet: label(r.fromOutletId), toOutlet: label(r.toOutletId) }));
+}
+
 export async function listTransfers(db: PrismaClient, ctx: AccessContext, input: DocumentListFilter = {}) {
   const { f, ids, createdAt } = prep(ctx, input, "inventory.view");
   const rows = await db.inventoryTransfer.findMany({
     where: { organizationId: ctx.organizationId, OR: [{ fromOutletId: { in: ids } }, { toOutletId: { in: ids } }], ...(f.status ? { status: f.status } : {}), ...(createdAt ? { createdAt } : {}) },
     orderBy: ORDER, take: f.take + 1, ...cursorArgs(f.cursor), include: { _count: { select: { lines: true } } },
   });
-  return paged(rows, f.take);
+  return paged(await withOutletLabels(db, ctx, rows), f.take);
 }
 
 /** Visible to inventory viewers at either end of the transfer. */
@@ -138,7 +150,7 @@ export async function getTransfer(db: PrismaClient, ctx: AccessContext, id: stri
   if (!t || t.organizationId !== ctx.organizationId) throw new NotFoundError("Transfer not found");
   const visible = [t.fromOutletId, t.toOutletId].some((o) => (ctx.isOrgWide || ctx.isSuperAdmin || ctx.outletIds.includes(o)) && can(ctx, "inventory.view", o));
   if (!visible) throw new ForbiddenError("No access to this transfer");
-  return t;
+  return (await withOutletLabels(db, ctx, [t]))[0];
 }
 
 export async function listIssues(db: PrismaClient, ctx: AccessContext, input: DocumentListFilter = {}) {

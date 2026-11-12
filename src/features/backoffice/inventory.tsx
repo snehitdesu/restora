@@ -41,7 +41,8 @@ type LowStockRow = { materialId: string; sku: string; name: string; quantity: nu
 export type LedgerRow = { id: string; createdAt: string; materialId: string; materialName: string; sku: string; unit: string | null; txnType: string; qty: number; rate: number | null; amount: number | null; sourceType: string | null; sourceId: string | null; departmentId: string | null; batchNo: string | null; note: string | null };
 
 type TransferLine = { id: string; materialId: string; requestedQty: string; dispatchedQty: string; receivedQty: string; damagedQty: string };
-type Transfer = Doc & { fromOutletId: string; toOutletId: string; notes: string | null; dispatchedAt: string | null; receivedAt: string | null; lines?: TransferLine[]; _count?: { lines: number } };
+type OutletLabel = { name: string; code: string } | null;
+type Transfer = Doc & { fromOutletId: string; toOutletId: string; fromOutlet?: OutletLabel; toOutlet?: OutletLabel; notes: string | null; dispatchedAt: string | null; receivedAt: string | null; lines?: TransferLine[]; _count?: { lines: number } };
 type IssueLine = { id: string; materialId: string; qty: string };
 type Issue = Doc & { outletId: string; indentId?: string | null; fromDepartmentId: string | null; toDepartmentId: string | null; notes: string | null; issuedAt: string | null; lines?: IssueLine[]; _count?: { lines: number } };
 type CountLine = { id: string; materialId: string; bookQty: string; physicalQty: string; variance: string; costImpact: string | null };
@@ -386,10 +387,11 @@ export function LedgerScreen() {
 
 const transferFields: LineField[] = [{ key: "requestedQty", label: "Qty", required: true, min: 0 }];
 
+/** An outlet's label: from the shell when this person can work there, else the label the transfer carries. */
 function useOutletName() {
   const { outlets } = useShell();
-  return (id: string) => {
-    const o = outlets.find((x) => x.id === id);
+  return (id: string, known?: OutletLabel) => {
+    const o = outlets.find((x) => x.id === id) ?? known;
     return o ? `${o.name} (${o.code})` : `Outlet #${shortRef(id)}`;
   };
 }
@@ -434,7 +436,7 @@ export function TransfersScreen() {
       <DocumentList<Transfer> label="Transfers" endpoint="/api/inventory/transfers" statuses={TransferStatus.values} detailHref={(r) => `/inventory/transfers/${r.id}`}
         columns={[
           numberCol(), statusCol(),
-          { key: "dir", header: "Direction", cell: (r) => (r.fromOutletId === outletId ? <span>Out → {outletName(r.toOutletId)}</span> : <span>In ← {outletName(r.fromOutletId)}</span>) },
+          { key: "dir", header: "Direction", cell: (r) => (r.fromOutletId === outletId ? <span>Out → {outletName(r.toOutletId, r.toOutlet)}</span> : <span>In ← {outletName(r.fromOutletId, r.fromOutlet)}</span>) },
           { key: "lines", header: "Lines", numeric: true, cell: (r) => r._count?.lines ?? "—" },
           createdCol(outlet?.timezone),
         ]} />
@@ -483,7 +485,7 @@ function TransferQtyDialog({ open, onClose, onDone, transfer, mode }: { open: bo
 }
 
 export function TransferDetail({ id }: { id: string }) {
-  const { can, outlet, outletId } = useShell();
+  const { can, outlet, outletId, outlets } = useShell();
   const outletName = useOutletName();
   const q = useQuery<Transfer>(`/api/inventory/transfers/${id}`);
   const materials = useMaterials();
@@ -508,11 +510,11 @@ export function TransferDetail({ id }: { id: string }) {
                   }
                 />
               } />
-            {d.status === "DISPATCHED" && !atTarget && <p className="mb-3 rounded-md border border-ink-300 bg-ink-100/60 px-3 py-2 text-sm text-ink-700">Receiving happens at {outletName(d.toOutletId)} — switch to that outlet to receive.</p>}
-            {d.status === "DRAFT" && !atSource && <p className="mb-3 rounded-md border border-ink-300 bg-ink-100/60 px-3 py-2 text-sm text-ink-700">Dispatch happens at {outletName(d.fromOutletId)}.</p>}
+            {d.status === "DISPATCHED" && !atTarget && <p className="mb-3 rounded-md border border-ink-300 bg-ink-100/60 px-3 py-2 text-sm text-ink-700">Receiving happens at {outletName(d.toOutletId, d.toOutlet)} — {outlets.some((o) => o.id === d.toOutletId) ? "switch to that outlet to receive." : "someone who works there receives it."}</p>}
+            {d.status === "DRAFT" && !atSource && <p className="mb-3 rounded-md border border-ink-300 bg-ink-100/60 px-3 py-2 text-sm text-ink-700">Dispatch happens at {outletName(d.fromOutletId, d.fromOutlet)}.</p>}
             <Card className="mb-4">
               <Details cols={4} items={[
-                ["From", outletName(d.fromOutletId)], ["To", outletName(d.toOutletId)], ["Created", formatDateTime(d.createdAt, outlet?.timezone)], ["Notes", d.notes],
+                ["From", outletName(d.fromOutletId, d.fromOutlet)], ["To", outletName(d.toOutletId, d.toOutlet)], ["Created", formatDateTime(d.createdAt, outlet?.timezone)], ["Notes", d.notes],
                 ["Dispatched", formatDateTime(d.dispatchedAt, outlet?.timezone)], ["Received", formatDateTime(d.receivedAt, outlet?.timezone)],
               ]} />
             </Card>

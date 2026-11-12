@@ -174,6 +174,12 @@ describe("document reads", () => {
     const t = await createTransfer(owner, { fromOutletId: outletA, toOutletId: outletB, lines: [{ materialId: riceId, requestedQty: 1 }] });
     expect((await listTransfers(prisma, mgrB)).items.map((x) => x.id)).toContain(t.id);
     expect((await getTransfer(prisma, mgrA, t.id)).lines).toHaveLength(1);
+    // Each end can name the other outlet although it has no access to it (label only).
+    const seenByA = await getTransfer(prisma, mgrA, t.id);
+    const b = await prisma.outlet.findUniqueOrThrow({ where: { id: outletB }, select: { name: true, code: true } });
+    expect(seenByA.toOutlet).toEqual({ name: b.name, code: b.code });
+    expect(Object.keys(seenByA.toOutlet!).sort()).toEqual(["code", "name"]);
+    expect((await listTransfers(prisma, mgrB)).items.find((x) => x.id === t.id)?.fromOutlet?.code).toBeTruthy();
     await expect(getTransfer(prisma, mgrC, t.id)).rejects.toBeInstanceOf(ForbiddenError);
     expect((await listTransfers(prisma, mgrC)).items).toHaveLength(0);
     await createStockCount(owner, { outletId: outletA });

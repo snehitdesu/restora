@@ -150,6 +150,14 @@ describe("inventory: transfers", () => {
     expect(posts()[0].body).toEqual({ lines: [{ lineId: "l1", receivedQty: 4, damagedQty: 1 }] });
   });
 
+  it("a receiving outlet this person cannot work at is named, and they are not told to switch to it", async () => {
+    routes = { ...baseRoutes, "GET /api/inventory/transfers/t1": () => ({ ...transfer("DISPATCHED"), toOutletId: "out-elsewhere", toOutlet: { name: "Jubilee Hills", code: "JUB" } }) };
+    renderAs(<TransferDetail id="t1" />, ["inventory.view", "inventory.transfer", "master.view"], OUT_A);
+    expect(await screen.findByText("Receiving happens at Jubilee Hills (JUB) — someone who works there receives it.")).toBeInTheDocument();
+    expect(screen.queryByText(/switch to that outlet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Outlet #/)).not.toBeInTheDocument();
+  });
+
   it("view-only users get no actions", async () => {
     routes = { ...baseRoutes, "GET /api/inventory/transfers/t1": () => transfer("DRAFT") };
     renderAs(<TransferDetail id="t1" />, ["inventory.view", "master.view"]);
