@@ -6,6 +6,7 @@
  * thermal printers' default code page has no rupee sign.
  */
 import type { Bill, PaymentAck } from "@/server/services/bill";
+import { DEFAULT_RECEIPT_TEMPLATE, stripControl, type ReceiptTemplateConfig } from "@/domain/receiptTemplate";
 
 export const ESC = {
   init: [0x1b, 0x40],
@@ -91,26 +92,35 @@ export function plain(doc: Doc): string {
 
 const rs = (v: string | number) => `Rs.${Number(v).toFixed(2)}`;
 
-export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean; timeLabel: string }): Doc {
+/**
+ * The customer receipt / bill. `template` (V6 increment 8; docs/v6/RECEIPT_TEMPLATE_SPECIFICATION.md) chooses the
+ * optional lines and adds the restaurant's own header / footer text; without one (or with the default) the output is
+ * byte-identical to the receipt before templates existed. A template never changes an amount, and on a tax invoice the
+ * seller, address, GSTIN, invoice number, lines, tax lines and total are printed whatever it says.
+ */
+export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean; timeLabel: string; template?: ReceiptTemplateConfig }): Doc {
+  const t = opts.template ?? DEFAULT_RECEIPT_TEMPLATE;
   const rule = "-".repeat(width);
+  const userLines = (lines: string[]) => lines.map(stripControl).filter(Boolean).flatMap((l) => centered(l, width));
   const doc: Doc = [
     ...bigLines(bill.restaurant.name, width, { bold: true, center: true }),
     ...centered(bill.restaurant.outletName, width),
-    ...(bill.restaurant.address ? wrap(bill.restaurant.address, width).map((t) => ({ text: t, center: true })) : []),
-    ...(bill.restaurant.phone ? [{ text: `Ph ${bill.restaurant.phone}`, center: true }] : []),
+    ...userLines(t.headerLines),
+    ...(bill.restaurant.address && (t.showAddress || bill.invoice) ? wrap(bill.restaurant.address, width).map((t) => ({ text: t, center: true })) : []),
+    ...(bill.restaurant.phone && t.showPhone ? [{ text: `Ph ${bill.restaurant.phone}`, center: true }] : []),
     ...(bill.invoice?.sellerGstin ? [{ text: `GSTIN ${bill.invoice.sellerGstin}`, center: true }] : []),
     { text: rule },
-    ...(bill.token ? bigLines(`TOKEN ${bill.token}`, width, { bold: true, center: true }) : []),
+    ...(bill.token && t.showToken ? bigLines(`TOKEN ${bill.token}`, width, { bold: true, center: true }) : []),
     { text: pad(bill.kind === "RECEIPT" ? "RECEIPT" : "BILL", bill.billNo, width), bold: true },
     ...(bill.invoice ? [{ text: pad("Invoice", bill.invoice.number, width) }] : []),
-    { text: pad(bill.table ? `Table ${bill.table}` : bill.channel, opts.timeLabel, width) },
+    { text: t.showTable ? pad(bill.table ? `Table ${bill.table}` : bill.channel, opts.timeLabel, width) : pad("", opts.timeLabel, width) },
     ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
     { text: rule },
   ];
   for (const l of bill.lines) {
     doc.push(...amountLines(`${Number(l.qty)} x ${l.name}`, rs(l.lineTotal), width));
-    for (const m of l.modifiers) for (const t of wrap(`   + ${m.name}`, width)) doc.push({ text: t });
-    if (l.notes) for (const t of wrap(`   "${l.notes}"`, width)) doc.push({ text: t });
+    if (t.showModifiers) for (const m of l.modifiers) for (const x of wrap(`   + ${m.name}`, width)) doc.push({ text: x });
+    if (l.notes && t.showNotes) for (const x of wrap(`   "${l.notes}"`, width)) doc.push({ text: x });
   }
   doc.push({ text: rule }, { text: pad("Subtotal", rs(bill.subtotal), width) });
   if (Number(bill.discount) > 0) doc.push({ text: pad("Discount", `-${rs(bill.discount)}`, width) });
@@ -126,10 +136,11 @@ export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean;
     for (const t of bill.taxes) doc.push({ text: pad(`Tax ${Number(t.ratePct)}%`, rs(t.amount), width) });
   }
   doc.push({ text: pad("TOTAL", rs(bill.total), width), bold: true, big: false }, { text: rule });
-  for (const p of bill.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL" || p.status === "REFUNDED")) doc.push({ text: pad(`Paid ${p.method}${p.share ? ` ${p.share}` : ""}`, rs(p.amount), width) });
+  if (t.paymentLines) for (const p of bill.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL" || p.status === "REFUNDED")) doc.push({ text: pad(`Paid ${p.method}${p.share ? ` ${p.share}` : ""}`, rs(p.amount), width) });
   if (Number(bill.refunded) > 0) doc.push({ text: pad("Refunded", `-${rs(bill.refunded)}`, width) });
   if (Number(bill.balanceDue) > 0) doc.push({ text: pad("Balance due", rs(bill.balanceDue), width), bold: true });
-  doc.push({ text: "" }, { text: "Thank you!", center: true });
+  const footer = userLines(t.footerLines);
+  if (footer.length) doc.push({ text: "" }, ...footer);
   return doc;
 }
 

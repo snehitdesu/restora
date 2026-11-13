@@ -8,6 +8,7 @@ import { OWNER_ONLY, PERMISSIONS, permissionScope, type Permission, type Permiss
 export const PERMISSION_LABELS: Record<Permission, string> = {
   "org.manage": "Run the organization: its settings, outlets, setup and purchasing rules",
   "outlet.manage": "Manage the outlet: hours and contact details, floors and tables, printers, terminals and backups",
+  "settings.receipts": "Change what bills and receipts show (templates for 58 mm, 80 mm and A4); amounts are never affected",
   "outlet.structure": "Change an outlet's code, timezone, GSTIN, invoice series or active state",
   "staff.manage": "Create staff accounts, assign roles, issue set-up links, deactivate accounts and reset PINs",
   "staff.schedule": "Run shifts: roster, attendance, leave decisions and the team list",

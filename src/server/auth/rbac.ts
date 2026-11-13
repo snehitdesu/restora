@@ -15,6 +15,8 @@ export const PERMISSIONS = [
   "outlet.manage",
   // An outlet's code, timezone, currency, active flag, GSTIN and invoice series (organization administration).
   "outlet.structure",
+  // Bill and receipt templates: what customer documents show (V6 increment 8). Owner and Admin.
+  "settings.receipts",
   // Staff accounts and access: create, assign roles, password links and invitations, deactivate, reset PINs.
   "staff.manage",
   // Shift work at an outlet: attendance, leave decisions, shifts, roster, staff-hours report.
@@ -117,7 +119,7 @@ export const OWNER_ONLY: Permission[] = ["org.manage", "customer.export", "vendo
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   SUPER_ADMIN: ALL,
   OWNER: ALL,
-  AREA_MANAGER: ALL.filter((p) => !OWNER_ONLY.includes(p) && p !== "role.manage"),
+  AREA_MANAGER: ALL.filter((p) => !OWNER_ONLY.includes(p) && p !== "role.manage" && p !== "settings.receipts"),
   ADMIN: ALL.filter((p) => !OWNER_ONLY.includes(p)),
   // Outlet-scoped. Stage A (2026-11-03): staff accounts and roles moved to the Owner (staff.manage removed; shift work
   // kept as staff.schedule); recipe versions are approved by the Owner (recipe.approve removed); the organization menu
@@ -260,6 +262,7 @@ export const PERMISSION_SCOPE: Partial<Record<Permission, Exclude<PermissionScop
   "org.manage": "org-admin",
   "role.manage": "org-admin",
   "outlet.structure": "org-admin",
+  "settings.receipts": "org-admin",
   "menu.manage": "org-admin",
   "recipe.approve": "org-admin",
   "vendor.approve": "org-admin",

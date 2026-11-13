@@ -4,6 +4,7 @@
    "org.manage",
    "outlet.manage",
    "outlet.structure",
+   "settings.receipts",
    "staff.manage",
    "staff.schedule",
    "role.manage",
@@ -69,6 +70,7 @@
    "org.manage",
    "outlet.manage",
    "outlet.structure",
+   "settings.receipts",
    "staff.manage",
    "staff.schedule",
    "role.manage",
@@ -135,6 +137,7 @@
   "organization-wide, no outlet": [
    "outlet.manage",
    "outlet.structure",
+   "settings.receipts",
    "staff.manage",
    "staff.schedule",
    "role.manage",
@@ -196,6 +199,7 @@
   "organization-wide, at A": [
    "outlet.manage",
    "outlet.structure",
+   "settings.receipts",
    "staff.manage",
    "staff.schedule",
    "role.manage",

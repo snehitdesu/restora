@@ -2583,6 +2583,9 @@ model TaxInvoice {
   total             Decimal
   reason            String?
   createdById       String?
+  /// V6 increment 8: the active receipt template version per format when the invoice was issued, as JSON
+  /// {"58": id | null, "80": id | null, "A4": id | null}; a reprint uses it. Null = issued before templates (default).
+  templateSnapshot  String?
   /// Tax charged on the bill that is NOT GST: the seller had no valid GSTIN when the document was issued
   /// (supplyType UNREGISTERED), so it is never split into CGST / SGST / IGST. Its treatment is for the owner /
   /// accountant to decide. taxableValue + cgst + sgst + igst + unclassifiedTax = total; totalTax includes it.
@@ -3266,4 +3269,37 @@ model SyncOperation {
 
   @@index([organizationId, status, nextAttemptAt])
   @@index([localOrderId])
+}
+
+/// V6 increment 8 (docs/v6/RECEIPT_TEMPLATE_SPECIFICATION.md): one bill / receipt template per outlet and format
+/// (58 | 80 | A4), pointing at its active version. Versions are immutable.
+model ReceiptTemplate {
+  id              String                   @id @default(cuid())
+  organizationId  String
+  outletId        String
+  format          String // 58 | 80 | A4
+  activeVersionId String?                  @unique
+  activeVersion   ReceiptTemplateVersion?  @relation("ActiveReceiptTemplateVersion", fields: [activeVersionId], references: [id], onDelete: Restrict)
+  versions        ReceiptTemplateVersion[] @relation("ReceiptTemplateVersions")
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  @@unique([outletId, format])
+  @@index([organizationId])
+}
+
+model ReceiptTemplateVersion {
+  id             String           @id @default(cuid())
+  organizationId String
+  templateId     String
+  template       ReceiptTemplate  @relation("ReceiptTemplateVersions", fields: [templateId], references: [id], onDelete: Cascade)
+  activeFor      ReceiptTemplate? @relation("ActiveReceiptTemplateVersion")
+  version        Int
+  /// Validated JSON (domain/receiptTemplate.ts); never updated after insert.
+  config         String
+  createdById    String?
+  createdAt      DateTime         @default(now())
+
+  @@unique([templateId, version])
+  @@index([organizationId])
 }

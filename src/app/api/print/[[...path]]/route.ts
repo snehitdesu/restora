@@ -2,7 +2,8 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
-import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
+import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printA4Receipt, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
+import { listTemplates, listTemplateVersions, saveTemplate } from "@/server/services/receiptTemplates";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,12 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "GET", path: "jobs", permission: ["outlet.manage", "order.view"], handler: ({ ctx, query }) => listPrintJobs(prisma, ctx, query as never) },
   { method: "POST", path: "jobs/:id/retry", permission: ["outlet.manage", "order.view", "payment.take"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => retryPrintJob(ctx, params.id) },
   { method: "POST", path: "orders/:id/receipt", permission: "order.view", handler: ({ ctx, params, body }) => printReceipt(ctx, params.id, body as never) },
+  // The A4 bill / receipt as a self-contained page for the browser's print dialog (never a thermal printer).
+  { method: "GET", path: "orders/:id/a4", permission: "order.view", handler: ({ ctx, params }) => printA4Receipt(ctx, params.id) },
+  // Bill and receipt templates (V6 increment 8): Owner / Admin; saving a new version needs a fresh password confirmation.
+  { method: "GET", path: "templates", permission: "settings.receipts", handler: ({ ctx, query }) => listTemplates(prisma, ctx, outletQuery.parse(query).outletId) },
+  { method: "GET", path: "templates/versions", permission: "settings.receipts", handler: ({ ctx, query }) => listTemplateVersions(prisma, ctx, outletQuery.parse(query).outletId, query.format) },
+  { method: "POST", path: "templates", permission: "settings.receipts", reauth: "settings.manage", handler: ({ ctx, body }) => saveTemplate(ctx, body as never) },
   // One payment towards a bill (a share or a part payment): an acknowledgment, never the bill or its invoice.
   { method: "POST", path: "payments/:id/acknowledgment", permission: "order.view", handler: ({ ctx, params, body }) => printPaymentAck(ctx, params.id, body as never) },
   { method: "POST", path: "kots/:id", permission: ["kot.view", "order.view"], handler: ({ ctx, params, body }) => printKot(ctx, params.id, body as never) },

@@ -58,7 +58,8 @@ describe("the role matrix: Owner-only permissions (Stage A5)", () => {
 
   it("Admin and Area manager lose only the Owner-only permissions; other grants are unchanged", () => {
     expect(PERMISSIONS.filter((p) => !ROLE_PERMISSIONS.ADMIN.includes(p)).sort()).toEqual([...OWNER_ONLY].sort());
-    expect(PERMISSIONS.filter((p) => !ROLE_PERMISSIONS.AREA_MANAGER.includes(p)).sort()).toEqual([...OWNER_ONLY, "role.manage"].sort());
+    // V6 increment 8: receipt templates (customer documents) are the Owner's and Admin's, not an area manager's.
+    expect(PERMISSIONS.filter((p) => !ROLE_PERMISSIONS.AREA_MANAGER.includes(p)).sort()).toEqual([...OWNER_ONLY, "role.manage", "settings.receipts"].sort());
   });
 
   it("the Manager keeps the day's operations and never holds staff administration or the organization menu", () => {

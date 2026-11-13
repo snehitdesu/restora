@@ -34,7 +34,10 @@ import { getOrderBill, getPaymentAck, orderRef } from "@/server/services/bill";
 import { bytes, kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
 import { groupKotLines } from "@/domain/kotPrint";
 import { docToHtml } from "@/integrations/printer/html";
+import { a4ReceiptHtml } from "@/integrations/printer/a4";
 import { paperForChars, printerProfile, widthProblem } from "@/integrations/printer/profile";
+import { activeTemplate, formatForPaper, templateVersionConfig } from "@/server/services/receiptTemplates";
+import type { ReceiptTemplateConfig } from "@/domain/receiptTemplate";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
 import { systemContext } from "@/server/auth/context";
 import { log } from "@/server/observability/log";
@@ -246,6 +249,40 @@ const timeLabel = (d: Date | string, tz: string) => new Intl.DateTimeFormat("en-
 const reprintSchema = z.object({ printerId: z.string().min(1).optional(), reprint: z.boolean().default(false), reason: z.string().trim().min(3).max(200).optional() }).strict()
   .refine((d) => !d.reprint || Boolean(d.reason), { message: "A reprint needs a reason", path: ["reason"] });
 
+/**
+ * The template a receipt prints with (V6 increment 8), for the printer's roll: an order with a tax invoice uses the
+ * versions recorded when the invoice was issued (so it reprints as issued; none recorded = the default layout); an
+ * order without one uses the outlet's active template.
+ */
+async function receiptTemplateFor(db: PrismaClient, ctx: AccessContext, orderId: string, printer: Pick<PrinterRow, "outletId" | "paperWidthMm">): Promise<ReceiptTemplateConfig> {
+  const format = formatForPaper(printer.paperWidthMm);
+  const invoice = await db.taxInvoice.findFirst({ where: { organizationId: ctx.organizationId, orderId, kind: "INVOICE" }, select: { templateSnapshot: true } });
+  if (invoice) {
+    let snapshot: Record<string, string | null> = {};
+    try {
+      snapshot = invoice.templateSnapshot ? (JSON.parse(invoice.templateSnapshot) as Record<string, string | null>) : {};
+    } catch {
+      snapshot = {};
+    }
+    return templateVersionConfig(db, ctx.organizationId, snapshot[format] ?? null);
+  }
+  return (await activeTemplate(db, ctx.organizationId, printer.outletId, format)).config;
+}
+
+/** The order's bill / receipt on an A4 page (HTML for the browser's print dialog), with the A4 template (V6 increment 8). */
+export async function printA4Receipt(ctx: AccessContext, orderId: string, db: PrismaClient = prisma) {
+  const bill = await getOrderBill(db, ctx, orderId); // org / outlet / order.view checks
+  const order = await db.order.findFirstOrThrow({ where: { id: orderId, organizationId: ctx.organizationId }, select: { outletId: true } });
+  const invoice = await db.taxInvoice.findFirst({ where: { organizationId: ctx.organizationId, orderId, kind: "INVOICE" }, select: { templateSnapshot: true } });
+  let template: ReceiptTemplateConfig;
+  if (invoice) {
+    let snap: Record<string, string | null> = {};
+    try { snap = invoice.templateSnapshot ? JSON.parse(invoice.templateSnapshot) : {}; } catch { snap = {}; }
+    template = await templateVersionConfig(db, ctx.organizationId, snap.A4 ?? null);
+  } else template = (await activeTemplate(db, ctx.organizationId, order.outletId, "A4")).config;
+  return { html: a4ReceiptHtml(bill, { timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template }) };
+}
+
 /** Print the order's bill / receipt on the outlet's receipt printer (or a chosen one). */
 export async function printReceipt(ctx: AccessContext, orderId: string, input: z.input<typeof reprintSchema> = {}, db: PrismaClient = prisma) {
   const d = reprintSchema.parse(input);
@@ -261,7 +298,7 @@ export async function printReceipt(ctx: AccessContext, orderId: string, input: z
   const first = bill.kind === "RECEIPT" ? `receipt:${orderId}:${printer.id}` : `bill:${orderId}:${printer.id}:${bill.paid}:${bill.total}`;
   const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
   const reprint = d.reprint && Boolean(original);
-  const doc = receiptDoc(bill, printer.width, { reprint, timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
+  const doc = receiptDoc(bill, printer.width, { reprint, timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template: await receiptTemplateFor(db, ctx, orderId, printer) });
   const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc, sourceType: "Order", sourceId: orderId, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
   return { ...jobView(r.job), duplicate: r.duplicate };
 }
@@ -438,7 +475,7 @@ export async function autoPrintReceipt(ctx: AccessContext, orderId: string, db: 
     const bill = await getOrderBill(db, ctx, orderId);
     let printed = 0;
     for (const printer of printers) {
-      const doc = receiptDoc(bill, printer.width, { timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
+      const doc = receiptDoc(bill, printer.width, { timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template: await receiptTemplateFor(db, ctx, orderId, printer) });
       const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: `autoreceipt:${orderId}:${printer.id}`, doc, sourceType: "Order", sourceId: orderId });
       if (!r.duplicate) printed++;
     }
@@ -457,7 +494,7 @@ async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: st
   }
   if (job.kind === "RECEIPT" && job.sourceId) {
     const bill = await getOrderBill(db, ctx, job.sourceId);
-    return receiptDoc(bill, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
+    return receiptDoc(bill, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template: await receiptTemplateFor(db, ctx, job.sourceId, job.printer) });
   }
   if (job.kind === "KOT" && job.sourceType === "KotVoid" && job.sourceId) {
     const v = await kotData(db, ctx, job.sourceId, { voided: true });

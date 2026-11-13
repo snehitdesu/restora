@@ -34,6 +34,7 @@ import { withKeyedLock } from "@/server/services/keyedLock";
 import { calculateOrderTotals } from "@/server/services/orders";
 import { D, money, num } from "@/domain/money";
 import { defaultSeries, fiscalYearOf, formatInvoiceNumber, splitTax, supplyTypeOf, validateGstin, type SupplyType } from "@/domain/gst";
+import { templateSnapshot } from "@/server/services/receiptTemplates";
 
 /** Sources whose invoices are issued by the external platform, not by us. */
 export const EXTERNALLY_INVOICED = new Set(["PETPOOJA", "ZOMATO", "SWIGGY"]);
@@ -125,6 +126,8 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
       buyerName: order.buyerName, buyerGstin: buyer?.valid ? buyer.gstin : null, placeOfSupply: seller.stateCode, supplyType,
       taxableValue: money(rows.reduce((a, r) => a.plus(r.taxable), D(0))), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), unclassifiedTax: sum("unclassifiedTax"),
       totalTax: money(D(order.tax)), total: money(D(order.total)), createdById: actor(ctx),
+      // V6 increment 8: the receipt layout in force at issue, so this invoice always reprints as issued.
+      templateSnapshot: await templateSnapshot(tx, ctx.organizationId, order.outletId),
       lines: { create: parts.map((p) => ({ organizationId: ctx.organizationId, ratePct: p.ratePct, hsnSac: p.hsnSac, taxableValue: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, unclassifiedTax: p.unclassifiedTax })) },
     },
     include: invoiceInclude,
