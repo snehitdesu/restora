@@ -58,6 +58,8 @@ register adds the V6 status, the gap and the owning stage.
 | **Customer order token** | **Partial** (uncommitted, untested) | Recovery report §2.1 | Tests; show on POS, search, tracking and notifications; sync wire; offline rule; spec doc | 4 |
 | KOT per station; KDS lifecycle | Working | POS-001, `kitchen-integration.spec` | — | — |
 | **Per-restaurant KOT numbering on PostgreSQL (ACC-D3)** | **Partial** (fix uncommitted, untested) | `counters.ts` | Prove concurrency on PostgreSQL, including SERIALIZABLE round-sends | 4 |
+| **KOT printing intelligence & readability (3b)**: grouping of identical preparations, round marking, VOID print, 58/80 mm layout | **NOT STARTED** (spec only; KOT-D1..D5) | `KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md` | Implement after increment 2 commit; physical print needs hardware | 4 / 13 |
+| **Printer-aware print architecture, 58 mm and 80 mm (3c)** | **NOT STARTED** (approved 2026-11-13). Today: `Printer.width` / `paperWidthMm` exist and `escpos.ts` / `html.ts` take the width, but layouts are hard-coded per document | `KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md` §8 | Implement after 3b; template editor (8) builds on it; physical sign-off B-20 | 4 / 6 / 13 |
 | Move table, merge, split bill, held bills | Working | `floor-ops.spec`, `split-billing.spec` | — | — |
 | Floors and tables: create / edit on screen | Unverified | Screen loads only (B-21) | Browser test | 8 |
 | Reservations: book, confirm, check-in, change, seat, complete, late, cancel, walk-in | Working | RES-001..004 | — | — |
