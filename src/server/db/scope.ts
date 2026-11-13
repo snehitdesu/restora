@@ -1,14 +1,25 @@
 /**
- * Tenant scoping guard — the application-layer equivalent of Postgres RLS.
+ * Tenant scoping guard. Tenant isolation in RESTORA is enforced HERE, in the
+ * application layer, and nowhere else.
  *
  * Every business row carries scalar `organizationId` (and usually `outletId`).
  * These helpers make it hard to write a query that accidentally crosses a
  * tenant boundary: callers build a `where` clause through `orgScope` /
  * `outletScope`, which always inject the caller's organization and the set of
- * outlets they are allowed to touch.
+ * outlets they are allowed to touch. A row loaded by id is checked against
+ * `ctx.organizationId` before use, and a row of another organization is
+ * reported as not found (404), never as forbidden, so its existence is not
+ * revealed.
  *
- * In production on PostgreSQL, the SAME columns are enforced by RLS policies,
- * so this is defense-in-depth, not the only line of defense.
+ * There is NO database row-level security: no PostgreSQL migration creates a
+ * policy (V6 finding SEC-V6-01; an earlier version of this comment claimed
+ * otherwise). One forgotten `where` therefore crosses tenants. The guards are:
+ *  - tests/domain/org-isolation.test.ts and the other two-organization tests
+ *    (cross-tenant reads, writes and deletes answer 404);
+ *  - tests/security/tenant-scope-static.test.ts, which fails when a file gains
+ *    a tenant-table query without an organization filter or check.
+ * RLS as defence in depth is evaluated separately (docs/v6/RESTORA_V6_SECURITY_PLAN.md
+ * SEC-V6-01 (c)); it is not in place.
  */
 
 export type AccessContext = {

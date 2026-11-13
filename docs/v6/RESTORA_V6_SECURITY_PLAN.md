@@ -47,9 +47,18 @@ These were tested in the 2026-11-13 run; they must be re-run at Stage 16.
 | Need | Current | V6 |
 |---|---|---|
 | Take payment | `payment.take` | unchanged |
-| Operate own drawer session / own shift close | via `finance.view` (too broad) | new narrow permission (name fixed after the inventory of cashier screens) |
-| View finance reports, P&L, tax, dues, aging, statements, reconciliations | `finance.view` | Manager, Accountant, Owner only |
+| Operate own drawer session / own shift close | via `finance.view` (too broad) | **Done 2026-11-14 (increment 5):** no new permission was needed. Opening, cash in / out and closing a drawer already required `payment.take`; only the drawer list needed `finance.view`. The list now accepts `payment.take` and shows such a caller the outlet's open drawer and the sessions they opened; `finance.view` sees all |
+| View finance reports, P&L, tax, dues, aging, statements, reconciliations | `finance.view` | Manager, Accountant, Owner only. **Done 2026-11-14:** `finance.view` removed from CASHIER; golden permissions file updated (4 lines removed, reviewed); `tests/api/cashier-least-privilege.test.ts` (403 on 16 finance reads; till day still completes) |
 | Refund | step-up + refund permission | unchanged; re-verify the cashier has none |
 | Customer PII view | `customer.view` | review: the cashier keeps name and phone for the order; exports of PII require `export.run` |
 | Template edit | — | new `settings.receipts` (Owner, Admin) |
 | Token prefix / business day | `outlet` update | `outlet.structure` (Owner / Admin), since it changes numbering |
+
+## 5. Status of the V6 findings (2026-11-14)
+
+| ID | Status | Evidence |
+|---|---|---|
+| SEC-V6-01 | (a) **done**: `scope.ts` header now states that isolation is application-layer only and that no RLS exists. (b) **done**: `tests/security/tenant-scope-static.test.ts`, a per-file ratchet over tenant-table Prisma calls (baseline: 674 unscoped-looking calls in 94 files out of 1,523; most are child rows looked up after a checked parent; a new unscoped call fails unless scoped or annotated `// tenant-scope: <reason>`). Behavioural proof added: `tests/security/cross-tenant.test.ts` (real foreign ids: 20 HTTP attempts all 404, step-up services NotFoundError, foreign rows unchanged). (c) RLS: **not started**, remains a V6.1 decision | tracker, increment 4 |
+| SEC-V6-02 (B-11) | **Fixed** (increment 5) | tracker, increment 5 |
+| SEC-V6-03 (ACC-D3) | **Fixed** in increments 2 and 3 (per-outlet KOT counter) | `90eec0f`, `42b810b` |
+| SEC-V6-04..09 | Open; tracked under increments 8, 12, 14, 16 and Owner items | — |
