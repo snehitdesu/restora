@@ -26,6 +26,7 @@ const HELP: Record<string, string> = {
   restora_db_errors_total: "Database errors reported by the client",
   restora_keyed_lock_waits_total: "Transactions that queued in-process behind another one on the same key (e.g. settlements at one outlet) instead of colliding in the database",
   restora_db_serialization_conflicts_total: "Serialization conflicts (P2034) — retried by runInTx; sustained growth = write contention",
+  restora_db_commit_failures_total: "Transactions PostgreSQL refused at COMMIT (usually a serialization conflict retried by runInTx; the caller reports a real failure as an error) — OBS-V6-01",
   restora_alerts_total: "Alerts raised, by key",
   restora_app_errors_total: "Error-level log events",
 };
