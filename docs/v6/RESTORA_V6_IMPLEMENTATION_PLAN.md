@@ -18,6 +18,7 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | 4 | Fix the `scope.ts` RLS comment; static tenant-scope test | 2 | P0 | Test in the suite |
 | 5 | B-11 Cashier least privilege | 3 | P0 | Cashier 403 matrix; till flow green |
 | 6 | Hosted first-run / setup routes review; recovery-code redeem browser test | 3 | P0 | Browser test |
+| 6b | **Better Auth: unified authentication** (mandatory V6 requirement, queued 2026-11-14; attached to increment 6, the authentication increment; separate commits; no renumbering). Two gates: **(A) assessment**, the four documents required by the master prompt (`BETTER_AUTH_ARCHITECTURE_ASSESSMENT.md`, `BETTER_AUTH_MIGRATION_PLAN.md`, `UNIFIED_IDENTITY_ARCHITECTURE.md`, `AUTHENTICATION_SECURITY_ACCEPTANCE_MATRIX.md`): documents only, no package, may run as a non-disruptive workstream; **(B) Owner approval** of the recommendation and the package list; then **(C) implementation**: email/password, password recovery, session lifecycle and revocation, device sessions, CSRF / trusted origins, rate limiting, existing-account compatibility (bcrypt hashes), SQLite + PostgreSQL. RESTORA keeps authorization (roles, grants, outlet / restaurant isolation), staff PIN terminal sessions, step-up re-auth, idle timeout and Owner recovery unless the assessment shows Better Auth covers them. Desktop sign-in through Cloud Mode depends on increment 16 | 3 / 11 | P0 | Assessment approved; `AUTHENTICATION_SECURITY_ACCEPTANCE_MATRIX.md` rows verified on SQLite, PostgreSQL, browser and desktop. Installing the package does not count |
 | 7 | Payment hardening: concurrent cashiers (PostgreSQL), split rounding property tests | 5 | P0 | Tests |
 | 8 | Bill and receipt template editor (spec, models, renderer, A4, admin page, snapshots) | 6 | P1 | Template criteria |
 | 9 | ACC-D4 Roster investigation (non-minified PostgreSQL build, loop) | 8 | P1 | Root cause + regression |
@@ -37,9 +38,11 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 |---|---|---|---|
 | 1 | VERIFIED | `1a682d4` | `RESTORA_V6_EXECUTION_TRACKER.md` evidence log |
 | 2 | VERIFIED | `90eec0f` (docs for 3b/3c: `24659fe`) | SQLite full suite 3,532 passed; PostgreSQL 170 files (the one failure is the round-send test moved to increment 3); browser 159/159 |
-| 3 | VERIFIED | `fix(kot)` commit after `90eec0f` (hash recorded with the next increment) | KOT number outside the order transaction on PostgreSQL (dedicated 2-connection pool). PostgreSQL: 20/20 concurrent round-sends (was 19/20), 170 files 0 failed, schema diff clean; SQLite full suite 3,533 passed |
+| 3 | VERIFIED | `42b810b` | KOT number outside the order transaction on PostgreSQL (dedicated 2-connection pool). PostgreSQL: 20/20 concurrent round-sends (was 19/20), 170 files 0 failed, schema diff clean; SQLite full suite 3,533 passed |
 | 3b, 3c | NOT STARTED | — | Specified (`KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md`) |
-| 4–18 | NOT STARTED | — | — |
+| 4–6 | NOT STARTED | — | — |
+| 6b | QUEUED (assessment first; implementation needs Owner approval) | — | Read-only architecture audit 2026-11-14 in the tracker |
+| 7–18 | NOT STARTED | — | — |
 
 ## Commit policy
 
