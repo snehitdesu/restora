@@ -276,7 +276,12 @@ export function productionEnvWarnings(env: NodeJS.ProcessEnv = process.env): str
   const db = env.DATABASE_URL ?? "";
   if (db.startsWith("file:") && env.AHAROS_DESKTOP !== "1") w.push("DATABASE_URL is SQLite: the server deployment target is PostgreSQL (docs/production-infrastructure.md)");
   if (env.AHAROS_DESKTOP !== "1") {
-    if (!isSet(env.EXPORT_DIR)) w.push("EXPORT_DIR is unset: background exports are written to the OS temp directory and lost on restart/cleanup");
+    // V6 increment 14: a fully configured S3-compatible bucket makes hosted exports durable (services/exportStorageS3.ts).
+    if ((env.EXPORT_STORAGE ?? "").trim().toLowerCase() === "s3") {
+      const missing = ["EXPORT_S3_ENDPOINT", "EXPORT_S3_BUCKET", "EXPORT_S3_REGION", "EXPORT_S3_ACCESS_KEY_ID", "EXPORT_S3_SECRET_ACCESS_KEY"].filter((k) => !isSet(env[k]));
+      if (missing.length) w.push(`EXPORT_STORAGE=s3 is missing ${missing.join(", ")}: exports will fail until the bucket is fully configured`);
+    } else if (!isSet(env.EXPORT_DIR)) w.push("EXPORT_DIR is unset: background exports are written to the OS temp directory and lost on restart/cleanup");
+    else w.push("Exports are stored in EXPORT_DIR on this server: they do not survive a redeploy that replaces the disk (set EXPORT_STORAGE=s3 for durable hosted exports)");
     if (!isSet(env.METRICS_TOKEN)) w.push("METRICS_TOKEN is unset: /api/health/metrics is disabled");
     if (!isSet(env.ALERT_WEBHOOK_URL)) w.push("ALERT_WEBHOOK_URL is unset: alerts are written to the log only");
     if (!isSet(env.PUBLIC_BASE_URL)) w.push("PUBLIC_BASE_URL is unset: table QR codes use the address the Tables screen is viewed on, which guests' phones may not reach");

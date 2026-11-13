@@ -52,6 +52,7 @@ import { resolveDateFilters } from "@/server/services/businessDay";
 import { toCSV, type CsvColumn } from "@/domain/csv";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
+import { s3StorageFromEnv } from "@/server/services/exportStorageS3";
 
 type Client = PrismaClient | Prisma.TransactionClient;
 
@@ -115,6 +116,15 @@ export class LocalExportStorage implements ExportStorage {
   }
 }
 
+/**
+ * The storage exports use (V6 increment 14): the S3-compatible bucket when EXPORT_STORAGE=s3 is fully configured
+ * (durable across hosted deploys; services/exportStorageS3.ts), else the local directory (durable on the desktop only).
+ * A half-configured bucket throws instead of silently writing to ephemeral disk.
+ */
+export function defaultExportStorage(): ExportStorage {
+  return s3StorageFromEnv() ?? new LocalExportStorage();
+}
+
 // ---------------- state transitions ----------------
 
 /**
@@ -142,7 +152,7 @@ type RunnerDeps = { db?: PrismaClient; storage?: ExportStorage };
 /** Runs the job immediately, inside the caller (scripts, tests, EXPORT_RUNNER=inline). */
 export class InlineExportRunner implements ExportRunner {
   readonly synchronous = true;
-  constructor(private readonly db: PrismaClient = prisma, private readonly storage: ExportStorage = new LocalExportStorage()) {}
+  constructor(private readonly db: PrismaClient = prisma, private readonly storage: ExportStorage = defaultExportStorage()) {}
   async enqueue(jobId: string) {
     await processExportJob(jobId, { db: this.db, storage: this.storage });
   }
@@ -275,7 +285,7 @@ export type ExportOutcome = "SUCCESS" | "FAILED" | "DENIED" | "SKIPPED";
 /** Runner entry point. Safe to call any number of times: only the call that claims a PENDING job runs it. */
 export async function processExportJob(jobId: string, deps: RunnerDeps = {}): Promise<ExportOutcome> {
   const db = deps.db ?? prisma;
-  const storage = deps.storage ?? new LocalExportStorage();
+  const storage = deps.storage ?? defaultExportStorage();
   if (!(await transitionExport(db, jobId, "PENDING", "RUNNING", { startedAt: new Date() }))) return "SKIPPED";
   const job = await db.exportJob.findUniqueOrThrow({ where: { id: jobId } });
   await writeAudit(db, systemContext(job.organizationId, []), { action: "EXPORT_STARTED", entityType: "ExportJob", entityId: job.id, outletId: job.outletId, after: { report: job.kind, requestedById: job.requestedById } });
@@ -342,7 +352,7 @@ export async function getExportJob(db: PrismaClient, ctx: AccessContext, jobId: 
   return loadJob(db, ctx, jobId);
 }
 
-export async function downloadExport(db: PrismaClient, ctx: AccessContext, jobId: string, storage: ExportStorage = new LocalExportStorage(), now = new Date()) {
+export async function downloadExport(db: PrismaClient, ctx: AccessContext, jobId: string, storage: ExportStorage = defaultExportStorage(), now = new Date()) {
   const job = await loadJob(db, ctx, jobId);
   if (job.status === "EXPIRED" || (job.status === "SUCCESS" && job.expiresAt && job.expiresAt <= now)) throw new ValidationError("Export has expired; request it again");
   if (job.status !== "SUCCESS" || !job.filePath) throw new ValidationError(`Export is ${job.status}`);
@@ -367,7 +377,7 @@ export async function downloadExport(db: PrismaClient, ctx: AccessContext, jobId
  */
 export async function purgeExpiredExports(deps: RunnerDeps & { now?: Date; take?: number } = {}): Promise<number> {
   const db = deps.db ?? prisma;
-  const storage = deps.storage ?? new LocalExportStorage();
+  const storage = deps.storage ?? defaultExportStorage();
   const now = deps.now ?? new Date();
   const due = await db.exportJob.findMany({ where: { status: "SUCCESS", filePath: { not: null }, expiresAt: { lte: now } }, orderBy: { expiresAt: "asc" }, take: deps.take ?? 200 });
   let purged = 0;
