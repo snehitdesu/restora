@@ -592,7 +592,9 @@ describe("recipes", () => {
   it("a recipe from another organization is not found", async () => {
     state.routes = { "GET /api/recipes/rx": () => fail(404, "NotFoundError", "Recipe not found") };
     renderAs(<RecipeDetail id="rx" />, ["recipe.view"]);
-    expect(await screen.findByText("Recipe not found")).toBeInTheDocument();
+    // V6 B-17: the uniform not-found state (the same for a made-up id and another organization's).
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.queryByText("Something went wrong")).not.toBeInTheDocument();
   });
 });
 

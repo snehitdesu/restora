@@ -41,18 +41,23 @@ export function EmptyState({ title, hint, action, icon }: { title: string; hint?
   );
 }
 
-/** Error state that distinguishes session expiry, missing permission and network failure. */
+/** What a 404 says, whatever the server's message: the same text for a made-up id and another restaurant's (B-17). */
+export const NOT_FOUND_MESSAGE = "This record doesn't exist, or it isn't available to you here. Check the link, or open it from its list.";
+
+/** Error state that distinguishes session expiry, missing permission, a missing record and network failure. */
 export function ErrorState({ error, onRetry, compact = false }: { error: unknown; onRetry?: () => void; compact?: boolean }) {
   const kind = error instanceof ApiError ? error.kind : "unknown";
   const title =
-    kind === "unauthorized" ? "Session ended" : kind === "forbidden" ? "Not allowed" : kind === "network" ? "Can't reach the server" : "Something went wrong";
+    kind === "unauthorized" ? "Session ended" : kind === "forbidden" ? "Not allowed" : kind === "not_found" ? "Not found" : kind === "network" ? "Can't reach the server" : "Something went wrong";
   return (
     <div role="alert" className={`flex flex-col items-center justify-center gap-2 text-center ${compact ? "p-3" : "min-h-32 p-6"}`}>
       <Icon name="alert" className="h-5 w-5 text-bad-500" />
       <p className="text-sm font-medium text-ink-900">{title}</p>
-      <p className="max-w-md text-sm text-ink-500">{describeError(error)}</p>
+      <p className="max-w-md text-sm text-ink-500">{kind === "not_found" ? NOT_FOUND_MESSAGE : describeError(error)}</p>
       <div className="mt-1 flex gap-2">
-        {kind === "unauthorized" ? (
+        {kind === "not_found" ? (
+          <a href="/dashboard" className="text-sm font-medium text-brand-600 underline">Back to dashboard</a>
+        ) : kind === "unauthorized" ? (
           <a href={`/login?next=${typeof window !== "undefined" ? encodeURIComponent(window.location.pathname) : "/"}`} className="text-sm font-medium text-brand-600 underline">
             Sign in again
           </a>
