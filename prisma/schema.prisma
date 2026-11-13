@@ -3303,3 +3303,44 @@ model ReceiptTemplateVersion {
   @@unique([templateId, version])
   @@index([organizationId])
 }
+
+/// V6 increment 10 (docs/v6/FORECASTING_SPECIFICATION.md): a manager's override of a material's forecast for a horizon,
+/// with the reason; the model's own number is kept beside it. Append-only (a new override supersedes the previous one).
+model ForecastOverride {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  materialId     String
+  /// First day of the horizon (outlet business date, YYYY-MM-DD) and its length in days.
+  startDate      String
+  horizon        Int
+  /// Overridden total usage over the horizon, in the material's base unit (an estimate, not money).
+  total          Float
+  modelTotal     Float?
+  reason         String
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, outletId, materialId, startDate])
+}
+
+/// A forecast as shown, recorded so its accuracy can be measured once the horizon has passed (MAPE / WAPE).
+model ForecastSnapshot {
+  id             String    @id @default(cuid())
+  organizationId String
+  outletId       String
+  materialId     String
+  startDate      String
+  horizon        Int
+  /// JSON [{ date, qty, low, high }]
+  days           String
+  modelVersion   String
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  mape           Float?
+  wape           Float?
+  evaluatedAt    DateTime?
+
+  @@unique([outletId, materialId, startDate, horizon])
+  @@index([organizationId, outletId, evaluatedAt])
+}

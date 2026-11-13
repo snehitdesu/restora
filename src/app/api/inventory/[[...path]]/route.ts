@@ -10,6 +10,7 @@ import { stockMatrix } from "@/server/services/departmentCosting";
 import { lookupStockLabel } from "@/server/services/stockLabels";
 import { labelSheet } from "@/server/services/inventoryInsights";
 import { getWorksheet, saveWorksheetEntry, recordWorksheetWastage } from "@/server/services/productionWorksheet";
+import { draftIndentFromForecast, forecastAccuracyReport, forecastOutlet, recordForecasts, saveForecastOverride } from "@/server/services/forecasting";
 import { recordManualSales, listManualSales } from "@/server/services/manualSales";
 import { createProductionBatch, startProductionBatch, completeProductionBatch, cancelProductionBatch, listProductionBatches } from "@/server/services/production";
 import {
@@ -40,6 +41,13 @@ function canViewInventory(ctx: Parameters<typeof assertCan>[0], outletId: string
 }
 
 export const { GET, POST } = createRouter([
+  // Demand forecasting (V6 increment 10): estimates with explanation and confidence; overrides and recording need
+  // inventory.adjust or purchase.create (checked in the service); a shortfall becomes a DRAFT indent, never a PO.
+  { method: "GET", path: "forecast", permission: "inventory.view", handler: ({ ctx, query }) => forecastOutlet(prisma, ctx, query as never) },
+  { method: "GET", path: "forecast/accuracy", permission: "inventory.view", handler: ({ ctx, query }) => forecastAccuracyReport(prisma, ctx, query) },
+  { method: "POST", path: "forecast/overrides", permission: ["inventory.adjust", "purchase.create"], handler: ({ ctx, body }) => saveForecastOverride(ctx, body as never) },
+  { method: "POST", path: "forecast/record", permission: ["inventory.adjust", "purchase.create"], handler: ({ ctx, body }) => recordForecasts(ctx, body as never) },
+  { method: "POST", path: "forecast/draft-indent", permission: "indent.create", handler: ({ ctx, body }) => draftIndentFromForecast(ctx, body as never) },
   // ---- stock ----
   // Batches that expire soon (or have), with the one to use first (audit IN-14).
   { method: "GET", path: "expiring", permission: "inventory.view", handler: ({ ctx, query }) => expiringStock(prisma, ctx, query as never) },
