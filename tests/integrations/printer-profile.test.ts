@@ -1,0 +1,132 @@
+/**
+ * V6 work item 3c: printer-aware printing for 58 mm and 80 mm rolls, pure (no database).
+ * docs/v6/KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md §8. Every document kind is laid out for the printer it goes to;
+ * nothing exceeds the profile's characters per line (double-size lines take two columns per character); the Windows
+ * page is sized from the same profile. Receipts / bills / payment acknowledgments stay byte-identical to the pre-3b
+ * output: their golden hashes are in tests/integrations/kot-print.test.ts. The database side (one ticket to a 58 mm and
+ * an 80 mm printer, station routing, settings validation) is in tests/db/printer-profile.test.ts.
+ */
+import { describe, it, expect } from "vitest";
+import { kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
+import { docToHtml } from "@/integrations/printer/html";
+import { CHARS_RANGE, paperForChars, printerProfile, widthProblem } from "@/integrations/printer/profile";
+import { groupKotLines } from "@/domain/kotPrint";
+import { fixtureAck, fixtureBill, FIXTURE_TIME } from "../support/printFixtures";
+
+/** The profiles RESTORA supports: 58 mm Font A, 80 mm at 42 and 48 characters. */
+const PROFILES = [
+  { paperWidthMm: 58, width: 32 },
+  { paperWidthMm: 80, width: 42 },
+  { paperWidthMm: 80, width: 48 },
+] as const;
+
+function expectFits(doc: Doc, width: number, what: string) {
+  for (const l of doc.filter((x) => !x.raw)) expect((l.text ?? "").length * (l.big ? 2 : 1), `${what}: "${l.text}" on ${width}`).toBeLessThanOrEqual(width);
+}
+
+const ticket = (extra: Partial<KotData> = {}): KotData => ({
+  number: 1245, token: "T117", station: "KITCHEN", table: "Terrace 12", channel: "DINE_IN", orderRef: "K3F9QZ", createdAt: "13/11/26, 7:42 pm", round: 2, earlierKots: [1201, 1222],
+  items: groupKotLines([
+    { name: "Hyderabadi Dum Biryani Special Family Pack With Extra Raita", qty: 12, menuItemId: "m1", variantId: "v1", modifiers: ["Spice: Andhra extra hot", "Add-ons: Boiled egg, Mirchi ka salan"], notes: "pack the raita separately; no onion in one portion please" },
+    { name: "Butter Naan", qty: "2.5", menuItemId: "m2", variantId: null, modifiers: [], notes: null },
+  ]),
+  ...extra,
+});
+
+describe("printer profile (§8.1)", () => {
+  it("each roll accepts only the characters per line it can carry", () => {
+    expect(CHARS_RANGE).toEqual({ 58: { min: 24, max: 42 }, 80: { min: 32, max: 64 } });
+    for (const p of PROFILES) expect(widthProblem(p.paperWidthMm, p.width)).toBeNull();
+    expect(widthProblem(58, 42)).toBeNull(); // Font B on 58 mm
+    expect(widthProblem(80, 64)).toBeNull(); // Font B on 80 mm
+    expect(widthProblem(58, 48)).toMatch(/58 mm roll prints 24–42/);
+    expect(widthProblem(58, 23)).toMatch(/58 mm/);
+    expect(widthProblem(80, 24)).toMatch(/80 mm roll prints 32–64/);
+    expect(widthProblem(80, 65)).toMatch(/80 mm/);
+    expect(widthProblem(80, 42.5)).not.toBeNull();
+  });
+
+  it("the profile comes from the stored printer; double size on kitchen tickets is on unless switched off", () => {
+    expect(printerProfile({ paperWidthMm: 58, width: 32 })).toEqual({ paperWidthMm: 58, chars: 32, printableMm: 48, kotDoubleSize: true });
+    expect(printerProfile({ paperWidthMm: 80, width: 48, kotDoubleSize: false })).toEqual({ paperWidthMm: 80, chars: 48, printableMm: 72, kotDoubleSize: false });
+    expect(paperForChars(32)).toBe(58);
+    expect(paperForChars(42)).toBe(80);
+  });
+});
+
+describe("every document fits its printer (§8.2)", () => {
+  for (const p of PROFILES) {
+    const w = p.width;
+    it(`${p.paperWidthMm} mm / ${w} characters: receipt, bill, reprint, payment acknowledgment, KOT (double size and normal), VOID slip and test page`, () => {
+      expectFits(receiptDoc(fixtureBill("RECEIPT"), w, { timeLabel: FIXTURE_TIME }), w, "receipt");
+      expectFits(receiptDoc(fixtureBill("RECEIPT"), w, { reprint: true, timeLabel: FIXTURE_TIME }), w, "reprinted receipt");
+      expectFits(receiptDoc(fixtureBill("BILL"), w, { timeLabel: FIXTURE_TIME }), w, "bill");
+      expectFits(paymentAckDoc(fixtureAck(), w, { timeLabel: FIXTURE_TIME }), w, "payment acknowledgment");
+      expectFits(kotDoc(ticket(), w, {}), w, "KOT");
+      expectFits(kotDoc(ticket(), w, { reprint: true, reprintedAt: "13/11/26, 8:01 pm" }), w, "KOT reprint");
+      expectFits(kotDoc(ticket(), w, { doubleSize: false }), w, "KOT normal size");
+      expectFits(kotVoidDoc(ticket(), w, { cancelledAt: "13/11/26, 7:50 pm" }), w, "VOID");
+      expectFits(kotVoidDoc(ticket(), w, { cancelledAt: "13/11/26, 7:50 pm", doubleSize: false }), w, "VOID normal size");
+      expectFits(testDoc("Kitchen pass printer TM-T82III on the first floor", w, "2026-11-14T08:00:00.000Z"), w, "test page");
+    });
+  }
+
+  it("the test page wraps a long printer name and its closing sentence instead of running off a 58 mm roll", () => {
+    const doc = testDoc("Kitchen pass printer TM-T82III on the first floor", 32, "2026-11-14T08:00:00.000Z");
+    const t = plain(doc);
+    expect(t.replace(/\s+/g, " ")).toContain("Kitchen pass printer TM-T82III on the first floor");
+    expect(t.replace(/\s+/g, " ")).toContain("If you can read this, printing works.");
+    expect(doc.find((l) => /^0123456789/.test(l.text ?? ""))?.text).toHaveLength(32);
+  });
+});
+
+describe("kitchen ticket double size is per printer (§8.1)", () => {
+  it("off: the same lines in normal size and bold, laid out to the full width; quantities and identifiers unchanged", () => {
+    const big = kotDoc(ticket(), 32, {});
+    const normal = kotDoc(ticket(), 32, { doubleSize: false });
+    expect(big.some((l) => l.big)).toBe(true);
+    expect(normal.some((l) => l.big)).toBe(false);
+    const item = normal.find((l) => /^12 x /.test(l.text ?? ""))!;
+    expect(item).toMatchObject({ bold: true });
+    // Full width: the first item line carries more of the name than a 16-column double-size line can.
+    expect(item.text!.length).toBeGreaterThan(16);
+    const flat = (d: Doc) => plain(d).replace(/\s+/g, " ");
+    for (const s of ["12 x Hyderabadi Dum Biryani Special Family Pack With Extra Raita", "2.5 x Butter Naan", "TOKEN T117", "Table Terrace 12", "KOT 1245", "#K3F9QZ", "ADD-ON: ROUND 2", "Earlier KOT: 1201, 1222", "Items: 2"]) {
+      expect(flat(normal)).toContain(s);
+      expect(flat(big)).toContain(s);
+    }
+  });
+
+  it("the VOID slip follows the same setting and still says DO NOT PREPARE", () => {
+    const v = kotVoidDoc(ticket(), 42, { cancelledAt: "7:50 pm", doubleSize: false });
+    expect(v.some((l) => l.big)).toBe(false);
+    expect(plain(v)).toContain("*** VOID ***");
+    expect(plain(v)).toContain("DO NOT PREPARE");
+  });
+});
+
+describe("the Windows page is sized from the profile (§8.2)", () => {
+  for (const p of PROFILES) {
+    it(`${p.paperWidthMm} mm / ${p.width}: printable width, characters and font size agree`, () => {
+      const prof = printerProfile(p);
+      const html = docToHtml(kotDoc(ticket(), p.width, {}), { paperWidthMm: prof.paperWidthMm, chars: prof.chars, title: "KOT" });
+      expect(html).toContain(`data-paper="${p.paperWidthMm}"`);
+      expect(html).toContain(`data-chars="${p.width}"`);
+      expect(html).toContain(`width:${prof.printableMm}mm`);
+      const font = Number(/font-size:([\d.]+)mm/.exec(html)![1]);
+      // Courier advances 0.6 em per character: `chars` characters fill the printable width.
+      expect(font * 0.6 * p.width).toBeCloseTo(prof.printableMm, 1);
+    });
+  }
+
+  it("the same ticket is laid out separately for a 58 mm and an 80 mm printer", () => {
+    const narrow = kotDoc(ticket(), 32, {});
+    const wide = kotDoc(ticket(), 48, {});
+    expectFits(narrow, 32, "58 mm");
+    expectFits(wide, 48, "80 mm");
+    expect(narrow.length).toBeGreaterThan(wide.length);
+    const flat = (d: Doc) => plain(d).replace(/\s+/g, " ");
+    expect(flat(narrow)).toContain("12 x Hyderabadi");
+    expect(flat(wide)).toContain("12 x Hyderabadi");
+  });
+});

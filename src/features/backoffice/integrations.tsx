@@ -263,7 +263,7 @@ export function IntegrationsScreen() {
 // Printers & cash drawer
 // ============================================================
 
-type Printer = { id: string; name: string; role: string; station: string | null; transport: string; host: string | null; port: number; windowsPrinterName: string | null; width: number; paperWidthMm: number; cashDrawer: boolean; autoPrint: boolean; autoReceipt: boolean; active: boolean; lastStatus: string; lastError: string | null; lastSeenAt: string | null; mode: string };
+type Printer = { id: string; name: string; role: string; station: string | null; transport: string; host: string | null; port: number; windowsPrinterName: string | null; width: number; paperWidthMm: number; kotDoubleSize?: boolean; cashDrawer: boolean; autoPrint: boolean; autoReceipt: boolean; active: boolean; lastStatus: string; lastError: string | null; lastSeenAt: string | null; mode: string };
 type PrintJobRow = { id: string; kind: string; status: string; attempts: number; lastError: string | null; printerId: string; sourceType: string | null; sourceId: string | null; reason: string | null; createdAt: string; printedAt: string | null; claimedAt: string | null; nextAttemptAt: string | null };
 
 /** Characters per line for a roll (Font A): what a new printer starts with when the paper width is chosen. */
@@ -301,6 +301,7 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   const [cashDrawer, setCashDrawer] = useState(initial?.cashDrawer ?? false);
   const [autoPrint, setAutoPrint] = useState(initial?.autoPrint ?? true);
   const [autoReceipt, setAutoReceipt] = useState(initial?.autoReceipt ?? false);
+  const [kotDoubleSize, setKotDoubleSize] = useState(initial?.kotDoubleSize ?? true);
   const [active, setActive] = useState(initial?.active ?? true);
   const windows = transport === "WINDOWS";
   const kitchen = role === "KOT" || role === "BOTH";
@@ -310,7 +311,7 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   const body = {
     name: name.trim(), role, station: kitchen ? opt(station) ?? null : null, transport, host: transport === "NETWORK_ESCPOS" ? opt(host) ?? null : null, port: Number(port),
     windowsPrinterName: windows ? opt(windowsPrinterName) ?? null : null, paperWidthMm: Number(paper), width: Number(width),
-    cashDrawer: windows ? false : cashDrawer, autoPrint, autoReceipt, active,
+    cashDrawer: windows ? false : cashDrawer, autoPrint, autoReceipt, kotDoubleSize, active,
   };
   return (
     <FormDialog open={open} onClose={onClose} title={initial ? `Edit ${initial.name}` : "Add printer"} size="lg" submitLabel="Save"
@@ -341,11 +342,12 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
         {transport === "NETWORK_ESCPOS" && <Field label="IP address" name="host" required><Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="192.168.1.50" /></Field>}
         {transport === "NETWORK_ESCPOS" && <Field label="Port" name="port"><Input type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field>}
         <Field label="Paper" name="paperWidthMm"><Select value={paper} onChange={(e) => { setPaper(e.target.value); setWidth(String(CHARS_FOR_PAPER[e.target.value] ?? 48)); }}><option value="80">80 mm roll</option><option value="58">58 mm roll</option></Select></Field>
-        <Field label="Characters / line" name="width" hint="58 mm = 32, 80 mm = 42–48"><Input type="number" value={width} onChange={(e) => setWidth(e.target.value)} /></Field>
+        <Field label="Characters / line" name="width" hint={paper === "58" ? "58 mm: 24–42 (usually 32)" : "80 mm: 32–64 (usually 42 or 48)"}><Input type="number" value={width} onChange={(e) => setWidth(e.target.value)} /></Field>
       </div>
       <div className="flex flex-wrap gap-4">
         {!windows && <Checkbox label="Cash drawer connected" checked={cashDrawer} onChange={setCashDrawer} />}
         {kitchen && <Checkbox label="Print new tickets automatically" checked={autoPrint} onChange={setAutoPrint} />}
+        {kitchen && <Checkbox label="Large print on kitchen tickets (double size)" checked={kotDoubleSize} onChange={setKotDoubleSize} />}
         {receipts && <Checkbox label="Print the receipt automatically when the bill is paid" checked={autoReceipt} onChange={setAutoReceipt} />}
         <Checkbox label="Active" checked={active} onChange={setActive} />
       </div>

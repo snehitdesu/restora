@@ -234,11 +234,15 @@ export type KotData = {
 
 const channelLabel = (c: string) => c.replace(/_/g, " ").toUpperCase();
 
-/** Header shared by the ticket and its VOID slip: token, table / channel (double size), ticket and order reference. */
-function kotHeader(kot: KotData, width: number): Doc {
+/** Emphasised lines: double size (half the columns) when the printer prints double size, else normal size, bold. */
+const emphasis = (s: string, width: number, big: boolean, style: { bold?: boolean; center?: boolean } = {}) =>
+  big ? bigLines(s, width, style) : wrap(s, width).map((text) => ({ text, ...style }));
+
+/** Header shared by the ticket and its VOID slip: token, table / channel (emphasised), ticket and order reference. */
+function kotHeader(kot: KotData, width: number, big = true): Doc {
   return [
-    ...(kot.token ? bigLines(`TOKEN ${kotText(kot.token)}`, width, { bold: true, center: true }) : []),
-    ...bigLines(kot.table ? `Table ${kotText(kot.table)}` : channelLabel(kot.channel), width, { bold: true, center: true }),
+    ...(kot.token ? emphasis(`TOKEN ${kotText(kot.token)}`, width, big, { bold: true, center: true }) : []),
+    ...emphasis(kot.table ? `Table ${kotText(kot.table)}` : channelLabel(kot.channel), width, big, { bold: true, center: true }),
     { text: pad(`KOT ${kot.number}`, `#${kot.orderRef}`, width), bold: true },
     ...wrap(kotText(kot.station ?? "KITCHEN"), width).map((text) => ({ text, bold: true, center: true })),
   ];
@@ -250,14 +254,16 @@ function kotHeader(kot: KotData, width: number): Doc {
  * ("5 x Paneer Butter Masala", wrapped under the name); modifiers and notes are indented under their item; a rule
  * separates items; the footer counts lines and quantity so the pass can cross-check.
  */
-export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string }): Doc {
+export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string; doubleSize?: boolean }): Doc {
   const rule = "=".repeat(width);
   const thin = "-".repeat(width);
-  const half = Math.max(8, Math.floor(width / 2));
+  // V6 3c: the printer's profile decides double size (Printer.kotDoubleSize, default on); off, item lines use the full width.
+  const big = opts.doubleSize !== false;
+  const itemCols = big ? Math.max(8, Math.floor(width / 2)) : width;
   const round = kot.round && kot.round > 0 ? kot.round : null;
   const doc: Doc = [
-    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true, big: width >= 30 }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true }] : [])] : []),
-    ...kotHeader(kot, width),
+    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true, big: big && width >= 30 }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true }] : [])] : []),
+    ...kotHeader(kot, width, big),
     ...(round ? [{ text: round === 1 ? "NEW ORDER" : `ADD-ON: ROUND ${round}`, bold: true, center: true }] : []),
     ...(round && round > 1 && kot.earlierKots?.length ? wrap(`Earlier KOT: ${kot.earlierKots.join(", ")}`, width).map((text) => ({ text, center: true })) : []),
     { text: `Sent ${kot.createdAt}` },
@@ -268,7 +274,7 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; r
     if (i > 0) doc.push({ text: thin });
     const q = String(it.qty);
     qtyTotal += Number(q);
-    for (const text of hanging(`${q} x `, it.name, half)) doc.push({ text, bold: true, big: true });
+    for (const text of hanging(`${q} x `, it.name, itemCols)) doc.push({ text, bold: true, ...(big ? { big: true } : {}) });
     for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
     if (it.notes) for (const text of wrap(`    NOTE: ${kotText(it.notes)}`, width)) doc.push({ text, bold: true });
   });
@@ -281,32 +287,39 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; r
  * The VOID slip for a ticket that was cancelled after it reached the kitchen printer (V6 3b, KOT-D3): the same header,
  * the voided lines with their quantities, and "DO NOT PREPARE". Printed once per printer (printing.ts printKotVoids).
  */
-export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: string }): Doc {
+export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: string; doubleSize?: boolean }): Doc {
   const rule = "=".repeat(width);
-  const half = Math.max(8, Math.floor(width / 2));
+  const big = opts.doubleSize !== false;
+  const itemCols = big ? Math.max(8, Math.floor(width / 2)) : width;
   const doc: Doc = [
-    ...bigLines("*** VOID ***", width, { bold: true, center: true }),
-    ...kotHeader(kot, width),
+    ...emphasis("*** VOID ***", width, big, { bold: true, center: true }),
+    ...kotHeader(kot, width, big),
     { text: `Cancelled ${opts.cancelledAt}`, bold: true },
     { text: `Ticket sent ${kot.createdAt}` },
     { text: rule },
   ];
   for (const it of kot.items) {
-    for (const text of hanging(`VOID ${String(it.qty)} x `, it.name, half)) doc.push({ text, bold: true, big: true });
+    for (const text of hanging(`VOID ${String(it.qty)} x `, it.name, itemCols)) doc.push({ text, bold: true, ...(big ? { big: true } : {}) });
     for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text });
   }
   doc.push({ text: rule });
-  doc.push(...bigLines("DO NOT PREPARE", width, { bold: true, center: true }));
+  doc.push(...emphasis("DO NOT PREPARE", width, big, { bold: true, center: true }));
   return doc;
 }
 
+/**
+ * The printer test page, laid out for the printer's own width (V6 3c): a long printer name and the closing sentence
+ * wrap instead of running off a 58 mm roll; the digit ruler is exactly one line, so a cut-off ruler shows a width
+ * configured wider than the paper.
+ */
 export function testDoc(printerName: string, width: number, at: string): Doc {
   return [
-    { text: "RESTORA printer test", bold: true, center: true },
-    { text: ascii(printerName), center: true },
-    { text: at, center: true },
+    ...centered("RESTORA printer test", width).map((l) => ({ ...l, bold: true })),
+    ...centered(printerName, width),
+    ...centered(at, width),
     { text: "-".repeat(width) },
     { text: "0123456789".repeat(Math.ceil(width / 10)).slice(0, width) },
-    { text: "If you can read this, printing works.", center: true },
+    ...centered(`${width} characters per line`, width),
+    ...centered("If you can read this, printing works.", width),
   ];
 }

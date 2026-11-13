@@ -34,6 +34,7 @@ import { getOrderBill, getPaymentAck, orderRef } from "@/server/services/bill";
 import { bytes, kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
 import { groupKotLines } from "@/domain/kotPrint";
 import { docToHtml } from "@/integrations/printer/html";
+import { paperForChars, printerProfile, widthProblem } from "@/integrations/printer/profile";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
 import { systemContext } from "@/server/auth/context";
 import { log } from "@/server/observability/log";
@@ -74,6 +75,8 @@ const printerSchema = z
     cashDrawer: z.boolean().default(false),
     autoPrint: z.boolean().default(true),
     autoReceipt: z.boolean().default(false),
+    /** KOT / BOTH: double-size kitchen tickets (V6 3c; customer documents ignore it). */
+    kotDoubleSize: z.boolean().default(true),
     active: z.boolean().default(true),
   })
   .strict();
@@ -83,7 +86,7 @@ type PrinterRow = Awaited<ReturnType<PrismaClient["printer"]["findUniqueOrThrow"
 
 const view = (p: PrinterRow) => ({
   id: p.id, outletId: p.outletId, name: p.name, role: p.role, station: p.station, transport: p.transport, host: p.host, port: p.port,
-  windowsPrinterName: p.windowsPrinterName, width: p.width, paperWidthMm: p.paperWidthMm,
+  windowsPrinterName: p.windowsPrinterName, width: p.width, paperWidthMm: p.paperWidthMm, kotDoubleSize: p.kotDoubleSize,
   cashDrawer: p.cashDrawer, autoPrint: p.autoPrint, autoReceipt: p.autoReceipt, active: p.active, lastStatus: p.lastStatus, lastError: p.lastError, lastSeenAt: p.lastSeenAt,
   /** MOCK for SIMULATED printers: nothing reaches paper. */
   mode: p.transport === "SIMULATED" ? "MOCK" : "LIVE",
@@ -102,8 +105,11 @@ function validateTransport(d: { transport?: string; host?: string | null; port?:
   }
 }
 
-/** Paper width implied by characters per line when none is given (32 characters = a 58 mm roll). */
-const paperFor = (width: number) => (width <= 32 ? 58 : 80);
+/** The roll must carry the characters per line (integrations/printer/profile.ts CHARS_RANGE; V6 3c). */
+function validateProfile(paperWidthMm: number, width: number) {
+  const problem = widthProblem(paperWidthMm, width);
+  if (problem) throw new ValidationError(problem, { fieldErrors: { width: [problem] } });
+}
 
 async function loadPrinter(db: PrismaClient, ctx: AccessContext, printerId: string) {
   const p = await db.printer.findUnique({ where: { id: printerId } });
@@ -126,12 +132,15 @@ export async function createPrinter(ctx: AccessContext, input: z.input<typeof pr
   await assertOutletInOrg(db, ctx, d.outletId);
   assertCan(ctx, "outlet.manage", d.outletId);
   validateTransport(d);
+  // A missing paper width is implied by the characters per line (32 or fewer = a 58 mm roll).
+  const paperWidthMm = d.paperWidthMm ?? paperForChars(d.width);
+  validateProfile(paperWidthMm, d.width);
   return db.$transaction(async (tx) => {
     if (await tx.printer.findUnique({ where: { outletId_name: { outletId: d.outletId, name: d.name } } })) throw new ValidationError(`A printer named "${d.name}" already exists at this outlet`);
     const p = await tx.printer.create({
       data: {
         organizationId: ctx.organizationId, ...d, station: d.station ?? null, host: d.transport === "NETWORK_ESCPOS" ? d.host : null,
-        windowsPrinterName: d.transport === "WINDOWS" ? d.windowsPrinterName : null, paperWidthMm: d.paperWidthMm ?? paperFor(d.width),
+        windowsPrinterName: d.transport === "WINDOWS" ? d.windowsPrinterName : null, paperWidthMm,
       },
     });
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Printer", entityId: p.id, outletId: p.outletId, after: view(p) });
@@ -148,6 +157,8 @@ export async function updatePrinter(ctx: AccessContext, printerId: string, input
     windowsPrinterName: d.windowsPrinterName !== undefined ? d.windowsPrinterName : before.windowsPrinterName, cashDrawer: d.cashDrawer ?? before.cashDrawer,
   };
   validateTransport(merged);
+  // Only a change of roll or characters is checked: a printer saved before V6 3c keeps working until it is edited.
+  if (d.width !== undefined || d.paperWidthMm !== undefined) validateProfile(d.paperWidthMm ?? before.paperWidthMm, d.width ?? before.width);
   return db.$transaction(async (tx) => {
     const p = await tx.printer.update({
       where: { id: printerId },
@@ -205,8 +216,9 @@ async function runJob(db: PrismaClient, ctx: AccessContext, j: JobInput) {
 }
 
 /** The page a Windows printer receives: the same lines as the ESC/POS ticket, sized for the printer's roll. */
-function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width">, doc: Doc, kind: string) {
-  return docToHtml(doc, { paperWidthMm: printer.paperWidthMm, chars: printer.width, title: `RESTORA ${kind.toLowerCase()}` });
+function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width" | "kotDoubleSize">, doc: Doc, kind: string) {
+  const profile = printerProfile(printer);
+  return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: profile.chars, title: `RESTORA ${kind.toLowerCase()}` });
 }
 
 async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; attempts: number; kind: string; outletId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null }, printer: PrinterRow, data: Buffer) {
@@ -306,7 +318,9 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
     .filter((i) => opts.voided || i.status !== "CANCELLED")
     .sort((a, b) => (a.orderItem?.createdAt?.getTime() ?? 0) - (b.orderItem?.createdAt?.getTime() ?? 0));
   const data: KotData = {
-    number: kot.number, token: kot.order.token, station: kot.station?.name ?? null, table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: timeLabel(kot.createdAt, tz),
+    // KOT-D6 (V6 3c): the station the send used, also without KitchenStation records, so a BAR ticket says BAR and
+    // reaches the BAR printer (kotPrinters) instead of printing as KITCHEN on the station-less printers only.
+    number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: timeLabel(kot.createdAt, tz),
     round: kot.round ?? before.length + 1,
     earlierKots: before.map((k) => k.number).sort((a, b) => a - b),
     items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null }))),
@@ -329,7 +343,7 @@ export async function printKot(ctx: AccessContext, kotId: string, input: z.input
     const first = `kot:${kot.id}:${printer.id}`;
     const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
     const reprint = d.reprint && Boolean(original);
-    const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc: kotDoc(data, printer.width, { reprint, reprintedAt: reprint ? timeLabel(new Date(), timezone) : undefined }), sourceType: "Kot", sourceId: kot.id, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
+    const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc: kotDoc(data, printer.width, { reprint, reprintedAt: reprint ? timeLabel(new Date(), timezone) : undefined, doubleSize: printer.kotDoubleSize }), sourceType: "Kot", sourceId: kot.id, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
     jobs.push({ ...jobView(r.job), duplicate: r.duplicate });
   }
   return jobs;
@@ -342,11 +356,9 @@ export async function printKot(ctx: AccessContext, kotId: string, input: z.input
  */
 export async function autoPrintKots(ctx: AccessContext, orderId: string, db: PrismaClient = prisma): Promise<number> {
   try {
-    const kots = await db.kot.findMany({ where: { orderId, organizationId: ctx.organizationId, status: { not: "CANCELLED" } }, select: { id: true, outletId: true, station: { select: { name: true } } } });
+    const kots = await db.kot.findMany({ where: { orderId, organizationId: ctx.organizationId, status: { not: "CANCELLED" } }, select: { id: true, outletId: true } });
     let printed = 0;
     for (const k of kots) {
-      const printers = await kotPrinters(db, ctx, k.outletId, k.station?.name ?? null, true);
-      if (!printers.length) continue;
       let data: KotData;
       try {
         data = (await kotData(db, ctx, k.id)).data;
@@ -355,8 +367,10 @@ export async function autoPrintKots(ctx: AccessContext, orderId: string, db: Pri
         log.warn("KOT skipped by auto-print", { event: "print_skipped", kotId: k.id, error: e });
         continue;
       }
+      // Routed by the station the ticket prints (KOT-D6): the station record, else the lines' station.
+      const printers = await kotPrinters(db, ctx, k.outletId, data.station, true);
       for (const printer of printers) {
-        const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kot:${k.id}:${printer.id}`, doc: kotDoc(data, printer.width, {}), sourceType: "Kot", sourceId: k.id });
+        const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kot:${k.id}:${printer.id}`, doc: kotDoc(data, printer.width, { doubleSize: printer.kotDoubleSize }), sourceType: "Kot", sourceId: k.id });
         if (!r.duplicate) printed++;
       }
     }
@@ -365,6 +379,11 @@ export async function autoPrintKots(ctx: AccessContext, orderId: string, db: Pri
     log.error("auto KOT print failed", { event: "print_failed", orderId, error: e });
     return 0;
   }
+}
+
+/** The station a ticket's lines were sent to (createKOTsForOrder splits a send by OrderItem.station). */
+function lineStation(k: { items: Array<{ orderItem: { station: string } | null }> }): string | null {
+  return k.items.find((i) => i.orderItem)?.orderItem?.station ?? null;
 }
 
 /** First-print jobs that reached the printer (a VOID slip is due) vs. ones that never printed (stopped instead). */
@@ -395,7 +414,7 @@ export async function printKotVoids(ctx: AccessContext, orderId: string, db: Pri
       for (const printerId of new Set(reached.map((j) => j.printerId))) {
         const printer = await db.printer.findUnique({ where: { id: printerId } });
         if (!printer || printer.organizationId !== ctx.organizationId || !printer.active) continue;
-        const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kotvoid:${k.id}:${printerId}`, doc: kotVoidDoc(v.data, printer.width, { cancelledAt: timeLabel(v.kot.updatedAt, v.timezone) }), sourceType: "KotVoid", sourceId: k.id, reason: "Ticket cancelled" });
+        const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kotvoid:${k.id}:${printerId}`, doc: kotVoidDoc(v.data, printer.width, { cancelledAt: timeLabel(v.kot.updatedAt, v.timezone), doubleSize: printer.kotDoubleSize }), sourceType: "KotVoid", sourceId: k.id, reason: "Ticket cancelled" });
         if (!r.duplicate) printed++;
       }
     }
@@ -442,10 +461,10 @@ async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: st
   }
   if (job.kind === "KOT" && job.sourceType === "KotVoid" && job.sourceId) {
     const v = await kotData(db, ctx, job.sourceId, { voided: true });
-    return kotVoidDoc(v.data, job.printer.width, { cancelledAt: timeLabel(v.kot.updatedAt, v.timezone) });
+    return kotVoidDoc(v.data, job.printer.width, { cancelledAt: timeLabel(v.kot.updatedAt, v.timezone), doubleSize: job.printer.kotDoubleSize });
   }
   // A cancelled ticket refuses (kotData): a retry never sends a cancelled dish to the kitchen.
-  if (job.kind === "KOT" && job.sourceId) return kotDoc((await kotData(db, ctx, job.sourceId)).data, job.printer.width, { reprint: Boolean(job.reprintOfId) });
+  if (job.kind === "KOT" && job.sourceId) return kotDoc((await kotData(db, ctx, job.sourceId)).data, job.printer.width, { reprint: Boolean(job.reprintOfId), doubleSize: job.printer.kotDoubleSize });
   if (job.kind === "TEST") return testDoc(job.printer.name, job.printer.width, new Date().toISOString());
   return [];
 }

@@ -2649,6 +2649,9 @@ model Printer {
   windowsPrinterName String?
   /// Paper roll width in mm: 58 | 80.
   paperWidthMm   Int       @default(80)
+  /// KOT / BOTH printers: kitchen tickets print item lines, table and token in double size (half the columns). Off for
+  /// a narrow roll where double size leaves too few characters per line. Customer documents ignore it (V6 3c).
+  kotDoubleSize  Boolean   @default(true)
   /// RECEIPT / BOTH printers: print the receipt automatically once the order is fully paid (opt-in; `autoPrint`
   /// is the kitchen-ticket switch and was always on for receipt printers, where it did nothing).
   autoReceipt    Boolean   @default(false)

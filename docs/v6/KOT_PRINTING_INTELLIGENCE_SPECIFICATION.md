@@ -167,9 +167,30 @@ A printer configured for station `BAR` therefore never receives those tickets. 3
 
 ## 8. Printer-aware architecture, 58 mm and 80 mm (work item 3c, approved 2026-11-13)
 
-Separate commit after 3b. Recorded only; not started.
+Separate commit after 3b. **IMPLEMENTED 2026-11-14** (verification and commit: `RESTORA_V6_EXECUTION_TRACKER.md`).
 
-**What exists.**
+**What was built (2026-11-14).**
+- `src/integrations/printer/profile.ts`: the printer profile (`printerProfile`: roll, characters per line, printable
+  width, KOT double size) and the roll / characters rule `widthProblem` (58 mm: 24–42, usually 32; 80 mm: 32–64,
+  usually 42 or 48). Printer create refuses a combination the roll cannot carry; update checks it only when the roll or
+  the characters change, so a printer saved earlier keeps printing until it is edited.
+- `Printer.kotDoubleSize` (migration `20261114140000_printer_profile`, default on, so existing printers print exactly as
+  before): kitchen tickets and VOID slips print item lines, token and table double size, or (off) normal size and bold
+  across the full width. The printer dialog has a "Large print on kitchen tickets (double size)" switch and a
+  per-roll characters hint. Customer documents ignore the setting.
+- Every document is rendered with the width of the printer it goes to (receipt, bill, payment acknowledgment, KOT,
+  VOID, test page; ESC/POS bytes and the Windows page from the same `Doc`); the Windows page is sized from the profile.
+- The test page wraps a long printer name and its closing sentence (they ran past a 58 mm roll) and states its
+  characters per line under the digit ruler.
+- **KOT-D6 fixed:** a ticket's station is its `KitchenStation` record or, without one, the station its lines were sent
+  to; the label and the routing (`kotPrinters`) use it, so a BAR ticket says BAR and reaches the BAR printer.
+- Receipts and bills: unchanged (golden SHA-256 at 32 / 42 / 48 still match). No new package; no code-page selection.
+- Tests: `tests/integrations/printer-profile.test.ts` (12: rule, profile, every document kind fits at 32 / 42 / 48,
+  double size on / off, Windows page sizing) and `tests/db/printer-profile.test.ts` (6: one ticket to a 58 mm and an
+  80 mm printer, double size off, KOT-D6 routing, validation, a pre-3c printer, Windows page of a 58 mm printer).
+- Physical print on both rolls: **not done** (no hardware; L7 in increment 17).
+
+**What existed before 3c.**
 - `Printer` has `width` (characters per line, 24–64, default 42) and `paperWidthMm`. A missing paper width is inferred from the characters (≤ 32 means 58 mm).
 - `escpos.ts` (`receiptDoc`, `paymentAckDoc`, `kotDoc`, `testDoc`) takes the width.
 - `html.ts` sizes the Windows page from the paper width (printable 48 / 72 mm; Font A 32 / 48 characters).
