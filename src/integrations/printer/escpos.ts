@@ -32,19 +32,38 @@ const pad = (left: string, right: string, width: number) => {
   if (l.length + r.length + 1 > width) return `${l.slice(0, Math.max(0, width - r.length - 1))} ${r}`;
   return l + " ".repeat(width - l.length - r.length) + r;
 };
+/** Word-wrap to `width` columns, keeping the text's leading indent on every line ("   + Extra cheese"). */
 const wrap = (s: string, width: number) => {
-  const words = ascii(s).split(/\s+/);
+  const text = ascii(s);
+  const indent = /^ */.exec(text)![0].slice(0, Math.max(0, width - 8));
+  const room = width - indent.length;
+  const words = text.trim().split(/\s+/).filter(Boolean);
   const out: string[] = [];
   let line = "";
   for (const w of words) {
-    if ((line + " " + w).trim().length > width) {
-      if (line) out.push(line);
-      line = w.slice(0, width);
+    if ((line + " " + w).trim().length > room) {
+      if (line) out.push(indent + line);
+      line = w.slice(0, room);
     } else line = (line + " " + w).trim();
   }
-  if (line) out.push(line);
+  if (line) out.push(indent + line);
   return out;
 };
+
+/**
+ * Lines of double-size text (ESC/POS GS ! 0x11: each character twice as wide) take half the columns, so a long name is
+ * wrapped at width / 2 instead of being broken mid-word by the printer (or running past the edge of a Windows page).
+ */
+const bigLines = (s: string, width: number, style: { bold?: boolean; center?: boolean } = {}) =>
+  wrap(s, Math.max(1, Math.floor(width / 2))).map((text) => ({ text, big: true, ...style }));
+/** A label and its amount: a label too long for one line wraps (never cut off), the amount ends the last line. */
+const amountLines = (label: string, amount: string, width: number) => {
+  const lines = wrap(label, width);
+  const last = lines.pop() ?? "";
+  const tail = ascii(last).length + ascii(amount).length + 1 <= width ? [pad(last, amount, width)] : [last, pad("", amount, width)];
+  return [...lines, ...tail].map((text) => ({ text }));
+};
+const centered = (s: string, width: number) => wrap(s, width).map((text) => ({ text, center: true }));
 
 /** A document is a list of text lines with optional styling; `bytes()` turns it into ESC/POS. */
 export type Doc = Array<{ text?: string; bold?: boolean; center?: boolean; big?: boolean; raw?: readonly number[] }>;
@@ -75,8 +94,8 @@ const rs = (v: string | number) => `Rs.${Number(v).toFixed(2)}`;
 export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean; timeLabel: string }): Doc {
   const rule = "-".repeat(width);
   const doc: Doc = [
-    { text: bill.restaurant.name, bold: true, center: true, big: true },
-    { text: bill.restaurant.outletName, center: true },
+    ...bigLines(bill.restaurant.name, width, { bold: true, center: true }),
+    ...centered(bill.restaurant.outletName, width),
     ...(bill.restaurant.address ? wrap(bill.restaurant.address, width).map((t) => ({ text: t, center: true })) : []),
     ...(bill.restaurant.phone ? [{ text: `Ph ${bill.restaurant.phone}`, center: true }] : []),
     ...(bill.invoice?.sellerGstin ? [{ text: `GSTIN ${bill.invoice.sellerGstin}`, center: true }] : []),
@@ -88,8 +107,8 @@ export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean;
     { text: rule },
   ];
   for (const l of bill.lines) {
-    doc.push({ text: pad(`${Number(l.qty)} x ${l.name}`, rs(l.lineTotal), width) });
-    for (const m of l.modifiers) doc.push({ text: `   + ${m.name}` });
+    doc.push(...amountLines(`${Number(l.qty)} x ${l.name}`, rs(l.lineTotal), width));
+    for (const m of l.modifiers) for (const t of wrap(`   + ${m.name}`, width)) doc.push({ text: t });
     if (l.notes) for (const t of wrap(`   "${l.notes}"`, width)) doc.push({ text: t });
   }
   doc.push({ text: rule }, { text: pad("Subtotal", rs(bill.subtotal), width) });
@@ -121,8 +140,8 @@ export function paymentAckDoc(ack: PaymentAck, width: number, opts: { reprint?: 
   const rule = "-".repeat(width);
   const p = ack.payment;
   const doc: Doc = [
-    { text: ack.restaurant.name, bold: true, center: true, big: true },
-    { text: ack.restaurant.outletName, center: true },
+    ...bigLines(ack.restaurant.name, width, { bold: true, center: true }),
+    ...centered(ack.restaurant.outletName, width),
     { text: rule },
     { text: "PAYMENT ACKNOWLEDGMENT", bold: true, center: true },
     { text: "Not a tax invoice", center: true },
@@ -161,8 +180,8 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean })
     { text: rule },
   ];
   for (const it of kot.items) {
-    doc.push({ text: `${Number(it.qty)} x ${it.name}`, bold: true, big: true });
-    for (const m of it.modifiers) doc.push({ text: `  + ${m}` });
+    doc.push(...bigLines(`${Number(it.qty)} x ${it.name}`, width, { bold: true }));
+    for (const m of it.modifiers) for (const t of wrap(`  + ${m}`, width)) doc.push({ text: t });
     if (it.notes) for (const t of wrap(`  NOTE: ${it.notes}`, width)) doc.push({ text: t, bold: true });
   }
   doc.push({ text: rule });

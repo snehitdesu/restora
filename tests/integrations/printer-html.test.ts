@@ -25,9 +25,9 @@ describe("ticket page for a Windows printer", () => {
     const html = docToHtml(doc, { paperWidthMm: 58, chars: 32, title: "KOT" });
     expect(html).toContain("width:48mm");
     expect(fontMm(html) * 0.6 * 32).toBeCloseTo(PRINTABLE_MM[58], 2);
-    // Normal-size lines are laid out to the column count; double-size item lines are wrapped by the page (as an
-    // ESC/POS printer wraps them), never cut off.
-    for (const l of doc.filter((l) => !l.raw && !l.big)) expect((l.text ?? "").length).toBeLessThanOrEqual(32);
+    // Every line is laid out to the column count; double-size lines take two columns per character, so they are
+    // word-wrapped at half the columns, never cut off. The page still wraps anything longer.
+    for (const l of doc.filter((l) => !l.raw)) expect((l.text ?? "").length * (l.big ? 2 : 1)).toBeLessThanOrEqual(32);
     expect(html).toMatch(/\.l\{white-space:pre-wrap;overflow-wrap:anywhere\}/);
     expect(plain(doc)).toContain("NOTE: allergy: peanuts");
   });
@@ -36,7 +36,9 @@ describe("ticket page for a Windows printer", () => {
     const doc = kot(48);
     const html = docToHtml(doc, { paperWidthMm: 80, chars: 48, title: "KOT <7>" });
     expect(html).not.toContain("<extra crisp>");
-    expect(html).toContain("&lt;extra crisp&gt;");
+    // The double-size item line is word-wrapped at half the columns (escpos.ts bigLines): the name spans two lines.
+    expect(html).toContain("&lt;extra");
+    expect(html).toContain("crisp&gt;");
     expect(html).toContain("&amp;");
     expect(html).toContain("allergy: peanuts");
     expect(html).toContain("<title>KOT &lt;7&gt;</title>");

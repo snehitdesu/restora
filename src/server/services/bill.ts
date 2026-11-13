@@ -65,7 +65,7 @@ export type BillInvoice = {
 };
 
 /** TaxInvoice rows as loaded with their lines (services/invoicing.ts). */
-type InvoiceRow = { kind: string; number: string; issuedAt: Date; supplyType: string; sellerGstin: string | null; buyerGstin: string | null; buyerName: string | null; placeOfSupply: string | null; total: Decimalish; reason: string | null; lines: Array<{ ratePct: Decimalish; hsnSac: string | null; taxableValue: Decimalish; cgst: Decimalish; sgst: Decimalish; igst: Decimalish }> };
+type InvoiceRow = { kind: string; number: string; issuedAt: Date; supplyType: string; sellerName?: string; sellerAddress?: string | null; sellerGstin: string | null; buyerGstin: string | null; buyerName: string | null; placeOfSupply: string | null; total: Decimalish; reason: string | null; lines: Array<{ ratePct: Decimalish; hsnSac: string | null; taxableValue: Decimalish; cgst: Decimalish; sgst: Decimalish; igst: Decimalish }> };
 
 /** The relations buildBill needs (getOrder-shaped). */
 export type BillOrder = {
@@ -139,10 +139,13 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
     kind: order.status === "PAID" || order.status === "REFUNDED" ? "RECEIPT" : "BILL",
     billNo: inv?.number ?? order.invoiceNo ?? orderRef(order.id),
     orderId: order.id,
+    // An issued invoice is reproduced as issued: its seller name and address are the invoice's own snapshot
+    // (invoicing.ts), so a reprint after the restaurant changes its legal name or address still matches the GSTIN
+    // and the tax document that was handed over. Before an invoice exists the bill shows the current details.
     restaurant: {
-      name: venue.organization.legalName || venue.organization.name,
+      name: inv?.sellerName ?? (venue.organization.legalName || venue.organization.name),
       outletName: venue.outlet.name,
-      address: venue.outlet.address,
+      address: inv && inv.sellerName !== undefined ? (inv.sellerAddress ?? null) : venue.outlet.address,
       phone: venue.outlet.phone,
       timezone: venue.outlet.timezone,
       currency: venue.outlet.currency,
