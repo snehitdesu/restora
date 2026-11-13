@@ -25,3 +25,14 @@ While the browser run was in progress (no extra RAM used), drafted without runni
 
 **Next:** 3c implementation (KOT-D6 station routing, profile validation, per-printer KOT double size, test page wrap),
 then verification of 3c, 4 and 5.
+
+**02:10–04:35 Increments 3c, 4, 5, 6, 7 verified and committed.** Full SQLite suite (3,592 passed; 6 failures were all
+tests asserting the old behaviour, updated to assert 403 / the wrapped test page, then green), PostgreSQL 182 files
+(2,543 passed, 0 failed, migrate diff clean), production build, browser 159 passed + the new Owner-recovery spec 7/7
+after fixing its own setup. Commits `9d2fe33` (3c), `6bd7b96` (4), `6934bbf` (5), `60388e9` (6), `c8e0d6b` (7).
+While the runs were in progress: specs for increments 8 (`RECEIPT_TEMPLATE_SPECIFICATION.md`), 10
+(`FORECASTING_SPECIFICATION.md`) and 14 (`DURABLE_EXPORTS_AND_SCHEDULER.md`); the forecast model and tests; S3-compatible
+export storage with SigV4 (AWS's published example reproduced); the B-17 not-found state; growth reversal tests; the
+first readiness matrix. Increment 8 code is parked outside the tree until its schema lands.
+
+**Next:** increment 8 (schema, renderer, routes, editor), then 12, 13, 14 verification, 10 service, 9 reproduction.

@@ -39,11 +39,15 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | 1 | VERIFIED | `1a682d4` | `RESTORA_V6_EXECUTION_TRACKER.md` evidence log |
 | 2 | VERIFIED | `90eec0f` (docs for 3b/3c: `24659fe`) | SQLite full suite 3,532 passed; PostgreSQL 170 files (the one failure is the round-send test moved to increment 3); browser 159/159 |
 | 3 | VERIFIED | `42b810b` | KOT number outside the order transaction on PostgreSQL (dedicated 2-connection pool). PostgreSQL: 20/20 concurrent round-sends (was 19/20), 170 files 0 failed, schema diff clean; SQLite full suite 3,533 passed |
-| 3b | VERIFIED (L2 + L3; L7 paper pending hardware) | see tracker (feat(kot) 3b commit) | tsc 0; SQLite full suite 3,570 passed / 0 failed; PostgreSQL 172 files 2,473 passed / 0 failed, fresh migrate + `migrate diff` clean; production build + browser 159/159; receipts / bills / payment acknowledgments byte-identical (SHA-256 at 32/42/48) |
-| 3c | IN PROGRESS | — | Specified (`KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md` §8) |
-| 4–6 | NOT STARTED | — | — |
+| 3b | VERIFIED (L2 + L3; L7 paper pending hardware) | `8bb7e91` | tsc 0; SQLite full suite 3,570 passed / 0 failed; PostgreSQL 172 files 2,473 passed / 0 failed, fresh migrate + `migrate diff` clean; production build + browser 159/159; receipts / bills / payment acknowledgments byte-identical (SHA-256 at 32/42/48) |
+| 3c | VERIFIED (L2 + L3 + browser regression; L7 paper pending hardware) | `9d2fe33` | Printer profiles, `Printer.kotDoubleSize`, KOT-D6 routing; SQLite full suite + targeted 18; PostgreSQL 182 files 0 failed, migrate diff clean; browser 159 passed |
+| 4 | VERIFIED (L2 + L3) | `6bd7b96` | `scope.ts` truthful; static ratchet; cross-tenant record tests (20 HTTP attempts 404) on both databases. RLS: not in place (V6.1 decision) |
+| 5 | VERIFIED (L2 + L3 + L4) | `6934bbf` | Cashier 403 on 16 finance reads, till day completes; golden file reviewed; REFUND-001 / DEV-003 browser updated and passing |
+| 6 | VERIFIED (L2 + L4) for the engineering scope | `60388e9` | Concurrent first run → one Owner; OWNREC-001/002 browser 7/7. Hosted Owner bootstrap (B-01) remains the Owner's action |
+| 7 | VERIFIED (L2 + L3) | `c8e0d6b` | 8-till race, split-share race, remainder race; 4,500 seeded split cases; existing payment-balance / payment-hardening / split-billing on PostgreSQL |
 | 6b | Gate A DONE (assessment documents); gate B (Owner approval) PENDING; gate C NOT STARTED | — | Recommendation: **Partially adopt Better Auth** (`BETTER_AUTH_ARCHITECTURE_ASSESSMENT.md`), with open questions OQ-1..OQ-4 for gate B |
-| 7–18 | NOT STARTED | — | — |
+| 8, 9, 10, 12, 13, 14 | IN PROGRESS | — | See tracker and `RESTORA_V6_PRODUCTION_READINESS_MATRIX.md` |
+| 11, 15, 16, 17, 18 | NOT STARTED / IN PROGRESS | — | — |
 
 ## Commit policy
 
