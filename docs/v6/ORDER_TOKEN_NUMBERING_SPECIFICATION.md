@@ -48,14 +48,16 @@ notes keep their own rows in the same table (`invoicing.ts`):
 ## 3. Concurrency
 
 - **PostgreSQL:** one `INSERT … ON CONFLICT (outletId, fiscalYear, kind) DO UPDATE SET lastNumber = lastNumber + 1 RETURNING`.
-  Concurrent confirmations at one outlet queue on the row lock.
-  - New-order placement runs at READ COMMITTED (`orders.ts`, `NEW_ORDER_TX`): the second caller waits and gets the
-    next number.
-  - Under SERIALIZABLE (later rounds, `runInTx`), a concurrent increment is a serialization failure (P2034) that
-    `runInTx` retries. If the retries run out, it surfaces as a retryable 503. Measuring that retry behaviour and
-    hardening it is **increment 3**. Measured on PostgreSQL 16 on 2026-11-13: 1 of 20 concurrent round-sends at one
-    outlet ran out of retries (no duplicate or wrong number). Increment 3 takes KOT numbers outside the order
-    transaction; tokens stay transactional.
+  - **Tokens** run it in the caller's transaction. Concurrent confirmations at one outlet queue on the row lock: new-order
+    placement runs at READ COMMITTED (`orders.ts`, `NEW_ORDER_TX`), so the second caller waits and gets the next number.
+    Under SERIALIZABLE (firing a held bill, settlement without a KOT) a concurrent issue is a serialization failure that
+    `runInTx` retries. Tokens are gap-free: a rolled-back transaction takes its number with it.
+  - **KOT numbers** (increment 3) run it as one autocommit statement on a dedicated two-connection pool, outside the
+    caller's transaction. Measured before the change (2026-11-13, PostgreSQL 16): 1 of 20 concurrent round-sends at one
+    outlet ran out of retries on the counter row. Outside the transaction the statement only waits for the row lock
+    for one UPDATE and cannot cause a serialization failure. Trade-off: a rolled-back or retried transaction leaves a
+    gap in the KOT series (a kitchen reference, not a fiscal number); a number is still never handed out twice. A
+    dedicated pool, not the main one, because the caller holds a main-pool connection for its interactive transaction.
 - **SQLite (desktop):** writers are serialized (`runInTx` queue), so a plain upsert is atomic.
 - **Replaced:** the server-wide PostgreSQL sequence `kot_number_seq` (defect ACC-D3). It numbered every outlet of
   every restaurant from one series. It is left in place but unused, so the previous release still runs after a
@@ -105,7 +107,7 @@ because the previous release reads `MAX(number) + 1`.
 
 | File | Covers |
 |---|---|
-| `tests/db/order-token.test.ts` | Issue rule, rollback, idempotency, per-outlet / per-restaurant series, new business day, cancel, split, merge, prefix, 50-way concurrency, two restaurants in parallel, bill / KOT / guest / wire / search (with isolation) |
+| `tests/db/order-token.test.ts` | Issue rule, rollback, idempotency, per-outlet / per-restaurant series, new business day, cancel, split, merge, prefix, 50-way concurrency, 20 concurrent round-sends (increment 3: zero failures on PostgreSQL), rollback = no token gap / KOT gap on PostgreSQL only, two restaurants in parallel, bill / KOT / guest / wire / search (with isolation) |
 | `tests/db/token-business-day.test.ts` | Token date = finance business date at 00:00 / 01:30 / 03:59 / 04:00, midnight and 04:00 outlets |
 | `tests/acceptance/token-and-bill.test.ts` | TOK-01..TOK-07; TOK-08..TOK-10 replace TOK-GAP-1..3 |
 | `e2e/order-token.spec.ts` (TOKEN-001) | Browser, production build: send a takeaway order; the token in the toast, open orders, bill, KDS ticket (first line and accessible description) and Manager search |

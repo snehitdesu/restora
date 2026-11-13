@@ -147,12 +147,12 @@ opt-out with the invariant argument next to the code.
 
 | Transaction | Class | Why it is safe / required |
 |---|---|---|
-| **New-order placement** (`createOrder`, `placeOrder` incl. lines + KOTs, QR guest orders) | **READ COMMITTED** (Phase 9 change, PostgreSQL only) | Writes only new rows (invisible until commit) plus a blind last-writer-wins table status; reads only reference data it never writes (outlet, table, customer, menu prices/sold-out, stations) — a concurrent change to those is equivalent to it committing just after the order, which SERIALIZABLE also allows. Idempotency = unique `(organizationId, idempotencyKey)` index (loser gets P2002 → replays winner); KOT numbers = sequence. Tested: 10-way same-key race → exactly one order; 20-way burst → 0 failures. |
+| **New-order placement** (`createOrder`, `placeOrder` incl. lines + KOTs, QR guest orders) | **READ COMMITTED** (Phase 9 change, PostgreSQL only) | Writes only new rows (invisible until commit) plus a blind last-writer-wins table status; reads only reference data it never writes (outlet, table, customer, menu prices/sold-out, stations) — a concurrent change to those is equivalent to it committing just after the order, which SERIALIZABLE also allows. Idempotency = unique `(organizationId, idempotencyKey)` index (loser gets P2002 → replays winner); KOT numbers = per-outlet counter taken outside the transaction (`services/counters.ts`). Tested: 10-way same-key race → exactly one order; 20-way burst → 0 failures. |
 | Existing-order edits (add item, rounds, update/remove line, discount, submit, fire, request bill, cancel) | **SERIALIZABLE REQUIRED** + per-order in-process queue | Read-modify-write of lines/totals and status guards (lost-update protection). Tested: 8 concurrent rounds on one order lose nothing; benchmark `edit_same` 0 lost rounds at every N. |
 | Payment create / verify (settlement: PAID, invoice number, stock consumption, loyalty, table) | **SERIALIZABLE REQUIRED** + per-outlet queue | Overpayment cap, gap-free invoice counter row, exactly-once consumption (flag + unique ledger `sourceRef`), loyalty balance. |
 | Refund (+ credit note) | **SERIALIZABLE REQUIRED** + per-outlet queue | Refund cap, credit-note counter, order/loyalty reversal. |
 | Invoice numbering (`nextSeq`) | inside settlement / refund | counter row per (outlet, FY, kind): gap-free; queued per outlet. |
-| KOT numbering | sequence (non-transactional) | no predicate read; a rolled-back placement may leave a gap (KOT numbers are not fiscal documents). |
+| KOT numbering | per-outlet counter row (`InvoiceSequence` KOT / ALL), incremented by one autocommit statement on a dedicated 2-connection pool, outside the order transaction (V6 increment 3; `services/counters.ts`) | no predicate read and no row in the caller's SERIALIZABLE snapshot, so concurrent round-sends cannot conflict on it; a rolled-back or retried transaction may leave a gap (KOT numbers are not fiscal documents). Replaces the server-wide `kot_number_seq`, which numbered every tenant from one series (ACC-D3). Customer tokens use the same table but stay inside the transaction (gap-free) |
 | KDS status | SERIALIZABLE | state machine on one row. |
 | Stock issue / transfer / wastage / count / adjustment / production | **SERIALIZABLE REQUIRED** | stock-sufficiency check (`assertAvailable`) is read-then-write. |
 | GRN / opening stock (weighted-average cost) | **SERIALIZABLE REQUIRED** | `OutletMaterialCost` read-modify-write. |
@@ -183,7 +183,7 @@ counted in `restora_keyed_lock_waits_total`. A waiter gives up after 15 s with
 A serialization failure (40001) or deadlock (40P01) is retried by `runInTx` and
 becomes 503 Busy when retries run out, however Prisma reports it: P2034 from its
 own queries, or **P2010 with the SQLSTATE in the message from a raw query** (the
-KOT-number `nextval()` runs inside order transactions). Before Phase 9 the raw
+e.g. the counter upserts of `services/counters.ts`). Before Phase 9 the raw
 form was not recognised: it would have skipped the retry and surfaced as a 500
 (`src/server/db/conflict.ts`, `tests/db/conflict-classification.test.ts`).
 
@@ -415,6 +415,6 @@ committed before the failure. Follow §8.3; then enter the paper bills.
 - Settlement throughput is serial per outlet (by design, ~4.5–5/s measured).
 - Residual SSI false positives on concurrent rounds of different orders at
   ≥ 10 simultaneous rounds per outlet (client auto-retries keyed requests).
-- KOT numbers may have gaps after a rolled-back placement (PostgreSQL sequence).
+- KOT numbers may have gaps after a rolled-back or retried transaction (PostgreSQL: the per-outlet counter is taken outside the transaction). Customer tokens are gap-free.
 - PITR depends on the operator enabling WAL archiving (self-hosted) or the
   provider's PITR (managed); the app cannot verify it.

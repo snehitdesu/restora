@@ -29,6 +29,7 @@ import { universalSearch } from "@/server/services/search";
 import { outletBusinessDay } from "@/server/services/businessDay";
 import { num } from "@/domain/money";
 import { formatToken, parseTokenQuery, withToken } from "@/domain/token";
+import { createKOTsForOrder } from "@/server/services/kot";
 
 const onPostgres = /^postgres(ql)?:/.test(process.env.DATABASE_URL ?? "");
 const RUN = Date.now().toString(36);
@@ -210,6 +211,38 @@ describe("concurrency", () => {
     expect(tokens).toEqual(Array.from({ length: ok.length }, (_, i) => i + 1));
     const kots = rows.flatMap((r) => r.kots.map((k) => k.number)).sort((a, b) => a - b);
     expect(kots).toEqual(Array.from({ length: ok.length }, (_, i) => i + 1));
+  });
+
+  it("20 concurrent later rounds (SERIALIZABLE path) at one outlet: all succeed on PostgreSQL, distinct KOT numbers, tokens unchanged", async () => {
+    // Round sends run SERIALIZABLE. Increment 3: on PostgreSQL the KOT number is taken outside that transaction
+    // (counters.ts), so concurrent round-sends no longer conflict on the outlet's counter row. Before it, 1 of 20 ran out
+    // of retries (2026-11-13).
+    const at = await outlet(orgA);
+    const orders: Placed[] = [];
+    for (let i = 0; i < 20; i++) orders.push(await send(orgA, at, dishA));
+    const before = await Promise.all(orders.map((o) => tokenOf(o.id)));
+    const res = await Promise.allSettled(orders.map((o) => addOrderRound(ctxFor(orgA, at), o.id, { items: [{ menuItemId: dishA, qty: 1 }] })));
+    const failed = res.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    for (const f of failed) expect(["P2034", "P2010"]).toContain((f.reason as { code?: string })?.code); // retryable 503 only
+    if (onPostgres) expect(failed).toHaveLength(0);
+    const kots = (await prisma.kot.findMany({ where: { outletId: at }, select: { number: true } })).map((k) => k.number).sort((a, b) => a - b);
+    expect(kots).toHaveLength(20 + 20 - failed.length);
+    expect(new Set(kots).size).toBe(kots.length); // never handed out twice
+    // SQLite: gap-free. PostgreSQL: a round retried for another reason (an SSI false positive) may leave a KOT gap by design.
+    if (!onPostgres) expect(kots).toEqual(Array.from({ length: kots.length }, (_, i) => i + 1));
+    expect(await Promise.all(orders.map((o) => tokenOf(o.id)))).toEqual(before);
+  });
+
+  it("a kitchen send that rolls back: the token is not consumed on either database; the KOT number is a gap on PostgreSQL only", async () => {
+    const at = await outlet(orgA);
+    await send(orgA, at, dishA); // token 1, KOT 1
+    const o = await placeOrder(ctxFor(orgA, at), { outletId: at, channel: "TAKEAWAY", items: [{ menuItemId: dishA, qty: 1 }] } as Parameters<typeof placeOrder>[1]);
+    await expect(runInTx(prisma, async (tx) => { await createKOTsForOrder(tx, ctxFor(orgA, at), o.id); throw new Error("printer exploded"); })).rejects.toThrow("printer exploded");
+    expect((await tokenOf(o.id)).tokenNo).toBeNull();
+    expect(await prisma.kot.count({ where: { orderId: o.id } })).toBe(0);
+    const next = await send(orgA, at, dishA);
+    expect((await tokenOf(next.id)).tokenNo).toBe(2); // tokens: gap-free
+    expect((await prisma.kot.findFirstOrThrow({ where: { orderId: next.id } })).number).toBe(onPostgres ? 3 : 2);
   });
 
   it("two restaurants confirming in parallel keep independent series", async () => {

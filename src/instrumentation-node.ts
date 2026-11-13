@@ -45,7 +45,10 @@ export async function registerNode(): Promise<void> {
   startWorker(); // registers its own shutdown task first
   onShutdown("post-commit-side-effects", settleAfterCommit);
   onShutdown("export-runner", () => getBackgroundExportRunner().idle());
-  onShutdown("database", () => prisma.$disconnect());
+  onShutdown("database", async () => {
+    const { disconnectCounterDb } = await import("@/server/services/counters");
+    await Promise.all([prisma.$disconnect(), disconnectCounterDb()]);
+  });
 
   if (process.env.AHAROS_DESKTOP === "1") {
     const { isFeatureEnabled } = await import("@/server/config/edition");

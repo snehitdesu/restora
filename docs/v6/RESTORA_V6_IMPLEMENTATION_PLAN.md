@@ -36,8 +36,8 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | # | Status | Commit | Evidence |
 |---|---|---|---|
 | 1 | VERIFIED | `1a682d4` | `RESTORA_V6_EXECUTION_TRACKER.md` evidence log |
-| 2 | VERIFIED | `feat(token)` commit after `1a682d4` (hash recorded with increment 3) | SQLite full suite 3,532 passed; PostgreSQL 170 files (the one failure is the round-send test moved to increment 3); browser 159/159 |
-| 3 | IN PROGRESS | — | Owner decision 2026-11-13: KOT number outside the order transaction on PostgreSQL |
+| 2 | VERIFIED | `90eec0f` (docs for 3b/3c: `24659fe`) | SQLite full suite 3,532 passed; PostgreSQL 170 files (the one failure is the round-send test moved to increment 3); browser 159/159 |
+| 3 | VERIFIED | `fix(kot)` commit after `90eec0f` (hash recorded with the next increment) | KOT number outside the order transaction on PostgreSQL (dedicated 2-connection pool). PostgreSQL: 20/20 concurrent round-sends (was 19/20), 170 files 0 failed, schema diff clean; SQLite full suite 3,533 passed |
 | 3b, 3c | NOT STARTED | — | Specified (`KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md`) |
 | 4–18 | NOT STARTED | — | — |
 
