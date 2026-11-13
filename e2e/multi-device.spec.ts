@@ -178,9 +178,10 @@ test.describe.serial("one restaurant on many devices", () => {
       expect(r.status).toBe(200);
       expect(JSON.stringify(r.body!.data)).toContain(pay.body!.data.id);
     }
-    // The same role limits apply on every device: a cashier (who holds finance.view at the counter) still has no
-    // staff administration and no audit log, on the phone or the tablet.
+    // The same role limits apply on every device: a cashier has no staff administration, no audit log and (V6 B-11) no
+    // finance reads, on the phone or the tablet.
     for (const d of [staffPhone, staffTablet]) {
+      expect((await apiCall(d.page.request, "GET", `/api/finance/payments?outletId=${outlet.id}&take=5`)).status).toBe(403);
       expect((await apiCall(d.page.request, "GET", "/api/staff/invite-options")).status).toBe(403);
       expect((await apiCall(d.page.request, "GET", "/api/audit?take=5")).status).toBe(403);
     }

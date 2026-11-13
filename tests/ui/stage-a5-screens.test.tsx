@@ -110,7 +110,9 @@ describe("navigation matches what each person can open", () => {
 
   it("Reports only for someone who can open a report; Segments only for the Owner; customer lookup for counter staff", () => {
     expect(nav("CAPTAIN").has("/reports")).toBe(false); // customer.view opens no report
-    for (const p of ["OWNER", "MANAGER_ONE_OUTLET", "CASHIER", "ACCOUNTANT", "STORE"] as const) expect(nav(p).has("/reports"), p).toBe(true);
+    for (const p of ["OWNER", "MANAGER_ONE_OUTLET", "ACCOUNTANT", "STORE"] as const) expect(nav(p).has("/reports"), p).toBe(true);
+    // V6 B-11: the cashier's only report access came from finance.view, which the till no longer holds.
+    expect(nav("CASHIER").has("/reports")).toBe(false);
     for (const p of ALL) expect(nav(p).has("/customers/segments"), p).toBe(p === "OWNER");
     for (const p of ["MANAGER_ONE_OUTLET", "CASHIER", "CAPTAIN"] as const) expect(nav(p).has("/customers"), p).toBe(true);
     expect(NAV_ITEMS.find((i) => i.href === "/reports")!.anyOf).not.toContain("customer.view");

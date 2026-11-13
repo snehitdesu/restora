@@ -231,7 +231,9 @@ describe("closing the day", () => {
 
 describe("access", () => {
   it("finance.view reads, finance.reconcile writes; the kitchen, another outlet and another organization cannot", async () => {
-    expect((await desk(cashier)).businessDate).toBe(D0());
+    // V6 B-11: the cashier runs the till but no longer reads the money desk (no finance.view); the manager does.
+    await expect(desk(cashier)).rejects.toBeInstanceOf(ForbiddenError);
+    expect((await desk(mgr)).businessDate).toBe(D0());
     await expect(desk(kitchen)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(desk(mgrN)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(getMoneyDesk(prisma, foreign, { outletId: M, businessDate: D0() })).rejects.toThrow();

@@ -131,7 +131,9 @@ describe("money desk routes", () => {
     expect((await call(Finance, "GET", "money-desk", { token: kitchen, query: q })).status).toBe(403);
     expect((await call(Finance, "GET", "money-desk", { token: foreign, query: q })).status).toBe(404);
     expect((await call(Finance, "GET", "money-desk", { token: manager, query: { ...q, businessDate: "2026-02-30" } })).status).toBe(422);
-    const d = await call(Finance, "GET", "money-desk", { token: cashier, query: q });
+    // V6 B-11: the cashier no longer reads the money desk (no finance.view); the manager does.
+    expect((await call(Finance, "GET", "money-desk", { token: cashier, query: q })).status).toBe(403);
+    const d = await call(Finance, "GET", "money-desk", { token: manager, query: q });
     expect(d.status).toBe(200);
     expect(d.json.data).toMatchObject({ status: "OPEN", channels: [{ key: "DINE_IN", billed: 200 }] });
 
@@ -170,7 +172,8 @@ describe("money desk routes", () => {
     expect((await call(Finance, "POST", "money-desk/reopen", { token: manager, body: reopen })).status).toBe(409);
     expect(await reauth(manager, "finance.void")).toBe(200); // one scope per confirmation
     expect((await call(Finance, "POST", `money-desk/deposits/${d1.json.data.id}/void`, { token: manager, body: { reason: "wrong slip" } })).status).toBe(200);
-    const closes = await call(Finance, "GET", "money-desk/closes", { token: cashier, query: { outletId: A } });
+    expect((await call(Finance, "GET", "money-desk/closes", { token: cashier, query: { outletId: A } })).status).toBe(403); // V6 B-11
+    const closes = await call(Finance, "GET", "money-desk/closes", { token: manager, query: { outletId: A } });
     expect(closes.json.data.map((c: { revision: number; status: string }) => [c.revision, c.status])).toEqual([[1, "REOPENED"]]);
   });
 });

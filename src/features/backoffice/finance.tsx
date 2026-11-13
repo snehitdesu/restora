@@ -45,7 +45,7 @@ function FinanceNav() {
   return (
     <SubNav label="Finance" items={[
       { href: "/finance/money-desk", label: "Money desk", hidden: fv }, { href: "/finance", label: "Overview", hidden: fv }, { href: "/finance/payments", label: "Payments & refunds", hidden: fv }, { href: "/finance/expenses", label: "Expenses", hidden: fv },
-      { href: "/finance/petty-cash", label: "Petty cash", hidden: fv && !can("finance.petty_cash") }, { href: "/finance/drawer", label: "Cash drawer", hidden: fv }, { href: "/finance/reconciliation", label: "Reconciliation", hidden: fv }, { href: "/finance/aggregators", label: "Aggregators", hidden: fv || !feature("aggregators") },
+      { href: "/finance/petty-cash", label: "Petty cash", hidden: fv && !can("finance.petty_cash") }, { href: "/finance/drawer", label: "Cash drawer", hidden: fv && !can("payment.take") }, { href: "/finance/reconciliation", label: "Reconciliation", hidden: fv }, { href: "/finance/aggregators", label: "Aggregators", hidden: fv || !feature("aggregators") },
     ]} />
   );
 }

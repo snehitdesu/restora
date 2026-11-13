@@ -76,7 +76,7 @@ describe("analytics routes", () => {
 
   it("RBAC per metric and tenant scope", async () => {
     expect((await get("items", cashier, { outletId: outletA })).status).toBe(403);
-    expect((await get("finance", kitchen, { outletId: outletA })).status).toBe(403); // no finance.view (a cashier has it, by design)
+    expect((await get("finance", kitchen, { outletId: outletA })).status).toBe(403); // no finance.view (nor does a cashier since V6 B-11)
     expect((await get("finance", manager, { outletId: outletA })).json.data.pnl).toMatchObject({ estimate: true });
     expect((await get("payments", manager, { outletId: outletA, from: "2026-04-01", to: "2026-04-01" })).json.data).toEqual([{ method: "CASH", count: 1, collected: 120, refunded: 0, net: 120, amount: 120 }]);
     expect([403, 404]).toContain((await get("sales-summary", foreign, { outletId: outletA })).status);

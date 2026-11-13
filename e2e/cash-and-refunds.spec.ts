@@ -171,10 +171,12 @@ test.describe.serial("cash at the till", () => {
       const paymentOf = async () => (await apiData<{ items: Payment[] }>(page.request, `/api/finance/payments?outletId=${outlet.id}&take=100`)).items.find((p) => p.id === sale.paymentId)!;
       expect(Number((await paymentOf()).amount)).toBeCloseTo(sale.total, 2);
 
-      // The cashier has no refund action, and the API refuses one.
+      // The cashier has no refund action, and the API refuses one. Since V6 B-11 the cashier does not see the payments
+      // list at all (no finance.view): the screen says it is not available and the API answers 403.
       await cp.goto("/finance/payments");
-      await expect(cp.getByRole("table", { name: "Payments" })).toBeVisible();
-      await expect(cp.getByRole("table", { name: "Payments" }).getByRole("button", { name: "Refund" })).toHaveCount(0);
+      await expect(cp.getByRole("heading", { name: "Not available" })).toBeVisible();
+      await expect(cp.getByRole("table", { name: "Payments" })).toHaveCount(0);
+      expect((await apiCall(cp.request, "GET", `/api/finance/payments?outletId=${outlet.id}&take=5`)).status).toBe(403);
       expect((await apiCall(cp.request, "POST", `/api/payments/${sale.paymentId}/refund`, { amount: 1, reason: "Not allowed", idempotencyKey: `e2e-${RUN}-x` })).status).toBe(403);
 
       await page.goto("/finance/payments");

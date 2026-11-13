@@ -218,9 +218,9 @@ describe("permission-aware navigation", () => {
     const everyone = ["Dashboard", "Attendance", "Leave", "Notifications"]; // self-service surfaces
     for (const r of ["CASHIER", "KITCHEN", "MANAGER", "STORE", "CAPTAIN"]) expect(labels([r])).toEqual(expect.arrayContaining(everyone));
 
-    // RBAC gives CASHIER finance.view + customer.*, not inventory or staff management.
-    expect(labels(["CASHIER"])).toEqual(expect.arrayContaining(["POS", "Customers", "Payments & refunds", "Vendor payments"]));
-    for (const l of ["Kitchen", ...stock, "Staff", "Anomalies", "Audit log"]) expect(labels(["CASHIER"])).not.toContain(l);
+    // RBAC gives CASHIER the till (POS, customers, the cash drawer), not finance reads (V6 B-11), inventory or staff management.
+    expect(labels(["CASHIER"])).toEqual(expect.arrayContaining(["POS", "Customers", "Cash drawer"]));
+    for (const l of ["Kitchen", ...stock, "Staff", "Anomalies", "Audit log", "Payments & refunds", "Vendor payments", "Finance overview", "Money desk", "Reconciliation", "Expenses"]) expect(labels(["CASHIER"])).not.toContain(l);
 
     expect(labels(["KITCHEN"])).toEqual(expect.arrayContaining(["Kitchen", ...stock, "Tasks"]));
     // The kitchen raises indents itself (proposal pp. 5, 8); the rest of purchasing stays out of reach.

@@ -267,7 +267,8 @@ describe("navigation", () => {
     expect(labels(["KITCHEN"])).not.toContain("Variance");
     expect(labels(["KITCHEN"])).not.toContain("Money desk");
     expect(labels(["MANAGER"])).toEqual(expect.arrayContaining(["Money desk", "Variance", "Dish production"]));
-    expect(labels(["CASHIER"])).toContain("Money desk");
+    expect(labels(["CASHIER"])).not.toContain("Money desk"); // V6 B-11: no finance.view at the till
+    expect(labels(["ACCOUNTANT"])).toContain("Money desk");
     expect(navFor("/finance/money-desk")?.permission).toBe("finance.view");
   });
 });

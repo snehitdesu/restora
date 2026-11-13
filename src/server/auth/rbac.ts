@@ -207,7 +207,9 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "payment.take",
     "customer.view",
     "customer.manage",
-    "finance.view",
+    // No "finance.view" (V6 increment 5, B-11 / SEC-V6-02): a cashier runs the till (orders, payments, the cash drawer
+    // through payment.take: open, cash in / out, close, and the outlet's open drawer plus their own sessions) but does
+    // not see P&L, tax, vendor dues / aging / statements, reconciliations, expenses or vendor payments.
     // The counter runs the host stand on a desktop without a captain: bookings, check-in, walk-ins and the waitlist.
     "reservation.manage",
   ],

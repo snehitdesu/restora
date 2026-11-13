@@ -44,7 +44,8 @@ export const { GET, POST } = createRouter([
   { method: "GET", path: "payments", permission: "finance.view", handler: ({ ctx, query }) => listPayments(prisma, ctx, query) },
   { method: "GET", path: "refunds", permission: "finance.view", handler: ({ ctx, query }) => listRefunds(prisma, ctx, query) },
   { method: "GET", path: "petty-cash", permission: ["finance.petty_cash", "finance.view"], handler: ({ ctx, query }) => listPettyCash(prisma, ctx, query as never) },
-  { method: "GET", path: "drawer", permission: "finance.view", handler: ({ ctx, query }) => listDrawerSessions(prisma, ctx, query as never) },
+  // The till (payment.take) sees the outlet's open drawer and its own sessions; finance.view sees every session.
+  { method: "GET", path: "drawer", permission: ["finance.view", "payment.take"], handler: ({ ctx, query }) => listDrawerSessions(prisma, ctx, query as never) },
   // expenses + petty cash
   { method: "GET", path: "expenses", permission: "finance.view", handler: ({ ctx, query }) => listExpenses(prisma, ctx, outletQuery.merge(range).extend({ category: z.string().optional(), take: z.coerce.number().int().positive().max(500).optional(), skip: z.coerce.number().int().min(0).optional(), includeVoided: z.enum(["true", "false"]).optional().transform((v) => v === "true") }).parse(query)) },
   { method: "POST", path: "expenses", permission: "expense.manage", handler: ({ ctx, body, req }) => createExpense(ctx, body as never, undefined, idemKey(req)) },

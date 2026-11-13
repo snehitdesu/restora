@@ -100,13 +100,14 @@ describe("authorization", () => {
     expect((await salesSummary(prisma, ctx)).grossSales).toBe(1900);
   });
 
-  it("roles without reports.view are rejected; finance.view still allows the P&L", async () => {
+  it("roles without reports.view are rejected; finance.view still allows the P&L (the cashier has neither since V6 B-11)", async () => {
     await expect(salesSummary(prisma, cashierA, { outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(dashboardKPIs(prisma, cashierA)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(inventoryValue(prisma, cashierA)).rejects.toBeInstanceOf(ForbiddenError);
-    const pnl = await computePnL(prisma, cashierA, { outletId: outletA });
+    await expect(computePnL(prisma, cashierA, { outletId: outletA })).rejects.toBeInstanceOf(ForbiddenError);
+    const pnl = await computePnL(prisma, mgrA, { outletId: outletA });
     expect(pnl.netSales).toBe(1500);
-    await expect(computePnL(prisma, cashierA, { outletId: outletB })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(computePnL(prisma, mgrA, { outletId: outletB })).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it("organization isolation", async () => {

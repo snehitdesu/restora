@@ -94,7 +94,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/finance/payments", label: "Payments & refunds", icon: "card", permission: "finance.view", section: "Finance", description: "Customer payments and refunds" },
   { href: "/finance/expenses", label: "Expenses", icon: "receipt", permission: "finance.view", section: "Finance", description: "Outlet expenses" },
   { href: "/finance/petty-cash", label: "Petty cash", icon: "wallet", anyOf: ["finance.view", "finance.petty_cash"], section: "Finance", description: "Petty cash box" },
-  { href: "/finance/drawer", label: "Cash drawer", icon: "cash", permission: "finance.view", section: "Finance", description: "Drawer sessions" },
+  { href: "/finance/drawer", label: "Cash drawer", icon: "cash", anyOf: ["finance.view", "payment.take"], section: "Finance", description: "Drawer sessions" },
   { href: "/finance/reconciliation", label: "Reconciliation", icon: "scale", permission: "finance.view", section: "Finance", description: "Daily and provider reconciliation" },
 
   { href: "/analytics", label: "Analytics", icon: "chart", anyOf: ["reports.view", "finance.view", "inventory.view", "purchase.view"], section: "Insights", description: "Sales, menu, stock and finance analytics with rule-based insights" },

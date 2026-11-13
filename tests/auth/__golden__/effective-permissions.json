@@ -992,7 +992,6 @@
    "order.modify",
    "order.discount",
    "payment.take",
-   "finance.view",
    "customer.view",
    "customer.manage",
    "reservation.manage"
@@ -1004,7 +1003,6 @@
    "order.modify",
    "order.discount",
    "payment.take",
-   "finance.view",
    "customer.view",
    "customer.manage",
    "reservation.manage"
@@ -1016,7 +1014,6 @@
    "order.modify",
    "order.discount",
    "payment.take",
-   "finance.view",
    "customer.view",
    "customer.manage",
    "reservation.manage"
@@ -1028,7 +1025,6 @@
    "order.modify",
    "order.discount",
    "payment.take",
-   "finance.view",
    "customer.view",
    "customer.manage",
    "reservation.manage"

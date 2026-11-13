@@ -350,9 +350,15 @@ const drawerQ = pageInput.extend({ outletId: z.string().min(1), status: z.enum([
 export async function listDrawerSessions(db: PrismaClient, ctx: AccessContext, input: z.input<typeof drawerQ>) {
   const f = drawerQ.parse(input);
   assertOutletAccess(ctx, f.outletId);
-  assertCan(ctx, "finance.view", f.outletId);
+  // finance.view: every session. The till (payment.take without finance.view, e.g. a cashier; V6 B-11): the outlet's
+  // open drawer, which they operate, and the sessions they opened themselves; not other people's counts and variances.
+  const all = can(ctx, "finance.view", f.outletId);
+  if (!all) assertCan(ctx, "payment.take", f.outletId);
   const rows = await db.cashDrawerSession.findMany({
-    where: { organizationId: ctx.organizationId, outletId: f.outletId, ...(f.status ? { status: f.status } : {}) },
+    where: {
+      organizationId: ctx.organizationId, outletId: f.outletId, ...(f.status ? { status: f.status } : {}),
+      ...(all ? {} : { OR: [{ status: "OPEN" }, { openedById: ctx.userId }] }),
+    },
     orderBy: [{ openedAt: "desc" }, { id: "desc" }],
     take: f.take + 1,
     ...cursorArgs(f.cursor),

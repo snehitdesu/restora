@@ -106,7 +106,7 @@ describe("finance routes", () => {
     expect((await call(Orders, "POST", `${o.id}/invoice`, { token: cashier })).json.data.number).toBe(bill.json.data.invoice.number); // idempotent
     const invoices = await call(Finance, "GET", "invoices", { token: manager, query: { outletId: outletA } });
     expect(invoices.json.data.map((i: { number: string }) => i.number)).toContain(bill.json.data.invoice.number);
-    expect((await call(Finance, "GET", "invoices", { token: cashier, query: { outletId: outletA } })).status).toBe(200); // cashier holds finance.view
+    expect((await call(Finance, "GET", "invoices", { token: cashier, query: { outletId: outletA } })).status).toBe(403); // V6 B-11: a cashier no longer holds finance.view
     expect((await call(Finance, "GET", "invoices", { token: kitchen, query: { outletId: outletA } })).status).toBe(403);
     expect((await call(Finance, "GET", "invoices", { token: foreign, query: { outletId: outletA } })).status).toBe(404); // another tenant's outlet
     const tax = await call(Finance, "GET", "tax-summary", { token: manager, query: { outletId: outletA } });
