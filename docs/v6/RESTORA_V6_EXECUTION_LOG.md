@@ -36,3 +36,12 @@ export storage with SigV4 (AWS's published example reproduced); the B-17 not-fou
 first readiness matrix. Increment 8 code is parked outside the tree until its schema lands.
 
 **Next:** increment 8 (schema, renderer, routes, editor), then 12, 13, 14 verification, 10 service, 9 reproduction.
+
+**04:40–05:30 Increments 8, 10, 11, 12, 13, 14 and OBS-V6-01.** Implemented and tested on SQLite and PostgreSQL
+(2,580 passed on PostgreSQL; 3 test failures, all assertions of the registry / nav order, fixed). Claude Code stopped
+the verification chain during the production build because the machine ran critically low on memory; the build, the
+browser suite and the ACC-D4 loop did not run and were not restarted automatically. Committed locally with the
+browser verification recorded as pending. Docs: Desktop Cloud Mode / Sync V2 design, hardware checklist, staging
+acceptance package, compliance review package, external dependency register, readiness matrix, final handover.
+
+**Next:** with ≥ 4 GB free, run build + browser + ACC-D4 (`chain-8.sh` last stages), then the remaining Unverified rows.

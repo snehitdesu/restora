@@ -27,5 +27,16 @@ Status values:
 | Fable testers | Real-user acceptance | Owner runs the sessions | Not run | Kit | Findings | Release decision |
 | `PUBLIC_BASE_URL` (production value) | QR and setup links | Owner / hosting console | Unconfirmed (B-13) | — | — | Wrong links |
 | Petpooja, Tally gateway, Zoho, Google Sheets | Imports / accounting | Accounts | Awaiting access (adapters) | — | Live | Tally file export works |
+| **Added 2026-11-14 (V6 autonomous execution)** | | | | | | |
+| Object storage for exports (S3-compatible, private) | Durable hosted exports (increment 14) | Bucket + scoped key; Owner / hosting | **Code ready** (`EXPORT_STORAGE=s3`, `DURABLE_EXPORTS_AND_SCHEDULER.md`); not configured | Everything in code; tests with a storage double | Durability across deploys | B-15 stays open |
+| Independent penetration test | Security gate | An independent tester (not the engineering team or Claude) | Not arranged | Internal reviews, route sweep, tenant tests | Release gate 3 | Production release |
+| Qualified tax review (GST invoice content, Rule 46 wording, per-device invoice series for Sync V2) | Compliance gate, templates, Sync V2 | Chartered accountant / tax adviser | Not arranged | Templates keep statutory content fixed | Changing invoice wording or numbering | Release gate 12 |
+| Qualified privacy / legal review (DPDP Act 2023, retention, consent, notices, licences) | Compliance gate | Lawyer | Not arranged | `docs/compliance-readiness.md`, `docs/data-retention.md` | Legal sign-off | Release gate 12 |
+| Clean Windows machine / VM for V6 desktop runs | Desktop gate, Desktop Cloud Mode | A clean VM the Owner approves for this work (RestoraTestVM is protected) | Not available for V6 | Unit and policy tests | Install / upgrade / restart qualification | Release gate 6 |
+| Code-signing certificate | Signed installer | Certificate purchase (Owner) | Not available | Unsigned builds for testing | Signed distribution | Windows SmartScreen warnings |
+| Owner decision D-2 (Razorpay re-enable, sandbox first) | Increment 15 | Owner | Open | Adapter, signature / webhook tests (exist) | Re-enabling checkout | Online payment provider choice |
+| Owner decision D-4 (loyalty on partial refunds) | Increment 13 | Owner | Recorded default: kept on partial, reversed on full refund | Tests pin the current rule | Proportional claw-back | Loyalty fairness |
+| Better Auth gate B (approval + exact package versions) | Increment 6b | Owner | Pending | Assessment documents | Installing the package | Authentication sign-off |
+| Cooperating restaurant for a pilot | Release gate 13 | Owner + a restaurant | Not arranged | Staging acceptance package | Pilot evidence | Production release |
 
 `RESTORA_V6_EXTERNAL_DEPENDENCIES.md` is the narrative companion; this table is the register.

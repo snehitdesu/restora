@@ -46,8 +46,18 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | 6 | VERIFIED (L2 + L4) for the engineering scope | `60388e9` | Concurrent first run → one Owner; OWNREC-001/002 browser 7/7. Hosted Owner bootstrap (B-01) remains the Owner's action |
 | 7 | VERIFIED (L2 + L3) | `c8e0d6b` | 8-till race, split-share race, remainder race; 4,500 seeded split cases; existing payment-balance / payment-hardening / split-billing on PostgreSQL |
 | 6b | Gate A DONE (assessment documents); gate B (Owner approval) PENDING; gate C NOT STARTED | — | Recommendation: **Partially adopt Better Auth** (`BETTER_AUTH_ARCHITECTURE_ASSESSMENT.md`), with open questions OQ-1..OQ-4 for gate B |
-| 8, 9, 10, 12, 13, 14 | IN PROGRESS | — | See tracker and `RESTORA_V6_PRODUCTION_READINESS_MATRIX.md` |
-| 11, 15, 16, 17, 18 | NOT STARTED / IN PROGRESS | — | — |
+| 8 | TESTED (L2 + L3); browser pending | `e0321f3` | Templates 58 / 80 / A4, versions, invoice snapshot, editor; golden receipts unchanged |
+| 9 | IN PROGRESS | — | Static review found no non-deterministic render; reproduction loop (dev build on PostgreSQL) prepared, not run (memory) |
+| 10 | TESTED (L2 + L3); browser pending | `07c6ede` | Model, service, overrides, MAPE / WAPE, draft indents, screen |
+| 11 | IMPLEMENTED (specs written, not run) | `6ebfe62` | B-21 floors / tables and categories |
+| 12 | TESTED (component); browser sweep pending | `e164ed5` | Uniform Not found |
+| 13 | TESTED (L2 + L3) | `0793879` | Reversal once under concurrency; D-4 recorded |
+| 14 | TESTED (L2 + L3 for exports; S3 with a double) / activation BLOCKED | `5c542b1` | Bucket + scheduler are Owner / hosting items |
+| 15 | BLOCKED (Owner decision D-2) | — | Razorpay checkout retired by design; signature / webhook tests exist |
+| 16 | DESIGNED (`DESKTOP_CLOUD_ACCEPTANCE.md`); implementation NOT STARTED | — | Needs desktop packaging and a clean Windows VM |
+| 17 | DONE as a document (`HARDWARE_QUALIFICATION_CHECKLIST.md`); physical run BLOCKED | — | Devices |
+| 18 | IN PROGRESS | — | Readiness matrix, handover; final browser and ACC-D4 runs pending |
+| OBS-V6-01 | FIXED (unit-tested) | `5bfd7c8` | Not yet in a PostgreSQL run |
 
 ## Commit policy
 
