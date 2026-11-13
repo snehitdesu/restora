@@ -115,6 +115,18 @@ describe.skipIf(pg)("bootstrapOwner service", () => {
     await expect(bootstrapOwner(db, input())).rejects.toBeInstanceOf(ConflictError);
     expect((await counts(db)).users).toBe(0);
   });
+
+  it("V6 increment 6: concurrent first-run attempts create exactly one Owner; the others are refused and write nothing", async () => {
+    await wipe(db);
+    const tries = await Promise.allSettled(
+      ["a", "b", "c", "d"].map((k) => bootstrapOwner(db, input({ ownerEmail: `owner-${k}@spiceroute.example`, outletCode: `BLR${k.toUpperCase()}` }))),
+    );
+    const won = tries.filter((t) => t.status === "fulfilled");
+    expect(won).toHaveLength(1);
+    for (const t of tries) if (t.status === "rejected") expect(t.reason).toBeInstanceOf(ConflictError);
+    expect(await counts(db)).toEqual({ orgs: 1, outlets: 1, users: 1, memberships: 1, audits: 1 });
+    expect(await db.membership.count({ where: { role: "OWNER", outletId: null } })).toBe(1);
+  });
 });
 
 describe.skipIf(pg)("bootstrap-owner CLI", () => {
