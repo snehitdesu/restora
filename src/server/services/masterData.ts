@@ -28,7 +28,8 @@ import { assertCan, can, type Permission } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { issueOutletQrToken, issueTableQrToken } from "@/server/qr/tableToken";
 import { type Client, type Tx, runInTx, assertTransition } from "@/server/services/_workflow";
-import { isValidTimeZone } from "@/domain/time";
+import { CALENDAR_ORIGIN, DEFAULT_DAY_START, isValidTimeZone } from "@/domain/time";
+import { calendarSummary, loadDayCalendars, outletDayCalendar, scheduleDayRuleTx } from "@/server/services/businessDay";
 import { D, money, qty as roundQty, type Decimalish } from "@/domain/money";
 import { textContains } from "@/server/db/search";
 
@@ -418,39 +419,64 @@ const outletSchema = z.object({
   closeTime: hhmm.optional(),
   /** Invoice number prefix (1–4 letters/digits); default: from the outlet code. */
   invoiceSeries: z.string().trim().regex(/^[A-Z0-9]{1,4}$/, "Invoice series: 1–4 capital letters or digits").optional(),
+  /**
+   * When the business day starts (outlet time): one calendar for tokens, day close, finance and reports
+   * (services/businessDay.ts). Not a column: a change is scheduled (effective-dated) and never moves past days.
+   */
+  businessDayStartsAt: hhmm.optional(),
+  /** Optional business date ("YYYY-MM-DD") from which a business-day / timezone change applies; default: earliest valid. */
+  businessDayEffectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Effective date must be YYYY-MM-DD").optional(),
 });
 
 export async function createOutlet(ctx: AccessContext, input: z.input<typeof outletSchema>, db: Client = prisma) {
-  const data = outletSchema.parse(input);
+  // An effective date means nothing for a new outlet (it has no past); it is ignored.
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.parse(input);
+  void businessDayEffectiveFrom;
   assertCan(ctx, "org.manage");
   return runInTx(db, async (tx) => {
     const outlet = await unique(() => tx.outlet.create({ data: { organizationId: ctx.organizationId, ...data } }), `Outlet code "${data.code}" already exists`);
-    await writeAudit(tx, ctx, { action: "CREATE", entityType: "Outlet", entityId: outlet.id, outletId: outlet.id, after: data });
+    // A new outlet has no past: its calendar simply starts with the chosen day start.
+    if (businessDayStartsAt && businessDayStartsAt !== DEFAULT_DAY_START) {
+      await tx.outletDayRule.create({ data: { organizationId: ctx.organizationId, outletId: outlet.id, effectiveFrom: CALENDAR_ORIGIN, startsAt: businessDayStartsAt, timezone: outlet.timezone, createdById: ctx.userId } });
+    }
+    await writeAudit(tx, ctx, { action: "CREATE", entityType: "Outlet", entityId: outlet.id, outletId: outlet.id, after: { ...data, businessDayStartsAt: businessDayStartsAt ?? DEFAULT_DAY_START } });
     return outlet;
   });
 }
 
+/**
+ * Timezone and business-day start are structural (Owner / Admin): they move business-day boundaries. Both are
+ * effective-dated through the outlet's day calendar (businessDay.scheduleDayRuleTx): the new zone is shown at once
+ * (Outlet.timezone, clocks and labels), but business days follow it only from the effective date, so past days, day
+ * closes, tokens and reports keep their dates.
+ */
 export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean }, db: Client = prisma) {
-  const data = outletSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.
-  const structural = data.code !== undefined || data.timezone !== undefined || data.active !== undefined || data.currency !== undefined || data.gstin !== undefined || data.invoiceSeries !== undefined;
+  const structural = data.code !== undefined || data.timezone !== undefined || data.active !== undefined || data.currency !== undefined || data.gstin !== undefined || data.invoiceSeries !== undefined || businessDayStartsAt !== undefined || businessDayEffectiveFrom !== undefined;
   if (structural) assertCan(ctx, "outlet.structure", outletId);
   return runInTx(db, async (tx) => {
     const o = await loadOrg(await tx.outlet.findUnique({ where: { id: outletId } }), ctx, "Outlet");
+    // The calendar change is scheduled first, while the outlet still has its old zone (it pins the past in that zone).
+    const dayChange = businessDayStartsAt !== undefined || (data.timezone !== undefined && data.timezone !== o.timezone)
+      ? await scheduleDayRuleTx(tx, ctx, outletId, { startsAt: businessDayStartsAt, timezone: data.timezone !== o.timezone ? data.timezone : undefined }, { effectiveFrom: businessDayEffectiveFrom })
+      : null;
     const updated = await unique(() => tx.outlet.update({ where: { id: outletId }, data }), `Outlet code "${data.code}" already exists`);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries }, after: data });
-    return updated;
+    return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange };
   });
 }
 
 export async function listOutlets(db: PrismaClient, ctx: AccessContext) {
-  return db.outlet.findMany({
+  const outlets = await db.outlet.findMany({
     where: { organizationId: ctx.organizationId, ...(ctx.isOrgWide || ctx.isSuperAdmin ? {} : { id: { in: ctx.outletIds } }) },
     orderBy: [{ code: "asc" }],
     take: 500,
   });
+  const cals = await loadDayCalendars(db, outlets.map((o) => o.id));
+  return outlets.map((o) => ({ ...o, ...calendarSummary(cals.get(o.id)!) }));
 }
 
 // ============================================================

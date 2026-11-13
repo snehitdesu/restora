@@ -16,8 +16,8 @@ import type { PrismaClient } from "@prisma/client";
 import { type AccessContext, assertOutletAccess, ForbiddenError } from "@/server/db/scope";
 import { can, type Permission } from "@/server/auth/rbac";
 import { D, money, num } from "@/domain/money";
-import { businessDayRange, localDate } from "@/domain/time";
-import { outletTimeZone } from "@/server/services/businessDay";
+import { businessDayRange, toBusinessDate } from "@/domain/time";
+import { outletCalendar } from "@/server/services/businessDay";
 import { analyticsInternals as A, stockAgeing } from "@/server/services/analytics";
 import { lowStock, negativeStock } from "@/server/services/inventory";
 import { vendorAging } from "@/server/services/vendorFinance";
@@ -83,9 +83,9 @@ export async function businessInsights(db: PrismaClient, ctx: AccessContext, inp
   const allowed = new Set(RULE_PERMISSIONS.filter((p) => can(ctx, p, outletId)));
   if (!allowed.size) throw new ForbiddenError("Missing permission for insights at this outlet");
 
-  const tz = await outletTimeZone(db, ctx, outletId);
+  const tz = await outletCalendar(db, ctx, outletId);
   const asOf = input.asOf ?? new Date();
-  const today = localDate(asOf, tz);
+  const today = toBusinessDate(asOf, tz);
   const firstRecent = addDays(today, -INSIGHT_RULES.recentDays);
   const lastRecent = addDays(today, -1);
   const firstBase = addDays(firstRecent, -INSIGHT_RULES.baselineDays);

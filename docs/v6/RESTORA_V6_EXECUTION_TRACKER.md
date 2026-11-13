@@ -6,7 +6,7 @@ Updated 2026-11-13.
 |---|---|---|---|---|---|---|---|---|
 | 0 | Environment + interrupted-work recovery | — | Verified | — | — | — | — | — |
 | 1 | Inventory, architecture, plans (11 docs in `docs/v6/`) | — | Implemented | — | — | — | — | Owner review of decisions D-1..D-3 |
-| 2 | Business day unification (D-1) | P0 | Ready for implementation | — | — | — | — | Default 00:00 unless the Owner objects |
+| 2 | Business day unification (D-1) — increment 1 | P0 | Verified (automated, SQLite + PostgreSQL) | Yes | Yes (2 files, 53 tests) | Yes | No (no screen flow yet) | Owner-approved 2026-11-13; spec `BUSINESS_DAY_SPECIFICATION.md` |
 | 2 | Tenant-scope comment fix + static test (SEC-V6-01) | P0 | Ready | — | — | — | — | — |
 | 3 | Cashier least privilege (B-11) | P0 | Investigating | — | — | — | — | — |
 | 3 | Hosted Owner (B-01) | P0 | Blocked by owner approval | — | — | — | — | Owner runs the bootstrap |
@@ -26,3 +26,8 @@ Updated 2026-11-13.
 | Date | Check | Command | Result |
 |---|---|---|---|
 | 2026-11-13 | Free RAM before work | `Get-CimInstance Win32_OperatingSystem` | 3.84 GB: below floor; nothing run |
+| 2026-11-13 | Increment 1 type check | `npx tsc --noEmit` | exit 0 |
+| 2026-11-13 | Increment 1 new tests (SQLite) | `vitest run tests/domain/business-day-calendar.test.ts tests/db/business-day-rules.test.ts tests/db/token-business-day.test.ts` | 37 + 16 + 9 passed |
+| 2026-11-13 | Increment 1 regression, 117 affected files (SQLite) | `vitest run <117 files>` | exit 0: 117 files, 1,972 passed, 7 skipped |
+| 2026-11-13 | PostgreSQL 16 (disposable, RestoraTestVM binaries read-only) migrations | `migrate deploy`, `migrate status`, `migrate diff --from-migrations` | applied; up to date; "No difference detected" |
+| 2026-11-13 | Same 117 files on PostgreSQL | `TEST_DATABASE_URL=… vitest run <117 files>` | exit 1: 115 files passed, 1 skipped (desktop-only), 1,933 tests passed, 45 skipped, **1 failed: TOK-GAP-3**, a GAP test asserting the old shared `kot_number_seq` defect; it fails because the uncommitted per-outlet KOT counter fixes ACC-D3. To be rewritten in the token increment. All business-day tests passed on PostgreSQL |

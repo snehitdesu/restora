@@ -163,7 +163,7 @@ async function commissions(db: Db, ctx: AccessContext, outletId: string, day: Da
 async function pettyCashDay(db: Db, ctx: AccessContext, outletId: string, day: Day) {
   const base = { organizationId: ctx.organizationId, outletId };
   // Month to date (proposal p. 9: "month-to-date petty spend, always visible").
-  const monthStart = businessDayRange(`${day.date.slice(0, 8)}01`, day.tz).start;
+  const monthStart = businessDayRange(`${day.date.slice(0, 8)}01`, day.zone).start;
   const [before, rows, month] = await Promise.all([
     db.pettyCashTxn.aggregate({ where: { ...base, createdAt: { lt: day.start } }, _sum: { amount: true } }),
     db.pettyCashTxn.findMany({ where: { ...base, createdAt: { gte: day.start, lt: day.end } }, select: { amount: true, category: true, type: true } }),

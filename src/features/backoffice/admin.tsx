@@ -24,7 +24,7 @@ import { ActionButton } from "@/components/ui/Confirm";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
-type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean };
+type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null };
 type Department = { id: string; outletId: string; name: string; kind: string; active: boolean };
 
 // ============================================================
@@ -122,19 +122,22 @@ export function OrganizationScreen() {
  */
 export function outletUpdateBody(d: OutletDraft, outlet: Outlet | undefined, mayStructure: boolean): Record<string, string | undefined> {
   const ordinary = { name: d.name.trim(), address: opt(d.address), phone: opt(d.phone), openTime: opt(d.openTime), closeTime: opt(d.closeTime) };
-  const structural = { code: d.code.trim(), timezone: d.timezone, gstin: opt(d.gstin) };
-  const before: Record<string, unknown> = outlet ? { name: outlet.name, address: outlet.address ?? undefined, phone: outlet.phone ?? undefined, openTime: outlet.openTime ?? undefined, closeTime: outlet.closeTime ?? undefined, code: outlet.code, timezone: outlet.timezone, gstin: outlet.gstin ?? undefined } : {};
+  // The business-day start moves day boundaries (tokens, day close, reports): structural, like the timezone. Compared
+  // with the change already scheduled, if any, so re-saving the dialog never re-schedules it.
+  const structural = { code: d.code.trim(), timezone: d.timezone, gstin: opt(d.gstin), businessDayStartsAt: opt(d.businessDayStartsAt ?? "") };
+  const dayStart = outlet ? (outlet.businessDayChange?.startsAt ?? outlet.businessDayStartsAt ?? "00:00") : "00:00";
+  const before: Record<string, unknown> = outlet ? { name: outlet.name, address: outlet.address ?? undefined, phone: outlet.phone ?? undefined, openTime: outlet.openTime ?? undefined, closeTime: outlet.closeTime ?? undefined, businessDayStartsAt: dayStart, code: outlet.code, timezone: outlet.timezone, gstin: outlet.gstin ?? undefined } : {};
   const body: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(ordinary)) if (!outlet || v !== before[k]) body[k] = v;
-  if (mayStructure || !outlet) for (const [k, v] of Object.entries(structural)) if (!outlet || v !== before[k]) body[k] = v;
+  if (mayStructure || !outlet) for (const [k, v] of Object.entries(structural)) if ((!outlet && v !== undefined) || (outlet && v !== before[k])) body[k] = v;
   return body;
 }
-type OutletDraft = { code: string; name: string; address: string; phone: string; gstin: string; timezone: string; openTime: string; closeTime: string };
+type OutletDraft = { code: string; name: string; address: string; phone: string; gstin: string; timezone: string; openTime: string; closeTime: string; businessDayStartsAt?: string };
 
 function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: () => void; onDone: () => void }) {
   const { can } = useShell();
   const structure = can("outlet.structure");
-  const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "" });
+  const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "", businessDayStartsAt: outlet?.businessDayChange?.startsAt ?? outlet?.businessDayStartsAt ?? "00:00" });
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: e.target.value });
   const body = outletUpdateBody(d, outlet, structure);
   return (
@@ -150,6 +153,20 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
         <Field label="Timezone" name="timezone" hint={structure ? "Business days follow this zone" : "Business days follow this zone; changed only by the Owner or an Admin"}><Input value={d.timezone} onChange={set("timezone")} maxLength={60} disabled={!structure} /></Field>
       </div>
       <Field label="Address" name="address"><Input value={d.address} onChange={set("address")} maxLength={500} /></Field>
+      <fieldset className="mt-1 grid gap-3 sm:grid-cols-2">
+        <legend className="mb-1 text-sm font-semibold text-ink-900">Business day</legend>
+        <Field
+          label="Business day starts at"
+          name="businessDayStartsAt"
+          hint={[
+            "Tokens, the day close and daily reports all use this day. Orders after midnight and before it count for the day before.",
+            outlet?.businessDayChange ? `Scheduled: ${outlet.businessDayChange.startsAt} from ${outlet.businessDayChange.effectiveFrom}.` : "A change applies from the next business day; past days keep their dates.",
+            structure ? "" : "Changed only by the Owner or an Admin.",
+          ].filter(Boolean).join(" ")}
+        >
+          <Input type="time" value={d.businessDayStartsAt} onChange={set("businessDayStartsAt")} required disabled={!structure} />
+        </Field>
+      </fieldset>
     </FormDialog>
   );
 }

@@ -89,6 +89,7 @@ model Outlet {
   floors      Floor[]
   memberships Membership[]
   terminals   Terminal[]
+  dayRules    OutletDayRule[]
 
   @@unique([organizationId, code])
   @@index([organizationId, active])
@@ -2495,6 +2496,28 @@ model CashDrawerMovement {
   @@unique([organizationId, idempotencyKey])
   @@index([sessionId])
   @@index([organizationId, outletId, createdAt])
+}
+
+/// The outlet's business-day calendar (domain/time.ts DayCalendar; services/businessDay.ts): from business date
+/// `effectiveFrom` ("YYYY-MM-DD") on, until the next row, a business day starts at `startsAt` ("HH:MM") in `timezone`.
+/// No rows = days run local midnight to midnight in Outlet.timezone (the pre-V6 behaviour). The first row of an outlet
+/// is the pinned past (effectiveFrom "0000-01-01"). Rows are only ever added for dates whose start is still in the
+/// future and is not in a closed day, so no recorded instant changes business day: tokens, day closes and reports of
+/// the past keep their dates. Append-only in practice (services never update or delete).
+model OutletDayRule {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  outlet         Outlet   @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  effectiveFrom  String
+  startsAt       String
+  timezone       String
+  reason         String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  @@unique([outletId, effectiveFrom])
+  @@index([organizationId, outletId])
 }
 
 /// Gapless invoice / credit-note counters per outlet, financial year and kind.

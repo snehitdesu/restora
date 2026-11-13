@@ -36,7 +36,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { type AccessContext, assertOutletAccess, ForbiddenError } from "@/server/db/scope";
 import { assertCan, can, type Permission } from "@/server/auth/rbac";
 import { D, money, num } from "@/domain/money";
-import { outletOffsets } from "@/server/services/businessDay";
+import { outletDayShifts, outletOffsets, type DayShiftPiece } from "@/server/services/businessDay";
 import { apportionOrderDiscount } from "@/server/services/orders";
 
 type Dec = Prisma.Decimal;
@@ -558,6 +558,33 @@ function offsetSecondsSql(ids: string[], offsets: Map<string, number>, col: Pris
 const localDay = (at: Date, offsetMin: number) => new Date(at.getTime() + offsetMin * 60000).toISOString().slice(0, 10);
 
 /**
+ * Business-day bucketing per outlet (services/businessDay.ts outletDayShifts): each outlet's day-start calendar as
+ * pieces with one shift each, so a 04:00 day start or a rule change buckets exactly like the day close and the tokens.
+ * An explicit `utcOffsetMinutes` (a caller's own zone) keeps plain calendar days at that offset.
+ */
+type DayBuckets = { sql: Prisma.Sql; dayOf: (outletId: string, at: Date) => string };
+async function dayBuckets(db: PrismaClient, ctx: AccessContext, ids: string[], filter: AnalyticsFilter & { utcOffsetMinutes?: number }): Promise<DayBuckets> {
+  let pieces: Map<string, DayShiftPiece[]>;
+  if (filter.utcOffsetMinutes !== undefined) pieces = new Map(ids.map((id) => [id, [{ from: new Date(0), shiftMinutes: filter.utcOffsetMinutes! }]]));
+  else pieces = await outletDayShifts(db, ctx, ids, filter.from, filter.to);
+  const cases: Prisma.Sql[] = [];
+  for (const id of ids) {
+    for (const p of [...(pieces.get(id) ?? [])].sort((a, b) => b.from.getTime() - a.from.getTime())) {
+      const since = isSqlite() ? Prisma.sql`"createdAt" >= ${p.from.getTime()}` : Prisma.sql`"createdAt" >= ${pgUtc(p.from)}`;
+      cases.push(Prisma.sql`WHEN "outletId" = ${id} AND ${since} THEN ${Math.round(p.shiftMinutes * 60)}`);
+    }
+  }
+  const sql = cases.length ? Prisma.sql`(CASE ${Prisma.join(cases, " ")} ELSE 0 END)` : Prisma.sql`0`;
+  const dayOf = (outletId: string, at: Date) => {
+    const list = pieces.get(outletId) ?? [];
+    let shift = 0;
+    for (const p of list) if (p.from.getTime() <= at.getTime()) shift = p.shiftMinutes;
+    return localDay(at, shift);
+  };
+  return { sql, dayOf };
+}
+
+/**
  * A JS Date as a PostgreSQL bound for "createdAt". Prisma stores DateTime as
  * `timestamp(3)` WITHOUT time zone holding UTC wall-clock time, but a Date bound
  * in $queryRaw arrives as timestamptz and PostgreSQL would convert it with the
@@ -619,15 +646,15 @@ export type DailySalesRow = {
 };
 
 /**
- * Settled-order sales per outlet per business day (each outlet's own timezone,
- * or an explicit `utcOffsetMinutes`), aggregated in the database with money in
+ * Settled-order sales per outlet per business day (each outlet's day-start
+ * calendar, or calendar days at an explicit `utcOffsetMinutes`), aggregated in the database with money in
  * integer paise; refunds are placed on the business day they were issued.
  */
 export async function dailySales(db: PrismaClient, ctx: AccessContext, filter: AnalyticsFilter & { utcOffsetMinutes?: number } = {}): Promise<DailySalesRow[]> {
   const ids = authorizedOutletIds(ctx, filter);
   if (!ids.length) return [];
-  const offsets = await offsetMinutes(db, ctx, ids, filter);
-  const offsetSec = offsetSecondsSql(ids, offsets);
+  const buckets = await dayBuckets(db, ctx, ids, filter);
+  const offsetSec = buckets.sql;
   const statuses = Prisma.join(SETTLED_ORDER_STATUSES);
   type Raw = { outletId: string; day: string; orders: number | bigint; covers: number | bigint | null; sub: number | bigint | null; disc: number | bigint | null; tax: number | bigint | null; tot: number | bigint | null };
   let rows: Raw[];
@@ -660,7 +687,7 @@ export async function dailySales(db: PrismaClient, ctx: AccessContext, filter: A
   };
   for (const r of rows) Object.assign(at(r.outletId, r.day), { orders: Number(r.orders), covers: Number(r.covers ?? 0), sub: paise(r.sub), disc: paise(r.disc), tax: paise(r.tax), tot: paise(r.tot) });
   for (const r of await qRefundSplits(db, ctx, ids, filter, true)) {
-    const a = at(r.outletId, localDay(r.createdAt, offsets.get(r.outletId) ?? 0));
+    const a = at(r.outletId, buckets.dayOf(r.outletId, r.createdAt));
     a.ref = a.ref.plus(r.amount);
     a.refEx = a.refEx.plus(r.exTax);
   }

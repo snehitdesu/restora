@@ -10,6 +10,7 @@ import { listAnomalies } from "@/server/services/anomaly";
 import { listTables } from "@/server/services/masterData";
 import { lowStock } from "@/server/services/inventory";
 import { businessDayRange } from "@/domain/time";
+import { outletDayCalendar } from "@/server/services/businessDay";
 import { formatMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes";
@@ -58,7 +59,8 @@ export default async function DashboardPage() {
     return <p className="text-sm text-ink-500">You don&apos;t have access to any active outlet yet. Ask a manager to add you to an outlet.</p>;
   }
   const has = new Set(shell.permissions);
-  const today = businessDayRange(new Date(), outlet.timezone);
+  // The outlet's business day (its day-start calendar), the same day the day close and reports use.
+  const today = businessDayRange(new Date(), await outletDayCalendar(prisma, outlet.id));
 
   // Started alongside the tiles; a failure only hides the notice.
   const recoveryGapsPending = recoverySetupGaps(prisma, shell.user.id).catch(() => [] as RecoveryGap[]);

@@ -38,7 +38,7 @@ import { departmentPnl, dailyCosting, stockMatrix } from "@/server/services/depa
 import { supplierPriceComparison } from "@/server/services/supplierPrices";
 import { countVarianceTrend, vendorNames } from "@/server/services/inventoryInsights";
 import { staffHours, salesByStaff } from "@/server/services/staffOps";
-import { outletTimeZone } from "@/server/services/businessDay";
+import { outletCalendar } from "@/server/services/businessDay";
 import { businessDayRange } from "@/domain/time";
 
 // ---------------- filters ----------------
@@ -773,8 +773,8 @@ export const REPORTS: Record<string, AnyReport> = {
     id: "DAILY_COSTING", title: "Daily costing by department", permission: "reports.view", maxRows: 5000, aggregate: true,
     schema: baseFilter.extend({ outletId: z.string().min(1, "Choose an outlet"), from: z.coerce.date(), to: z.coerce.date() }).refine(rangeOk, RANGE_MSG),
     run: async ({ db, ctx, f, ...w }) => {
-      const tz = await outletTimeZone(db, ctx, f.outletId);
-      const day = (d: Date) => businessDayRange(d, tz).date;
+      const cal = await outletCalendar(db, ctx, f.outletId);
+      const day = (d: Date) => businessDayRange(d, cal).date;
       return windowed((await dailyCosting(db, ctx, { outletId: f.outletId, from: day(f.from), to: day(f.to) })).rows, w);
     },
   })([

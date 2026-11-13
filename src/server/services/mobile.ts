@@ -14,8 +14,8 @@ import type { PrismaClient } from "@prisma/client";
 import { type AccessContext, assertOutletAccess, ForbiddenError } from "@/server/db/scope";
 import { can } from "@/server/auth/rbac";
 import { D, money, num } from "@/domain/money";
-import { businessDayRange } from "@/domain/time";
-import { outletTimeZone } from "@/server/services/businessDay";
+import { businessDayRange, zoneOn } from "@/domain/time";
+import { outletCalendar } from "@/server/services/businessDay";
 import { analyticsInternals as A } from "@/server/services/analytics";
 import { lowStock, negativeStock } from "@/server/services/inventory";
 import { vendorAging } from "@/server/services/vendorFinance";
@@ -129,8 +129,9 @@ export async function managerSummary(db: PrismaClient, ctx: AccessContext, outle
     approvals: can(ctx, "purchase.approve", outletId),
   };
   if (!may.sales && !may.ops && !may.inventory && !may.finance && !may.approvals) throw new ForbiddenError("Missing permission for the manager view at this outlet");
-  const tz = await outletTimeZone(db, ctx, outletId);
-  const day = businessDayRange(now, tz);
+  const cal = await outletCalendar(db, ctx, outletId);
+  const day = businessDayRange(now, cal);
+  const tz = zoneOn(cal, day.date);
   const today = { from: day.start, to: new Date(day.end.getTime() - 1) };
   const ids = [outletId];
   const scope = { organizationId: ctx.organizationId, outletId };

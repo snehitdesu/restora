@@ -20,8 +20,8 @@ import { z } from "zod";
 import { type AccessContext, assertOutletAccess, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { itemSales } from "@/server/services/analytics";
-import { outletTimeZone } from "@/server/services/businessDay";
-import { businessDayRange } from "@/domain/time";
+import { outletCalendar } from "@/server/services/businessDay";
+import { addDays, businessDayRange } from "@/domain/time";
 import { D, dMul, money, num } from "@/domain/money";
 import { canSeeStockValue } from "@/server/services/costVisibility";
 
@@ -182,9 +182,9 @@ export async function dailyCosting(db: PrismaClient, ctx: AccessContext, input: 
   assertOutletAccess(ctx, f.outletId);
   assertCan(ctx, "reports.view", f.outletId);
   if (f.from > f.to) throw new ValidationError("`from` must be on or before `to`");
-  const tz = await outletTimeZone(db, ctx, f.outletId);
+  const tz = await outletCalendar(db, ctx, f.outletId);
   const days: Array<{ date: string; start: Date; end: Date }> = [];
-  for (let d = businessDayRange(f.from, tz); d.date <= f.to; d = businessDayRange(new Date(d.end.getTime() + 3_600_000), tz)) {
+  for (let d = businessDayRange(f.from, tz); d.date <= f.to; d = businessDayRange(addDays(d.date, 1), tz)) {
     days.push(d);
     if (days.length > MAX_DAYS) throw new ValidationError(`Daily costing covers at most ${MAX_DAYS} days`);
   }

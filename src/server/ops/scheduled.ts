@@ -27,6 +27,7 @@ import { D, money } from "@/domain/money";
 import { getPOSProvider, type POSProvider } from "@/integrations/pos";
 import { safeMessage } from "@/integrations/http";
 import { businessDayRange } from "@/domain/time";
+import { outletDayCalendar } from "@/server/services/businessDay";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 import { raiseAlert } from "@/server/observability/alerts";
@@ -102,9 +103,10 @@ export async function runNightlyPosRepull(db: PrismaClient = prisma, now = new D
     seen.add(outlet.id);
     result.outlets++;
     if (!pastRepullTime(now, outlet.timezone)) { result.skipped++; continue; }
-    // Yesterday's business day at this outlet.
-    const today = businessDayRange(now, outlet.timezone);
-    const yesterday = businessDayRange(new Date(today.start.getTime() - 1), outlet.timezone);
+    // Yesterday's business day at this outlet (its day-start calendar).
+    const cal = await outletDayCalendar(db, outlet.id);
+    const today = businessDayRange(now, cal);
+    const yesterday = businessDayRange(new Date(today.start.getTime() - 1), cal);
     if (!(await claimJobRun(db, POS_REPULL, outlet.id, yesterday.date, now))) { result.skipped++; continue; }
     result.started++;
     try {

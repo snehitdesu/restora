@@ -90,7 +90,12 @@ export const { GET, POST } = createRouter([
   { method: "GET", path: "aggregators/margin", permission: "reports.view", feature: "aggregators", handler: ({ ctx, query }) => aggregatorMargin(prisma, ctx, query as never) },
   // invoices / tax
   { method: "GET", path: "invoices", permission: "finance.view", handler: ({ ctx, query }) => listInvoices(prisma, ctx, query as never) },
-  { method: "GET", path: "tax-summary", permission: "finance.view", handler: ({ ctx, query }) => { const q = range.extend({ outletId: z.string().optional() }).parse(query); return taxSummary(prisma, ctx, { outletIds: authorizedOutletIds(ctx, { outletId: q.outletId }, "finance.view"), from: q.from, to: q.to }); } },
+  { method: "GET", path: "tax-summary", permission: "finance.view", handler: async ({ ctx, query }) => {
+    // Statutory period: a tax invoice is dated by the local calendar, never by the operational business day, so date-only
+    // from / to are whole calendar days in the outlet's (or organization's) zone ("calendar" mode). Before V6 they were
+    // read as UTC midnight (05:30 IST).
+    const q = range.extend({ outletId: z.string().optional() }).parse(await resolveDateFilters(prisma, ctx, query, "calendar"));
+    return taxSummary(prisma, ctx, { outletIds: authorizedOutletIds(ctx, { outletId: q.outletId }, "finance.view"), from: q.from, to: q.to }); } },
   // reconciliation
   { method: "GET", path: "reconciliations", permission: "finance.view", handler: ({ ctx, query }) => listReconciliations(prisma, ctx, outletQuery.extend({ kind: kind.optional(), take: z.coerce.number().int().positive().max(200).optional(), cursor: z.string().optional() }).parse(query)) },
   { method: "GET", path: "reconciliations/one", permission: "finance.view", handler: ({ ctx, query }) => getReconciliation(prisma, ctx, day.extend({ kind }).parse(query) as { outletId: string; businessDate: string | Date; kind: ReconciliationKind }) },
