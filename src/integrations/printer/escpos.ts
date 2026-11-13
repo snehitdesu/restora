@@ -169,25 +169,134 @@ export function paymentAckDoc(ack: PaymentAck, width: number, opts: { reprint?: 
   return doc;
 }
 
-export type KotData = { number: number; token?: string | null; station: string | null; table: string | null; channel: string; orderRef: string; createdAt: string; items: Array<{ name: string; qty: string | number; modifiers: string[]; notes: string | null }> };
+/**
+ * Kitchen ticket text: like ascii(), but a character the printer cannot print becomes "?" instead of vanishing, so a
+ * dish named in Telugu or Devanagari still shows that something is there (V6 3b, KOT-D5). Accents fold to their base
+ * letter ("é" -> "e"). Receipts and bills keep ascii(): their output is unchanged.
+ */
+export function kotText(s: string): string {
+  return s
+    .replace(/₹/g, "Rs.")
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .replace(/[^\x20-\x7e\n]+/g, "?");
+}
 
-export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean }): Doc {
+/** Word-wrap with a hanging indent: "12 x Paneer Butter" / "     Masala" (the quantity column stays clear). */
+const hanging = (lead: string, text: string, cols: number) => {
+  const indent = lead.length <= cols - 6 ? " ".repeat(lead.length) : "";
+  const room = cols - indent.length;
+  const words = kotText(text).trim().split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  const head = lead.trimEnd();
+  let line = head;
+  for (const w of words) {
+    const candidate = line ? `${line} ${w}` : indent + w;
+    if (candidate.length <= cols) {
+      line = candidate;
+      continue;
+    }
+    // The quantity never stands alone: a first word too long for the first line is split across it.
+    let rest = w;
+    if (line === head) {
+      const take = Math.max(1, cols - head.length - 1);
+      out.push(`${head} ${rest.slice(0, take)}`);
+      rest = rest.slice(take);
+    } else if (line.trim()) out.push(line);
+    // A word longer than the room is split, never cut off.
+    while (rest && indent.length + rest.length > cols) {
+      out.push(indent + rest.slice(0, room));
+      rest = rest.slice(room);
+    }
+    line = rest ? indent + rest : "";
+  }
+  if (line.trim()) out.push(line);
+  return out;
+};
+
+/** One printed line of a kitchen ticket: identical preparations already grouped (domain/kotPrint.ts groupKotLines). */
+export type KotLine = { name: string; qty: string | number; modifiers: string[]; notes: string | null };
+
+export type KotData = {
+  number: number;
+  token?: string | null;
+  station: string | null;
+  table: string | null;
+  channel: string;
+  orderRef: string;
+  createdAt: string;
+  /** The send this ticket belongs to (1 = new order); null / missing = not known. */
+  round?: number | null;
+  /** The order's earlier tickets at this station (an add-on ticket names them). */
+  earlierKots?: number[];
+  items: KotLine[];
+};
+
+const channelLabel = (c: string) => c.replace(/_/g, " ").toUpperCase();
+
+/** Header shared by the ticket and its VOID slip: token, table / channel (double size), ticket and order reference. */
+function kotHeader(kot: KotData, width: number): Doc {
+  return [
+    ...(kot.token ? bigLines(`TOKEN ${kotText(kot.token)}`, width, { bold: true, center: true }) : []),
+    ...bigLines(kot.table ? `Table ${kotText(kot.table)}` : channelLabel(kot.channel), width, { bold: true, center: true }),
+    { text: pad(`KOT ${kot.number}`, `#${kot.orderRef}`, width), bold: true },
+    ...wrap(kotText(kot.station ?? "KITCHEN"), width).map((text) => ({ text, bold: true, center: true })),
+  ];
+}
+
+/**
+ * The kitchen ticket (V6 3b; docs/v6/KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md §6). Every line fits `width` columns,
+ * double-size lines fit `width / 2`; nothing is cut off. Item lines are double size and bold with the quantity first
+ * ("5 x Paneer Butter Masala", wrapped under the name); modifiers and notes are indented under their item; a rule
+ * separates items; the footer counts lines and quantity so the pass can cross-check.
+ */
+export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string }): Doc {
   const rule = "=".repeat(width);
+  const thin = "-".repeat(width);
+  const half = Math.max(8, Math.floor(width / 2));
+  const round = kot.round && kot.round > 0 ? kot.round : null;
   const doc: Doc = [
-    ...(kot.token ? bigLines(`TOKEN ${kot.token}`, width, { bold: true, center: true }) : []),
-    { text: `KOT ${kot.number}`, bold: !kot.token, big: !kot.token, center: true },
-    { text: kot.station ?? "KITCHEN", center: true },
-    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
-    { text: pad(kot.table ? `Table ${kot.table}` : kot.channel, `#${kot.orderRef}`, width), bold: true },
-    { text: kot.createdAt },
+    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true, big: width >= 30 }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true }] : [])] : []),
+    ...kotHeader(kot, width),
+    ...(round ? [{ text: round === 1 ? "NEW ORDER" : `ADD-ON: ROUND ${round}`, bold: true, center: true }] : []),
+    ...(round && round > 1 && kot.earlierKots?.length ? wrap(`Earlier KOT: ${kot.earlierKots.join(", ")}`, width).map((text) => ({ text, center: true })) : []),
+    { text: `Sent ${kot.createdAt}` },
+    { text: rule },
+  ];
+  let qtyTotal = 0;
+  kot.items.forEach((it, i) => {
+    if (i > 0) doc.push({ text: thin });
+    const q = String(it.qty);
+    qtyTotal += Number(q);
+    for (const text of hanging(`${q} x `, it.name, half)) doc.push({ text, bold: true, big: true });
+    for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
+    if (it.notes) for (const text of wrap(`    NOTE: ${kotText(it.notes)}`, width)) doc.push({ text, bold: true });
+  });
+  doc.push({ text: rule });
+  doc.push({ text: pad(`Items: ${kot.items.length}`, `Qty: ${Number(qtyTotal.toFixed(4))}`, width), bold: true });
+  return doc;
+}
+
+/**
+ * The VOID slip for a ticket that was cancelled after it reached the kitchen printer (V6 3b, KOT-D3): the same header,
+ * the voided lines with their quantities, and "DO NOT PREPARE". Printed once per printer (printing.ts printKotVoids).
+ */
+export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: string }): Doc {
+  const rule = "=".repeat(width);
+  const half = Math.max(8, Math.floor(width / 2));
+  const doc: Doc = [
+    ...bigLines("*** VOID ***", width, { bold: true, center: true }),
+    ...kotHeader(kot, width),
+    { text: `Cancelled ${opts.cancelledAt}`, bold: true },
+    { text: `Ticket sent ${kot.createdAt}` },
     { text: rule },
   ];
   for (const it of kot.items) {
-    doc.push(...bigLines(`${Number(it.qty)} x ${it.name}`, width, { bold: true }));
-    for (const m of it.modifiers) for (const t of wrap(`  + ${m}`, width)) doc.push({ text: t });
-    if (it.notes) for (const t of wrap(`  NOTE: ${it.notes}`, width)) doc.push({ text: t, bold: true });
+    for (const text of hanging(`VOID ${String(it.qty)} x `, it.name, half)) doc.push({ text, bold: true, big: true });
+    for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text });
   }
   doc.push({ text: rule });
+  doc.push(...bigLines("DO NOT PREPARE", width, { bold: true, center: true }));
   return doc;
 }
 

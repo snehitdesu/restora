@@ -1,6 +1,6 @@
 # RESTORA V6 execution tracker
 
-Updated 2026-11-13.
+Updated 2026-11-14.
 
 | Stage | Work item | Pri | Status | Code | Tests authored | Tests executed | Browser | Blockers / approvals |
 |---|---|---|---|---|---|---|---|---|
@@ -8,7 +8,7 @@ Updated 2026-11-13.
 | 1 | Inventory, architecture, plans (11 docs in `docs/v6/`) | — | Implemented | — | — | — | — | Owner review of decisions D-1..D-3 |
 | 2 | Business day unification (D-1) — increment 1 | P0 | Verified (automated, SQLite + PostgreSQL) | Yes | Yes (2 files, 53 tests) | Yes | No (no screen flow yet) | Owner-approved 2026-11-13; spec `BUSINESS_DAY_SPECIFICATION.md` |
 | 2 | Tenant-scope comment fix + static test (SEC-V6-01) | P0 | Ready | — | — | — | — | — |
-| 3b | KOT Printing Intelligence & Readability (approved 2026-11-13; spec written, defects KOT-D1..D5 identified) | P1 | Not started (after increment 2 commit) | — | — | — | — | Physical print needs printer hardware (increment 17) |
+| 3b | KOT Printing Intelligence & Readability (approved 2026-11-13; KOT-D1..D5) | P1 | **Verified** L2 + L3 (2026-11-14); committed locally | Yes (`domain/kotPrint.ts`, `escpos.ts` kotDoc / kotVoidDoc, `printing.ts` kotData / printKotVoids, `kot.ts` round, migration `20261114100000_kot_round`) | Yes (pure 24, DB 13, receipt golden hashes) | Yes (SQLite + PostgreSQL) | Regression 159/159 (no 3b screen change) | Physical print needs printer hardware (increment 17) |
 | 3c | Printer-aware print architecture, 58 mm + 80 mm (approved 2026-11-13; recorded, KOT spec §8) | P1 | Not started. Depends on: increment 2 commit → 3b → 3c; feeds increment 8 (templates) and 17 (hardware) | — | — | — | — | No printer package without approval; physical print needs devices (B-20) |
 | 3 | Cashier least privilege (B-11) | P0 | Investigating | — | — | — | — | — |
 | 3 | Hosted Owner (B-01) | P0 | Blocked by owner approval | — | — | — | — | Owner runs the bootstrap |
@@ -51,3 +51,9 @@ Updated 2026-11-13.
 | 2026-11-14 | Increment 3 committed | `git commit` | `42b810b` (local only, not pushed) |
 | 2026-11-14 | Better Auth read-only architecture audit (no package, no auth code changed) | read `package.json`, `prisma/schema.prisma`, `src/server/auth/*`, `src/middleware.ts`, `desktop/main/main.ts`, `src/server/sync/device.ts`; Better Auth docs (1.7.x per docs index; npm page 403, version unverified) | Desktop = **Electron 44.5.1** running the bundled Next.js 15.5 server on 127.0.0.1 with a local SQLite file and per-install `AUTH_SECRET` (offline login is local today). Auth = own opaque session tokens (SHA-256 stored), bcryptjs, staff PIN terminal sessions, step-up re-auth, recovery codes, Owner recovery key; Cloud Mode devices use bearer tokens (`CloudDevice`, `DevicePairing`). Better Auth: password in `account` table (scrypt default; custom `verify` hook), session token storage hashing not stated, Prisma adapter is a separate package and the CLI only generates schema, official Electron plugin = system browser + deep link (no offline support stated), organization plugin roles owner/admin/member. Risks recorded under row 6b |
 | 2026-11-14 | Better Auth gate A: assessment documents (read-only; no package, no auth code) | `BETTER_AUTH_ARCHITECTURE_ASSESSMENT.md`, `BETTER_AUTH_MIGRATION_PLAN.md`, `UNIFIED_IDENTITY_ARCHITECTURE.md`, `AUTHENTICATION_SECURITY_ACCEPTANCE_MATRIX.md` | Recommendation **Partially adopt**: Better Auth for credentials, sessions, reset (and later 2FA / passkeys) on hosted and the desktop's local server; RESTORA keeps authorization, PIN terminals, step-up, idle timeout, recovery, device credentials and offline sign-in; Electron plugin only for the Cloud Mode link. Open questions OQ-1 (session token hashing), OQ-2 (bcrypt verify / rehash), OQ-3 (Prisma 6.2 adapter), OQ-4 (session hook) for gate B. Acceptance matrix A-01..A-30 all NOT STARTED |
+| 2026-11-14 | Increment 3b type check | `npx tsc --noEmit -p .` | exit 0 |
+| 2026-11-14 | Increment 3b focused tests (SQLite) | `vitest run tests/integrations/kot-print.test.ts` / `tests/db/kot-print.test.ts` | 24/24, 13/13 passed |
+| 2026-11-14 | Increment 3b full suite (SQLite) | `node scripts/ensure-sqlite-client.mjs && npx vitest run` | exit 0: 291 files passed, 1 skipped; **3,570 passed**, 13 skipped, 0 failed |
+| 2026-11-14 | Increment 3b on PostgreSQL 16 (disposable, pg-native read-only; data dir deleted after) | `LABEL=inc3b FILES=inc3b-files.txt pg-run.v2.sh` | Upgrade path PASS; fresh `migrate deploy` (incl. `20261114100000_kot_round`) + `status` up to date; `migrate diff`: **No difference detected**. vitest 172 files: exit 0, 171 passed, 1 skipped; **2,473 passed**, 54 skipped, 0 failed (kot-print DB 13/13 and pure 24/24 on PostgreSQL) |
+| 2026-11-14 | Increment 3b browser regression (production build, SQLite) | `npm run build && npx playwright test` | build exit 0; **159 passed**, 0 failed, 0 flaky (21.2 min) |
+| 2026-11-14 | Increment 3b diff review (this session) | `git diff` | Coherent; no duplicate imports or stray edits. Voids are whole-ticket only (sent lines cannot be removed individually), so `printKotVoids` after KDS cancel and order cancel covers every cancel path. Customer documents untouched (golden hashes) |

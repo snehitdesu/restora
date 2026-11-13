@@ -37,6 +37,23 @@ export async function nextKotNumber(tx: Tx, outletId: string, organizationId?: s
 }
 
 /**
+ * The round of the next kitchen send of an order (Kot.round; V6 3b): one more than the order's highest round. Two
+ * sends of one order cannot both take the same round: order changes hold the order's lock (orderTx: lockKey
+ * "order:<id>"), a new order is created in the same transaction, and the prepaid release (payment.verifyPayment) runs
+ * SERIALIZABLE, where a concurrent send that read the same tickets is a serialization failure that runInTx retries
+ * (SQLite: one writer at a time). It is derived from the tickets themselves, so a send that rolls back leaves nothing
+ * to skip. Tickets made before the column existed have no round: an order that has any counts as
+ * already sent once, so its next send is an add-on (round >= 2), never printed as a new order.
+ */
+export async function nextKotRoundTx(tx: Tx, orderId: string): Promise<number> {
+  const [top, legacy] = await Promise.all([
+    tx.kot.aggregate({ where: { orderId }, _max: { round: true } }),
+    tx.kot.count({ where: { orderId, round: null } }),
+  ]);
+  return Math.max(top._max.round ?? 0, legacy > 0 ? 1 : 0) + 1;
+}
+
+/**
  * Create one KOT per station for the order's items. Idempotent-ish: skips items already on a KOT.
  * The single place kitchen tickets are made, so the online-payment gate for guest QR orders
  * (kitchenGate.ts) is enforced here for every caller.
@@ -58,6 +75,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
     byStation.get(st)!.push(it);
   }
 
+  // One send = one round: every station ticket of this call carries the same round.
+  const round = await nextKotRoundTx(tx, orderId);
   const created = [];
   for (const [stationName, items] of byStation) {
     const stationRec = await tx.kitchenStation.findFirst({ where: { outletId: order.outletId, name: stationName } });
@@ -73,6 +92,7 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
         orderId,
         stationId: stationRec?.id,
         number,
+        round,
         status: "NEW",
         createdAt: now,
         printedAt: now,
@@ -110,6 +130,7 @@ export const KOT_STAMP: Partial<Record<KOTStatus, "acceptedAt" | "startedAt" | "
 export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOTStatus, db: Client = prisma) {
   KOTStatus.zod.parse(to);
   let orderReady: string | null = null;
+  let cancelledOrder: string | null = null;
   const updated = await runInTx(db, async (tx) => {
     const kot = await tx.kot.findUnique({ where: { id: kotId } });
     if (!kot || kot.organizationId !== ctx.organizationId) throw new NotFoundError("KOT not found");
@@ -137,6 +158,7 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     const updated = await tx.kot.findUniqueOrThrow({ where: { id: kotId } });
     await tx.kotItem.updateMany({ where: { kotId }, data: { status: to } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: kot.outletId, before: { status: kot.status }, after: { status: to } });
+    if (to === "CANCELLED") cancelledOrder = kot.orderId;
     if (to === "READY") {
       const pending = await tx.kot.count({ where: { orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
       if (pending === 0) {
@@ -149,6 +171,9 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
   // Guest / platform notifications only after the commit (and only for the call that made the order ready).
   const readyOrder = orderReady as string | null;
   if (readyOrder && isRootClient(db)) runAfterCommit("order-ready", async () => (await import("@/server/services/integrationHooks")).afterOrderReady(ctx, readyOrder));
+  // A ticket the kitchen printer already printed gets a VOID slip (V6 3b), after the commit.
+  const voidedOrder = cancelledOrder as string | null;
+  if (voidedOrder && isRootClient(db)) runAfterCommit("kots-cancelled", async () => (await import("@/server/services/integrationHooks")).afterKotsCancelled(ctx, voidedOrder));
   return updated;
 }
 

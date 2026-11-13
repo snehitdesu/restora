@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Work item | **3b**: KOT Printing Intelligence & Readability. Approved V6 scope 2026-11-13. Attached to increment 3 (KOT), tracked separately, separate commit. Increments are **not renumbered**. |
-| Status | Specified; NOT STARTED (it starts once increment 2 is verified and committed) |
+| Status | **VERIFIED** 2026-11-14 at L2 (SQLite) + L3 (PostgreSQL), browser regression green (159/159). Physical print on paper: pending hardware (L7, increment 17). Evidence: `RESTORA_V6_EXECUTION_TRACKER.md` |
 | Owner files | `src/server/services/kot.ts`, `src/server/services/printing.ts` (`kotData`, `printKot`, `autoPrintKots`), `src/integrations/printer/escpos.ts` (`kotDoc`), `src/integrations/printer/html.ts` (Windows page), `src/server/services/orders.ts` (order cancel, line void) |
 | Not touched | Customer bills, receipts, payment acknowledgments, invoices, order lines, totals, tax, inventory consumption |
 
@@ -62,47 +62,75 @@ Items are **never** merged across KOTs. A later round always prints its own tick
 
 ## 4. Round identification (rule B)
 
-Each KOT of an order at a station prints its round number. The round is the KOT's position among that order's tickets for that station, by `createdAt` then `number`.
-- A ticket with round > 1 prints **`ADD-ON: ROUND n`** and **`Earlier KOT: <numbers>`** under the header.
-- Round 1 prints **`NEW ORDER`**.
+**As built.**
+- **Round column.** `Kot.round` (migration `20261114100000_kot_round`, additive and nullable).
+  - Every call of `createKOTsForOrder` is one send. All of its station tickets get the same round: one more than the order's highest round (`kot.nextKotRoundTx`).
+  - **Concurrency.** Sends of one order cannot interleave:
+    - order changes hold the order lock (`orderTx`);
+    - a new order is created in the same transaction;
+    - the prepaid release runs SERIALIZABLE, so a concurrent send is retried;
+    - SQLite has one writer.
+  - **Rollback.** The round is derived from the ticket rows, so a send that rolls back leaves no gap.
+- **Legacy tickets** (NULL round) print by their position among the order's tickets at the same station. An order that has any legacy ticket counts as already sent once, so its next send is round 2 or later and is never printed as a new order.
+- **Split.** A split's twin ticket copies its source ticket's round.
+- **Desktop mirror.** Tickets mirrored from the cloud stay NULL (the sync wire carries no round) and are not auto-printed by the desktop.
+- **Labels.**
+  - Round 1 prints **`NEW ORDER`**.
+  - A later round prints **`ADD-ON: ROUND n`** and **`Earlier KOT: <numbers>`**, the order's earlier tickets at the same station.
+  - **Same station** means the station record, or, when the outlet has no `KitchenStation` records, the station the ticket's lines were sent to (the key the send split by).
 
 ## 5. Cancellation, modification, reprint (rule C)
 
-- **Ticket or order cancelled after it was printed:** a **VOID** document is queued on the same printers. Header `*** VOID ***`, then KOT number, token, table and the voided lines with quantities. Dedupe key `kotvoid:<kot>:<printer>`, at most once.
-  - It is printed only if the ticket had a successful or queued first print.
-  - It is sent after commit and never throws, like `autoPrintKots`.
-- **Quantity reduction or line removal:** the existing workflow allows a line to leave the bill only after the kitchen voided its ticket (`removeVoidedItem`), so no partial quantity change is ever communicated silently. No new mutation is introduced.
-- **Reprint:** always `*** REPRINT ***` plus the original print time. It creates no `KotItem`, no KOT number and no quantity; it only reads.
-- **Split:** the moved items go to a twin KOT (`orderOps` split), which is already the case. A reprint of either ticket shows its own lines; nothing is printed automatically.
-- **Merge:** tickets move with their lines; nothing is printed automatically.
+**As built** (`printing.printKotVoids`, triggered after commit by `kot.updateKOTStatus(… CANCELLED)` and `orders.cancelOrder`).
+- **Cancelled after the ticket reached a printer** (first-print job PRINTING, PRINTED, SPOOLED or SIMULATED): one **VOID** slip on that printer.
+  - Content: `*** VOID ***`, then token, table or channel, KOT number, order reference, station, the cancellation time and every line as `VOID <qty> x <name>`, ending `DO NOT PREPARE`.
+  - Dedupe key `kotvoid:<kot>:<printer>`, so a repeated call prints nothing more.
+  - Job `sourceType` is `KotVoid`, so a retry re-renders the VOID slip.
+- **Cancelled before it printed** (a Windows job still QUEUED, or a FAILED job waiting for its retry): the job is stopped instead.
+  - Status FAILED, error "Ticket cancelled before it printed", no automatic retry; the update is compare-and-set on the status.
+  - The cancelled dish can never print after the cancellation. No VOID is needed.
+- **Never sent to a printer:** nothing.
+- **A cancelled ticket is never printed again:** `printKot`, reprint and `retryPrintJob` refuse it. Auto-print skips it and still prints the order's other tickets.
+- **READY tickets** are not cancelled by an order cancellation (existing rule), so they get no VOID.
+- **Quantity reduction or line removal:** unchanged existing rules. A sent line's quantity cannot be edited (`updateOrderItem`), and a line leaves the bill only after the kitchen voided its ticket (`removeVoidedItem`). Nothing is changed silently.
+- **Reprint:** `*** REPRINT ***` at the top, plus `Reprinted <time>`; the body is the original ticket's. It needs a reason, is audited, and creates no KOT, KOT line, number or quantity.
+- **Split:** the twin ticket prints only the lines moved to it. **Merge:** tickets move with their lines; nothing is printed automatically.
 
 ## 6. Physical readability (rule D)
 
-Layout for 32 / 42 / 48 characters, all via existing ESC/POS commands (no new package):
+**As built** (`escpos.kotDoc` / `kotVoidDoc`; existing ESC/POS commands only: bold, double size, alignment; no new package). The layout at 32 / 42 / 48 characters:
 
 ```
-   TOKEN T17          (double, bold, centred)
-   TABLE 12           (double, bold, centred; channel when no table)
-KOT 245  · KITCHEN      #K3F9QZ   (bold)
-NEW ORDER | ADD-ON: ROUND 2 (Earlier KOT: 241)
-Sent 19:42
+         TOKEN T17            (double, bold, centred)
+         Table 12             (double, bold, centred; the channel, e.g. TAKEAWAY, when there is no table)
+KOT 245                #K3F9QZ  (bold)
+           KITCHEN            (bold, centred)
+          NEW ORDER           (bold, centred) | ADD-ON: ROUND 2 + "Earlier KOT: 241"
+Sent 13/11/26, 7:42 pm
 ================================
- 5  PANEER BUTTER MASALA    (double, bold: qty column + name, wrapped under the name)
-    > Large
-    + Extra cheese
-    !! NOTE: less spicy, no onion  (bold)
+5 x Paneer Butter             (double, bold; the name wraps under itself)
+    Masala
+    + Spice: Medium           (bold, indented)
+    NOTE: less oil            (bold, indented)
 --------------------------------
- 3  BUTTER NAAN
+3 x Butter Naan
 ================================
-Items: 2   Qty: 8
+Items: 2                 Qty: 8 (bold)
 ```
 
-- Quantity in a fixed left column, so it is never wrapped away from its name. The name wraps at half width under itself.
-- A thin rule between items. Variant, modifier and note lines are wrapped with an indent and never clipped.
-- Item, quantity, table and token lines are double size and bold.
-- Footer with the line and quantity totals, for a cross-check by the kitchen.
-- Code page: ASCII stays the default. Non-ASCII names are transliterated through NFKD, and anything left unprintable becomes `?` instead of disappearing (KOT-D5). A per-printer code page needs a printer profile and is **out of scope**; it is recorded as a limitation.
-- A browser preview does not prove physical readability. Evidence is the byte payload (ESC/POS) and the Windows HTML page, checked against the column width. A physical print needs printer hardware, which is not in the approved environment (hardware register, increment 17).
+- **Quantity first.** The quantity leads the item's first double-size line and is never separated from the name: a first word too long for the line is split across it.
+- **Wrapping.** Names wrap with a hanging indent at half the columns. Modifiers and notes wrap indented at the full width. Nothing is cut off, at any width.
+- **Text.** `kotText`: accents fold to their base letter, `₹` becomes `Rs.`, and runs of characters the printer cannot print become `?` instead of disappearing (KOT-D5). Customer documents keep `ascii()` and are byte-identical, proven by golden hashes at 32 / 42 / 48.
+- **Not in scope: code-page selection.** Choosing a code page per printer model needs a printer profile and is out of scope (3c / hardware).
+- **Evidence.**
+  - Byte payloads and the Windows HTML page are checked against the column width (`tests/integrations/kot-print.test.ts`).
+  - Physical print on 58 mm and 80 mm rolls needs hardware, so L7 stays pending (increment 17, B-20).
+
+**Finding KOT-D6 (pre-existing, not changed in 3b; for 3c).** At an outlet without `KitchenStation` records, a ticket has no station record:
+- it prints the label `KITCHEN` even when its lines went to `BAR`;
+- auto-print routes it only to printers with no station.
+
+A printer configured for station `BAR` therefore never receives those tickets. 3c (printer-aware routing) should key routing and the label by the same station key the send uses.
 
 ## 7. Acceptance tests
 
@@ -127,7 +155,15 @@ Items: 2   Qty: 8
 | 17 | Token, table and order reference present and emphasised | pure + service | SQLite + PG |
 | — | Receipts, bills and payment acknowledgments byte-identical before and after | pure snapshot | — |
 
-Existing tests are not weakened: `tests/integrations/escpos*.test.ts`, `tests/db/printing*.test.ts` and the TOKEN tests stay as they are, and assertions are only added.
+**Test files (as built):**
+- `tests/integrations/kot-print.test.ts` (pure, 24 tests): rows 1–4, 5 and 8 (layout), 6 (VOID slip), 11–17, and the golden-hash proof that receipts, reprinted receipts, bills and payment acknowledgments at 32 / 42 / 48 columns are byte-identical to the pre-3b template (`955eff3`).
+- `tests/db/kot-print.test.ts` (SQLite + PostgreSQL, 13 tests): rows 1–10 and 17 against the real services, plus:
+  - a rolled-back send takes no round;
+  - legacy NULL-round tickets print by position;
+  - a queued Windows job is stopped on cancellation;
+  - cancelled tickets refuse print, reprint and retry.
+
+**Existing tests unchanged:** `phase7-units`, `printer-html`, `token-and-bill`, `printing-safety`, `windows-printing` and `integrations-p7` keep their assertions and pass with the new layout.
 
 ## 8. Printer-aware architecture, 58 mm and 80 mm (work item 3c, approved 2026-11-13)
 
@@ -151,6 +187,8 @@ Separate commit after 3b. Recorded only; not started.
 - HTML preview checks for 58 / 80 mm.
 - Receipt and bill snapshots unchanged.
 - A 58 mm printer and an 80 mm printer at one outlet receive the same KOT, each laid out for its own width.
+
+**Input from 3b.** Finding KOT-D6 (§6): route and label tickets by the same station key the send uses.
 
 **Dependencies.**
 - Increment 2 commit → 3b → 3c → increment 8 (templates).

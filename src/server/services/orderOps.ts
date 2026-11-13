@@ -387,7 +387,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
     }
     const twin = await tx.kot.create({
       data: {
-        organizationId: ctx.organizationId, outletId: kot.outletId, orderId: newOrder.id, stationId: kot.stationId, number: await nextKotNumber(tx, kot.outletId), status: kot.status,
+        organizationId: ctx.organizationId, outletId: kot.outletId, orderId: newOrder.id, stationId: kot.stationId, number: await nextKotNumber(tx, kot.outletId), round: kot.round, status: kot.status,
         printedAt: kot.printedAt, acceptedAt: kot.acceptedAt, startedAt: kot.startedAt, readyAt: kot.readyAt, servedAt: kot.servedAt, createdAt: kot.createdAt,
       },
     });

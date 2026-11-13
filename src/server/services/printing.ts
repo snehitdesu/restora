@@ -31,7 +31,8 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan, can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { getOrderBill, getPaymentAck, orderRef } from "@/server/services/bill";
-import { bytes, kotDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc } from "@/integrations/printer/escpos";
+import { bytes, kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
+import { groupKotLines } from "@/domain/kotPrint";
 import { docToHtml } from "@/integrations/printer/html";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
 import { systemContext } from "@/server/auth/context";
@@ -273,19 +274,44 @@ export async function printPaymentAck(ctx: AccessContext, paymentId: string, inp
   return { ...jobView(r.job), duplicate: r.duplicate };
 }
 
-async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string) {
-  const kot = await db.kot.findUnique({ where: { id: kotId }, include: { items: { include: { orderItem: { select: { notes: true, modifiers: { select: { name: true } } } } } }, station: { select: { name: true } }, order: { select: { id: true, channel: true, token: true, table: { select: { code: true } } } } } });
+/**
+ * What a kitchen ticket prints (V6 3b). Lines are grouped for the paper only (domain/kotPrint.ts groupKotLines): the
+ * KOT and order rows are not touched. The round comes from Kot.round; a ticket made before that column existed takes
+ * its position among the order's tickets at the same station. `voided`: the VOID slip shows the ticket's lines as they
+ * were sent, cancelled ones included; otherwise only live lines print.
+ */
+async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts: { voided?: boolean } = {}) {
+  const kot = await db.kot.findUnique({
+    where: { id: kotId },
+    include: {
+      items: { include: { orderItem: { select: { menuItemId: true, variantId: true, notes: true, station: true, createdAt: true, modifiers: { select: { name: true } } } } } },
+      station: { select: { name: true } },
+      order: { select: { id: true, channel: true, token: true, table: { select: { code: true } } } },
+    },
+  });
   if (!kot || kot.organizationId !== ctx.organizationId) throw new NotFoundError("KOT not found");
   assertOutletAccess(ctx, kot.outletId);
   if (!can(ctx, "kot.view", kot.outletId) && !can(ctx, "order.view", kot.outletId)) throw new ForbiddenError("Missing permission to print kitchen tickets");
+  // A cancelled ticket is never sent to the kitchen again (its VOID slip is the only paper it gets).
+  if (kot.status === "CANCELLED" && !opts.voided) throw new ValidationError(`KOT ${kot.number} was cancelled; it is not printed again`);
   const tz = (await db.outlet.findUniqueOrThrow({ where: { id: kot.outletId }, select: { timezone: true } })).timezone;
-  return {
-    kot,
-    data: {
-      number: kot.number, token: kot.order.token, station: kot.station?.name ?? null, table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: timeLabel(kot.createdAt, tz),
-      items: kot.items.filter((i) => i.status !== "CANCELLED").map((i) => ({ name: i.name, qty: i.qty.toString(), modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null })),
-    },
+  // "Earlier tickets at this station": the station record when there is one, else the station its lines were sent to
+  // (createKOTsForOrder splits a send by the lines' station; an outlet need not have KitchenStation records).
+  const stationOf = (k: { stationId: string | null; items: Array<{ orderItem: { station: string } | null }> }) => k.stationId ?? `line:${k.items.find((i) => i.orderItem)?.orderItem?.station ?? "KITCHEN"}`;
+  const siblings = await db.kot.findMany({ where: { orderId: kot.orderId, id: { not: kot.id } }, select: { number: true, createdAt: true, stationId: true, items: { select: { orderItem: { select: { station: true } } } } } });
+  const here = stationOf(kot);
+  const before = siblings.filter((k) => stationOf(k) === here && (k.createdAt < kot.createdAt || (k.createdAt.getTime() === kot.createdAt.getTime() && k.number < kot.number)));
+  // Lines in the order they were added to the order.
+  const lines = kot.items
+    .filter((i) => opts.voided || i.status !== "CANCELLED")
+    .sort((a, b) => (a.orderItem?.createdAt?.getTime() ?? 0) - (b.orderItem?.createdAt?.getTime() ?? 0));
+  const data: KotData = {
+    number: kot.number, token: kot.order.token, station: kot.station?.name ?? null, table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: timeLabel(kot.createdAt, tz),
+    round: kot.round ?? before.length + 1,
+    earlierKots: before.map((k) => k.number).sort((a, b) => a - b),
+    items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null }))),
   };
+  return { kot, data, timezone: tz };
 }
 
 const kotPrinters = (db: PrismaClient, ctx: AccessContext, outletId: string, station: string | null, autoOnly: boolean) =>
@@ -294,7 +320,7 @@ const kotPrinters = (db: PrismaClient, ctx: AccessContext, outletId: string, sta
 /** Print a KOT on the printers routed to its station (first print once per printer; reprints audited). */
 export async function printKot(ctx: AccessContext, kotId: string, input: z.input<typeof reprintSchema> = {}, db: PrismaClient = prisma) {
   const d = reprintSchema.parse(input);
-  const { kot, data } = await kotData(db, ctx, kotId);
+  const { kot, data, timezone } = await kotData(db, ctx, kotId);
   const printers = d.printerId ? [await loadPrinter(db, ctx, d.printerId)] : await kotPrinters(db, ctx, kot.outletId, data.station, false);
   if (!printers.length) throw new ValidationError(`No kitchen printer is set up for ${data.station ?? "this kitchen"}`);
   const jobs = [];
@@ -303,7 +329,7 @@ export async function printKot(ctx: AccessContext, kotId: string, input: z.input
     const first = `kot:${kot.id}:${printer.id}`;
     const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
     const reprint = d.reprint && Boolean(original);
-    const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc: kotDoc(data, printer.width, { reprint }), sourceType: "Kot", sourceId: kot.id, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
+    const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc: kotDoc(data, printer.width, { reprint, reprintedAt: reprint ? timeLabel(new Date(), timezone) : undefined }), sourceType: "Kot", sourceId: kot.id, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
     jobs.push({ ...jobView(r.job), duplicate: r.duplicate });
   }
   return jobs;
@@ -320,8 +346,16 @@ export async function autoPrintKots(ctx: AccessContext, orderId: string, db: Pri
     let printed = 0;
     for (const k of kots) {
       const printers = await kotPrinters(db, ctx, k.outletId, k.station?.name ?? null, true);
+      if (!printers.length) continue;
+      let data: KotData;
+      try {
+        data = (await kotData(db, ctx, k.id)).data;
+      } catch (e) {
+        // Cancelled meanwhile (or gone): never print it; the other tickets of the order still print.
+        log.warn("KOT skipped by auto-print", { event: "print_skipped", kotId: k.id, error: e });
+        continue;
+      }
       for (const printer of printers) {
-        const { data } = await kotData(db, ctx, k.id);
         const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kot:${k.id}:${printer.id}`, doc: kotDoc(data, printer.width, {}), sourceType: "Kot", sourceId: k.id });
         if (!r.duplicate) printed++;
       }
@@ -329,6 +363,45 @@ export async function autoPrintKots(ctx: AccessContext, orderId: string, db: Pri
     return printed;
   } catch (e) {
     log.error("auto KOT print failed", { event: "print_failed", orderId, error: e });
+    return 0;
+  }
+}
+
+/** First-print jobs that reached the printer (a VOID slip is due) vs. ones that never printed (stopped instead). */
+const REACHED_PRINTER = ["PRINTING", "PRINTED", "SPOOLED", "SIMULATED"];
+
+/**
+ * VOID slips for an order's kitchen tickets that were cancelled after they were printed (V6 3b, KOT-D3): the kitchen
+ * must not keep cooking what the paper told it to. Per cancelled ticket and printer:
+ *  - its first print reached the printer: one VOID slip on that printer (dedupe key kotvoid:<kot>:<printer>, so a
+ *    repeated call never prints a second one);
+ *  - its first print never did (a Windows job still QUEUED, or a FAILED job waiting for its retry): that job is stopped
+ *    instead (compare-and-set on its status), so the ticket cannot print after the cancellation; no VOID is needed;
+ *  - it was never sent to a printer: nothing.
+ * Called AFTER the cancelling transaction committed; never throws.
+ */
+export async function printKotVoids(ctx: AccessContext, orderId: string, db: PrismaClient = prisma): Promise<number> {
+  try {
+    const kots = await db.kot.findMany({ where: { orderId, organizationId: ctx.organizationId, status: "CANCELLED" }, select: { id: true } });
+    let printed = 0;
+    for (const k of kots) {
+      const firsts = await db.printJob.findMany({ where: { organizationId: ctx.organizationId, kind: "KOT", sourceType: "Kot", sourceId: k.id, reprintOfId: null, dedupeKey: { startsWith: `kot:${k.id}:` } }, select: { id: true } });
+      if (!firsts.length) continue;
+      const ids = firsts.map((j) => j.id);
+      await db.printJob.updateMany({ where: { id: { in: ids }, status: { in: ["QUEUED", "FAILED"] } }, data: { status: "FAILED", lastError: "Ticket cancelled before it printed", nextAttemptAt: null } });
+      const reached = await db.printJob.findMany({ where: { id: { in: ids }, status: { in: REACHED_PRINTER } }, select: { printerId: true } });
+      if (!reached.length) continue;
+      const v = await kotData(db, ctx, k.id, { voided: true });
+      for (const printerId of new Set(reached.map((j) => j.printerId))) {
+        const printer = await db.printer.findUnique({ where: { id: printerId } });
+        if (!printer || printer.organizationId !== ctx.organizationId || !printer.active) continue;
+        const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kotvoid:${k.id}:${printerId}`, doc: kotVoidDoc(v.data, printer.width, { cancelledAt: timeLabel(v.kot.updatedAt, v.timezone) }), sourceType: "KotVoid", sourceId: k.id, reason: "Ticket cancelled" });
+        if (!r.duplicate) printed++;
+      }
+    }
+    return printed;
+  } catch (e) {
+    log.error("KOT void print failed", { event: "print_failed", orderId, error: e });
     return 0;
   }
 }
@@ -367,6 +440,11 @@ async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: st
     const bill = await getOrderBill(db, ctx, job.sourceId);
     return receiptDoc(bill, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone) });
   }
+  if (job.kind === "KOT" && job.sourceType === "KotVoid" && job.sourceId) {
+    const v = await kotData(db, ctx, job.sourceId, { voided: true });
+    return kotVoidDoc(v.data, job.printer.width, { cancelledAt: timeLabel(v.kot.updatedAt, v.timezone) });
+  }
+  // A cancelled ticket refuses (kotData): a retry never sends a cancelled dish to the kitchen.
   if (job.kind === "KOT" && job.sourceId) return kotDoc((await kotData(db, ctx, job.sourceId)).data, job.printer.width, { reprint: Boolean(job.reprintOfId) });
   if (job.kind === "TEST") return testDoc(job.printer.name, job.printer.width, new Date().toISOString());
   return [];

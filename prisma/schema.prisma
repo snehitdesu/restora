@@ -1405,6 +1405,9 @@ model Kot {
   stationId      String?
   station        KitchenStation? @relation(fields: [stationId], references: [id], onDelete: SetNull)
   number         Int
+  /// The send this ticket belongs to: 1 = the order's first kitchen send, 2 = the next round, ... (V6 3b; null = made
+  /// before the column existed). One send makes one ticket per station, all with the same round.
+  round          Int?
   status         String          @default("NEW") // NEW | ACCEPTED | PREPARING | READY | SERVED | CANCELLED
   printedAt      DateTime?
   // Lifecycle stamps (set once, by the transition that reaches the state): prep

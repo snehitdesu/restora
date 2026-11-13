@@ -28,6 +28,7 @@ import { discountGuardTx } from "@/server/services/orderDiscountPolicy";
 import { D, dMul, dDiv, money, moneyAmount } from "@/domain/money";
 import { priceMenuSelection } from "@/server/services/menu";
 import { createKOTsForOrder } from "@/server/services/kot";
+import { runAfterCommit, isRootClient } from "@/server/services/afterCommit";
 import { explodeOrderLine } from "@/server/services/orderConsumption";
 import { createWastage, postWastage } from "@/server/services/wastage";
 import { assertKitchenReleasableTx, isGuestQrOrder, isHeldForReviewTx } from "@/server/services/kitchenGate";
@@ -737,8 +738,9 @@ export function requestBill(ctx: AccessContext, orderId: string, db: Client = pr
   });
 }
 
-export function cancelOrder(ctx: AccessContext, orderId: string, reason: string, db: Client = prisma) {
-  return orderTx(db, orderId, async (tx) => {
+export async function cancelOrder(ctx: AccessContext, orderId: string, reason: string, db: Client = prisma) {
+  let ticketsCancelled = false;
+  const result = await orderTx(db, orderId, async (tx) => {
     const order = await tx.order.findUnique({ where: { id: orderId } });
     if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
     assertOutletAccess(ctx, order.outletId);
@@ -756,11 +758,15 @@ export function cancelOrder(ctx: AccessContext, orderId: string, reason: string,
     if (live.length) {
       await tx.kot.updateMany({ where: { id: { in: live.map((k) => k.id) } }, data: { status: "CANCELLED" } });
       await tx.kotItem.updateMany({ where: { kotId: { in: live.map((k) => k.id) } }, data: { status: "CANCELLED" } });
+      ticketsCancelled = true;
     }
     if (order.tableId) await releaseTableTx(tx, order.tableId, orderId);
     await writeAudit(tx, ctx, { action: "VOID", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { status: order.status }, after: { reason, cancelledKots: live.map((k) => k.number) } });
     return updated;
   });
+  // Tickets the kitchen printer already printed get a VOID slip (V6 3b), after the commit.
+  if (ticketsCancelled && isRootClient(db)) runAfterCommit("kots-cancelled", async () => (await import("@/server/services/integrationHooks")).afterKotsCancelled(ctx, orderId));
+  return result;
 }
 
 // ------------------------------------------------------------
