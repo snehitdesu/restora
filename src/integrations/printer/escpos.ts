@@ -100,6 +100,7 @@ export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean;
     ...(bill.restaurant.phone ? [{ text: `Ph ${bill.restaurant.phone}`, center: true }] : []),
     ...(bill.invoice?.sellerGstin ? [{ text: `GSTIN ${bill.invoice.sellerGstin}`, center: true }] : []),
     { text: rule },
+    ...(bill.token ? bigLines(`TOKEN ${bill.token}`, width, { bold: true, center: true }) : []),
     { text: pad(bill.kind === "RECEIPT" ? "RECEIPT" : "BILL", bill.billNo, width), bold: true },
     ...(bill.invoice ? [{ text: pad("Invoice", bill.invoice.number, width) }] : []),
     { text: pad(bill.table ? `Table ${bill.table}` : bill.channel, opts.timeLabel, width) },
@@ -145,6 +146,7 @@ export function paymentAckDoc(ack: PaymentAck, width: number, opts: { reprint?: 
     { text: rule },
     { text: "PAYMENT ACKNOWLEDGMENT", bold: true, center: true },
     { text: "Not a tax invoice", center: true },
+    ...(ack.token ? [{ text: `Token ${ack.token}`, bold: true }] : []),
     { text: pad(`Order #${ack.orderRef}`, opts.timeLabel, width) },
     ...(ack.table ? [{ text: `Table ${ack.table}` }] : []),
     ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
@@ -167,12 +169,13 @@ export function paymentAckDoc(ack: PaymentAck, width: number, opts: { reprint?: 
   return doc;
 }
 
-export type KotData = { number: number; station: string | null; table: string | null; channel: string; orderRef: string; createdAt: string; items: Array<{ name: string; qty: string | number; modifiers: string[]; notes: string | null }> };
+export type KotData = { number: number; token?: string | null; station: string | null; table: string | null; channel: string; orderRef: string; createdAt: string; items: Array<{ name: string; qty: string | number; modifiers: string[]; notes: string | null }> };
 
 export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean }): Doc {
   const rule = "=".repeat(width);
   const doc: Doc = [
-    { text: `KOT ${kot.number}`, bold: true, big: true, center: true },
+    ...(kot.token ? bigLines(`TOKEN ${kot.token}`, width, { bold: true, center: true }) : []),
+    { text: `KOT ${kot.number}`, bold: !kot.token, big: !kot.token, center: true },
     { text: kot.station ?? "KITCHEN", center: true },
     ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
     { text: pad(kot.table ? `Table ${kot.table}` : kot.channel, `#${kot.orderRef}`, width), bold: true },

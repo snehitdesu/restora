@@ -24,12 +24,13 @@ import { ErrorState, LoadingState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
 import { useToast } from "@/components/ui/Toast";
+import { withToken } from "@/domain/token";
 
 type SalesSummary = { orders: number; covers: number; grossSales: number; discounts: number; taxes: number; refunds: number; netSales: number; revenue: number; aov: number };
 type Closing = { outletId: string; businessDate: string; sales: SalesSummary; collections: Array<{ method: string; expected: number }>; expenses: number; pettyCashNet: number; unsettledOrders: number; openDrawers: number; reconciliationStatus: string | null; readyToClose: boolean; blockers: string[] };
 type PnL = { revenue: number; grossSales: number; discounts: number; taxes: number; refunds: number; netSales: number; theoreticalFoodCost: number; wastage: number; countVariance: number; expenses: number; purchases: number; grossMargin: number; marginPct: number; netProfit: number; payments: Array<{ method: string; amount: number; count: number }> };
-export type PaymentRow = { id: string; outletId: string; orderId: string; method: string; status: string; amount: number; refunded: number; provider: string | null; providerRef: string | null; createdAt: string; order?: { invoiceNo: string | null; channel: string } | null };
-type RefundRow = { id: string; paymentId: string; amount: number; reason: string | null; providerRef: string | null; actorName: string | null; createdAt: string; payment?: { method: string; orderId: string; order?: { invoiceNo: string | null } | null } };
+export type PaymentRow = { id: string; outletId: string; orderId: string; method: string; status: string; amount: number; refunded: number; provider: string | null; providerRef: string | null; createdAt: string; order?: { invoiceNo: string | null; channel: string; token?: string | null } | null };
+type RefundRow = { id: string; paymentId: string; amount: number; reason: string | null; providerRef: string | null; actorName: string | null; createdAt: string; payment?: { method: string; orderId: string; order?: { invoiceNo: string | null; token?: string | null } | null } };
 /** A refund sent to a payment gateway (payment.ts GatewayRefund); `needsCheck` = the gateway did not confirm it. */
 type GatewayRefundRow = { id: string; paymentId: string; provider: string; amount: number; reason: string; status: string; needsCheck: boolean; providerRef: string | null; lastError: string | null; attempts: number; createdAt: string; requestedBy: string | null; resolvedBy: string | null; resolvedAt: string | null; resolutionNote: string | null; canRetry: boolean };
 type Expense = { id: string; category: string; amount: string; description: string | null; paidVia: string; spentAt: string };
@@ -187,7 +188,7 @@ export function PaymentsScreen() {
           <DataTable label="Payments" rows={payments.items} rowKey={(r) => r.id} loading={payments.loading} error={payments.error} onRetry={payments.reload} empty="No payments"
             columns={[
               { key: "d", header: "When", cell: (r) => formatDateTime(r.createdAt, tz) },
-              { key: "o", header: "Order", cell: (r) => r.order?.invoiceNo ?? `#${shortRef(r.orderId)}` },
+              { key: "o", header: "Order", cell: (r) => withToken(r.order?.invoiceNo ?? `#${shortRef(r.orderId)}`, r.order?.token) },
               { key: "m", header: "Method", cell: (r) => humanize(r.method) },
               { key: "s", header: "Status", cell: (r) => <StatusBadge status={r.status} /> },
               { key: "p", header: "Provider ref", cell: (r) => <span className="text-ink-500">{r.providerRef ?? "—"}</span> },
@@ -202,7 +203,7 @@ export function PaymentsScreen() {
           <DataTable label="Refunds" rows={refunds.items} rowKey={(r) => r.id} loading={refunds.loading} error={refunds.error} onRetry={refunds.reload} empty="No refunds"
             columns={[
               { key: "d", header: "When", cell: (r) => formatDateTime(r.createdAt, tz) },
-              { key: "o", header: "Order", cell: (r) => r.payment?.order?.invoiceNo ?? (r.payment ? `#${shortRef(r.payment.orderId)}` : "—") },
+              { key: "o", header: "Order", cell: (r) => (r.payment ? withToken(r.payment.order?.invoiceNo ?? `#${shortRef(r.payment.orderId)}`, r.payment.order?.token) : "—") },
               { key: "m", header: "Method", cell: (r) => humanize(r.payment?.method) },
               { key: "r", header: "Reason", cell: (r) => r.reason ?? "—" },
               { key: "b", header: "By", cell: (r) => r.actorName ?? <span className="text-ink-500">System</span> },

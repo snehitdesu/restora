@@ -627,6 +627,8 @@ async function loadGuestOrder(orderId: string, key: string | null | undefined, d
 export type GuestOrderView = {
   orderId: string;
   ref: string;
+  /** The customer token as issued ("T17"), shown to the guest once the order is confirmed; null before. */
+  token: string | null;
   status: string;
   fulfilment: Bill["fulfilment"];
   fulfilmentLabel: string;
@@ -688,6 +690,7 @@ async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: Pri
   return {
     orderId: order.id,
     ref: orderRef(order.id),
+    token: bill.token ?? null,
     status: order.status,
     fulfilment: bill.fulfilment,
     fulfilmentLabel: heldForReview ? GUEST_HELD_FOR_REVIEW_LABEL : awaitingPayment ? GUEST_AWAITING_PAYMENT_LABEL : FULFILMENT_LABEL[bill.fulfilment],

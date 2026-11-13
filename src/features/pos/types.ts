@@ -57,6 +57,8 @@ export type OrderDTO = {
   kots?: Array<{ id: string; number: number; status: string; items?: Array<{ orderItemId: string | null }> }>;
   /** A guest QR order paid online in full, but confirmed after the fulfilment window: not sent; staff send or refund it. */
   heldForReview?: boolean;
+  /** Customer token as issued (domain/token.ts), e.g. "T17"; null until the order is sent to the kitchen or settled. */
+  token?: string | null;
   /** Desktop only: outcome of a cloud-mirrored action (not present on counter sales). */
   sync?: { state: string; outcome?: string; detail?: string; opId?: string };
 };

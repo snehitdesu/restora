@@ -20,10 +20,13 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
   const { level, expected } = ticketLateness(ticket, now, expectations);
   const [confirmVoid, setConfirmVoid] = useState(false);
   return (
-    <article aria-label={`KOT ${ticket.number}, ${ticketLabel(ticket)}`} className={`flex flex-col rounded-xl border-2 bg-paper shadow-xs ${justIn && level === "normal" ? "border-brand-500 ring-2 ring-brand-500/40" : URGENCY[level]}`}>
+    // The accessible name stays "KOT n, <table / channel>" (what kitchen tooling and tests address a ticket by); the token
+    // is the card's first, largest line and is announced with it through aria-describedby.
+    <article aria-label={`KOT ${ticket.number}, ${ticketLabel(ticket)}`} aria-describedby={ticket.order?.token ? `kot-token-${ticket.id}` : undefined} className={`flex flex-col rounded-xl border-2 bg-paper shadow-xs ${justIn && level === "normal" ? "border-brand-500 ring-2 ring-brand-500/40" : URGENCY[level]}`}>
       <header className="flex items-start justify-between gap-2 border-b border-ink-100 px-3 py-2">
         <div>
-          <p className="text-lg font-bold leading-tight">
+          {ticket.order?.token && <p id={`kot-token-${ticket.id}`} data-testid="kot-token" className="text-2xl font-extrabold leading-tight tabular-nums">Token {ticket.order.token}</p>}
+          <p className={ticket.order?.token ? "text-sm font-semibold leading-tight text-ink-700" : "text-lg font-bold leading-tight"}>
             KOT {ticket.number}
             {justIn && <span data-testid="kot-just-in" className="ml-2 inline-block rounded-md bg-brand-600 px-1.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-wide text-white motion-safe:animate-pulse">Just in</span>}
           </p>

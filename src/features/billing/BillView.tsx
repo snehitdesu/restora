@@ -45,6 +45,7 @@ export function BillView({ bill }: { bill: Bill }) {
       <div className="flex items-start justify-between gap-3 border-b border-dashed border-ink-300 py-3">
         <div className="text-sm">
           <h2 className="text-base font-bold uppercase tracking-wide">{title}</h2>
+          {bill.token && <p className="text-lg font-extrabold tabular-nums" data-testid="bill-token">Token {bill.token}</p>}
           <p>
             No. <span className="font-mono font-semibold">{bill.billNo}</span>
           </p>

@@ -14,29 +14,26 @@ import { writeAudit } from "@/server/audit/log";
 import { createNotificationTx } from "@/server/services/notifications";
 import { runAfterCommit, isRootClient } from "@/server/services/afterCommit";
 import { assertKitchenReleasableTx } from "@/server/services/kitchenGate";
+import { nextCounter, KOT_PERIOD } from "@/server/services/counters";
+import { assignOrderTokenTx } from "@/server/services/orderToken";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
 
 // Transactions: shared runInTx (Serializable + bounded retry) from _workflow.ts.
 
-const onPostgres = () => /^postgres(ql)?:/.test(process.env.DATABASE_URL ?? "");
-
 /**
- * Next KOT number. PostgreSQL: a sequence (migration 20261010100000) — reading
- * max(number) inside the SERIALIZABLE order transaction made every concurrent
- * kitchen order at an outlet conflict with every other one (P2034; measured
- * 15/20 concurrent placements failing). nextval() is non-transactional: no
- * predicate lock, no extra connection; a rolled-back order may leave a gap.
- * SQLite serializes writers, so max + 1 is safe and stays gap-free there.
+ * Next KOT number: the outlet's own KOT counter (counters.ts), one continuous series per outlet.
+ *
+ * History: max(number) + 1 read inside the SERIALIZABLE order transaction made every concurrent kitchen order at an
+ * outlet conflict with every other one on PostgreSQL (P2034; 15/20 concurrent placements failed). A server-wide
+ * sequence fixed that but numbered every outlet of every restaurant on the server from one series (ACC-D3). The
+ * counter row is per outlet and takes no predicate lock: concurrent placements (READ COMMITTED) wait on the row lock
+ * in turn.
  */
-export async function nextKotNumber(tx: Tx, outletId: string): Promise<number> {
-  if (onPostgres()) {
-    const [row] = await tx.$queryRaw<{ n: number }[]>`SELECT nextval('"kot_number_seq"')::int AS n`;
-    return Number(row.n);
-  }
-  const last = await tx.kot.findFirst({ where: { outletId }, orderBy: { number: "desc" }, select: { number: true } });
-  return (last?.number ?? 0) + 1;
+export async function nextKotNumber(tx: Tx, outletId: string, organizationId?: string): Promise<number> {
+  const org = organizationId ?? (await tx.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { organizationId: true } })).organizationId;
+  return nextCounter(tx, org, outletId, "KOT", KOT_PERIOD);
 }
 
 /**
@@ -51,6 +48,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   const pending = order.items.filter((it) => it.kotItems.length === 0);
   if (pending.length === 0) return [];
   await assertKitchenReleasableTx(tx, order);
+  // Confirmation: the order's customer token is issued with its first kitchen ticket (kept for later rounds).
+  await assignOrderTokenTx(tx, orderId);
 
   const byStation = new Map<string, typeof pending>();
   for (const it of pending) {
@@ -62,7 +61,7 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   const created = [];
   for (const [stationName, items] of byStation) {
     const stationRec = await tx.kitchenStation.findFirst({ where: { outletId: order.outletId, name: stationName } });
-    const number = await nextKotNumber(tx, order.outletId);
+    const number = await nextKotNumber(tx, order.outletId, order.organizationId);
     // createdAt from the same clock as the lifecycle stamps (updateKOTStatus), not the Prisma
     // engine's @default(now()): on Windows the two differ by milliseconds and a ticket could
     // look accepted before it was created.
@@ -189,7 +188,7 @@ export async function listKOTs(db: PrismaClient, ctx: AccessContext, filter: { o
     take: KDS_MAX_TICKETS,
     include: {
       station: { select: { id: true, name: true } },
-      order: { select: { id: true, channel: true, source: true, covers: true, notes: true, createdAt: true, table: { select: { code: true } } } },
+      order: { select: { id: true, channel: true, source: true, covers: true, notes: true, createdAt: true, token: true, table: { select: { code: true } } } },
       items: { include: { orderItem: { select: { menuItemId: true, notes: true, modifiers: { select: { name: true } } } } } },
     },
   });

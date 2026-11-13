@@ -55,7 +55,7 @@ register adds the V6 status, the gap and the owning stage.
 | POS order create / rounds / modifiers / order types (dine-in, takeaway, delivery) | Working (2026-11-12) | `pos.spec`, FLOW-001 | Show the token on the POS | 4 |
 | Order cancel with reason | Working | FLOW-002 | Token retired on cancel (test) | 4 |
 | Duplicate-tap / lost-response protection | Working | POS-002/003, PAYMENT-004a/b | — | — |
-| **Customer order token** | **Partial** (uncommitted, untested) | Recovery report §2.1 | Tests; show on POS, search, tracking and notifications; sync wire; offline rule; spec doc | 4 |
+| **Customer order token** | **VERIFIED** (L2 SQLite, L3 PostgreSQL, L4 browser; V6 increment 2, 2026-11-13) | `ORDER_TOKEN_NUMBERING_SPECIFICATION.md`; `order-token` tests; TOKEN-001 | Notifications and desktop offline issuing are not part of increment 2 (Cloud Mode, 11) | 4 |
 | KOT per station; KDS lifecycle | Working | POS-001, `kitchen-integration.spec` | — | — |
 | **Per-restaurant KOT numbering on PostgreSQL (ACC-D3)** | **Partial** (fix uncommitted, untested) | `counters.ts` | Prove concurrency on PostgreSQL, including SERIALIZABLE round-sends | 4 |
 | **KOT printing intelligence & readability (3b)**: grouping of identical preparations, round marking, VOID print, 58/80 mm layout | **NOT STARTED** (spec only; KOT-D1..D5) | `KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md` | Implement after increment 2 commit; physical print needs hardware | 4 / 13 |
@@ -227,7 +227,7 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | E-mail notifications | No production provider | Resend adapter; no credentials | Provider (12) |
 | Scheduled jobs | Partial | Partial (awake-only on hosted) | (12) |
 | Durable exports | Not implemented | Partial: works locally; on hosted written to temp | Storage abstraction (12) |
-| Order token numbering | Not implemented | Partial (uncommitted) | Finish (4) |
+| Order token numbering | Verified (SQLite) | Verified (PostgreSQL) | Done (4); desktop offline issuing with Cloud Mode (11) |
 | Manual bill-template editor | Not implemented | Not implemented | Build (6) |
 | Desktop Cloud Mode | Not implemented | Not implemented | Build (11) |
 

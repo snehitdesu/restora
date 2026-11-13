@@ -101,6 +101,9 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
     tax: wire.tax,
     total: wire.total,
     paidAt: wire.paidAt ? new Date(wire.paidAt) : null,
+    // The guest holds the cloud's token: kept as issued, never re-numbered here (the local counter is a separate series;
+    // an outlet that takes orders on both sides tells them apart by prefix: docs/v6/ORDER_TOKEN_NUMBERING_SPECIFICATION.md).
+    ...(wire.token ? { token: wire.token, tokenNo: wire.tokenNo ?? null, tokenDate: wire.tokenDate ?? null } : {}),
   };
 
   if (!map) {

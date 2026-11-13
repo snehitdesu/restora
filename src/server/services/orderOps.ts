@@ -265,6 +265,9 @@ export async function mergeOrders(ctx: AccessContext, targetOrderId: string, inp
         covers: target.covers + from.covers,
         customerId: target.customerId ?? from.customerId,
         notes: [target.notes, from.notes].filter(Boolean).join(" · ") || null,
+        // The guest's token follows the food: a target without a token (a held bill) takes the merged order's. A target
+        // that has one keeps it; the folded order's token is retired with it (never reissued: counters.ts).
+        ...(target.tokenNo == null && from.tokenNo != null ? { token: from.token, tokenNo: from.tokenNo, tokenDate: from.tokenDate } : {}),
       },
     });
     await recomputeTotals(tx, target.id);
@@ -272,7 +275,7 @@ export async function mergeOrders(ctx: AccessContext, targetOrderId: string, inp
     await tx.order.update({ where: { id: from.id }, data: { status: "CANCELLED", notes: `Merged into order #${ref(target.id)}` } });
     if (from.tableId && from.tableId !== target.tableId) await releaseTableTx(tx, from.tableId, from.id);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: from.id, outletId: from.outletId, before: { status: from.status, tableId: from.tableId }, after: { status: "CANCELLED", mergedInto: target.id, lines: lines.count, tickets: tickets.count } });
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: target.id, outletId: target.outletId, before: { status: target.status, covers: target.covers }, after: { merged: from.id, lines: lines.count, tickets: tickets.count } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: target.id, outletId: target.outletId, before: { status: target.status, covers: target.covers }, after: { merged: from.id, lines: lines.count, tickets: tickets.count, ...(target.tokenNo == null && from.token ? { token: from.token } : {}) } });
     return { replayed: false, lines: lines.count };
   });
   return { ...outcome, order: await full(db, ctx, targetOrderId) };
@@ -347,6 +350,8 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
     data: {
       organizationId: ctx.organizationId, outletId: source.outletId, channel: source.channel, source: source.source, tableId: source.tableId, customerId: source.customerId,
       status: source.status, billedAt: source.billedAt, covers: data.covers ?? 1, createdById: actor(ctx), createdAt: source.createdAt, idempotencyKey: key ?? null, requestHash: key ? hash : null,
+      // The split-off bill keeps the guest's token: the food on it was ordered under that token.
+      token: source.token, tokenNo: source.tokenNo, tokenDate: source.tokenDate,
     },
   });
   await tx.order.update({ where: { id: orderId }, data: { covers: Math.max(1, source.covers - (data.covers ?? 1)) } });

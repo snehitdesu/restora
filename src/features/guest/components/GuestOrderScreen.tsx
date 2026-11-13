@@ -278,6 +278,7 @@ export function GuestOrderScreen({ orderId }: { orderId: string }) {
           <h1 id="order-status-title">{status.title}</h1>
           <p>{status.text}</p>
           <div className="sf-status-meta">
+            {view.token && <span data-testid="guest-token">Token {view.token}</span>}
             <span>Order #{view.ref}</span>
             {bill.table && <span>Table {bill.table}</span>}
             <span>{paid || view.heldForReview ? "Paid ✓" : bill.paymentStatus === "CANCELLED" ? "Cancelled" : bill.paymentStatus === "REFUNDED" ? "Refunded" : view.pendingPaymentId ? "Payment pending" : "Unpaid"}</span>

@@ -1,11 +1,13 @@
 /**
  * Final acceptance (2026-11-13): token-number and bill acceptance, against the real services.
  *
- * RESTORA has no customer token. The number the kitchen and the counter call out is the KOT number ("KOT 12"); the
- * order itself is identified by the last six characters of its id ("#K3F9QZ") and, once paid, by its invoice number.
- * These tests prove what the KOT number does and record, as GAP tests, the acceptance criteria it does not meet (daily
- * reset, business-day boundary, one number per order, per-restaurant numbering on PostgreSQL). A GAP test asserts the
- * current behaviour so the suite stays green; it must be rewritten when the feature is built.
+ * Two numbers are called out (V6 increment 2, docs/v6/ORDER_TOKEN_NUMBERING_SPECIFICATION.md):
+ *  - the KOT number ("KOT 12"): one per kitchen ticket, one continuous series per outlet;
+ *  - the customer token ("Token 17"): one per order, per outlet and business day, issued on confirmation.
+ * The order is also identified by the last six characters of its id ("#K3F9QZ") and, once paid, by its invoice number.
+ * The TOK-GAP tests of the 2026-11-13 acceptance run recorded the criteria the KOT number could not meet (daily reset,
+ * one number per order, per-restaurant numbering on PostgreSQL). They are rewritten below as TOK-08..TOK-10 against the
+ * token and the per-outlet KOT counter; tests/db/order-token.test.ts holds the full token suite.
  *
  * The bill has no template editor (paper format, header / footer, field visibility and order, preview): the layout is
  * fixed in src/integrations/printer/escpos.ts. What exists is tested here: both paper widths, long names, modifiers,
@@ -25,7 +27,6 @@ import { universalSearch } from "@/server/services/search";
 import { kotDoc, plain, receiptDoc } from "@/integrations/printer/escpos";
 import { num } from "@/domain/money";
 
-const onPostgres = /^postgres(ql)?:/.test(process.env.DATABASE_URL ?? "");
 const RUN = Date.now().toString(36);
 const GSTIN_TS = "36ABCDE1234F1Z1"; // Telangana, checksum-valid
 let orgId: string, A: string, B: string;
@@ -60,12 +61,12 @@ afterAll(async () => {
 });
 
 describe("token (KOT) numbers", () => {
-  it("TOK-01 sequential: each confirmed order's ticket number is above the previous one (gap-free on SQLite)", async () => {
+  it("TOK-01 sequential and gap-free on both databases (the per-outlet counter rolls back with its transaction)", async () => {
     const got: number[] = [];
     for (let i = 0; i < 4; i++) got.push(...(await kotNumbers((await takeaway(A, [{ menuItemId: dosa, qty: 1 }])).id)));
     expect(got).toHaveLength(4);
     for (let i = 1; i < got.length; i++) expect(got[i]).toBeGreaterThan(got[i - 1]);
-    if (!onPostgres) expect(got[3] - got[0]).toBe(3);
+    expect(got[3] - got[0]).toBe(3);
   });
 
   it("TOK-02 concurrent confirmations: every ticket gets a distinct number, none lost", async () => {
@@ -120,9 +121,11 @@ describe("token (KOT) numbers", () => {
     const ref = orderRef(o.id);
     const found = await universalSearch(prisma, sys, { q: ref });
     expect(found.groups.find((g) => g.type === "order")?.items.map((i) => i.id)).toContain(o.id);
-    // GAP: the KOT number itself is not searchable (a guest saying "token 12" cannot be looked up by that number).
-    const byNumber = await universalSearch(prisma, sys, { q: String(n).padStart(2, "0") });
-    expect(byNumber.groups.find((g) => g.type === "order")?.items.map((i) => i.id) ?? []).not.toContain(o.id);
+    // A guest saying "token 12" is found by the token (the number on their slip), not by the KOT number.
+    const { token } = await prisma.order.findUniqueOrThrow({ where: { id: o.id }, select: { token: true } });
+    expect(token).toBeTruthy();
+    const byToken = await universalSearch(prisma, sys, { q: `token ${token}` });
+    expect(byToken.groups.find((g) => g.type === "order")?.items.map((i) => i.id)).toContain(o.id);
   });
 
   it("TOK-07 the ticket number and the invoice number are separate series; paying changes neither", async () => {
@@ -135,36 +138,39 @@ describe("token (KOT) numbers", () => {
     expect(await kotNumbers(o.id)).toEqual([n]);
   });
 
-  it("TOK-GAP-1 one order can carry several numbers: one per kitchen station and one per round", async () => {
+  it("TOK-08 (was TOK-GAP-1) one token per order, while each kitchen station and round still gets its own KOT", async () => {
     const o = await takeaway(A, [{ menuItemId: dosa, qty: 1 }, { menuItemId: lassi, qty: 1 }]);
     expect((await kotNumbers(o.id)).length).toBe(2); // KITCHEN + BAR
+    const before = await prisma.order.findUniqueOrThrow({ where: { id: o.id }, select: { token: true, tokenNo: true, tokenDate: true } });
+    expect(before.tokenNo).toBeGreaterThan(0);
     await addOrderRound(sys, o.id, { items: [{ menuItemId: dosa, qty: 1 }] });
     expect((await kotNumbers(o.id)).length).toBe(3);
+    expect(await prisma.order.findUniqueOrThrow({ where: { id: o.id }, select: { token: true, tokenNo: true, tokenDate: true } })).toEqual(before);
   });
 
-  it("TOK-GAP-2 no daily reset and no business-day boundary: numbering continues from yesterday's tickets", async () => {
+  it("TOK-09 (was TOK-GAP-2) tokens restart on a new business day; KOT numbers continue by design", async () => {
     const y = await takeaway(A, [{ menuItemId: dosa, qty: 1 }]);
-    const yesterday = new Date(Date.now() - 26 * 3600_000);
-    await prisma.kot.updateMany({ where: { orderId: y.id }, data: { createdAt: yesterday } });
-    await prisma.order.update({ where: { id: y.id }, data: { createdAt: yesterday } });
+    // The KOT series is one continuous series per outlet (a KOT is never re-numbered, across days too)...
     const [last] = await kotNumbers(y.id);
-    const [today] = await kotNumbers((await takeaway(A, [{ menuItemId: dosa, qty: 1 }])).id);
-    expect(today).toBeGreaterThan(last); // a daily-reset token would start again at 1
-    expect(today).not.toBe(1);
+    const t = await takeaway(A, [{ menuItemId: dosa, qty: 1 }]);
+    const [next] = await kotNumbers(t.id);
+    expect(next).toBe(last + 1);
+    // ...while the token series is per business day: the same outlet's series for another business date is separate.
+    const today = await prisma.order.findUniqueOrThrow({ where: { id: t.id }, select: { tokenNo: true, tokenDate: true } });
+    const otherDay = await prisma.invoiceSequence.findMany({ where: { outletId: A, kind: "ORDER_TOKEN" }, select: { fiscalYear: true, lastNumber: true } });
+    expect(otherDay.find((r) => r.fiscalYear === today.tokenDate)?.lastNumber).toBe(today.tokenNo);
+    expect(otherDay.every((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.fiscalYear))).toBe(true);
   });
 
-  it("TOK-GAP-3 numbering per outlet: SQLite (desktop) starts each outlet at 1; PostgreSQL (hosted) shares one server-wide sequence", async () => {
-    const [b1] = await kotNumbers((await takeaway(B, [{ menuItemId: dosa, qty: 1 }])).id);
+  it("TOK-10 (was TOK-GAP-3) KOT numbers and tokens are per outlet on SQLite and PostgreSQL alike (ACC-D3 fixed)", async () => {
+    const C = (await prisma.outlet.create({ data: { organizationId: orgId, code: `TC${RUN}`, name: "Token C" } })).id;
+    const sysC = systemContext(orgId, [A, B, C]);
+    const first = await placeOrder(sysC, { outletId: C, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: dosa, qty: 1 }] } as Parameters<typeof placeOrder>[1]);
+    const [c1] = await kotNumbers(first.id);
+    expect(c1).toBe(1); // a new outlet starts at 1 on both databases: no server-wide sequence
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: first.id } })).tokenNo).toBe(1);
     const [a] = await kotNumbers((await takeaway(A, [{ menuItemId: dosa, qty: 1 }])).id);
-    if (onPostgres) {
-      // One sequence for every outlet of every restaurant on the server: B's first ticket is not 1, and A's next
-      // number has moved past it. A restaurant's numbers jump with other tenants' kitchen volume.
-      expect(b1).toBeGreaterThan(1);
-      expect(a).toBeGreaterThan(b1);
-    } else {
-      expect(b1).toBe(1);
-      expect(a).toBeGreaterThan(1);
-    }
+    expect(a).toBeGreaterThan(1); // A continues its own series, unaffected by C
   });
 });
 

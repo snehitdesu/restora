@@ -78,6 +78,9 @@ model Outlet {
   closeTime      String? // "23:30"
   // Invoice number series prefix (≤ 4 chars), e.g. "HYD" -> HYD/2627/00001.
   invoiceSeries  String?
+  // Customer order token: optional prefix (≤ 4 letters, digits or "-"), e.g. "T" -> T17. Tokens restart at 1 every
+  // business day (the outlet's business-day calendar, dayRules). Changing the prefix affects tokens issued afterwards only.
+  tokenPrefix         String?
   // The restaurant's common QR (one code for every table): a random token like
   // RestaurantTable.qrToken, never derived from the outlet. Null = not issued.
   guestQrToken   String?      @unique
@@ -1146,6 +1149,13 @@ model Order {
   customer       Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
   status         String           @default("OPEN") // OPEN | SENT | PREPARING | READY | SERVED | BILLED | PAID | CANCELLED | REFUNDED
   invoiceNo      String?
+  // Customer-facing order token (domain/token.ts), issued once when the order is confirmed (first sent to the kitchen,
+  // or settled without a kitchen ticket) and never changed or reused: tokenNo restarts per business day (tokenDate,
+  // "YYYY-MM-DD"); token is the label as issued ("T17"), kept even if the outlet's prefix changes later. Not unique: a
+  // bill split off an order keeps that order's token (orderOps.splitOrder); the counter makes each issue unique.
+  tokenNo        Int?
+  tokenDate      String?
+  token          String?
   subtotal       Decimal          @default(0)
   discount       Decimal          @default(0)
   tax            Decimal          @default(0)
@@ -1178,6 +1188,7 @@ model Order {
   rounds   OrderRound[]
 
   @@unique([outletId, invoiceNo])
+  @@index([outletId, tokenDate, tokenNo])
   @@unique([outletId, source, externalRef])
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, outletId, createdAt])
@@ -2498,6 +2509,11 @@ model CashDrawerMovement {
   @@index([organizationId, outletId, createdAt])
 }
 
+/// The outlet's document counters (services/counters.ts), one row per outlet, period and kind:
+///  - INVOICE / CREDIT_NOTE: gapless, per financial year (fiscalYear "2026-27"); never reset or reused.
+///  - KOT: kitchen ticket numbers, one series per outlet (fiscalYear "ALL").
+///  - ORDER_TOKEN: customer order tokens, one series per outlet and business day (fiscalYear = "YYYY-MM-DD").
+/// The table name is historical (it held invoice counters first).
 /// The outlet's business-day calendar (domain/time.ts DayCalendar; services/businessDay.ts): from business date
 /// `effectiveFrom` ("YYYY-MM-DD") on, until the next row, a business day starts at `startsAt` ("HH:MM") in `timezone`.
 /// No rows = days run local midnight to midnight in Outlet.timezone (the pre-V6 behaviour). The first row of an outlet
@@ -2520,13 +2536,12 @@ model OutletDayRule {
   @@index([organizationId, outletId])
 }
 
-/// Gapless invoice / credit-note counters per outlet, financial year and kind.
 model InvoiceSequence {
   id             String   @id @default(cuid())
   organizationId String
   outletId       String
-  fiscalYear     String // "2026-27"
-  kind           String // INVOICE | CREDIT_NOTE
+  fiscalYear     String // the period: "2026-27" (invoices), "ALL" (KOT), "YYYY-MM-DD" business date (ORDER_TOKEN)
+  kind           String // INVOICE | CREDIT_NOTE | KOT | ORDER_TOKEN
   lastNumber     Int      @default(0)
   updatedAt      DateTime @updatedAt
 

@@ -227,7 +227,7 @@ describe("ORDERS export (CSV end to end)", () => {
     expect(job.status).toBe("SUCCESS");
     const { csv } = await downloadExport(prisma, mgrA, job.id, storage);
     const rows = parseCsv(csv);
-    expect(rows[0]).toEqual(["Date", "Outlet", "Order", "Invoice", "Channel", "Source", "Status", "Table", "Customer", "Covers", "Subtotal", "Discount", "Tax", "Total", "Paid"]);
+    expect(rows[0]).toEqual(["Date", "Outlet", "Order", "Invoice", "Token", "Token day", "Channel", "Source", "Status", "Table", "Customer", "Covers", "Subtotal", "Discount", "Tax", "Total", "Paid"]);
     const data = rows.slice(1);
     expect(data).toHaveLength(1); // outlet B's order is not in outlet A's export
     expect(job.rowCount).toBe(1);

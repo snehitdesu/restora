@@ -31,6 +31,16 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | 17 | Hardware checklist refresh | 13 | P2 | Checklist |
 | 18 | Final testing, readiness, handover | 16 / 17 | — | Reports |
 
+## Increment status
+
+| # | Status | Commit | Evidence |
+|---|---|---|---|
+| 1 | VERIFIED | `1a682d4` | `RESTORA_V6_EXECUTION_TRACKER.md` evidence log |
+| 2 | VERIFIED | `feat(token)` commit after `1a682d4` (hash recorded with increment 3) | SQLite full suite 3,532 passed; PostgreSQL 170 files (the one failure is the round-send test moved to increment 3); browser 159/159 |
+| 3 | IN PROGRESS | — | Owner decision 2026-11-13: KOT number outside the order transaction on PostgreSQL |
+| 3b, 3c | NOT STARTED | — | Specified (`KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md`) |
+| 4–18 | NOT STARTED | — | — |
+
 ## Commit policy
 
 - One focused commit per increment, authored with the env-var identity copied from the previous commit (the git

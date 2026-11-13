@@ -11,7 +11,7 @@ import type { TableDTO } from "@/features/pos/types";
 import { NO_TABLE_YET } from "@/features/kitchen/kds";
 import { QrTablesPanel } from "./QrTablesPanel";
 
-export type OpenOrder = { id: string; channel: string; source: string; status: string; total: string | number; createdAt: string; tableId: string | null; table?: { code: string } | null; customer?: { name: string } | null; kots?: Array<{ status: string }>; holdLabel?: string | null; heldAt?: string | null; heldForReview?: boolean; /** Money collected so far (GET /api/orders). */ paid?: string | number };
+export type OpenOrder = { id: string; channel: string; source: string; status: string; total: string | number; createdAt: string; tableId: string | null; table?: { code: string } | null; customer?: { name: string } | null; kots?: Array<{ status: string }>; holdLabel?: string | null; heldAt?: string | null; heldForReview?: boolean; /** Money collected so far (GET /api/orders). */ paid?: string | number; /** Customer token as issued (domain/token.ts). */ token?: string | null };
 
 /**
  * A guest's QR order not in the kitchen yet: it is waiting for the guest's online payment, and the server
@@ -98,6 +98,7 @@ export function OpenOrdersDialog({ outletId, tableCode, tables = [], onOpen, onC
             return (
               <li key={o.id} className="flex items-center gap-2">
                 <button type="button" disabled={closed} onClick={() => onOpen(o.id)} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-2 py-2.5 text-left text-sm hover:bg-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-default disabled:hover:bg-transparent">
+                  {o.token && <span data-testid="order-token" className="rounded bg-brand-50 px-1.5 font-bold tabular-nums text-brand-800">Token {o.token}</span>}
                   <span className="font-mono text-ink-500">#{o.id.slice(-6).toUpperCase()}</span>
                   <span className="font-medium">{where(o, tableCode)}{o.customer?.name ? ` · ${o.customer.name}` : ""}</span>
                   {isIncomingQr(o) ? <Badge tone="warn">New QR order · awaiting online payment</Badge> : isPaidLateQr(o) ? <Badge tone="bad">QR · paid late · send or refund</Badge> : o.source === "QR" ? <Badge tone="neutral">{closed ? "QR" : isPartPaid(o) ? "QR" : "QR · unpaid"}</Badge> : null}
@@ -108,7 +109,7 @@ export function OpenOrdersDialog({ outletId, tableCode, tables = [], onOpen, onC
                   <span className="text-ink-500">{formatElapsed(o.createdAt)} ago</span>
                   <span className="ml-auto font-semibold tabular-nums">{formatMoney(o.total)}</span>
                 </button>
-                <a href={`/pos/bill/${o.id}`} className="shrink-0 rounded-md border border-ink-300 px-2 py-1 text-xs font-medium hover:bg-ink-100" aria-label={`Bill for order ${o.id.slice(-6).toUpperCase()}`}>
+                <a href={`/pos/bill/${o.id}`} className="shrink-0 rounded-md border border-ink-300 px-2 py-1 text-xs font-medium hover:bg-ink-100" aria-label={`Bill for order ${o.id.slice(-6).toUpperCase()}${o.token ? `, token ${o.token}` : ""}`}>
                   {o.status === "PAID" || o.status === "REFUNDED" ? "Receipt" : "Bill"}
                 </a>
               </li>

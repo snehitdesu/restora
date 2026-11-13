@@ -102,7 +102,9 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
         </div>
         {running && (
           <p className="flex items-center gap-2 text-xs text-ink-500">
-            Running order <span className="font-mono">#{running.id.slice(-6).toUpperCase()}</span> <Badge tone="info">{running.status}</Badge>
+            Running order <span className="font-mono">#{running.id.slice(-6).toUpperCase()}</span>
+            {running.token && <span data-testid="running-token" className="rounded bg-brand-50 px-1.5 font-bold tabular-nums text-brand-800">Token {running.token}</span>}
+            <Badge tone="info">{running.status}</Badge>
             {partDue !== null && <Badge tone="warn">Part-paid · {formatMoney(partDue)} due</Badge>}
             {running.source === "QR" && <Badge tone={running.status === "OPEN" ? "warn" : "neutral"}>{running.status === "OPEN" ? "QR · awaiting acceptance" : "QR"}</Badge>}
             {running.sync?.state === "QUEUED" && <Badge tone="warn">Waiting for cloud</Badge>}

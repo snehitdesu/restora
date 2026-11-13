@@ -26,6 +26,8 @@ export type Bill = {
   kind: "BILL" | "RECEIPT";
   billNo: string;
   orderId: string;
+  /** The customer token as issued (domain/token.ts), or null before the order is confirmed / for older orders. */
+  token?: string | null;
   restaurant: { name: string; outletName: string; address: string | null; phone: string | null; timezone: string; currency: string };
   table: string | null;
   channel: string;
@@ -71,6 +73,7 @@ type InvoiceRow = { kind: string; number: string; issuedAt: Date; supplyType: st
 export type BillOrder = {
   id: string;
   invoiceNo: string | null;
+  token?: string | null;
   status: string;
   channel: string;
   source: string;
@@ -139,6 +142,7 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
     kind: order.status === "PAID" || order.status === "REFUNDED" ? "RECEIPT" : "BILL",
     billNo: inv?.number ?? order.invoiceNo ?? orderRef(order.id),
     orderId: order.id,
+    token: order.token ?? null,
     // An issued invoice is reproduced as issued: its seller name and address are the invoice's own snapshot
     // (invoicing.ts), so a reprint after the restaurant changes its legal name or address still matches the GSTIN
     // and the tax document that was handed over. Before an invoice exists the bill shows the current details.
@@ -228,6 +232,7 @@ export type PaymentAck = {
   kind: "PAYMENT_ACK";
   orderId: string;
   orderRef: string;
+  token?: string | null;
   restaurant: Bill["restaurant"];
   table: string | null;
   channel: string;
@@ -252,6 +257,7 @@ export async function getPaymentAck(db: PrismaClient, ctx: AccessContext, paymen
     kind: "PAYMENT_ACK",
     orderId: bill.orderId,
     orderRef: orderRef(bill.orderId),
+    token: bill.token,
     restaurant: bill.restaurant,
     table: bill.table,
     channel: bill.channel,

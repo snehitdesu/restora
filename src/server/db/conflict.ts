@@ -3,7 +3,7 @@
  * (40P01) — i.e. is retrying the whole transaction the right response?
  *
  * Prisma reports it as P2034 from its own queries, but a raw query
- * ($queryRaw / $executeRaw — e.g. the KOT-number nextval() inside an order
+ * ($queryRaw / $executeRaw — e.g. the outlet counter upsert of counters.ts inside an order
  * transaction) fails with P2010 and the SQLSTATE only in its message. Both are
  * the same condition: retried by runInTx, and HTTP 503 once retries run out
  * (api/respond.ts additionally requires a genuine Prisma known-request error).

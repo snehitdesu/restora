@@ -289,7 +289,7 @@ function TablePanel({ outletId, table, tables, perms, online, onChanged, onMoved
       {order && (
         <section aria-label="Order status" className="rounded-xl border border-ink-200 bg-paper p-3 shadow-card">
           <div className="flex items-center justify-between">
-            <p className="text-sm font-semibold">Order #{order.id.slice(-6).toUpperCase()}</p>
+            <p className="text-sm font-semibold">Order #{order.id.slice(-6).toUpperCase()}{order.token && <span data-testid="captain-token" className="ml-2 rounded bg-brand-50 px-1.5 font-bold tabular-nums text-brand-800">Token {order.token}</span>}</p>
             <Badge tone={order.status === "PAID" ? "ok" : order.status === "BILLED" ? "warn" : "info"} >{order.status === "BILLED" ? "Bill requested" : order.status === "PAID" ? "Completed" : order.status.toLowerCase()}</Badge>
           </div>
           <dl className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">

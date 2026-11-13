@@ -12,6 +12,7 @@ import type { AccessContext } from "@/server/db/scope";
 import { can } from "@/server/auth/rbac";
 import { enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
 import { textContains } from "@/server/db/search";
+import { parseTokenQuery, withToken } from "@/domain/token";
 
 export const SEARCH_MIN_CHARS = 2;
 export const SEARCH_PER_GROUP = 5;
@@ -20,6 +21,17 @@ const inputSchema = z.object({ q: z.string().trim().min(SEARCH_MIN_CHARS).max(60
 
 export type SearchItem = { id: string; title: string; subtitle: string | null; href: string };
 export type SearchGroup = { type: "customer" | "menu" | "material" | "vendor" | "recipe" | "order" | "purchase-order" | "table" | "staff"; label: string; items: SearchItem[] };
+
+/** Order conditions for a token query: the exact printed label, and the bare number when no prefix was typed. */
+export function tokenWhere(q: string): Array<{ token: string } | { tokenNo: number }> {
+  const label = q.trim().toUpperCase();
+  const parsed = parseTokenQuery(q);
+  const out: Array<{ token: string } | { tokenNo: number }> = [];
+  if (/^[A-Z0-9-]{1,9}$/.test(label)) out.push({ token: label });
+  if (parsed && parsed.label === String(parsed.number)) out.push({ tokenNo: parsed.number });
+  else if (parsed) out.push({ token: parsed.label });
+  return out;
+}
 
 /** Outlets whose rows the caller may see (everything of the organization for org-wide roles). */
 function outletFilter(ctx: AccessContext) {
@@ -76,9 +88,11 @@ export async function universalSearch(db: PrismaClient, ctx: AccessContext, inpu
   if (can(ctx, "order.view")) {
     // An invoice number, or the reference printed on KOTs and bills (the last characters of the id).
     jobs.push(db.order.findMany({
-      where: { organizationId: org, ...orderAccess, OR: [{ invoiceNo: like }, ...(q.length >= 4 ? [{ id: { endsWith: q.toLowerCase() } }] : [])] },
-      orderBy: { createdAt: "desc" }, take, select: { id: true, invoiceNo: true, status: true, channel: true, total: true, table: { select: { code: true } } },
-    }).then((rows) => add("order", "Orders", rows.filter((o) => literal(o.invoiceNo)).map((o) => ({ id: o.id, title: o.invoiceNo ? `Invoice ${o.invoiceNo}` : `Order #${o.id.slice(-6).toUpperCase()}`, subtitle: [o.table ? `Table ${o.table.code}` : o.channel.toLowerCase(), o.status.toLowerCase(), `₹${Number(o.total).toFixed(2)}`].join(" · "), href: `/pos/bill/${o.id}` })))));
+      // Tokens (domain/token.ts): the label as printed ("T17", any case), or the bare number ("17", "token 17"). Tokens
+      // restart every business day, so a number finds that token on every day: newest first, with its business date.
+      where: { organizationId: org, ...orderAccess, OR: [{ invoiceNo: like }, ...(q.length >= 4 ? [{ id: { endsWith: q.toLowerCase() } }] : []), ...tokenWhere(q)] },
+      orderBy: { createdAt: "desc" }, take, select: { id: true, invoiceNo: true, status: true, channel: true, total: true, token: true, tokenDate: true, table: { select: { code: true } } },
+    }).then((rows) => add("order", "Orders", rows.filter((o) => literal(o.invoiceNo, o.token)).map((o) => ({ id: o.id, title: withToken(o.invoiceNo ? `Invoice ${o.invoiceNo}` : `Order #${o.id.slice(-6).toUpperCase()}`, o.token), subtitle: [o.tokenDate, o.table ? `Table ${o.table.code}` : o.channel.toLowerCase(), o.status.toLowerCase(), `₹${Number(o.total).toFixed(2)}`].filter(Boolean).join(" · "), href: `/pos/bill/${o.id}` })))));
     jobs.push(db.restaurantTable.findMany({ where: { organizationId: org, ...orderAccess, code: like }, orderBy: { code: "asc" }, take, select: { id: true, code: true, status: true } })
       .then((rows) => add("table", "Tables", rows.filter((t) => literal(t.code)).map((t) => ({ id: t.id, title: `Table ${t.code}`, subtitle: t.status.toLowerCase().replace(/_/g, " "), href: "/tables" })))));
   }

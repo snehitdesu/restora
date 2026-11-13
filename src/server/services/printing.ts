@@ -274,7 +274,7 @@ export async function printPaymentAck(ctx: AccessContext, paymentId: string, inp
 }
 
 async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string) {
-  const kot = await db.kot.findUnique({ where: { id: kotId }, include: { items: { include: { orderItem: { select: { notes: true, modifiers: { select: { name: true } } } } } }, station: { select: { name: true } }, order: { select: { id: true, channel: true, table: { select: { code: true } } } } } });
+  const kot = await db.kot.findUnique({ where: { id: kotId }, include: { items: { include: { orderItem: { select: { notes: true, modifiers: { select: { name: true } } } } } }, station: { select: { name: true } }, order: { select: { id: true, channel: true, token: true, table: { select: { code: true } } } } } });
   if (!kot || kot.organizationId !== ctx.organizationId) throw new NotFoundError("KOT not found");
   assertOutletAccess(ctx, kot.outletId);
   if (!can(ctx, "kot.view", kot.outletId) && !can(ctx, "order.view", kot.outletId)) throw new ForbiddenError("Missing permission to print kitchen tickets");
@@ -282,7 +282,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string) {
   return {
     kot,
     data: {
-      number: kot.number, station: kot.station?.name ?? null, table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: timeLabel(kot.createdAt, tz),
+      number: kot.number, token: kot.order.token, station: kot.station?.name ?? null, table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: timeLabel(kot.createdAt, tz),
       items: kot.items.filter((i) => i.status !== "CANCELLED").map((i) => ({ name: i.name, qty: i.qty.toString(), modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null })),
     },
   };

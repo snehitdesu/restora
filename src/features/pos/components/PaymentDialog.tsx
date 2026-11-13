@@ -10,6 +10,7 @@ import { formatMoney, humanize, toNumber } from "@/lib/format";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { LoadingState, ErrorState } from "@/components/ui/States";
+import { withToken } from "@/domain/token";
 
 class PaymentDeclined extends Error {
   constructor() {
@@ -212,7 +213,7 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
       open
       onClose={busy ? () => undefined : onClose}
       title="Take payment"
-      description={`Order #${order.id.slice(-6).toUpperCase()} · total ${formatMoney(total)}`}
+      description={`${withToken(`Order #${order.id.slice(-6).toUpperCase()}`, order.token)} · total ${formatMoney(total)}`}
       footer={
         settled ? (
           <Button variant="primary" size="lg" onClick={onClose} data-autofocus>Done</Button>

@@ -6,9 +6,10 @@
  * transaction. Every placement then read and wrote the same index range, so on
  * PostgreSQL concurrent placements formed read/write dependency cycles and all
  * but a few were aborted (P2034) — measured: 15 of 20 concurrent placements
- * failed with HTTP 500 even after 5 retries. PostgreSQL now draws the number
- * from a sequence (no predicate read, no extra connection); SQLite serializes
- * writers anyway and keeps max + 1. Remaining conflicts are SSI page-granularity
+ * failed with HTTP 500 even after 5 retries. The number now comes from the
+ * outlet's own counter row (services/counters.ts, V6 increment 2; it replaced the
+ * server-wide sequence of defect ACC-D3): no predicate read, concurrent callers
+ * queue on the row lock. Remaining conflicts are SSI page-granularity
  * false positives on hot index pages: retried with exponential backoff; one that
  * outlives the retries is a 503 (safe to repeat — creates are idempotency-keyed).
  */

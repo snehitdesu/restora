@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadingState, ErrorState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
+import { withToken } from "@/domain/token";
 
 /** `coupons`: the edition serves Growth (lib/edition.ts); RESTORA Desktop offers the manual discount only. */
 /** `modify`: split / merge running bills (order.modify). */
@@ -177,7 +178,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     restoreCartContext(order);
     void loadTables();
     if (!submit) setHoldName("");
-    toast.show(submit ? `Order #${order.id.slice(-6).toUpperCase()} sent to kitchen` : `Order #${order.id.slice(-6).toUpperCase()} saved${holdName.trim() ? ` as “${holdName.trim()}”` : ""}`, "ok");
+    toast.show(submit ? `${withToken(`Order #${order.id.slice(-6).toUpperCase()}`, order.token)} sent to kitchen` : `Order #${order.id.slice(-6).toUpperCase()} saved${holdName.trim() ? ` as “${holdName.trim()}”` : ""}`, "ok");
     if (thenPay) setPayingOrderId(order.id);
     try {
       restoreCartContext(await refreshRunning(order.id));

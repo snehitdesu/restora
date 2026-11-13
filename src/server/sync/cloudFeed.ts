@@ -54,6 +54,8 @@ export function toWireOrder(o: OrderRow): WireOrder {
   const base = {
     id: o.id,
     ref: orderRef(o.id),
+    // Only once issued: an order without a token keeps the same revision hash it had before the token feature.
+    ...(o.token ? { token: o.token, tokenNo: o.tokenNo, tokenDate: o.tokenDate } : {}),
     outletId: o.outletId,
     status: o.status,
     channel: o.channel,

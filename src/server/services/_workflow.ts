@@ -35,7 +35,8 @@ const onPostgres = () => /^postgres(ql)?:/.test(process.env.DATABASE_URL ?? "");
  * raw insert-only workload): reading back a just-inserted row takes a SIREAD
  * lock on the right-most index page where every concurrent insert of
  * time-ordered ids lands. Uniqueness (idempotency keys) is enforced by unique
- * indexes and KOT numbers by a sequence, which hold at any isolation level.
+ * indexes and KOT / token numbers by the outlet counter row (counters.ts: an
+ * upsert whose row lock queues concurrent callers), which hold at any isolation level.
  * Applies only to the OUTERMOST transaction (a nested call joins its caller's)
  * and only on PostgreSQL; SQLite is always serializable.
  */

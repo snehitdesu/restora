@@ -104,7 +104,7 @@ test.describe("security headers and CSP (production build)", () => {
     const download = page.waitForEvent("download");
     await row.getByRole("button", { name: "Download" }).click();
     const csv = fs.readFileSync((await (await download).path())!, "utf8");
-    expect(csv.split("\r\n")[0]).toBe("Date,Outlet,Order,Invoice,Channel,Source,Status,Table,Customer,Covers,Subtotal,Discount,Tax,Total,Paid");
+    expect(csv.split("\r\n")[0]).toBe("Date,Outlet,Order,Invoice,Token,Token day,Channel,Source,Status,Table,Customer,Covers,Subtotal,Discount,Tax,Total,Paid");
     expect(csv.split("\r\n").length).toBeGreaterThan(2); // the demo outlet has orders
     expect((await page.request.get(`/api/exports/${jobId}`)).status()).toBe(200);
     expect(p.violations).toEqual([]);

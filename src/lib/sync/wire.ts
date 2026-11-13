@@ -45,6 +45,14 @@ export type WireOrder = {
   id: string;
   /** The reference staff and guests see (#ABC123): derived from the cloud id. */
   ref: string;
+  /**
+   * The customer token the cloud issued (domain/token.ts), e.g. "Q17"; null until the order is confirmed. Optional on
+   * the wire: a cloud older than the token feature does not send it. The desktop shows this label as issued and never
+   * re-numbers it, because it is the number the guest holds.
+   */
+  token?: string | null;
+  tokenNo?: number | null;
+  tokenDate?: string | null;
   outletId: string;
   status: string;
   channel: string;

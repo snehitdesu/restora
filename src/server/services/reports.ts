@@ -256,7 +256,8 @@ export const REPORTS: Record<string, AnyReport> = {
     },
   })([
       { key: "date", header: "Date", value: (r) => r.createdAt }, { key: "outlet", header: "Outlet", value: (r) => r.outlet }, { key: "orderId", header: "Order", value: (r) => r.id },
-      { key: "invoiceNo", header: "Invoice", value: (r) => r.invoiceNo }, { key: "channel", header: "Channel", value: (r) => r.channel }, { key: "source", header: "Source", value: (r) => r.source },
+      { key: "invoiceNo", header: "Invoice", value: (r) => r.invoiceNo }, { key: "token", header: "Token", value: (r) => r.token }, { key: "tokenDate", header: "Token day", value: (r) => r.tokenDate },
+      { key: "channel", header: "Channel", value: (r) => r.channel }, { key: "source", header: "Source", value: (r) => r.source },
       { key: "status", header: "Status", value: (r) => r.status }, { key: "table", header: "Table", value: (r) => r.table?.code }, { key: "customer", header: "Customer", value: (r) => r.customer?.name },
       { key: "covers", header: "Covers", value: (r) => r.covers }, { key: "subtotal", header: "Subtotal", value: (r) => num(r.subtotal) }, { key: "discount", header: "Discount", value: (r) => num(r.discount) },
       { key: "tax", header: "Tax", value: (r) => num(r.tax) }, { key: "total", header: "Total", value: (r) => num(r.total) }, { key: "paidAt", header: "Paid", value: (r) => r.paidAt },
