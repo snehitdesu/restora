@@ -41,7 +41,7 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | 3 | VERIFIED | `42b810b` | KOT number outside the order transaction on PostgreSQL (dedicated 2-connection pool). PostgreSQL: 20/20 concurrent round-sends (was 19/20), 170 files 0 failed, schema diff clean; SQLite full suite 3,533 passed |
 | 3b, 3c | NOT STARTED | — | Specified (`KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md`) |
 | 4–6 | NOT STARTED | — | — |
-| 6b | QUEUED (assessment first; implementation needs Owner approval) | — | Read-only architecture audit 2026-11-14 in the tracker |
+| 6b | Gate A DONE (assessment documents); gate B (Owner approval) PENDING; gate C NOT STARTED | — | Recommendation: **Partially adopt Better Auth** (`BETTER_AUTH_ARCHITECTURE_ASSESSMENT.md`), with open questions OQ-1..OQ-4 for gate B |
 | 7–18 | NOT STARTED | — | — |
 
 ## Commit policy

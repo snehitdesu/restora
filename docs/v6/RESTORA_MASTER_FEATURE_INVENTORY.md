@@ -161,7 +161,7 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | Staff add, one-time setup link, deactivate (sessions end) | Working | PWD-001/002, ADMIN-001 | — | — |
 | Invitation by e-mail | External (no provider configured) | — | Provider | 12 |
 | Roles, outlet isolation, step-up | Working | `rbac.spec`, `reauth.spec` | B-11 | 3 |
-| **Better Auth unified authentication (6b)** | **NOT STARTED** (mandatory V6; queued 2026-11-14). Today: own sessions (opaque token, SHA-256 hash stored, 7-day TTL, 15-min idle), bcryptjs passwords, staff PIN terminal sessions, step-up re-auth, recovery codes / Owner recovery key, device bearer tokens for Cloud Mode | Plan row 6b | Assessment documents → Owner approval → implementation; desktop part with Cloud Mode (11) | 3 / 11 |
+| **Better Auth unified authentication (6b)** | **NOT STARTED** (mandatory V6; assessment gate A done 2026-11-14: Partially adopt; awaiting Owner approval). Today: own sessions (opaque token, SHA-256 hash stored, 7-day TTL, 15-min idle), bcryptjs passwords, staff PIN terminal sessions, step-up re-auth, recovery codes / Owner recovery key, device bearer tokens for Cloud Mode | Plan row 6b | Assessment documents → Owner approval → implementation; desktop part with Cloud Mode (11) | 3 / 11 |
 | Roster | Working, **with intermittent hydration error ACC-D4 on PostgreSQL** | STAFFOPS-001 | Find the root cause | 8 |
 | Attendance, leave, tasks, checklists | Working (2026-11-13) | ATT/LEAVE/TASK-001, STAFFOPS-002 | — | — |
 | Terminals (enrol, revoke); till PIN | Unverified | Service tests | Browser test | 8 |
