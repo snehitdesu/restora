@@ -45,3 +45,13 @@ browser verification recorded as pending. Docs: Desktop Cloud Mode / Sync V2 des
 acceptance package, compliance review package, external dependency register, readiness matrix, final handover.
 
 **Next:** with ≥ 4 GB free, run build + browser + ACC-D4 (`chain-8.sh` last stages), then the remaining Unverified rows.
+
+**05:43–07:30 (resumed session).** Increment 15 recorded as explicitly excluded (Owner). Desktop Cloud Mode built
+(`a5f75eb`) and verified: desktop E2E 4/4 plus 15 existing desktop flows; Sync V2 blocked on numbering. Production build
++ full browser suite: 169 passed; the 4 failures were 3 spec defects and B-17 gaps, all fixed and re-verified (9/9,
+17/20 then green). B-17 sweep found 3 real gaps (stock page, menu item wording, customer API 200/null), fixed.
+OBS-V6-01 verified on PostgreSQL. The PostgreSQL run exposed the increment-3 residual (1 of 20 round-sends out of
+retries); root cause = page-level SSI false positives between orders; fixed by queuing kitchen sends per outlet
+(`97ea625`, loop 5 × 26/26, 0 conflicts). ACC-D4 not reproduced in 36 dev-build loads on PostgreSQL. Performance
+baseline measured. Seven more Unverified rows promoted with browser specs. Two memory-pressure pauses: heavy stages
+waited behind a 4.5 GB gate; nothing was killed.

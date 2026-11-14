@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status 2026-11-14 | **Design complete; implementation NOT STARTED.** Nothing in this document is built yet unless marked *exists* |
+| Status 2026-11-14 | **Desktop Cloud Mode IMPLEMENTED** (`a5f75eb`: `desktop/main/cloudMode.ts`, `main.ts`, `static/mode.html`, `static/offline.html`, `preload/mode.ts`); policy unit-tested; desktop E2E CLOUD-01..04 written (results in the tracker). **Sync V2: NOT BUILT, BLOCKED** on per-device document numbering (Owner + tax reviewer) |
 | Source | `docs/cloud-sync-status.md` (what exists, 2026-11-12) and the V6 prompt §6.17 / §8 |
 | Product statement until built | **Online: hosted (browser). Offline: RESTORA Desktop. Not both for the same restaurant.** No screen, document or sales text may say otherwise |
 | Why not built in V6 | It changes the Electron trust boundary (Cloud Mode) and invoicing, stock costing and the day close (Sync V2): each needs desktop packaging, clean-VM installs and financial reconciliation tests that this environment cannot run end to end (desktop builds and the clean-VM gates are outside it; see the external dependency register). Shipping it untested would be worse than not shipping it |
@@ -38,7 +38,9 @@ take the origin as a parameter).
 - Offline: the existing splash error page with "No connection to RESTORA cloud" and retry, never a blank window and
   never a silent switch to local data.
 
-**Acceptance (DC-01..DC-12; all NOT STARTED).**
+**Acceptance (DC-01..DC-12).** Covered by code + tests on 2026-11-14: DC-01, DC-02, DC-07, DC-09, DC-10, DC-11 (policy
+unit tests; desktop E2E CLOUD-01..04 against a loopback stand-in for the hosted site). Not covered: DC-03..DC-06 and
+DC-08 need the real hosted application in the loop; DC-12 needs a clean Windows VM.
 
 | ID | Test | Evidence required |
 |---|---|---|

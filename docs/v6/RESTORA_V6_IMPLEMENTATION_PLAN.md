@@ -46,18 +46,19 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | 6 | VERIFIED (L2 + L4) for the engineering scope | `60388e9` | Concurrent first run → one Owner; OWNREC-001/002 browser 7/7. Hosted Owner bootstrap (B-01) remains the Owner's action |
 | 7 | VERIFIED (L2 + L3) | `c8e0d6b` | 8-till race, split-share race, remainder race; 4,500 seeded split cases; existing payment-balance / payment-hardening / split-billing on PostgreSQL |
 | 6b | Gate A DONE (assessment documents); gate B (Owner approval) PENDING; gate C NOT STARTED | — | Recommendation: **Partially adopt Better Auth** (`BETTER_AUTH_ARCHITECTURE_ASSESSMENT.md`), with open questions OQ-1..OQ-4 for gate B |
-| 8 | TESTED (L2 + L3); browser pending | `e0321f3` | Templates 58 / 80 / A4, versions, invoice snapshot, editor; golden receipts unchanged |
-| 9 | IN PROGRESS | — | Static review found no non-deterministic render; reproduction loop (dev build on PostgreSQL) prepared, not run (memory) |
-| 10 | TESTED (L2 + L3); browser pending | `07c6ede` | Model, service, overrides, MAPE / WAPE, draft indents, screen |
-| 11 | IMPLEMENTED (specs written, not run) | `6ebfe62` | B-21 floors / tables and categories |
-| 12 | TESTED (component); browser sweep pending | `e164ed5` | Uniform Not found |
+| 8 | TESTED (L2 + L3 + L4) | `e0321f3` | Templates 58 / 80 / A4, versions, invoice snapshot, editor; golden receipts unchanged |
+| 9 | IN PROGRESS (not reproduced) | — | Static review clean; 36 dev-build loads on PostgreSQL incl. slow APIs: 0 console errors. Root cause not established |
+| 10 | TESTED (L2 + L3 + L4) | `07c6ede` | Model, service, overrides, MAPE / WAPE, draft indents, screen |
+| 11 | IN PROGRESS: 10 rows promoted with passing browser specs | `6ebfe62`, `5288b3a`, `108a0fb`, `aa1965f`, `28efb51`, `a4127ed` | ~13 inventory rows remain Unverified (matrix INC-11) |
+| 12 | VERIFIED (L2 + L4) | `e164ed5`, `ff4cd86`, `a4127ed` | The sweep found 3 real gaps (stock, menu item, customer API 200/null); all fixed; 17 routes pass |
 | 13 | TESTED (L2 + L3) | `0793879` | Reversal once under concurrency; D-4 recorded |
 | 14 | TESTED (L2 + L3 for exports; S3 with a double) / activation BLOCKED | `5c542b1` | Bucket + scheduler are Owner / hosting items |
 | 15 | EXPLICITLY EXCLUDED | — | **EXPLICITLY EXCLUDED** from V6 execution by the Owner (2026-11-14): not implemented, Razorpay checkout stays retired, provider activation unchanged, D-2 not pursued; not a prerequisite for any other increment. Existing Razorpay signature / webhook tests are unchanged and keep running |
-| 16 | DESIGNED (`DESKTOP_CLOUD_ACCEPTANCE.md`); implementation NOT STARTED | — | Needs desktop packaging and a clean Windows VM |
+| 16 | Desktop Cloud Mode TESTED (L5, unpacked build); Sync V2 BLOCKED | `a5f75eb`, `3ce2725` | Cloud E2E 4/4; Sync V2 needs per-device numbering decided by the Owner and a tax reviewer; clean-VM qualification pending |
 | 17 | DONE as a document (`HARDWARE_QUALIFICATION_CHECKLIST.md`); physical run BLOCKED | — | Devices |
-| 18 | IN PROGRESS | — | Readiness matrix, handover; final browser and ACC-D4 runs pending |
-| OBS-V6-01 | FIXED (unit-tested) | `5bfd7c8` | Not yet in a PostgreSQL run |
+| 18 | IN PROGRESS | — | Readiness matrix, handover; external gates open |
+| 3 (residual) | FIXED | `97ea625` | Kitchen sends queue per outlet; PostgreSQL loop 5 × 26/26, 0 serialization failures |
+| OBS-V6-01 | VERIFIED (L2 + L3) | `5bfd7c8` | PostgreSQL: 17 commit-time pivots, 0 db_error lines |
 
 ## Commit policy
 
