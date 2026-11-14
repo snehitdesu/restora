@@ -148,7 +148,7 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | **Bill and receipt template editor (58 mm / 80 mm / A4)** | **Not implemented** | Fixed layout in `escpos.ts` | Build (spec §8) | 6 |
 | Money desk, cash drawer sessions, petty cash | Working (2026-11-13) | G3-MD-001, DRAWER-001, PETTY-001 | Physical drawer (External, hardware) | 13 |
 | Expenses, P&L, tax summary | Working | FIN-001, FIN-P4-001/002 | — | — |
-| Daily and vendor reconciliation | Unverified | API tests | Browser test | 5 |
+| Daily and vendor reconciliation | Working | `reconciliation.spec` RECON-001 (completed day read-only, matches the server; a day without one says so), RECON-002 (vendor run flags an unallocated payment) (V6 inc 11). A draft with a difference is not drivable on the seed; `finance.test`, `group3-routes` cover it | — | 5 |
 | Gateway / POS / aggregator reconciliation | Partial | Needs provider files | Complete with provider data | 10 |
 | Aggregator payouts (settlement files) | Working (hosted) / Disabled (desktop) | `aggregator-payouts.spec` AGG-PAY-001: bad line refused, import, check against orders (V6 inc 11); `aggregator-finance` | Real platform statement formats (pilot) | 10 |
 | Department costing, dish profitability | Working | `department-costing.spec` DEPT-COST-001 (V6 inc 11); dish profitability `costing.spec` G4-ME-001; department stock values G4-MX-001/002 | — | 14 |

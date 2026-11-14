@@ -1,12 +1,12 @@
 # RESTORA V6 final engineering handover
 
-Updated 2026-11-14 07:30 IST. Every claim has a row in `RESTORA_V6_EXECUTION_TRACKER.md` (command, exit code, counts);
+Updated 2026-11-14 09:45 IST. Every claim has a row in `RESTORA_V6_EXECUTION_TRACKER.md` (command, exit code, counts);
 status per requirement: `RESTORA_V6_PRODUCTION_READINESS_MATRIX.md`.
 
 ## 1. Executive summary
 
 **Release status: NOT READY.** The approved V6 engineering scope is implemented and automatically tested, except
-three items: Sync V2 (blocked on a numbering decision), about 13 inventory rows still without a browser test, and
+three items: Sync V2 (blocked on a numbering decision), customer retention analytics (no screen exists), and
 ACC-D4 (not reproduced). What keeps RESTORA from release are the external gates. These are an independent
 penetration test, physical hardware, a clean-VM desktop install with a signed installer, provider-level backup
 restore, qualified compliance reviews, a restaurant pilot and your authorization. **ENGINEERING COMPLETE** is not
@@ -21,7 +21,7 @@ nothing about its activation changed.
 |---|---|
 | Worktree | `C:\Users\cheta\Documents\restora-worktrees\mega-engineering`. The protected RC.5 checkout, AppData and the test VM data were not touched. The VM's PostgreSQL binaries were used read-only, with disposable data directories deleted after each run |
 | Branch / HEAD | `feat/password-recovery`. Local commits only: nothing pushed, merged or deployed |
-| V6 commits (this programme) | 3b `8bb7e91` · 3c `9d2fe33` · 4 `6bd7b96` · 5 `6934bbf` · 6 `60388e9` · 7 `c8e0d6b` · 8 `e0321f3` · 10 `07c6ede` · 12 `e164ed5`, `ff4cd86`, `a4127ed` · 13 `0793879` · 14 `5c542b1` · OBS-V6-01 `5bfd7c8` · 11 `6ebfe62`, `5288b3a`, `108a0fb`, `aa1965f`, `28efb51` · 15 excluded `b84269b` · 16 `a5f75eb`, `3ce2725` · PERF `e0f5f36` · KOT residual `97ea625` · docs `6ccdda7`, `34d452b` and this commit |
+| V6 commits (this programme) | 3b `8bb7e91` · 3c `9d2fe33` · 4 `6bd7b96` · 5 `6934bbf` · 6 `60388e9` · 7 `c8e0d6b` · 8 `e0321f3` · 10 `07c6ede` · 12 `e164ed5`, `ff4cd86`, `a4127ed` · 13 `0793879` · 14 `5c542b1` · OBS-V6-01 `5bfd7c8` · 11 `6ebfe62`, `5288b3a`, `108a0fb`, `aa1965f`, `28efb51` · 15 excluded `b84269b` · 16 `a5f75eb`, `3ce2725` · PERF `e0f5f36` · KOT residual `97ea625` · 11 (screens) `98f357f`, `37c2745`, `908aa9f`, `1c10873`, `e8f3ae2`, `9110730`, `2b16ce0` · client null fix `d276c0d` · docs `6ccdda7`, `34d452b`, `99c6b93` and this commit |
 | Migrations added | `20261114100000_kot_round`, `20261114140000_printer_profile`, `20261114160000_receipt_templates`, `20261114180000_forecasting` (both databases; additive; PostgreSQL `migrate diff` clean; upgrade path PASS) |
 
 ## 3. Increments
@@ -39,7 +39,7 @@ nothing about its activation changed.
 | 8 | TESTED L2–L4 | Golden receipts unchanged; TEMPLATE-001/002 |
 | 9 (ACC-D4) | NOT REPRODUCED | 36 dev-build loads on PostgreSQL, including slow APIs: 0 errors. Root cause not established |
 | 10 | TESTED L2–L4 | FORECAST-001/002 |
-| 11 | IN PROGRESS | 10 rows promoted (browser specs pass); about 13 rows remain Unverified (matrix INC-11) |
+| 11 | TESTED L4 | Every Unverified inventory row now has a passing browser spec, except: customer retention / campaign analytics (no screen exists; Partial) and hosted support-authorized recovery (B-05). RECON-002 found and the fix closed a client defect (`d276c0d`) |
 | 12 | VERIFIED L2, L4 | 17 detail routes show Not found; the sweep found and fixed 3 real gaps |
 | 13 | TESTED L2, L3 | D-4 recorded |
 | 14 | TESTED; activation BLOCKED (bucket, scheduler) | AWS SigV4 example reproduced |
@@ -59,6 +59,7 @@ nothing about its activation changed.
 | SQLite, final full suite | **At `5169f7c`: 308 files, 3,655 passed, 0 failed** |
 | Desktop build + E2E | Build exit 0. 15 existing desktop flows passed. Cloud Mode 4/4 |
 | Performance baseline (SQLite) | Order + KOTs p95 127 ms. Payment + settlement p95 127 ms. Bill p95 25 ms. Sales summary p95 5 ms. Forecast p95 38 ms |
+| **Final tree (`d276c0d` + spec fix)** | SQLite **3,656 passed, 0 failed** (308 files). Browser **191 passed, 1 failed**: the failure was a spec ordering assumption in RECON-001, fixed and re-run with the spec that triggers it (9/9). The full browser suite was not repeated after that spec-only fix |
 | Skipped | 13 (SQLite) / 54–64 (PostgreSQL): provider-specific or desktop-only files, by design |
 
 ## 5. Assessment by area
@@ -97,7 +98,7 @@ nothing about its activation changed.
 
 | Gate | Status |
 |---|---|
-| 1 Functional | NOT TESTED in full: automated suites all green at `5169f7c` (SQLite 3,655 / 0, browser 176 / 0), but about 13 inventory rows remain Unverified and Sync V2 is blocked |
+| 1 Functional | NOT TESTED in full: every inventory row has a browser spec except retention analytics (no screen) and hosted support recovery (B-05); Sync V2 is blocked. Final tree: SQLite 3,656 / 0; browser 191 / 1 (spec ordering, fixed and re-checked) |
 | 2 Financial integrity | PASS (automated L2, L3); a real-day reconciliation awaits the pilot |
 | 3 Security | BLOCKED (independent penetration test) |
 | 4 Database | PASS (both databases; migrations clean; upgrade path) |
@@ -114,6 +115,5 @@ nothing about its activation changed.
 
 **Recommendation:** do not release. Next engineering steps:
 
-- Browser specs for the remaining Unverified rows.
-- The full browser suite once more on the final tree.
+- One more full browser run to show 192 / 0 after the RECON-001 spec fix (optional; the fix is spec-only).
 - Sync V2 once numbering is decided.

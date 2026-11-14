@@ -4,7 +4,7 @@ import { statePath, apiData, apiCall, outletByCode, CENTRAL } from "./helpers";
 /**
  * V6 increment 11: daily and vendor reconciliation driven on screen (until now reconciliation service tests only).
  *   RECON-001 today's daily payments reconciliation (completed by the seed) is shown read-only with the server's
- *             lines; the previous day, which has none, shows "No ... reconciliation yet" and an empty counting form
+ *             lines; an earlier day that has none shows "No ... reconciliation yet" and an empty counting form
  *             rather than an empty record with a Complete button (the client defect fixed with this spec). Saving a
  *             draft with a difference cannot be driven here: the seed has payments only today and today is locked;
  *             it is covered by tests/domain/finance.test.ts and tests/api/group3-routes.test.ts
@@ -37,9 +37,14 @@ test("RECON-001 daily payments: today's completed count is read-only and matches
   await expect(page.getByRole("button", { name: "Complete", exact: true })).toHaveCount(0);
 
   // A day with no reconciliation shows "none yet" and an empty counting form, not an empty record.
-  const yesterday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.now() - 86400000));
-  expect(await apiData<Recon | null>(page.request, `/api/finance/reconciliations/one?outletId=${outlet.id}&businessDate=${yesterday}&kind=PAYMENTS`)).toBeNull();
-  await page.getByRole("textbox", { name: "Business date" }).fill(yesterday);
+  // Other specs close or count recent days, so look back for one that really has none.
+  let empty = "";
+  for (let back = 1; back <= 60 && !empty; back++) {
+    const d = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.now() - back * 86400000));
+    if ((await apiData<Recon | null>(page.request, `/api/finance/reconciliations/one?outletId=${outlet.id}&businessDate=${d}&kind=PAYMENTS`)) === null) empty = d;
+  }
+  expect(empty, "a recent day without a payments reconciliation").not.toBe("");
+  await page.getByRole("textbox", { name: "Business date" }).fill(empty);
   await expect(page.getByText(/^No (daily )?payments reconciliation for /)).toBeVisible();
   await expect(page.getByRole("table", { name: "Reconciliation lines" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Complete", exact: true })).toHaveCount(0);
