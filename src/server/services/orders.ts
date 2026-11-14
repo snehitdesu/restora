@@ -28,6 +28,7 @@ import { discountGuardTx } from "@/server/services/orderDiscountPolicy";
 import { D, dMul, dDiv, money, moneyAmount } from "@/domain/money";
 import { priceMenuSelection } from "@/server/services/menu";
 import { createKOTsForOrder } from "@/server/services/kot";
+import { withKeyedLock } from "@/server/services/keyedLock";
 import { runAfterCommit, isRootClient } from "@/server/services/afterCommit";
 import { explodeOrderLine } from "@/server/services/orderConsumption";
 import { createWastage, postWastage } from "@/server/services/wastage";
@@ -286,6 +287,20 @@ const NEW_ORDER_TX = { isolation: "readCommitted" } as const;
  * instead of aborting each other (keyedLock.ts).
  */
 const orderTx = <T>(db: Client, orderId: string, fn: (tx: Tx) => Promise<T>) => runInTx(db, fn, { lockKey: `order:${orderId}` });
+
+/**
+ * Kitchen sends at one outlet queue in this process before their transaction (V6, PostgreSQL SSI residual of increment
+ * 3): concurrent round-sends of DIFFERENT orders share no rows, yet PostgreSQL's page-level SSI locks flagged them as
+ * pivots (88 serialization failures in one 6-file run; a 20-way burst occasionally used up all 8 retries = a 503 at the
+ * till). Settlements already queue the same way (`settle:<outlet>`). Order of locks: outlet, then order; nothing takes
+ * them the other way. Nested calls (inside a caller's transaction) do not queue again.
+ */
+async function kitchenSend<T>(db: Client, orderId: string, fn: () => Promise<T>): Promise<T> {
+  if (!("$transaction" in db)) return fn();
+  // tenant-scope: lock key only; the transaction checks the order's organization before anything is read or written.
+  const head = await db.order.findUnique({ where: { id: orderId }, select: { outletId: true } });
+  return head ? withKeyedLock(`kitchen-send:${head.outletId}`, fn) : fn();
+}
 /** orderTx for a change to one line (the line's order is looked up first; a missing line is the caller's 404). */
 const lineTx = async <T>(db: Client, orderItemId: string, fn: (tx: Tx) => Promise<T>) => {
   const head = await db.orderItem.findUnique({ where: { id: orderItemId }, select: { orderId: true } });
@@ -531,7 +546,7 @@ export function submitOrder(ctx: AccessContext, orderId: string, db: Client = pr
 
 /** Send items added after submission to the kitchen (new KOTs for items not yet on one). */
 export async function fireOrderItems(ctx: AccessContext, orderId: string, db: Client = prisma) {
-  return orderTx(db, orderId, async (tx) => {
+  return kitchenSend(db, orderId, () => orderTx(db, orderId, async (tx) => {
     const order = await tx.order.findUnique({ where: { id: orderId } });
     if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
     assertOutletAccess(ctx, order.outletId);
@@ -540,7 +555,7 @@ export async function fireOrderItems(ctx: AccessContext, orderId: string, db: Cl
     const kots = await createKOTsForOrder(tx, ctx, orderId);
     if (kots.length) await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, after: { firedKots: kots.map((k) => k.number) } });
     return kots;
-  });
+  }));
 }
 
 // ------------------------------------------------------------
@@ -581,7 +596,7 @@ export async function addOrderRound(ctx: AccessContext, orderId: string, input: 
       return prior;
     },
     create: (key, h) =>
-      orderTx(db, orderId, async (tx) => {
+      kitchenSend(db, orderId, () => orderTx(db, orderId, async (tx) => {
         const order = await tx.order.findUnique({ where: { id: orderId } });
         if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
         assertOutletAccess(ctx, order.outletId);
@@ -612,7 +627,7 @@ export async function addOrderRound(ctx: AccessContext, orderId: string, input: 
         });
         await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, after: { round: created.id, items: data.items.length, fired: data.fire, kots: kots.map((k) => k.number) } });
         return created;
-      }),
+      })),
   });
   return { round: { id: round.id, itemCount: round.itemCount, fired: round.fired, replayed: round.replayed }, order: await getOrder(db as PrismaClient, ctx, orderId) };
 }
