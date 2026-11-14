@@ -55,7 +55,8 @@ nothing about its activation changed.
 | SQLite full suite | 3,570 (3b) · 3,592 (3c–7) · 302 files (8–14). Every failure was an assertion of old behaviour or a registry count, fixed and re-run green |
 | PostgreSQL 16 | 2,473 / 2,543 / 2,580 passed. The final batch's 2 assertion failures were fixed. OBS run: 5 files passed, plus the round-send residual, which was then fixed (loop 5 × 26/26) |
 | Production build | exit 0 (05:57, 06:35, 07:24) |
-| Browser, full suite | 169 passed, 4 failed (05:57). The 4 were 3 spec defects plus the B-17 gaps; all fixed. Targeted reruns: 17/20 then 9/9 |
+| Browser, full suite | 169 passed, 4 failed (05:57). The 4 were 3 spec defects plus the B-17 gaps; all fixed. Targeted reruns: 17/20 then 9/9. **Final run at `5169f7c`: 176 passed, 0 failed** |
+| SQLite, final full suite | **At `5169f7c`: 308 files, 3,655 passed, 0 failed** |
 | Desktop build + E2E | Build exit 0. 15 existing desktop flows passed. Cloud Mode 4/4 |
 | Performance baseline (SQLite) | Order + KOTs p95 127 ms. Payment + settlement p95 127 ms. Bill p95 25 ms. Sales summary p95 5 ms. Forecast p95 38 ms |
 | Skipped | 13 (SQLite) / 54–64 (PostgreSQL): provider-specific or desktop-only files, by design |
@@ -96,7 +97,7 @@ nothing about its activation changed.
 
 | Gate | Status |
 |---|---|
-| 1 Functional | NOT TESTED in full: about 13 Unverified rows; Sync V2 blocked |
+| 1 Functional | NOT TESTED in full: automated suites all green at `5169f7c` (SQLite 3,655 / 0, browser 176 / 0), but about 13 inventory rows remain Unverified and Sync V2 is blocked |
 | 2 Financial integrity | PASS (automated L2, L3); a real-day reconciliation awaits the pilot |
 | 3 Security | BLOCKED (independent penetration test) |
 | 4 Database | PASS (both databases; migrations clean; upgrade path) |
