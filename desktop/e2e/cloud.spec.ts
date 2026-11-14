@@ -95,7 +95,7 @@ test.describe.serial("Desktop Cloud Mode (increment 16)", () => {
   test("CLOUD-02 the remote page has no preload bridge and cannot leave the hosted origin", async () => {
     const main = await windowWhere(app, (u) => u.startsWith(`http://localhost:${port}/`));
     expect(await main.evaluate(() => Object.keys(window).filter((k) => k.toLowerCase().startsWith("aharos")))).toEqual([]);
-    await main.click("#away");
+    await main.click("#away", { noWaitAfter: true }); // the shell blocks the navigation, so none ever finishes
     await main.waitForTimeout(1500);
     expect(main.url().startsWith(`http://localhost:${port}/`)).toBe(true);
   });
