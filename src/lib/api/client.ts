@@ -179,7 +179,12 @@ async function requestOnce<T>(path: string, opts: RequestOptions): Promise<T> {
   } catch {
     payload = null;
   }
-  if (res.ok && payload?.ok !== false) return (payload?.data ?? (payload as unknown)) as T;
+  if (res.ok && payload?.ok !== false) {
+    // An enveloped `data: null` is a real answer ("none yet"), not a reason to hand back the envelope itself
+    // (that made e.g. a missing reconciliation render as an empty record with a Complete button).
+    const enveloped = payload !== null && typeof payload === "object" && "ok" in payload && "data" in payload;
+    return (enveloped ? payload!.data : (payload as unknown)) as T;
+  }
   const retry = Number(res.headers.get("retry-after"));
   throw new ApiError(
     res.status,

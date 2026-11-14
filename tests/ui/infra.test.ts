@@ -28,6 +28,15 @@ describe("API client", () => {
     expect(buildUrl("/x", { a: 1, b: undefined, c: "" })).toBe("/x?a=1");
   });
 
+  it("returns null for an enveloped null (a missing record), not the envelope; un-enveloped JSON is returned as is", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, { ok: true, data: null })));
+    expect(await api("/api/finance/reconciliations/one")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, { ok: true, data: 0 })));
+    expect(await api("/api/x")).toBe(0);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(200, { status: "up" })));
+    expect(await api("/api/health")).toEqual({ status: "up" });
+  });
+
   it("maps HTTP failures to typed errors", async () => {
     const cases: Array<[number, string]> = [[401, "unauthorized"], [403, "forbidden"], [409, "conflict"], [422, "validation"], [500, "server"]];
     for (const [status, kind] of cases) {
