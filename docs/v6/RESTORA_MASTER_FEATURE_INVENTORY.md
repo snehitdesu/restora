@@ -61,9 +61,9 @@ register adds the V6 status, the gap and the owning stage.
 | **KOT printing intelligence & readability (3b)**: grouping of identical preparations, round marking, VOID print, 58/80 mm layout | **VERIFIED L2 + L3** (2026-11-14; KOT-D1..D5 fixed; KOT-D6 handed to 3c) | `KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md`, `tests/integrations/kot-print.test.ts` (24), `tests/db/kot-print.test.ts` (13) | Physical print needs hardware (L7) | 4 / 13 |
 | **Printer-aware print architecture, 58 mm and 80 mm (3c)** | **NOT STARTED** (approved 2026-11-13). Today: `Printer.width` / `paperWidthMm` exist and `escpos.ts` / `html.ts` take the width, but layouts are hard-coded per document | `KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md` §8 | Implement after 3b; template editor (8) builds on it; physical sign-off B-20 | 4 / 6 / 13 |
 | Move table, merge, split bill, held bills | Working | `floor-ops.spec`, `split-billing.spec` | — | — |
-| Floors and tables: create / edit on screen | Unverified | Screen loads only (B-21) | Browser test | 8 |
+| Floors and tables: create / edit on screen | Working | `setup-screens.spec` SETUP-001 (V6 inc 11) | — | 8 |
 | Reservations: book, confirm, check-in, change, seat, complete, late, cancel, walk-in | Working | RES-001..004 | — | — |
-| Reservation no-show | Unverified | Button and service only | Browser test | 8 |
+| Reservation no-show | Working | `reservation-noshow.spec` RES-005 (V6 inc 11) | — | 8 |
 | Waitlist "table ready" message | Working (mock message) | FLOOR-003 | Real message needs a provider | 12 |
 | Search (Ctrl+K) | Working | `search.spec` | Search by token | 4 |
 | Captain / Manager phone apps | Working (hosted) / Disabled (desktop) | `staff-mobile.spec` | Desktop: through Cloud Mode | 11 |
@@ -75,14 +75,14 @@ register adds the V6 status, the gap and the owning stage.
 | Feature | Status | Evidence | V6 gap / work | Stage |
 |---|---|---|---|---|
 | Menu items, outlet price, sold-out | Working | MENU-001 | — | — |
-| Categories create / edit | Unverified | B-21 | Browser test | 14 |
-| Modifier groups (rules enforced) | Working; creating a group on screen Unverified | `modifiers.spec` | Browser test | 14 |
+| Categories create / edit | Working | `setup-screens.spec` SETUP-002 (V6 inc 11) | — | 14 |
+| Modifier groups (rules enforced) | Working | `modifiers.spec`; creating a group on screen `modifier-groups.spec` MOD-SCREEN-001 (V6 inc 11) | — | 14 |
 | Recipes, versions, approval, costing | Working | RECIPE-001 | — | — |
 | Tax configuration per item | Working (in item create / invoice) | FIN-P4-002 | — | — |
-| Discounts; staff discount limits | Working / Unverified (limits) | FLOW-001; API only | Browser test for limits | 5 |
+| Discounts; staff discount limits | Working | FLOW-001; limits `discount-limits.spec` DISC-LIMIT-001 (V6 inc 11) | — | 5 |
 | Menu engineering | Working | G4-ME-001 | — | — |
-| Dish prep times | Unverified | API tests | Browser test | 14 |
-| Upselling strip | Unverified | Component tests | Browser test | 14 |
+| Dish prep times | Working | `prep-times.spec` PREP-001: a ticket taken through the KDS lifecycle appears with the server's numbers (V6 inc 11) | — | 14 |
+| Upselling strip | Working | `upsell.spec` UPSELL-001: the strip shows the server's suggestions; a tap adds the dish (V6 inc 11) | — | 14 |
 | Menu scheduling (dayparts) | Not implemented | No model | V6 decision: build or defer (open, see D-3) | 1 |
 
 ## C. Inventory
@@ -99,11 +99,11 @@ register adds the V6 status, the gap and the owning stage.
 | Stock counts | Working (2026-11-13) | COUNT-001 | — | — |
 | Transfers | Working (2026-11-13) | TRANSFER-001 | — | — |
 | Issues to departments | Working (2026-11-13) | ISSUE-001 | — | — |
-| Sub-recipe production batches | Unverified | API tests | Browser test | 7 |
-| Variance and leakage | Unverified | API tests | Browser test | 7 |
+| Sub-recipe production batches | Working | `production-batches.spec` PROD-BATCH-001: plan, start, complete on screen; stock in and out checked (V6 inc 11) | — | 7 |
+| Variance and leakage | Working | `variance.spec` VARIANCE-001: wasted stock as variance and leakage, totals equal the server (V6 inc 11) | — | 7 |
 | Ledger (append-only) | Working (read) | DB triggers | — | — |
-| Reorder rules / suggestions | Unverified | `reorder-routes` | Browser test | 7 |
-| Low-stock alerts | Implemented (`replenishmentAlerts.ts`), Unverified | Service | Browser + job test | 7, 12 |
+| Reorder rules / suggestions | Working | `reorder-routes`; `reorder-alerts.spec` REORDER-002 (V6 inc 11) | — | 7 |
+| Low-stock alerts | Working (on screen); scheduled run hosted depends on B-14 | `reorder-alerts.spec` REORDER-001 (V6 inc 11) | Job wake source (B-14) | 7, 12 |
 | Stock valuation | Working (matrix / P&L) | G4-MX-001 | — | — |
 | **Demand forecasting, explanations, accuracy, draft indents** | **Not implemented** | Reorder uses fixed points and recent usage, and is *not* labelled as forecasting | Build (spec §15) | 7 |
 
@@ -113,11 +113,11 @@ register adds the V6 status, the gap and the owning stage.
 |---|---|---|---|---|
 | Vendors, supplier price lists, price history | Working | G4-SP-001 | — | — |
 | RFQ, quotes, comparison, award, PO | Working (2026-11-13) | RFQ-001 | — | — |
-| Indents | Unverified | Approval-queue test only | Browser test | 7 |
+| Indents | Working | `indent-workflow.spec` INDENT-001/002 (V6 inc 11) | — | 7 |
 | PO, partial goods receipt | Working | PROC-001 | — | — |
 | Vendor bills (no double billing) | Working | PROC-P3-001 | — | — |
 | Approval rules by amount | Working | `purchasing-rules.spec` | — | — |
-| Vendor payments, dues, aging, statement | Unverified | `finance-routes` | Browser test | 7 |
+| Vendor payments, dues, aging, statement | Working (payments, dues, aging on screen); statement API-only by design | `vendor-payments.spec` VENDOR-PAY-001/002 (V6 inc 11); `finance-routes` | — | 7 |
 | Purchase returns / discrepancy notes | To be checked against the code at Stage 7 (damage on goods receipt is kept out of stock: TRANSFER-001) | — | Confirm or build | 7 |
 
 ## E. Customers and growth
@@ -125,7 +125,7 @@ register adds the V6 status, the gap and the owning stage.
 | Feature | Status | Evidence | V6 gap / work | Stage |
 |---|---|---|---|---|
 | Customers, history, loyalty points on a paid order | Working | CRM-001 | — | — |
-| Segments | Unverified | Service tests | Browser test | 9 |
+| Segments | Working | `segments.spec` SEGMENT-001 (V6 inc 11) | — | 9 |
 | Loyalty tiers, rewards, redemption, expiry | Working (hosted, with the mock messaging provider) / Disabled (desktop) | `growth.spec` | Reversal on refund (verify); desktop through Cloud Mode | 9, 11 |
 | Referrals | Working (hosted) / Disabled (desktop) | `growth.spec` | Abuse rules and reversal (verify) | 9 |
 | Coupons | Working (hosted) / Disabled (desktop) | `growth.spec` | Refund reversal, stacking policy (verify) | 9 |
@@ -150,8 +150,8 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | Expenses, P&L, tax summary | Working | FIN-001, FIN-P4-001/002 | — | — |
 | Daily and vendor reconciliation | Unverified | API tests | Browser test | 5 |
 | Gateway / POS / aggregator reconciliation | Partial | Needs provider files | Complete with provider data | 10 |
-| Aggregator payouts (settlement files) | Unverified (hosted) / Disabled (desktop) | `aggregator-finance` | Browser test | 10 |
-| Department costing, dish profitability | Unverified | API tests | Browser test | 14 |
+| Aggregator payouts (settlement files) | Working (hosted) / Disabled (desktop) | `aggregator-payouts.spec` AGG-PAY-001: bad line refused, import, check against orders (V6 inc 11); `aggregator-finance` | Real platform statement formats (pilot) | 10 |
+| Department costing, dish profitability | Working | `department-costing.spec` DEPT-COST-001 (V6 inc 11); dish profitability `costing.spec` G4-ME-001; department stock values G4-MX-001/002 | — | 14 |
 | **Cashier least privilege (B-11)** | **Defect** (Cashier has `finance.view`) | `rbac.ts` | Split permissions | 3 |
 
 ## G. People and administration
@@ -164,12 +164,12 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | **Better Auth unified authentication (6b)** | **NOT STARTED** (mandatory V6; assessment gate A done 2026-11-14: Partially adopt; awaiting Owner approval). Today: own sessions (opaque token, SHA-256 hash stored, 7-day TTL, 15-min idle), bcryptjs passwords, staff PIN terminal sessions, step-up re-auth, recovery codes / Owner recovery key, device bearer tokens for Cloud Mode | Plan row 6b | Assessment documents → Owner approval → implementation; desktop part with Cloud Mode (11) | 3 / 11 |
 | Roster | Working, **with intermittent hydration error ACC-D4 on PostgreSQL** | STAFFOPS-001 | Find the root cause | 8 |
 | Attendance, leave, tasks, checklists | Working (2026-11-13) | ATT/LEAVE/TASK-001, STAFFOPS-002 | — | — |
-| Terminals (enrol, revoke); till PIN | Unverified | Service tests | Browser test | 8 |
+| Terminals (enrol, revoke); till PIN | Working | `terminals.spec` TERM-001 (V6 inc 11) | — | 8 |
 | Organization settings | Working | REAUTH-001 | — | — |
-| Outlets, departments | Unverified | — | Browser test (the token settings live here now) | 4 |
+| Outlets, departments | Working | `outlet-settings.spec` OUTLET-001, `departments.spec` DEPT-001 (V6 inc 11) | — | 4 |
 | Purchasing rules | Working | — | — | — |
 | Audit log | Working (read); append-only by trigger | — | — | — |
-| Owner recovery codes | Unverified (hosted redeem) | `owner-recovery.test` | Browser test | 3 |
+| Owner recovery codes | Working | `owner-recovery.spec` OWNREC-001/002 (V6 inc 6/11); `owner-recovery.test` | — | 3 |
 | Support-authorized Owner recovery | Working (desktop) / Unverified (hosted) | Desktop E2E 3/3 | B-05 key custody (Owner) | 3 |
 | Forgot password by e-mail | External (no provider) | PWD-005 | Provider | 12 |
 | First hosted Owner | Partial: command verified; not run in production | B-01 | Owner action | 3 |
@@ -182,8 +182,8 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | Analytics, estimated P&L | Working | `analytics.spec` | — | — |
 | Reports and CSV | Working | REPORT-001 | Token column | 4 |
 | Background exports | Working locally; **Partial on hosted** (temp disk, B-15) | SEC-EXP-001 | Durable storage | 12 |
-| Anomalies, notifications | Unverified | API tests | Browser test | 14 |
-| Customer retention / campaign analytics | Unverified | — | Browser test | 9 |
+| Anomalies, notifications | Working | `anomalies.spec` ANOMALY-001/002 (V6 inc 11). Observed: the price-spike message names vendor and material by id (OBS-V6-02) | Readable names in anomaly messages | 14 |
+| Customer retention / campaign analytics | Partial: no dedicated retention or campaign-analytics screen exists. Campaign outcome (sent / waiting / skipped) is on the campaign page | Campaign outcome `growth.spec` GROWTH-004 (status Sent on screen, counts via API); segments `segments.spec` SEGMENT-001 | Decide whether a retention screen is in scope (product) | 9 |
 
 ## I. Platform, integrations, infrastructure
 
@@ -198,14 +198,14 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | Hosted DB backup / restore | Not implemented by RESTORA; provider's job; never rehearsed (B-02) | — | Runbook plus rehearsal (Owner access) | 12 |
 | Printers (Windows driver, retries, spooling) | Working (simulated / driver); physical External | Desktop E2E | Hardware session (B-20) | 13 |
 | SBI UPI | External (adapter plus bank emulator; no bank access) | Acceptance with the emulator | Bank access | 10 |
-| Razorpay | Disabled (refused for new checkouts; legacy refunds only) | `payment/index.ts`, `webhooks.ts` | Decide to re-enable; sandbox | 10 |
+| Razorpay | Disabled (refused for new checkouts; legacy refunds only). Increment 15 (re-enablement) explicitly excluded by the Owner | `payment/index.ts`, `webhooks.ts` | Deferred (inc 15 excluded) | 10 |
 | Zomato / Swiggy | **Mock** | `integrations/aggregator/index.ts` (mock only, HMAC-verified) | Real adapters need partner API access | 10 |
 | Petpooja, Tally, Zoho, Google Sheets | External (adapters, never run live); Tally file export Working | INT-002 | — | 10 |
 | Cloud sync (desktop to hosted) | Partial + Disabled: a mirror of **online orders only**, with 3 actions back, and conflict marking for those | `tests/sync/*`, `sync/runner.ts` | Generalise (Stage 11) | 11 |
-| Desktop Cloud Mode | Not implemented (designed, `docs/cloud-sync-status.md` §3) | — | Build | 11 |
-| Full offline sync and conflict policy | Not implemented | — | Build | 11 |
+| Desktop Cloud Mode | Working (unpacked build): thin client of the hosted app, nothing stored locally, offline page reconnects | `desktop/e2e/cloud.spec.ts` CLOUD-01..04 (V6 inc 16) | Clean-VM install and signed installer (External) | 11 |
+| Full offline sync and conflict policy | Not implemented: Sync V2 BLOCKED on per-device invoice / KOT numbering (Owner + tax reviewer) | — | Build once numbering is decided | 11 |
 | Desktop-to-hosted migration | Not implemented | — | Build | 11 |
-| Unknown-id detail pages (B-17) | Defect: 15 routes show "Something went wrong", 3 show an empty frame | Route audit | Not-found handling | 14 |
+| Unknown-id detail pages (B-17) | Fixed: every detail route shows Not found; unknown and foreign ids answer alike | `not-found.spec` NOTFOUND-001/002 (V6 inc 12) | — | 14 |
 | Monitoring / error tracking | Implemented (`server/observability`, readiness) | — | Review in Stage 12 | 12 |
 
 ## Reconciliation of the previously reported table (prompt §4.3)
