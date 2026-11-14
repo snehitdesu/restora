@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'">
+<title>RESTORA restaurant mode</title>
+<link rel="stylesheet" href="desktop.css">
+<script src="mode.js" defer></script>
+</head>
+<body class="setup">
+<aside aria-label="RESTORA">
+  <div class="brand">
+    <img src="icon.png" alt="" width="34" height="34">
+    <span><span class="wordmark">RESTORA</span><small>The Operating System for Restaurants</small></span>
+  </div>
+  <p class="eyebrow">Restaurant mode</p>
+  <p class="pitch">Where does this restaurant <em>live?</em></p>
+  <div class="sun" aria-hidden="true"></div>
+</aside>
+<main>
+ <div class="inner">
+  <h1 id="title">How will this computer be used?</h1>
+  <p class="muted" id="current" hidden></p>
+  <section class="panel">
+    <div class="choices">
+      <button type="button" class="choice" id="choose-local">
+        <span class="glyph" aria-hidden="true">⌂</span>
+        <strong>Local restaurant on this computer</strong>
+        <span id="text-local"></span>
+      </button>
+      <button type="button" class="choice" id="choose-cloud">
+        <span class="glyph" aria-hidden="true">☁</span>
+        <strong>Connect to a RESTORA cloud restaurant</strong>
+        <span id="text-cloud"></span>
+      </button>
+    </div>
+    <form id="cloud-form" novalidate hidden>
+      <label>Cloud restaurant address<input name="cloudOrigin" id="cloud-origin" type="url" maxlength="200" placeholder="https://your-restaurant.example.com" autocomplete="url" required></label>
+      <p class="hint">The address you use to sign in from a browser. Only https:// addresses are accepted.</p>
+      <button type="submit" class="primary">Connect</button>
+    </form>
+    <p class="hint" id="text-switching"></p>
+    <p class="error" id="error" role="alert" hidden></p>
+  </section>
+ </div>
+</main>
+</body>
+</html>

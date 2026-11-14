@@ -89,6 +89,9 @@ const goto = (page: Page, p: string) => page.goto(new URL(p, page.url()).href);
 /** First-run wizard on an empty data directory: one synthetic restaurant, one owner. Returns the first recovery code. */
 async function createRestaurant(app: ElectronApplication, dataDir: string): Promise<{ page: Page; setupCode: string }> {
   expect(await app.evaluate(({ app }) => app.getPath("userData"))).toBe(dataDir);
+  // V6 increment 16: a brand-new install first chooses local or cloud.
+  const modePage = await windowWhere(app, (u) => u.endsWith("/static/mode.html"));
+  await modePage.getByRole("button", { name: /Local restaurant on this computer/ }).click();
   const setup = await windowWhere(app, (u) => u.endsWith("/static/setup.html"));
   await setup.getByRole("button", { name: /Set up a new restaurant/ }).click();
   await setup.getByLabel("Organization name").fill(RESTAURANT);

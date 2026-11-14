@@ -90,6 +90,7 @@ const common = { bundle: true, platform: "node", format: "cjs", target: "node22"
 await build({ ...common, entryPoints: ["desktop/main/main.ts"], outfile: path.join(appDir, "main.js"), external: ["electron"] });
 await build({ ...common, entryPoints: ["desktop/preload/app.ts"], outfile: path.join(appDir, "preload-app.js"), external: ["electron"], platform: "browser" });
 await build({ ...common, entryPoints: ["desktop/preload/setup.ts"], outfile: path.join(appDir, "preload-setup.js"), external: ["electron"], platform: "browser" });
+await build({ ...common, entryPoints: ["desktop/preload/mode.ts"], outfile: path.join(appDir, "preload-mode.js"), external: ["electron"], platform: "browser" });
 await build({ ...common, entryPoints: ["desktop/runtime/dbtool.ts"], outfile: path.join(serverDir, "dbtool.js"), external: ["@prisma/client"] });
 
 // 4. static pages, icon, app package.json

@@ -92,6 +92,9 @@ async function completeOnboarding(page: Page) {
 
 /** First-run wizard, as an operator fills it. */
 async function setUp(app: ElectronApplication, starter: boolean): Promise<Page> {
+  // V6 increment 16: a brand-new install first chooses local or cloud.
+  const modePage = await windowWhere(app, (u) => u.endsWith("/static/mode.html"));
+  await modePage.getByRole("button", { name: /Local restaurant on this computer/ }).click();
   const setup = await windowWhere(app, (u) => u.endsWith("/static/setup.html"));
   await setup.getByRole("button", { name: /Set up a new restaurant/ }).click();
   await setup.getByLabel("Organization name").fill("Coders' Cafe");

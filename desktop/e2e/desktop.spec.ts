@@ -74,6 +74,9 @@ test("first run: setup wizard initializes the local database and owner", async (
   const app = await launch();
   try {
     expect(await app.evaluate(({ app }) => app.getPath("userData"))).toBe(DATA_DIR);
+    // V6 increment 16: a brand-new install first chooses local or cloud.
+    const modePage = await windowWhere(app, (u) => u.endsWith("/static/mode.html"));
+    await modePage.getByRole("button", { name: /Local restaurant on this computer/ }).click();
     const setup = await windowWhere(app, (u) => u.endsWith("/static/setup.html"));
     test.info().annotations.push({ type: "timing", description: `setup window after ${Date.now() - t0} ms` });
 

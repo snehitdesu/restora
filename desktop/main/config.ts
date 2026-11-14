@@ -61,6 +61,12 @@ export type DesktopConfig = {
   backup?: { intervalHours?: number; secondaryDir?: string };
   window?: WindowBounds;
   printer?: { driver: "mock" | "system"; deviceName?: string };
+  /**
+   * V6 increment 16 (desktop/main/cloudMode.ts): "local" (default; absent on every earlier install) or "cloud", a thin
+   * client of the hosted restaurant at `cloudOrigin` (https). Switching moves or merges nothing.
+   */
+  mode?: "local" | "cloud";
+  cloudOrigin?: string;
 };
 
 export type SecretCodec = {

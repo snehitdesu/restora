@@ -6,7 +6,7 @@
  * the unchanged Next.js server, which the app window talks to over loopback HTTP.
  * See docs/desktop-architecture.md.
  */
-import { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, safeStorage, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, Menu, dialog, ipcMain, net, powerMonitor, safeStorage, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -22,6 +22,7 @@ import { applyOutcome, BackupLock, BackupScheduler, intervalHours, readStatusFil
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
 import type { FirstRunResult } from "../runtime/firstRun";
+import { DATA_OWNERSHIP_TEXT, cloudStartUrl, needsModeChoice, reconnectDelayMs, resolveDesktopMode, validateModeChoice, type ResolvedMode } from "./cloudMode";
 
 const T0 = Date.now();
 /** A clean quit takes a backup unless one succeeded this recently (closing time is the backup that matters most). */
@@ -70,6 +71,11 @@ let server: AharosServer | null = null;
 let mainWindow: BrowserWindow | null = null;
 let splash: BrowserWindow | null = null;
 let origin = "";
+/** V6 increment 16: "local" (own database and server) or "cloud" (thin client of a hosted restaurant; cloudMode.ts). */
+let desktopMode: ResolvedMode = { mode: "local" };
+const cloud = () => desktopMode.mode === "cloud";
+/** Plain http is accepted for a cloud address only from an unpackaged build pointed at a loopback test server. */
+const allowLoopbackHttp = () => !app.isPackaged;
 let quitting = false;
 let restoring = false;
 let printAgent: PrintAgent | null = null;
@@ -147,6 +153,8 @@ const secureWebPreferences = (preload?: string) => ({
 
 /** IPC handlers only answer the windows they were made for. */
 function fromApp(e: IpcMainInvokeEvent) {
+  // Cloud mode: the window shows a remote site and has no preload bridge; no local capability is ever answered.
+  if (cloud()) throw new Error("Unauthorized IPC sender");
   const url = e.senderFrame?.url ?? "";
   if (!isAppUrl(url, origin) || e.sender !== mainWindow?.webContents) throw new Error("Unauthorized IPC sender");
 }
@@ -250,13 +258,90 @@ function runSetupWizard(tool: DbTool): Promise<void> {
 }
 class SetupCancelled extends Error {}
 
+/**
+ * The restaurant-mode page (V6 increment 16): "local restaurant on this computer" or "connect to a RESTORA cloud
+ * restaurant", with the data-ownership text. On a brand-new install it comes before anything is created (a cloud
+ * computer never gets a database); from the menu it switches mode, moving and merging nothing, and restarts RESTORA.
+ * The choice is validated here (cloudMode.validateModeChoice); only `mode` and `cloudOrigin` are ever written.
+ */
+let modeWindow: BrowserWindow | null = null;
+
+function runModeChoice(firstRun: boolean): Promise<void> {
+  if (modeWindow && !modeWindow.isDestroyed()) {
+    modeWindow.focus();
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const modeUrl = staticUrl("mode.html");
+    const win = (modeWindow = new BrowserWindow({
+      width: 900, height: 640, minWidth: 640, minHeight: 520, show: false, center: true,
+      title: "RESTORA restaurant mode", icon: iconPath, backgroundColor: "#f6f0e4", autoHideMenuBar: true,
+      webPreferences: secureWebPreferences(path.join(__dirname, "preload-mode.js")),
+    }));
+    win.setMenu(null);
+    let done = false;
+    const fromMode = (e: IpcMainInvokeEvent) => {
+      if (e.sender !== win.webContents || e.senderFrame?.url !== modeUrl) throw new Error("Unauthorized IPC sender");
+    };
+    const cleanup = () => {
+      ipcMain.removeHandler("mode:info");
+      ipcMain.removeHandler("mode:choose");
+    };
+    ipcMain.handle("mode:info", (e) => {
+      fromMode(e);
+      return { firstRun, mode: desktopMode.mode === "cloud" ? "cloud" : "local", origin: desktopMode.mode === "cloud" ? desktopMode.origin : null, text: DATA_OWNERSHIP_TEXT };
+    });
+    ipcMain.handle("mode:choose", async (e, raw: unknown) => {
+      fromMode(e);
+      if (done) return { ok: false, message: "Already chosen" };
+      const v = validateModeChoice(raw, { allowLoopbackHttp: allowLoopbackHttp() });
+      if (!v.ok) return { ok: false, message: v.error };
+      if (!firstRun) {
+        const r = await dialog.showMessageBox(win, {
+          type: "question", buttons: ["Switch and restart RESTORA", "Cancel"], defaultId: 1, cancelId: 1, title: "Switch restaurant mode",
+          message: v.value.mode === "cloud" ? `Connect this computer to ${v.value.origin}?` : "Use this computer's local restaurant?",
+          detail: DATA_OWNERSHIP_TEXT.switching,
+        });
+        if (r.response !== 0) return { ok: false, message: "Nothing was changed" };
+      }
+      config.mode = v.value.mode;
+      if (v.value.mode === "cloud") config.cloudOrigin = v.value.origin;
+      saveConfig(paths.config, config);
+      log.info(`Restaurant mode set to ${v.value.mode}${v.value.mode === "cloud" ? ` (${v.value.origin})` : ""}${firstRun ? " at first run" : ""}`);
+      done = true;
+      cleanup();
+      if (firstRun) {
+        createSplash(); // before destroying this window, so the app never has zero windows (would quit)
+        win.destroy();
+        resolve();
+      } else {
+        app.relaunch();
+        app.quit(); // before-quit stops the local server (and takes the closing backup) when there is one
+      }
+      return { ok: true };
+    });
+    win.on("closed", () => {
+      modeWindow = null;
+      cleanup();
+      if (!done && firstRun) reject(new SetupCancelled());
+      else resolve();
+    });
+    win.once("ready-to-show", () => {
+      if (firstRun) closeSplash();
+      win.show();
+    });
+    void win.loadURL(modeUrl);
+  });
+}
+
 function createMainWindow() {
   const b = config.window;
   mainWindow = new BrowserWindow({
     width: b?.width ?? 1366, height: b?.height ?? 820, x: b?.x, y: b?.y,
     minWidth: 1024, minHeight: 700, show: false,
     title: "RESTORA", icon: iconPath, backgroundColor: "#f6f0e4", autoHideMenuBar: true,
-    webPreferences: secureWebPreferences(path.join(__dirname, "preload-app.js")),
+    // Cloud mode: a remote page never gets the local bridge (backups, local printing): no preload at all.
+    webPreferences: cloud() ? secureWebPreferences() : secureWebPreferences(path.join(__dirname, "preload-app.js")),
   });
   const win = mainWindow;
   win.once("ready-to-show", () => {
@@ -294,7 +379,46 @@ function createMainWindow() {
     dialog.showErrorBox("RESTORA's screen keeps stopping", "The screen stopped several times in a few minutes. Close RESTORA and open it again; if it happens again, restart the computer. Orders and payments already saved are kept by RESTORA's local server, not by the screen.");
   });
   win.on("closed", () => (mainWindow = null));
-  void win.loadURL(`${origin}/`);
+  if (cloud()) {
+    watchCloudConnection(win);
+    void win.loadURL(cloudStartUrl(origin)).catch(() => undefined); // a failure is handled by did-fail-load
+  } else void win.loadURL(`${origin}/`);
+}
+
+/**
+ * Cloud mode without a connection: never a blank window and never local data. The window shows offline.html (a
+ * static page of this app) and RESTORA tries the hosted address again on its own (5 s, 10 s, ... every minute); when
+ * it answers, the window goes back to it. Nothing is stored or queued here: work resumes where the server left it.
+ */
+function watchCloudConnection(win: BrowserWindow) {
+  let attempt = 0;
+  let timer: NodeJS.Timeout | null = null;
+  const offlineUrl = staticUrl("offline.html");
+  const retry = () => {
+    timer = null;
+    if (win.isDestroyed()) return;
+    void net.fetch(cloudStartUrl(origin), { method: "HEAD", cache: "no-store" }).then(
+      (r) => {
+        if (r.status < 500) {
+          attempt = 0;
+          log.info("RESTORA cloud reachable again");
+          void win.loadURL(cloudStartUrl(origin)).catch(() => undefined);
+        } else schedule();
+      },
+      () => schedule(),
+    );
+  };
+  const schedule = () => {
+    if (timer || win.isDestroyed()) return;
+    timer = setTimeout(retry, reconnectDelayMs(attempt++));
+  };
+  win.webContents.on("did-fail-load", (_e, code, description, url, isMainFrame) => {
+    if (!isMainFrame || code === -3 || url.startsWith("file:")) return; // -3: aborted by a newer navigation
+    log.warn(`RESTORA cloud not reachable (${description}); showing the offline page and retrying`);
+    void win.loadURL(offlineUrl).catch(() => undefined);
+    schedule();
+  });
+  win.on("closed", () => timer && clearTimeout(timer));
 }
 
 // ---------------- boot ----------------
@@ -318,7 +442,48 @@ async function boot() {
     encrypt: (s) => safeStorage.encryptString(s).toString("base64"),
     decrypt: (v) => safeStorage.decryptString(Buffer.from(v, "base64")),
   };
-  config = loadOrCreateConfig(paths.config, codec).config;
+  const loaded = loadOrCreateConfig(paths.config, codec);
+  config = loaded.config;
+
+  // V6 increment 16: a brand-new install chooses local or cloud before anything is created.
+  if (needsModeChoice(loaded.created, fs.existsSync(paths.dbFile))) {
+    try {
+      await runModeChoice(true);
+    } catch (e) {
+      if (e instanceof SetupCancelled) {
+        log.info("Mode choice closed before completion; exiting");
+        app.exit(0);
+        return;
+      }
+      throw e;
+    }
+  }
+  desktopMode = resolveDesktopMode(config, { allowLoopbackHttp: allowLoopbackHttp() });
+  if (desktopMode.mode === "misconfigured") {
+    closeSplash();
+    log.error(desktopMode.error);
+    const r = await dialog.showMessageBox({
+      type: "error", buttons: ["Choose the restaurant mode again", "Quit"], defaultId: 0, cancelId: 1, title: "RESTORA cannot start",
+      message: "This computer's restaurant mode is not set up correctly.", detail: `${desktopMode.error}
+
+${DATA_OWNERSHIP_TEXT.switching}`,
+    });
+    if (r.response === 0) {
+      desktopMode = { mode: "local" };
+      await runModeChoice(false).catch(() => undefined);
+    }
+    app.exit(0);
+    return;
+  }
+  if (desktopMode.mode === "cloud") {
+    // Thin client: no secret, no database, no migrations, no local server, no backups, no print agent.
+    origin = desktopMode.origin;
+    log.info(`Cloud mode: ${origin} (nothing is stored on this computer)`);
+    buildMenu();
+    createMainWindow();
+    return;
+  }
+
   const read = readOrRecoverSecret(paths.config, config, codec);
   config = read.config;
   buildMenu(); // again, now that the backup settings are known
@@ -786,6 +951,9 @@ function buildMenu() {
       submenu: [
         { label: "About RESTORA", click: () => void dialog.showMessageBox({ type: "info", title: "About RESTORA", message: `RESTORA ${app.getVersion()}`, detail: "The Operating System for Restaurants" }) },
         { type: "separator" },
+        { label: "Restaurant Mode…", click: () => void runModeChoice(false).catch(() => undefined) },
+        { type: "separator" },
+        ...(cloud() ? [] : ([
         { label: "Back Up Now", click: () => void backupNow() },
         { label: "Backup Status…", click: () => void showBackupStatus() },
         { label: "Restore from Backup…", click: () => void restoreFromBackup() },
@@ -802,9 +970,11 @@ function buildMenu() {
             })),
           ],
         },
+        ] as MenuItemConstructorOptions[])),
         { label: "Open Logs Folder", click: () => void shell.openPath(paths.logs) },
         // A locked-out owner: recovery codes, or a request that RESTORA support authorizes (the server verifies it).
-        { label: "Owner Account Recovery…", click: () => void openOwnerRecovery() },
+        // Cloud mode: recovery is the hosted site's own /recover page, reached from its sign-in screen.
+        ...(cloud() ? [] : ([{ label: "Owner Account Recovery…", click: () => void openOwnerRecovery() }] as MenuItemConstructorOptions[])),
         { type: "separator" },
         // macOS application-menu conventions (⌘H, ⌥⌘H); ⌘Q comes with the quit role.
         ...(isMac ? ([{ role: "hide", label: "Hide RESTORA" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }] as MenuItemConstructorOptions[]) : []),
