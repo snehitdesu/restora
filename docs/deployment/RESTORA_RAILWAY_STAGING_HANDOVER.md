@@ -70,8 +70,8 @@ restarted with a clear exit. This is existing behaviour, shared with Antideploy,
      `RAILWAY_API_TOKEN` (never paste it into chat); or
    - connect the Claude Chrome extension while logged in to railway.com.
 2. Confirm the plan: trial or Hobby credit covers two small services. Approve any upgrade explicitly.
-3. Confirm that `5c606f5` plus the Railway commit is on `origin/feat/password-recovery` (pushed in this session if the
-   push succeeded; see the Git section of the final report).
+3. Push `feat/password-recovery` so Railway can see `railway.json`. The Railway commit `334d703` was committed locally
+   and **not pushed**, because no Railway service existed to deploy it. Ask Claude to push it, or run `git push origin feat/password-recovery`.
 4. Then the remaining phases run as written in `RESTORA_RAILWAY_DEPLOYMENT_RUNBOOK.md` steps 1–8.
    Creating the first (synthetic) Owner needs you to type the password.
 
