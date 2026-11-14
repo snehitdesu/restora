@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Field, FormDialog, Input, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
 import { Card, Details, PageHeader, StatusBadge, Stat, Tabs } from "@/components/ui/Page";
-import { LoadingState, ErrorState } from "@/components/ui/States";
+import { LoadingState, ErrorState, NotFoundState } from "@/components/ui/States";
 import { FilterBar, SearchInput, SelectFilter } from "@/components/ui/Filters";
 import { CustomerGrowth } from "@/features/backoffice/growthCustomer";
 
@@ -172,7 +172,7 @@ export function CustomerDetail({ id }: { id: string }) {
   if (customer.loading && !customer.data) return <LoadingState />;
   if (customer.error) return <ErrorState error={customer.error} onRetry={customer.reload} />;
   const c = customer.data;
-  if (!c) return <ErrorState error={new Error("Customer not found")} />;
+  if (!c) return <NotFoundState />;
   const balance = loyalty.data?.balance ?? stats.data?.loyaltyPoints ?? 0;
   return (
     <>

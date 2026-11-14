@@ -28,11 +28,10 @@ test("OUTLET-001 token prefix and phone set on the Outlets screen take effect", 
     const after = (await apiData<Outlet[]>(page.request, "/api/master/outlets")).find((o) => o.code === "HYDJUB")!;
     expect(after).toMatchObject({ phone: "+91 90000 11111", tokenPrefix: "JH" });
 
-    const order = await apiCall<{ id: string; token?: string | null }>(page.request, "POST", "/api/orders", { outletId: before.id, channel: "TAKEAWAY", items: [], submit: false });
+    const dish = (await apiData<Array<{ id: string }>>(page.request, `/api/menu?outletId=${before.id}`))[0];
+    const order = await apiCall<{ id: string; token?: string | null }>(page.request, "POST", "/api/orders", { outletId: before.id, channel: "TAKEAWAY", items: [{ menuItemId: dish.id, qty: 1 }], submit: true });
     expect(order.status, JSON.stringify(order.body?.error)).toBe(200);
     const id = order.body!.data.id;
-    expect((await apiCall(page.request, "POST", `/api/orders/${id}/items`, { name: "Prefix test", qty: 1, unitPrice: 10, taxPct: 0 })).status).toBe(200);
-    expect((await apiCall(page.request, "POST", `/api/orders/${id}/submit`, {})).status).toBe(200);
     const placed = await apiData<{ token: string | null }>(page.request, `/api/orders/${id}`);
     expect(placed.token ?? "").toMatch(/^JH\d+$/);
   } finally {

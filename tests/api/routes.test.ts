@@ -170,7 +170,7 @@ describe("other domains over HTTP", () => {
     const c = await call(Customers, "POST", "", { token: cashierA, body: { name: "Ravi", phone: "9123400001" } });
     expect(c.status).toBe(200);
     expect((await call(Customers, "POST", "", { token: cashierA, body: { name: "", phone: "1" } })).status).toBe(422);
-    expect((await call(Customers, "GET", c.json.data.id, { token: foreign })).json.data).toBeNull();
+    expect((await call(Customers, "GET", c.json.data.id, { token: foreign })).status).toBe(404); // V6 B-17 (was 200 with null)
     expect((await call(Customers, "PATCH", c.json.data.id, { token: kitchenA, body: { name: "X" } })).status).toBe(403);
   });
 

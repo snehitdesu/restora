@@ -303,8 +303,7 @@ describe("T4i: other tenants' records look exactly like missing ones", () => {
     expect((await call(Menu, "POST", `outlets/${A1}/items/${foreign.menuItem}`, { session: a.manager.token, body: { soldOut: true } })).status).toBe(404);
     expect((await call(Menu, "POST", `outlets/${F1}/items/${menuItemA}`, { session: a.owner.token, body: { soldOut: true } })).status).toBe(404);
     const c = await call(Customers, "GET", foreign.customer, { session: a.owner.token });
-    expect(c.status).toBe(200);
-    expect(c.json.data).toBeNull(); // same as a missing id
+    expect(c.status).toBe(404); // same as a missing id (V6 B-17: was 200 with null)
     expect((await call(Customers, "GET", `${foreign.customer}/orders`, { session: a.owner.token })).status).toBe(404);
     const itemM = (await prisma.menuItem.create({ data: { organizationId: M, name: uniq("M dish"), price: 50, taxPct: 5, station: "KITCHEN" } })).id;
     refused(await call(Menu, "POST", `outlets/${M2}/items/${itemM}`, { session: m.mgr1.token, body: { soldOut: true } }), "outlet A manager at outlet B");

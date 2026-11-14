@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
+import { NotFoundError } from "@/server/db/scope";
 import { findCustomer, createCustomer, updateCustomer, customerOrderHistory, customerStats, segmentCustomers, createFeedback, listFeedback } from "@/server/services/crm";
 
 export const runtime = "nodejs";
@@ -14,7 +15,12 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "GET", path: "segments", permission: "customer.export", handler: ({ ctx, query }) => segmentCustomers(prisma, ctx, page.parse(query)) },
   { method: "GET", path: "feedback", permission: "customer.view", handler: ({ ctx, query }) => listFeedback(prisma, ctx, page.extend({ outletId: z.string().optional() }).parse(query)) },
   { method: "POST", path: "feedback", permission: "customer.manage", handler: ({ ctx, body }) => createFeedback(ctx, body as never) },
-  { method: "GET", path: ":id", permission: "customer.view", handler: async ({ ctx, params }) => (await findCustomer(prisma, ctx, { id: params.id }))[0] ?? null },
+  // V6 B-17: an unknown or another restaurant's customer is 404, like every detail route (it was 200 with null).
+  { method: "GET", path: ":id", permission: "customer.view", handler: async ({ ctx, params }) => {
+    const c = (await findCustomer(prisma, ctx, { id: params.id }))[0];
+    if (!c) throw new NotFoundError("Customer not found");
+    return c;
+  } },
   { method: "PATCH", path: ":id", permission: "customer.manage", handler: ({ ctx, params, body }) => updateCustomer(ctx, params.id, body as never) },
   { method: "GET", path: ":id/orders", permission: "customer.view", handler: ({ ctx, params, query }) => customerOrderHistory(prisma, ctx, params.id, page.parse(query)) },
   { method: "GET", path: ":id/stats", permission: "customer.view", handler: ({ ctx, params }) => customerStats(prisma, ctx, params.id) },

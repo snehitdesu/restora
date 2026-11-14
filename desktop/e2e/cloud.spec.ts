@@ -45,7 +45,8 @@ function startStub(listenPort = 0): Promise<void> {
 async function launch(): Promise<ElectronApplication> {
   const env = { ...process.env, AHAROS_DATA_DIR: DATA_DIR } as Record<string, string>;
   delete env.ELECTRON_RUN_AS_NODE;
-  return electron.launch({ args: [path.join("build", "desktop", "app")], env });
+  running = await electron.launch({ args: [path.join("build", "desktop", "app")], env });
+  return running;
 }
 async function windowWhere(app: ElectronApplication, pred: (url: string) => boolean, timeout = 60_000): Promise<Page> {
   const deadline = Date.now() + timeout;
@@ -55,12 +56,14 @@ async function windowWhere(app: ElectronApplication, pred: (url: string) => bool
   }
   throw new Error(`No window matched within ${timeout} ms; open: ${app.windows().map((w) => w.url()).join(", ")}`);
 }
+let running: ElectronApplication | null = null;
 const localArtifacts = () => ["data", "backups", "print-spool"].filter((d) => fs.existsSync(path.join(DATA_DIR, d)) && fs.readdirSync(path.join(DATA_DIR, d)).length > 0);
 
 test.beforeAll(async () => {
   await startStub();
 });
 test.afterAll(async () => {
+  await running?.close().catch(() => undefined); // a failed test can leave the app open, which locks its data folder
   server?.close();
   if (!process.env.AHAROS_KEEP_E2E_DATA) fs.rmSync(DATA_DIR, { recursive: true, force: true });
 });
@@ -75,10 +78,10 @@ test.describe.serial("Desktop Cloud Mode (increment 16)", () => {
     await expect(mode.getByText(/Nothing is stored here/)).toBeVisible();
     await mode.getByRole("button", { name: /Connect to a RESTORA cloud restaurant/ }).click();
     await mode.getByLabel("Cloud restaurant address").fill("https://user:pw@example.com/");
-    await mode.getByRole("button", { name: "Connect" }).click();
+    await mode.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(mode.getByRole("alert")).toContainText(/user name or password/);
     await mode.getByLabel("Cloud restaurant address").fill(`http://localhost:${port}`);
-    await mode.getByRole("button", { name: "Connect" }).click();
+    await mode.getByRole("button", { name: "Connect", exact: true }).click();
 
     const main = await windowWhere(app, (u) => u.startsWith(`http://localhost:${port}/`));
     await expect(main.getByRole("heading", { name: "Stub cloud sign-in" })).toBeVisible();

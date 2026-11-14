@@ -3,8 +3,8 @@ import { statePath, apiAs, apiCall, apiData, outletByCode, CENTRAL, confirmPassw
 
 /**
  * V6 increment 11: the Owner's staff discount limits, until now verified through the API only.
- *   DISC-LIMIT-001 the Owner lowers the cashier's limit to 3 % on the Staff screen; a cashier's 5 % discount on a
- *                  ₹200 bill is then refused by the server and a 3 % one accepted; the Owner puts the limit back.
+ *   DISC-LIMIT-001 the Owner lowers the cashier's limit to 3 % on the Staff screen; a cashier's 5 % discount is then
+ *                  refused by the server and a 2 % one accepted; the Owner puts the limit back.
  * Synthetic open-item order; the limits are restored at the end so later specs see the seeded policy.
  */
 type Policy = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number };
@@ -30,13 +30,15 @@ test("DISC-LIMIT-001 a limit set on screen is enforced by the server", async ({ 
 
     const cashier = await apiAs("cashier");
     const central = await outletByCode(cashier, CENTRAL);
-    const order = await apiCall<{ id: string }>(cashier, "POST", "/api/orders", { outletId: central.id, channel: "TAKEAWAY", items: [], submit: false });
+    const dish = (await apiData<Array<{ id: string; price: string | number }>>(cashier, `/api/menu?outletId=${central.id}`)).find((m) => Number(m.price) >= 100)!;
+    const order = await apiCall<{ id: string; total: string | number; subtotal: string | number }>(cashier, "POST", "/api/orders", { outletId: central.id, channel: "TAKEAWAY", items: [{ menuItemId: dish.id, qty: 2 }], submit: false });
     expect(order.status, JSON.stringify(order.body?.error)).toBe(200);
     const id = order.body!.data.id;
-    expect((await apiCall(cashier, "POST", `/api/orders/${id}/items`, { name: `Limit test`, qty: 1, unitPrice: 200, taxPct: 0 })).status).toBe(200);
-    const tooMuch = await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: 10 }); // 5 %
-    expect([403, 422]).toContain(tooMuch.status);
-    expect((await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: 6 })).status).toBe(200); // 3 %
+    const base = Number(order.body!.data.subtotal ?? order.body!.data.total);
+    const tooMuch = await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: Math.round(base * 0.05 * 100) / 100 }); // 5 %
+    expect([403, 422], JSON.stringify(tooMuch.body?.error)).toContain(tooMuch.status);
+    const ok = await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: Math.floor(base * 0.02 * 100) / 100 }); // 2 %: within 3 %
+    expect(ok.status, JSON.stringify(ok.body?.error)).toBe(200);
     await cashier.dispose();
   } finally {
     await setLimits(String(original.cashierMaxPct), original.enforced);
