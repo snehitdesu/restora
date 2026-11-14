@@ -74,28 +74,50 @@ const hostOf = (url: string | undefined): string | null => {
 };
 
 /**
- * A hosted (Vercel) deployment must say which database it was given, and a staging (Preview) deployment must
+ * The hosted platform environment this server runs in, when the platform says so:
+ *  - Vercel: VERCEL=1 with VERCEL_ENV "production" (→ production) or "preview" (→ staging);
+ *  - Railway: RAILWAY_ENVIRONMENT_NAME, which Railway sets on every deployment. Only the environment named exactly
+ *    "production" is production; every other Railway environment (staging, a PR environment) is staging.
+ * null for the desktop app, local runs and hosts that set neither (Antideploy).
+ */
+export type HostedDeployment = { tier: "production" | "staging"; label: string; stagingLabel: string };
+export function hostedDeployment(env: NodeJS.ProcessEnv = process.env): HostedDeployment | null {
+  const vercelEnv = env.VERCEL_ENV;
+  if (env.VERCEL === "1" && (vercelEnv === "production" || vercelEnv === "preview")) {
+    return { tier: vercelEnv === "production" ? "production" : "staging", label: `Vercel ${vercelEnv}`, stagingLabel: "Preview (staging)" };
+  }
+  const railwayEnv = env.RAILWAY_ENVIRONMENT_NAME?.trim();
+  if (railwayEnv) {
+    const tier = railwayEnv.toLowerCase() === "production" ? "production" : "staging";
+    return { tier, label: `Railway ${tier}`, stagingLabel: "Railway non-production (staging)" };
+  }
+  return null;
+}
+
+/**
+ * A hosted (Vercel, Railway) deployment must say which database it was given, and a staging deployment must
  * never reach the production database (docs/production-isolation-and-backup-evidence.md):
  *  - RESTORA_DATABASE_ENVIRONMENT ("production" | "staging") is set next to each DATABASE_URL record and must
- *    match the deployment (Vercel Production → production, Preview → staging);
+ *    match the deployment (Vercel Production / Railway "production" → production; Vercel Preview / any other
+ *    Railway environment → staging);
  *  - PRODUCTION_DATABASE_HOST (the production database's host name — a label, not a secret; set it for all
  *    environments) makes any non-production deployment whose DATABASE_URL points at that host refuse to start.
- * The desktop app (no VERCEL) is not affected. Messages name variables only, never values.
+ * The desktop app (neither platform) is not affected. Messages name variables only, never values.
  */
 export function databaseIsolationProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const vercelEnv = env.VERCEL_ENV;
-  if (env.VERCEL !== "1" || (vercelEnv !== "production" && vercelEnv !== "preview")) return [];
+  const hosted = hostedDeployment(env);
+  if (!hosted) return [];
   const problems: string[] = [];
-  const expected = vercelEnv === "production" ? "production" : "staging";
+  const expected = hosted.tier;
   const declared = env.RESTORA_DATABASE_ENVIRONMENT?.trim().toLowerCase();
-  if (!declared) problems.push(`RESTORA_DATABASE_ENVIRONMENT is required on a hosted deployment (expected "${expected}" for Vercel ${vercelEnv})`);
-  else if (declared !== expected) problems.push(`RESTORA_DATABASE_ENVIRONMENT does not match this Vercel ${vercelEnv} deployment (expected "${expected}"): the database records are assigned to the wrong environment`);
+  if (!declared) problems.push(`RESTORA_DATABASE_ENVIRONMENT is required on a hosted deployment (expected "${expected}" for ${hosted.label})`);
+  else if (declared !== expected) problems.push(`RESTORA_DATABASE_ENVIRONMENT does not match this ${hosted.label} deployment (expected "${expected}"): the database records are assigned to the wrong environment`);
   const prodHost = env.PRODUCTION_DATABASE_HOST?.trim().toLowerCase();
   const dbHost = hostOf(env.DATABASE_URL);
-  if (vercelEnv === "preview" && prodHost && dbHost && dbHost === prodHost) {
-    problems.push("DATABASE_URL points at PRODUCTION_DATABASE_HOST on a Preview (staging) deployment: staging must use its own database or branch");
+  if (hosted.tier === "staging" && prodHost && dbHost && dbHost === prodHost) {
+    problems.push(`DATABASE_URL points at PRODUCTION_DATABASE_HOST on a ${hosted.stagingLabel} deployment: staging must use its own database or branch`);
   }
-  if (vercelEnv === "production" && prodHost && dbHost && dbHost !== prodHost) {
+  if (hosted.tier === "production" && prodHost && dbHost && dbHost !== prodHost) {
     problems.push("DATABASE_URL does not point at PRODUCTION_DATABASE_HOST on the Production deployment");
   }
   return problems;
@@ -177,6 +199,11 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
   if (env.VERCEL_ENV === "production") {
     if (mocksAllowed) problems.push("ALLOW_MOCK_PROVIDERS must not be true on a Vercel Production deployment (mock and test-bank adapters approve payments without a bank)");
     if (paymentProvider === "upi_emulator" || paymentProvider === "mock") problems.push(`PAYMENT_PROVIDER=${paymentProvider} is a test adapter and is refused on a Vercel Production deployment`);
+  }
+  // The same for Railway's "production" environment (any other Railway environment is staging and may run them).
+  if (env.VERCEL_ENV !== "production" && hostedDeployment(env)?.tier === "production" && env.VERCEL !== "1") {
+    if (mocksAllowed) problems.push("ALLOW_MOCK_PROVIDERS must not be true on a Railway production deployment (mock and test-bank adapters approve payments without a bank)");
+    if (paymentProvider === "upi_emulator" || paymentProvider === "mock") problems.push(`PAYMENT_PROVIDER=${paymentProvider} is a test adapter and is refused on a Railway production deployment`);
   }
   // --- Razorpay (LEGACY ONLY: settles / refunds payments made before it was retired). Keys, when present, must be complete. ---
   if (isSet(env.RAZORPAY_KEY_ID) || isSet(env.RAZORPAY_KEY_SECRET)) {

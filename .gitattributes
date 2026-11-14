@@ -2,3 +2,4 @@
 prisma/coders-cafe/source/coders_cafe_recipes.json -text
 Dockerfile text eol=lf
 .dockerignore text eol=lf
+deploy/railway/Dockerfile text eol=lf

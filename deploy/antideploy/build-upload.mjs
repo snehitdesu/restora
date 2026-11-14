@@ -66,7 +66,7 @@ export const INCLUDE = [
   "Dockerfile",
   ".dockerignore",
 ];
-const SYNTHETIC_DIR = "deploy/antideploy/synthetic";
+export const SYNTHETIC_DIR = "deploy/antideploy/synthetic";
 /** The real café files that src/ imports, each replaced by its stand-in. */
 export const CAFE_FILES = ["prisma/coders-cafe/menu.ts", "prisma/coders-cafe/source/review.ts", "prisma/coders-cafe/source/coders_cafe_recipes.json"];
 
@@ -83,7 +83,7 @@ import { hostedPrismaConfig } from "./scripts/hosted-prisma-config";
 export default hostedPrismaConfig();
 `;
 
-const FORBIDDEN_NAME = [
+export const FORBIDDEN_NAME = [
   [/(^|\/)\.env($|\.)/i, "environment file"],
   [/\.(db|db-journal|db-wal|db-shm|sqlite|sqlite3)$/i, "database file"],
   [/\.(dump|bak|backup)(\.|$)/i, "database dump or backup"],
@@ -93,7 +93,7 @@ const FORBIDDEN_NAME = [
   [/(secrets?|credentials?)[^/]*\.json$/i, "credentials file"],
   [/(^|\/)\.antideploy(\.json|\/)/i, "Antideploy config"],
 ];
-const SECRET_CONTENT = [
+export const SECRET_CONTENT = [
   // A key body must follow (a form placeholder "-----BEGIN PRIVATE KEY-----..." is not a key); \n may be escaped (JSON).
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\s|\\[rn])*[A-Za-z0-9+/=]{40,}/, "private key"],
   [/\bAKIA[0-9A-Z]{16}\b/, "AWS access key id"],
@@ -108,8 +108,8 @@ const SECRET_CONTENT = [
   [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, "JSON web token"],
 ];
 /** postgres://user:password@host with a real-looking password (documentation placeholders are allowed). */
-const CONN_WITH_PASSWORD = /\bpostgres(?:ql)?:\/\/[^\s:/@"'`]+:([^\s@"'`]+)@/gi;
-const PLACEHOLDER_PASSWORDS = /^(?:password|pass|pw|secret|postgres|changeme|change-me|example|test|p|x+|\*+|<[^>]*>|\$\{[^}]*\}|\$[A-Z_]+|%[A-Z_]+%|\.\.\.)$/i;
+export const CONN_WITH_PASSWORD = /\bpostgres(?:ql)?:\/\/[^\s:/@"'`]+:([^\s@"'`]+)@/gi;
+export const PLACEHOLDER_PASSWORDS = /^(?:password|pass|pw|secret|postgres|changeme|change-me|example|test|p|x+|\*+|<[^>]*>|\$\{[^}]*\}|\$[A-Z_]+|%[A-Z_]+%|\.\.\.)$/i;
 
 function git(args, opts = {}) {
   return execFileSync("git", args, { encoding: opts.encoding ?? "utf8", maxBuffer: 1 << 28, ...opts });

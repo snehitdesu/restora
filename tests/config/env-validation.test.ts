@@ -132,3 +132,46 @@ describe("staging / production database isolation on hosted deployments", () => 
     expect(errorOf(prod({ DATABASE_URL: "file:./aharos.db" }))).not.toMatch(/RESTORA_DATABASE_ENVIRONMENT|PRODUCTION_DATABASE_HOST/);
   });
 });
+
+describe("staging / production database isolation on Railway", () => {
+  const railway = (name: string, over: Record<string, string | undefined> = {}) => prod({ RAILWAY_ENVIRONMENT_NAME: name, ...over });
+  const errorOf = (env: NodeJS.ProcessEnv) => {
+    try {
+      validateProductionEnv(env);
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const STAGING_URL = "postgresql://app@restora-staging-db.railway.internal:5432/railway";
+  const PROD_HOST = "ep-prod-123.ap-southeast-1.aws.neon.tech";
+
+  it("every Railway environment must declare its database environment; only \"production\" is production", () => {
+    expect(errorOf(railway("staging", { DATABASE_URL: STAGING_URL }))).toMatch(/RESTORA_DATABASE_ENVIRONMENT is required on a hosted deployment \(expected "staging" for Railway staging\)/);
+    expect(errorOf(railway("pr-42", { DATABASE_URL: STAGING_URL }))).toMatch(/expected "staging"/);
+    expect(errorOf(railway("production", { DATABASE_URL: `postgresql://app@${PROD_HOST}/restora` }))).toMatch(/expected "production" for Railway production/);
+  });
+
+  it("a staging environment that declares production (or the reverse) refuses to start", () => {
+    expect(errorOf(railway("staging", { DATABASE_URL: STAGING_URL, RESTORA_DATABASE_ENVIRONMENT: "production" }))).toMatch(/does not match this Railway staging deployment \(expected "staging"\)/);
+    expect(errorOf(railway("production", { DATABASE_URL: STAGING_URL, RESTORA_DATABASE_ENVIRONMENT: "staging" }))).toMatch(/does not match this Railway production deployment/);
+  });
+
+  it("Railway staging refuses the production database host without naming it", () => {
+    const msg = errorOf(railway("staging", { DATABASE_URL: `postgresql://app@${PROD_HOST}/restora`, RESTORA_DATABASE_ENVIRONMENT: "staging", PRODUCTION_DATABASE_HOST: PROD_HOST }));
+    expect(msg).toMatch(/PRODUCTION_DATABASE_HOST on a Railway non-production \(staging\) deployment/);
+    expect(msg).not.toContain("ep-prod-123");
+  });
+
+  it("mock and test-bank adapters are refused on Railway production, allowed (opt-in) on Railway staging", () => {
+    const prodEnv = { DATABASE_URL: `postgresql://app@${PROD_HOST}/restora`, RESTORA_DATABASE_ENVIRONMENT: "production", ALLOW_MOCK_PROVIDERS: "true", PAYMENT_PROVIDER: "mock" };
+    const msg = errorOf(railway("production", prodEnv));
+    expect(msg).toMatch(/ALLOW_MOCK_PROVIDERS must not be true on a Railway production deployment/);
+    expect(msg).toMatch(/PAYMENT_PROVIDER=mock is a test adapter and is refused on a Railway production deployment/);
+    expect(errorOf(railway("staging", { ...prodEnv, DATABASE_URL: STAGING_URL, RESTORA_DATABASE_ENVIRONMENT: "staging" }))).toBe("");
+  });
+
+  it("a correctly assigned Railway staging deployment starts", () => {
+    expect(errorOf(railway("staging", { DATABASE_URL: STAGING_URL, RESTORA_DATABASE_ENVIRONMENT: "staging", PRODUCTION_DATABASE_HOST: PROD_HOST }))).toBe("");
+  });
+});
