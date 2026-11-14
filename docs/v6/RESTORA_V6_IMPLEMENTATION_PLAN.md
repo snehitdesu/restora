@@ -53,7 +53,7 @@ The order follows the prompt's stages, adjusted only where the code makes it nec
 | 12 | TESTED (component); browser sweep pending | `e164ed5` | Uniform Not found |
 | 13 | TESTED (L2 + L3) | `0793879` | Reversal once under concurrency; D-4 recorded |
 | 14 | TESTED (L2 + L3 for exports; S3 with a double) / activation BLOCKED | `5c542b1` | Bucket + scheduler are Owner / hosting items |
-| 15 | BLOCKED (Owner decision D-2) | — | Razorpay checkout retired by design; signature / webhook tests exist |
+| 15 | EXPLICITLY EXCLUDED | — | **EXPLICITLY EXCLUDED** from V6 execution by the Owner (2026-11-14): not implemented, Razorpay checkout stays retired, provider activation unchanged, D-2 not pursued; not a prerequisite for any other increment. Existing Razorpay signature / webhook tests are unchanged and keep running |
 | 16 | DESIGNED (`DESKTOP_CLOUD_ACCEPTANCE.md`); implementation NOT STARTED | — | Needs desktop packaging and a clean Windows VM |
 | 17 | DONE as a document (`HARDWARE_QUALIFICATION_CHECKLIST.md`); physical run BLOCKED | — | Devices |
 | 18 | IN PROGRESS | — | Readiness matrix, handover; final browser and ACC-D4 runs pending |

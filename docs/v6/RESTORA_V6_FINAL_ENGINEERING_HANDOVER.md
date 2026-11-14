@@ -43,7 +43,7 @@ was found in any run.
 | 12 | TESTED (component); browser sweep pending | — |
 | 13 | TESTED L2, L3 | Decision D-4 recorded |
 | 14 | TESTED; activation BLOCKED (bucket, scheduler) | AWS SigV4 example reproduced |
-| 15 | BLOCKED (Owner decision D-2) | — |
+| 15 | EXPLICITLY EXCLUDED (Owner, 2026-11-14) | Not implemented; Razorpay checkout stays retired |
 | 16 | DESIGNED only | `DESKTOP_CLOUD_ACCEPTANCE.md` |
 | 17 | Checklist DONE; physical run BLOCKED | `HARDWARE_QUALIFICATION_CHECKLIST.md` |
 | 18 | IN PROGRESS | This document, the matrix |
@@ -73,7 +73,7 @@ was found in any run.
 
 See `EXTERNAL_DEPENDENCY_REGISTER.md` (updated). In order of impact:
 
-1. Release decisions: Better Auth gate B; D-2 (Razorpay); D-4 (loyalty on partial refunds, default recorded).
+1. Release decisions: Better Auth gate B; D-4 (loyalty on partial refunds, default recorded). (D-2 / increment 15 is excluded from V6.)
 2. Run the pending verification when ≥ 4 GB RAM is free: `bash /tmp/tmp.K7RTOGJFBA/chain-8.sh` stages build + browser
    + ACC-D4 (or the last three lines of it).
 3. Hosting: export bucket + scheduler (`DURABLE_EXPORTS_AND_SCHEDULER.md`); hosted Owner bootstrap (B-01).

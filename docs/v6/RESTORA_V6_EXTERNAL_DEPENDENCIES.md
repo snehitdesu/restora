@@ -12,3 +12,5 @@ The authoritative table is `EXTERNAL_DEPENDENCY_REGISTER.md`. This note states t
 4. **Messaging and e-mail.** The adapters exist. "Live verified" requires a delivered test message to an Owner-owned
    address or number.
 5. Every External row stays External in the final report until live evidence exists.
+
+6. **Increment 15 is explicitly excluded** (Owner, 2026-11-14): Razorpay sandbox re-enablement and aggregator pipeline hardening are not part of V6. Razorpay checkout stays retired; nothing about its activation changes.

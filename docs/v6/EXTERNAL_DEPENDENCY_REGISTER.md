@@ -34,7 +34,7 @@ Status values:
 | Qualified privacy / legal review (DPDP Act 2023, retention, consent, notices, licences) | Compliance gate | Lawyer | Not arranged | `docs/compliance-readiness.md`, `docs/data-retention.md` | Legal sign-off | Release gate 12 |
 | Clean Windows machine / VM for V6 desktop runs | Desktop gate, Desktop Cloud Mode | A clean VM the Owner approves for this work (RestoraTestVM is protected) | Not available for V6 | Unit and policy tests | Install / upgrade / restart qualification | Release gate 6 |
 | Code-signing certificate | Signed installer | Certificate purchase (Owner) | Not available | Unsigned builds for testing | Signed distribution | Windows SmartScreen warnings |
-| Owner decision D-2 (Razorpay re-enable, sandbox first) | Increment 15 | Owner | Open | Adapter, signature / webhook tests (exist) | Re-enabling checkout | Online payment provider choice |
+| Owner decision D-2 (Razorpay re-enable) | Increment 15 | Owner | **Not pursued: increment 15 explicitly excluded from V6 (2026-11-14)** | — | — | None for V6 (Razorpay checkout stays retired) |
 | Owner decision D-4 (loyalty on partial refunds) | Increment 13 | Owner | Recorded default: kept on partial, reversed on full refund | Tests pin the current rule | Proportional claw-back | Loyalty fairness |
 | Better Auth gate B (approval + exact package versions) | Increment 6b | Owner | Pending | Assessment documents | Installing the package | Authentication sign-off |
 | Cooperating restaurant for a pilot | Release gate 13 | Owner + a restaurant | Not arranged | Staging acceptance package | Pilot evidence | Production release |

@@ -36,7 +36,7 @@ commands and levels reached; *Open* = defects, risk, external dependency and Own
 | INC-12 | B-17 not-found | Inc 12 | `States.tsx` | `e164ed5`: component tests; sweep written | Browser sweep pending | TESTED (component) | 2026-11-14 |
 | INC-13 | Growth reversal | Inc 13 | Existing reversal code | `0793879`: L2, L3 | D-4 policy (Owner) | TESTED | 2026-11-14 |
 | INC-14 | Durable exports + scheduler design | Inc 14 | `exportStorageS3.ts` | `5c542b1`: L2, L3; S3 double; AWS SigV4 vector | Bucket + scheduler (Owner / hosting) | BLOCKED (activation) | 2026-11-14 |
-| INC-15 | Razorpay sandbox; aggregator hardening | Inc 15 | Adapter retired for checkout | Existing adapter tests | D-2 Owner decision | BLOCKED (decision) | 2026-11-14 |
+| INC-15 | Razorpay sandbox; aggregator hardening | Inc 15 | Not implemented (excluded) | — | **EXPLICITLY EXCLUDED** from V6 execution by the Owner (2026-11-14): not implemented, Razorpay checkout stays retired, provider activation unchanged, D-2 not pursued; not a prerequisite for any other increment | EXPLICITLY EXCLUDED | 2026-11-14 |
 | INC-16 | Desktop Cloud Mode + Sync V2 | Inc 16 | `DESKTOP_CLOUD_ACCEPTANCE.md` | Design only | Desktop packaging, clean VM | NOT STARTED (designed) | 2026-11-14 |
 | INC-17 | Hardware checklist refresh | Inc 17 | `HARDWARE_QUALIFICATION_CHECKLIST.md` | Document | Devices (B-20) | BLOCKED (hardware) | 2026-11-14 |
 | INC-18 | Final testing, readiness, handover | Inc 18 | This matrix, handover | — | — | IN PROGRESS | 2026-11-14 |
