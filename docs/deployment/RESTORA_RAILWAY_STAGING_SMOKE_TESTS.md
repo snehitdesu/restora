@@ -47,3 +47,4 @@ each fail.
 | Date | Deployment | Commit | Result |
 |---|---|---|---|
 | 2026-11-14 | none | n/a | **Not run.** No Railway deployment exists, because Railway access was unavailable in this session (see the handover). The script's logic was verified only against a stub (2/2 tests). |
+| 2026-11-14 06:2x UTC | `205d86da-1b9b-4512-ba98-ba1278aa513c` (https://restora-app-staging.up.railway.app) | `561f2f6` | **17/17 passed, live.** Checks: HTTPS, http→https 301, live, health (db up, 2 ms), ready (migrations), metrics 404, `/`, `/login`, security headers, static asset, `/api/auth/me` and `/api/orders` need a session, `/dashboard` redirects, wrong credentials 401, cross-origin sign-in 403, malformed 4xx, unknown route. Extra: a foreign-origin preflight and GET get no `Access-Control-Allow-*` headers. |

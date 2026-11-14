@@ -2,18 +2,56 @@
 
 ## Verdict
 
-**Railway staging deployment: BLOCKED. Repository side: READY.** This session had no Railway access: no CLI, no
-token, no logged-in CLI profile, and the Chrome extension was not connected. So no Railway project, environment,
-service, database, variable or deployment was inspected or created. Everything that does not need Railway was done
-and verified locally. Owner actions are in the "Unblocking" section below.
+**Railway staging: DEPLOYED AND VERIFIED (2026-11-14, 06:19 UTC). GitHub auto-deploy: NOT CONNECTED.**
+The first session had no Railway access (history in git). In the second session the owner's `railway login` and the
+Railway MCP made the work below possible.
 
 | Item | State |
 |---|---|
-| Railway project / environment | `RESTORA` / `staging`: **not created, not inspected** |
-| Services | `restora-app`, `restora-staging-db`: **not created** |
-| Deployment URL | none |
-| Deployed commit | none |
-| Repository / branch | `snehitdesu/restora` / `feat/password-recovery` (Railway config committed on top of `5c606f5`) |
+| Workspace | `snehitdesu's Projects` (`a28543c8-6305-4837-b828-18969d9d39e1`), Railway user `snehitdesu` |
+| Project | `RESTORA` `362ed249-246f-4b10-947f-64861513ab53`. Its only environment is `staging` `ef6bbb98-ab58-4b5c-8e6b-a0a8deb6423e`. No `production` environment exists |
+| App service | `restora-app` `ee8669e0-0021-49a7-b9b4-b533ab87f446` |
+| Database | `restora-staging-db` (PostgreSQL) `b18b3e54-10be-44bc-af0f-1f22f2772f90`, private network only (no TCP proxy) |
+| URL | https://restora-app-staging.up.railway.app (target port 3000) |
+| Deployment | `205d86da-1b9b-4512-ba98-ba1278aa513c`: SUCCESS |
+| Deployed commit | `561f2f6` (`feat/password-recovery`, same as `origin`), uploaded as a `git archive` snapshot with `railway up` |
+| Smoke test | `deploy/railway/smoke.mjs` against the live URL: **17/17 passed** |
+| Unrelated project | `caring-love` (empty `production` env) was not touched |
+
+### Why the snapshot upload instead of GitHub
+
+`snehitdesu/restora` is **private**. Railway's GitHub *identity* link exists (provider `github`, user `snehitdesu`;
+that is the "Authorized OAuth App" GitHub shows). But the **Railway App (GitHub App, slug `railway-app`) is not
+installed** on the account. Railway's `githubRepos`, `githubWritableScopes` and `gitHubRepoAccessAvailable`
+queries all return "Not Authorized", so Railway can list no repositories. A private repository is only visible to
+Railway through an installation of that app. The app itself exists (`api.github.com/apps/railway-app` → 200).
+
+Owner action (one-time). Open https://github.com/apps/railway-app/installations/new (the link in Railway's docs,
+"Deploying from a GitHub repo"), signed in to GitHub as `snehitdesu`, choose the `snehitdesu` account, choose
+**Only select repositories → `restora`**, and click Install. After that, connect the source:
+`connect-service-source` with repo `snehitdesu/restora`, branch `feat/password-recovery` (or the dashboard:
+restora-app → Settings → Source). Then restore the watch patterns from `railway.json` on the service.
+
+### Service settings are set on the service, not read from railway.json
+
+Railway has deprecated config-as-code, and **new services cannot opt in to `railway.json`**. The first upload was
+built with Railpack's auto-detected **root** `Dockerfile` (the Antideploy image), with no `stage-source` stage.
+That build failed at type check and shipped nothing. So the values from `railway.json` were set directly on
+`restora-app` (staging): Dockerfile path `deploy/railway/Dockerfile`, health check `/api/health/ready` (300 s),
+restart `ON_FAILURE` ×5, overlap 30 s, draining 30 s, 1 replica. Watch patterns are **empty**: with an identical
+snapshot they made Railway skip the deployment (`SKIPPED`). Restore them once the GitHub source is connected.
+`railway.json` stays in the repository as the reference. If a setting changes, change it in both places.
+Railway's own migration path is IaC (`.railway/railway.ts`). That is a follow-up, not done here.
+
+### Variables (restora-app, staging; names only)
+
+`DATABASE_URL=${{restora-staging-db.DATABASE_URL}}` (resolves to `postgres.railway.internal`),
+`RESTORA_DATABASE_ENVIRONMENT=staging`, `NEXT_PUBLIC_SITE_URL` and `PUBLIC_BASE_URL` =
+`https://${{RAILWAY_PUBLIC_DOMAIN}}`, `PAYMENT_PROVIDER=sbi_upi` (disabled state), `TRUSTED_PROXY_HOPS=1`,
+`RATE_LIMIT_STORE=memory`, `PORT=3000` (pinned to match the domain's target port). `AUTH_SECRET` and
+`INTEGRATION_SECRETS_KEY` were generated fresh for staging (48 random bytes, base64), piped into Railway by stdin,
+and never printed or stored anywhere else. External credentials (Resend, SBI UPI, S3 export bucket, alert webhook,
+metrics token) are **not set**. The boot log names each one as a warning.
 
 ## Intended architecture (implemented in the repository)
 
@@ -61,19 +99,12 @@ Observation: when startup validation fails, `next start` logs the fatal error bu
 serving. On Railway that fails the health check, so the deployment is not promoted, but the container is not
 restarted with a clear exit. This is existing behaviour, shared with Antideploy, and was not changed here.
 
-## Unblocking (owner actions)
+## Remaining owner actions
 
-1. Make Railway reachable from this PC. Either:
-   - install the Railway CLI (`npm i -g @railway/cli`; a new global tool, needs your approval) and run
-     `! railway login`; or
-   - create an **account** API token in Railway → Account → Tokens, and set it as user variable
-     `RAILWAY_API_TOKEN` (never paste it into chat); or
-   - connect the Claude Chrome extension while logged in to railway.com.
-2. Confirm the plan: trial or Hobby credit covers two small services. Approve any upgrade explicitly.
-3. Push `feat/password-recovery` so Railway can see `railway.json`. The Railway commit `334d703` was committed locally
-   and **not pushed**, because no Railway service existed to deploy it. Ask Claude to push it, or run `git push origin feat/password-recovery`.
-4. Then the remaining phases run as written in `RESTORA_RAILWAY_DEPLOYMENT_RUNBOOK.md` steps 1–8.
-   Creating the first (synthetic) Owner needs you to type the password.
+1. Install the Railway GitHub App on `snehitdesu` with access to `restora` (see the Verdict section). Until then,
+   pushes do **not** deploy. A redeploy means another `git archive` + `railway up` of a pushed commit.
+2. Create the first (synthetic) Owner (`RESTORA_RAILWAY_DATABASE_SETUP.md` → Initial data). You type the password.
+3. Decide on paid or external items: an export bucket, Resend, and a plan beyond trial credit.
 
 ## External dependencies
 

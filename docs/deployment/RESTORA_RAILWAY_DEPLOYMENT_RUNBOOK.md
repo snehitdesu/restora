@@ -32,7 +32,10 @@ needs the owner's approval.** Railway's GitHub app also needs access to `snehitd
    networking).
 4. **App service.** + New → GitHub Repo → `snehitdesu/restora`. Rename it `restora-app`. Then, under Settings:
    - Source → Branch: `feat/password-recovery`. Root directory: `/` (empty). Optionally enable "Wait for CI".
-   - Config-as-code: `railway.json` is picked up automatically (build and deploy settings show as managed by the file).
+   - Build and deploy settings: **set them on the service.** Railway has deprecated config-as-code, and new services do not
+     read `railway.json`. Without the setting, Railway builds the root (Antideploy) `Dockerfile` and skips `stage-source`.
+     Set Dockerfile path `deploy/railway/Dockerfile`, health check `/api/health/ready` (300 s), restart `ON_FAILURE` ×5,
+     overlap and draining 30 s, matching `railway.json`. Check the build log for `stage-source:` before trusting a build.
    - Networking → Generate Domain. This must happen **before** the first build, so `RAILWAY_PUBLIC_DOMAIN` exists for
      `NEXT_PUBLIC_SITE_URL`.
 5. **Variables** on `restora-app` (staging). Names and sources are in `RESTORA_RAILWAY_ENVIRONMENT_VARIABLES.md`.
