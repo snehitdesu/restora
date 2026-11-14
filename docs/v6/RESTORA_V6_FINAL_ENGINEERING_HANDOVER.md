@@ -94,7 +94,7 @@ See `EXTERNAL_DEPENDENCY_REGISTER.md` (updated). In order of impact:
 | Security incident, leaked secret, breach | `docs/incident-response.md` §4–5 |
 | Owner recovery failure | `docs/password-recovery.md`, `/recover/support` (B-05 key custody) |
 | Sync failure | Not applicable until Sync V2 exists |
-| Desktop crash, disk exhaustion | **Gap**: no dedicated runbook yet |
+| Desktop crash, disk exhaustion, Cloud Mode offline | `docs/v6/DESKTOP_OPERATIONS_RUNBOOK.md` (not yet rehearsed on a clean machine) |
 
 ## 8. Release gates
 

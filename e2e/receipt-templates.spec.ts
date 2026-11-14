@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { statePath, confirmPasswordIfPrompted, apiCall } from "./helpers";
+import { statePath, confirmPasswordIfPrompted, apiCall, outletByCode, CENTRAL } from "./helpers";
 
 /**
  * V6 increment 8: the bill / receipt template editor through the real UI (hosted build).
@@ -44,7 +44,8 @@ test.describe.serial("receipt templates (increment 8)", () => {
     const page = await ctx.newPage();
     await page.goto("/settings/receipts");
     await expect(page.getByRole("heading", { name: "Not available" })).toBeVisible();
-    const r = await apiCall(page.request, "POST", "/api/print/templates", { outletId: "x", format: "80", config: {} });
+    const outlet = await outletByCode(page.request, CENTRAL);
+    const r = await apiCall(page.request, "POST", "/api/print/templates", { outletId: outlet.id, format: "80", config: {} });
     expect(r.status).toBe(403);
     await ctx.close();
   });

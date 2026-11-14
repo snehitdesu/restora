@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { statePath, apiCall } from "./helpers";
+import { statePath, apiCall, outletByCode, CENTRAL } from "./helpers";
 
 /**
  * V6 increment 10: the demand forecast screen through the real UI (hosted build).
@@ -15,7 +15,7 @@ test.describe("demand forecast (increment 10)", () => {
     await expect(page.getByRole("heading", { name: "Demand forecast" })).toBeVisible();
     await expect(page.getByText("nothing is ordered from here")).toBeVisible();
     await expect(page.getByText("Something went wrong")).toHaveCount(0);
-    const table = page.getByRole("table", { name: "Forecast" });
+    const table = page.getByRole("table", { name: "Forecast", exact: true });
     const empty = page.getByText("No usage recorded in the last 8 weeks");
     await expect(table.or(empty)).toBeVisible();
     if (await table.isVisible()) {
@@ -36,7 +36,9 @@ test.describe("demand forecast (increment 10)", () => {
     const page = await ctx.newPage();
     await page.goto("/inventory/forecast");
     await expect(page.getByRole("heading", { name: "Not available" })).toBeVisible();
-    expect((await apiCall(page.request, "GET", "/api/inventory/forecast?outletId=x")).status).toBe(403);
+    // The cashier's own outlet: refused for the permission (an unknown outlet would be 404 before that).
+    const outlet = await outletByCode(page.request, CENTRAL);
+    expect((await apiCall(page.request, "GET", `/api/inventory/forecast?outletId=${outlet.id}`)).status).toBe(403);
     await ctx.close();
   });
 });

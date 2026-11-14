@@ -307,7 +307,9 @@ describe("menu items", () => {
   it("an unknown item shows not found", async () => {
     state.routes = { "GET /api/menu": () => [item()], "GET /api/menu/categories": () => cats, "GET /api/menu/modifier-groups": () => [] };
     renderAs(<MenuItemDetail id="other-org-item" />, ["menu.view"]);
-    expect(await screen.findByText("Menu item not found")).toBeInTheDocument();
+    // V6 B-17: the uniform Not found state, with no hint that the id belongs to another organization.
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.queryByText(/another organization/)).not.toBeInTheDocument();
   });
 });
 

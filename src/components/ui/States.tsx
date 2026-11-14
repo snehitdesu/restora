@@ -73,6 +73,14 @@ export function ErrorState({ error, onRetry, compact = false }: { error: unknown
   );
 }
 
+/**
+ * A detail screen's record does not exist or is not this restaurant's (B-17): exactly the 404 ErrorState, so every
+ * screen says the same thing whether it learnt it from the API or from a list it already had.
+ */
+export function NotFoundState() {
+  return <ErrorState error={new ApiError(404, "NotFoundError", "")} />;
+}
+
 /** Full-page gate when the user lacks the permission for a whole surface. */
 export function ForbiddenPage({ title, reason }: { title: string; reason: string }) {
   return (

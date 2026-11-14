@@ -11,7 +11,7 @@
 import Link from "next/link";
 import { useRouterWithWatchdog } from "@/lib/navigation";
 import { useMemo, useState } from "react";
-import { api } from "@/lib/api/client";
+import { api, ApiError } from "@/lib/api/client";
 import { createKeyedSubmitter } from "@/lib/idempotency";
 import { useQuery, usePaged } from "@/lib/hooks/useApi";
 import { useShell, useOutletId } from "@/lib/shellContext";
@@ -26,7 +26,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Field, FormDialog, Input, Select, Textarea, opt, optNum } from "@/components/ui/Form";
 import { DataTable, Pager, type Column } from "@/components/ui/Table";
 import { Card, Details, PageHeader, StatusBadge, Stat, Tabs } from "@/components/ui/Page";
-import { LoadingState, ErrorState } from "@/components/ui/States";
+import { LoadingState, ErrorState, NotFoundState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SearchInput, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { DocumentList, TransitionBar, cancelConfirm, type Doc } from "@/features/backoffice/documents";
 import { LineEditor, emptyLine, toApiLines, type LineDraft, type LineField } from "@/features/backoffice/LineEditor";
@@ -299,7 +299,7 @@ function MapUnmappedDialog({ sale, onClose, onDone }: { sale: UnmappedRow; onClo
 // ============================================================
 
 export function MaterialStockDetail({ materialId }: { materialId: string }) {
-  const { outletId, outlet } = useShell();
+  const { outletId, outlet, can } = useShell();
   const showCost = useCanSeeCost();
   const materials = useMaterials();
   const stock = useQuery<StockRow[]>(outletId ? "/api/inventory/stock" : null, { outletId: outletId ?? undefined });
@@ -308,8 +308,16 @@ export function MaterialStockDetail({ materialId }: { materialId: string }) {
   const moves = usePaged<LedgerRow>(outletId ? "/api/inventory/ledger" : null, { outletId: outletId ?? undefined, materialId, txnType: txnType || undefined, ...rangeToQuery(range) });
   const row = stock.data?.find((r) => r.materialId === materialId);
   const m = materials.byId.get(materialId);
+  // B-17: an unknown or foreign material is "Not found", never an empty stock page. With master.view the material is
+  // looked up directly (an inactive one still opens); without it (stock only) a material with no stock row and no
+  // movements here is not one this person can see.
+  const direct = useQuery<{ id: string }>(can("master.view") ? `/api/master/materials/${materialId}` : null);
+  const missing = can("master.view")
+    ? direct.error instanceof ApiError && direct.error.kind === "not_found"
+    : Boolean(stock.data) && !row && !moves.loading && moves.items.length === 0;
   const unit = row?.unit ?? m?.baseUnit?.code ?? "";
   const title = row?.name ?? m?.name ?? `Material #${shortRef(materialId)}`;
+  if (missing) return <><PageHeader title="Stock" back={{ href: "/inventory", label: "Stock" }} /><NotFoundState /></>;
   return (
     <>
       <PageHeader title={title} subtitle={row?.sku ?? m?.sku ?? undefined} back={{ href: "/inventory", label: "Stock" }} />

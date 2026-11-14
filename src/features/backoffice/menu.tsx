@@ -24,7 +24,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Checkbox, Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
 import { ActiveBadge, Card, Details, PageHeader, Stat } from "@/components/ui/Page";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
+import { EmptyState, ErrorState, LoadingState, NotFoundState } from "@/components/ui/States";
 import { FilterBar, SearchInput, SelectFilter } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
 import { MaterialSelect, useCanSeeCost, useMaterials, useUnits } from "@/features/backoffice/lookups";
@@ -381,7 +381,8 @@ export function MenuItemDetail({ id }: { id: string }) {
   if (menu.error) return <><PageHeader title="Menu item" back={{ href: "/menu", label: "Menu items" }} /><ErrorState error={menu.error} onRetry={menu.reload} /></>;
   if (!menu.data) return <LoadingState />;
   const item = menu.data.find((i) => i.id === id);
-  if (!item) return <><PageHeader title="Menu item" back={{ href: "/menu", label: "Menu items" }} /><EmptyState title="Menu item not found" hint="It may belong to another organization or have been removed." /></>;
+  // B-17: the same Not found state as every detail screen (never a hint about other organizations).
+  if (!item) return <><PageHeader title="Menu item" back={{ href: "/menu", label: "Menu items" }} /><NotFoundState /></>;
   const ov = item.outletOverrides?.[0];
   const outletName = outlet?.name ?? "this outlet";
   const setOutlet = (body: object) => api(`/api/menu/outlets/${outletId}/items/${item.id}`, { method: "POST", body });
