@@ -50,8 +50,13 @@ export type HandlerArgs = { ctx: AccessContext; user: CurrentUser; params: Recor
  *    (own notifications, own PIN, reports whose permission depends on the report, ...).
  *  - `public: true`: no session (pairing redemption, device enrolment).
  * A route with none of them is refused.
+ *
+ * `device: true` (AUTH-01, docs/security/AUTHENTICATION_SECURITY_AUDIT.md): a linked desktop's device credential
+ * (`Authorization: Bearer`, server/sync/device.ts) is accepted on this route. Only the Cloud Sync feed / operations and
+ * the forwarded counter payment carry it; on every other route a device credential is not a sign-in (401). It never
+ * replaces the route's permission check, and step-up routes stay refused to devices.
  */
-export type Route = { method: Method; path: string; handler: (a: HandlerArgs) => Promise<unknown>; rateLimit?: RatePolicy; reauth?: ReauthScope; /** Unauthenticated (pairing redemption / device enroll). */ public?: true; /** Rate-limit public routes by client IP instead of user id. */ rateLimitByIp?: true; /** Kitchen-display poll: counts as activity only for kitchen-only accounts (isKitchenDisplayUser), whatever the headers say. */ kdsIdleExempt?: true; /** Deferred-feature route: 404 in an edition that does not serve it (server/config/edition.ts). */ feature?: Feature; /** Required permission (array: any one of them). */ permission?: Permission | readonly Permission[]; /** Any signed-in user; the service authorizes. */ access?: "signed-in" };
+export type Route = { method: Method; path: string; handler: (a: HandlerArgs) => Promise<unknown>; rateLimit?: RatePolicy; reauth?: ReauthScope; /** Unauthenticated (pairing redemption / device enroll). */ public?: true; /** Rate-limit public routes by client IP instead of user id. */ rateLimitByIp?: true; /** Kitchen-display poll: counts as activity only for kitchen-only accounts (isKitchenDisplayUser), whatever the headers say. */ kdsIdleExempt?: true; /** Deferred-feature route: 404 in an edition that does not serve it (server/config/edition.ts). */ feature?: Feature; /** Required permission (array: any one of them). */ permission?: Permission | readonly Permission[]; /** Any signed-in user; the service authorizes. */ access?: "signed-in"; /** A linked desktop's device credential is accepted here (AUTH-01); everywhere else it is refused. */ device?: true };
 
 /**
  * Route gate mode. "enforce" refuses with 403 before the handler; "report" evaluates every declaration and records
@@ -269,8 +274,9 @@ export function createRouter(routes: Route[], opts: { resource?: string; feature
       const background = req.headers.get(BACKGROUND_HEADER) === "1";
       let current = hit.r.public ? null : await resolveFromToken(req.cookies.get(SESSION_COOKIE)?.value, { activity: !background && !hit.r.kdsIdleExempt });
       if (current && hit.r.kdsIdleExempt && isKitchenDisplayUser(current.ctx)) await recordSessionActivity(prisma, current.session);
-      // Linked-desktop device tokens exist only where Cloud Sync is served (never on RESTORA Desktop itself).
-      if (!hit.r.public && !current && isFeatureEnabled("cloudSync")) {
+      // Linked-desktop device tokens exist only where Cloud Sync is served (never on RESTORA Desktop itself), and are a
+      // sign-in only on the routes that declare `device: true` (AUTH-01): elsewhere the request stays unauthenticated (401).
+      if (!hit.r.public && !current && hit.r.device && isFeatureEnabled("cloudSync")) {
         // Loaded on demand: RESTORA Desktop never loads the Cloud Sync device code (lib/edition.ts).
         const { resolveFromDeviceToken } = await import("@/server/sync/device");
         current = await resolveFromDeviceToken(prisma, req.headers.get("authorization"), { touch: true });

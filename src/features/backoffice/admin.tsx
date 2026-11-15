@@ -7,7 +7,7 @@
  * mirrors those rules only to avoid offering actions that would be refused.
  */
 import { useState } from "react";
-import { api } from "@/lib/api/client";
+import { api, ApiError } from "@/lib/api/client";
 import { useQuery, usePaged } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
 import { formatDate, formatDateTime, humanize, shortRef } from "@/lib/format";
@@ -21,6 +21,9 @@ import { ActiveBadge, Card, Details, PageHeader, Tabs } from "@/components/ui/Pa
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SearchInput, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
+import { Badge } from "@/components/ui/Badge";
+import { useToast } from "@/components/ui/Toast";
+import { tokenRangeProblem } from "@/domain/token";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
@@ -156,7 +159,7 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
       <Field label="Address" name="address"><Input value={d.address} onChange={set("address")} maxLength={500} /></Field>
       <fieldset className="mt-1 grid gap-3 sm:grid-cols-2">
         <legend className="mb-1 text-sm font-semibold text-ink-900">Order tokens</legend>
-        <Field label="Token prefix" name="tokenPrefix" hint={`Up to 4 letters, digits or "-". Example: ${(d.tokenPrefix || "").toUpperCase()}17. Leave empty for numbers only.`}>
+        <Field label="Token prefix" name="tokenPrefix" hint={`Up to 4 letters, digits or "-". Example: ${(d.tokenPrefix || "").toUpperCase()}17. Leave empty for numbers only. Numbering (daily or a cyclic range) is set with Tokens on the outlet list.`}>
           <Input value={d.tokenPrefix} onChange={(e) => setD({ ...d, tokenPrefix: e.target.value.toUpperCase() })} maxLength={4} pattern="[A-Za-z0-9-]{0,4}" />
         </Field>
       </fieldset>
@@ -182,6 +185,7 @@ export function OutletsScreen() {
   const { can } = useShell();
   const list = useQuery<Outlet[]>("/api/master/outlets");
   const [editing, setEditing] = useState<Outlet | "new" | null>(null);
+  const [tokens, setTokens] = useState<Outlet | null>(null);
   return (
     <>
       <PageHeader title="Outlets" subtitle="Locations in this organization you can access" actions={can("org.manage") && <Button variant="primary" onClick={() => setEditing("new")}><Icon name="plus" /> New outlet</Button>} />
@@ -197,6 +201,7 @@ export function OutletsScreen() {
             key: "a", header: "", cell: (r) => (
               <div className="flex justify-end gap-1">
                 {can("outlet.manage") && <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>}
+                {can("outlet.manage") && <Button size="sm" onClick={() => setTokens(r)}>Tokens</Button>}
                 {can("outlet.structure") && (
                   <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "The outlet disappears from outlet pickers; its history is kept.", danger: true, confirmLabel: "Deactivate" } : undefined}
@@ -207,7 +212,137 @@ export function OutletsScreen() {
           },
         ]} />
       {editing && <OutletDialog outlet={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onDone={list.reload} />}
+      {tokens && <TokenSettingsDialog outlet={tokens} onClose={() => setTokens(null)} />}
     </>
+  );
+}
+
+// ------------------------------------------------------------ customer token numbering (services/orderToken.ts)
+
+export type TokenSettingsView = {
+  mode: "DAILY" | "CYCLIC";
+  prefix: string | null;
+  range: { min: number; max: number } | null;
+  next: number | null;
+  held: Array<{ number: number; since: string; orders: Array<{ id: string; token: string | null; status: string; createdAt: string }> }>;
+  presets: Array<{ min: number; max: number }>;
+  defaultRange: { min: number; max: number };
+};
+
+/**
+ * How an outlet numbers customer tokens. Cyclic (the default, 1–30): a range in a loop; a number is held while its order is live and comes round again only after the loop
+ * passes it. Shows the next token and the held ones; a held token can be released by hand (kitchens that never mark
+ * tickets served). Daily: 1, 2, 3 … each business day, never reused. The server decides everything; this only asks.
+ */
+export function TokenSettingsDialog({ outlet, onClose }: { outlet: Pick<Outlet, "id" | "name" | "timezone">; onClose: () => void }) {
+  const toast = useToast();
+  const q = useQuery<TokenSettingsView>(`/api/master/outlets/${outlet.id}/tokens`);
+  const [draft, setDraft] = useState<{ mode: "DAILY" | "CYCLIC"; min: string; max: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [shrink, setShrink] = useState<string | null>(null);
+  const s = q.data;
+  const base = s ? { mode: s.mode, min: String((s.range ?? s.defaultRange).min), max: String((s.range ?? s.defaultRange).max) } : null;
+  const d = draft ?? base;
+  const problem = d && d.mode === "CYCLIC" ? tokenRangeProblem(Number(d.min), Number(d.max)) : null;
+  const changed = Boolean(d && base && (d.mode !== base.mode || (d.mode === "CYCLIC" && (d.min !== base.min || d.max !== base.max || !s?.range))));
+  const prefix = s?.prefix ?? "";
+
+  async function save(confirmShrink = false) {
+    if (!d || problem) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/master/outlets/${outlet.id}/tokens`, { method: "PATCH", body: d.mode === "CYCLIC" ? { mode: "CYCLIC", min: Number(d.min), max: Number(d.max), ...(confirmShrink ? { confirmShrink: true } : {}) } : { mode: "DAILY" } });
+      setShrink(null);
+      setDraft(null);
+      toast.show(d.mode === "CYCLIC" ? `Tokens now run ${d.min}–${d.max} in a loop` : "Tokens now restart at 1 each business day", "ok");
+      q.reload();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && !confirmShrink) setShrink(e.message);
+      else setError(e instanceof Error ? e.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={`Order tokens · ${outlet.name}`} size="lg"
+      footer={<><Button onClick={onClose}>Close</Button><Button variant="primary" onClick={() => void save()} disabled={!changed || Boolean(problem) || busy} loading={busy}>Save</Button></>}>
+      {q.error ? <ErrorState error={q.error} onRetry={q.reload} /> : !s || !d ? <LoadingState /> : (
+        <div className="flex flex-col gap-4">
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-sm font-semibold text-ink-900">Numbering</legend>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="tokenMode" checked={d.mode === "DAILY"} onChange={() => setDraft({ ...d, mode: "DAILY" })} />
+              <span><b>Daily</b>: {prefix}1, {prefix}2, {prefix}3 … restarting each business day; a number is never given twice in a day.</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="tokenMode" checked={d.mode === "CYCLIC"} onChange={() => setDraft({ ...d, mode: "CYCLIC" })} />
+              <span><b>Cyclic range</b>: a fixed set of numbers in a loop. A number is in use until its order is served and paid (or cancelled), and is given out again only after the loop comes back round to it.</span>
+            </label>
+          </fieldset>
+          {d.mode === "CYCLIC" && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Common ranges">
+                {s.presets.map((p) => (
+                  <Button key={`${p.min}-${p.max}`} size="sm" variant={d.min === String(p.min) && d.max === String(p.max) ? "primary" : "secondary"} onClick={() => setDraft({ ...d, min: String(p.min), max: String(p.max) })}>
+                    {p.min}–{p.max}
+                  </Button>
+                ))}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="First token" name="tokenRangeMin"><Input type="number" inputMode="numeric" min={1} max={998} value={d.min} onChange={(e) => setDraft({ ...d, min: e.target.value })} /></Field>
+                <Field label="Last token" name="tokenRangeMax"><Input type="number" inputMode="numeric" min={2} max={999} value={d.max} onChange={(e) => setDraft({ ...d, max: e.target.value })} /></Field>
+              </div>
+              {problem && <p role="alert" className="text-sm text-bad-700">{problem}</p>}
+            </div>
+          )}
+          <p className="text-xs text-ink-500">Changes apply to the next order sent to the kitchen. Tokens already given out are not changed or reset.</p>
+          {error && <p role="alert" className="text-sm text-bad-700">{error}</p>}
+
+          {s.mode === "CYCLIC" && s.range && (
+            <section aria-label="Tokens in use" className="flex flex-col gap-2 border-t border-ink-200 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm">
+                  Range <b>{s.range.min}–{s.range.max}</b> · next token <b>{s.next != null ? `${prefix}${s.next}` : "none free"}</b> · <b>{s.held.length}</b> in use
+                </p>
+                {s.held.some((h) => h.orders.some((o) => ["PAID", "CANCELLED", "REFUNDED"].includes(o.status))) && (
+                  <ActionButton size="sm" action={() => api(`/api/master/outlets/${outlet.id}/tokens/release-settled`, { method: "POST" })}
+                    confirm={{ title: "Release tokens of settled orders?", message: "Paid, cancelled and refunded orders give their tokens back. Use this when the kitchen does not mark tickets served.", confirmLabel: "Release" }}
+                    success="Tokens of settled orders released" onDone={q.reload}>Release tokens of settled orders</ActionButton>
+                )}
+              </div>
+              {s.held.length === 0 ? <p className="text-sm text-ink-500">No token is in use.</p> : (
+                <ul className="flex flex-col divide-y divide-ink-200 rounded-md border border-ink-200">
+                  {s.held.map((h) => (
+                    <li key={h.number} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                      <span className="font-semibold tabular-nums">{prefix}{h.number}{(h.number < s.range!.min || h.number > s.range!.max) && <Badge tone="warn" className="ml-2">outside range</Badge>}</span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        {h.orders.map((o) => (
+                          <span key={o.id} className="flex items-center gap-2">
+                            <span className="text-ink-500">#{shortRef(o.id)} · {humanize(o.status)} · since {formatDateTime(o.createdAt, outlet.timezone)}</span>
+                            <ActionButton size="sm" action={() => api(`/api/orders/${o.id}/token/release`, { method: "POST", body: {} })}
+                              confirm={{ title: `Release token ${prefix}${h.number}?`, message: "The order keeps its token on receipts; the number can be given to a new order when the loop reaches it.", confirmLabel: "Release" }}
+                              success={`Token ${prefix}${h.number} released`} onDone={q.reload}>Release</ActionButton>
+                          </span>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+      {shrink && (
+        <Dialog open onClose={() => setShrink(null)} title="Some tokens in use are outside the new range" size="sm"
+          footer={<><Button onClick={() => setShrink(null)}>Keep the current range</Button><Button variant="danger" loading={busy} onClick={() => void save(true)}>Apply anyway</Button></>}>
+          <p className="text-sm">{shrink}</p>
+        </Dialog>
+      )}
+    </Dialog>
   );
 }
 

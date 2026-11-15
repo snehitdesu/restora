@@ -25,6 +25,7 @@ import { retireUserTokens } from "@/server/auth/passwordTokens";
 import { runInTx } from "@/server/services/_workflow";
 import { runAfterResponse } from "@/server/api/afterResponse";
 import { assertPasswordPolicy } from "@/server/auth/account";
+import { revokeUserDevicesTx } from "@/server/auth/devices";
 import { deliverSecurityNotice, noticePlan, passwordChangedMessage, recoveryCodesMessage, type NoticeOutcome } from "@/server/auth/securityMail";
 
 type Client = PrismaClient | Prisma.TransactionClient;
@@ -184,9 +185,11 @@ export async function redeemRecoveryCode(db: PrismaClient, input: z.input<typeof
     await tx.user.update({ where: { id: user.id }, data: { passwordHash } });
     await retireUserTokens(tx, user.id, now);
     const revoked = await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: now, reauthScope: null, reauthExpiresAt: null } });
+    // AUTH-02: linked-desktop credentials end with the sessions, in this transaction.
+    const devicesRevoked = await revokeUserDevicesTx(tx, { organizationId: user.organizationId, userId: user.id, reason: "recovery_code", at: now, ...meta });
     const remaining = await tx.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
     await tx.auditLog.create({
-      data: { organizationId: user.organizationId, actorId: user.id, action: "RECOVERY_CODE_USED", entityType: "User", entityId: user.id, after: JSON.stringify({ batchId: row.batchId, remaining, sessionsRevoked: revoked.count }), ip: meta.ip, userAgent: meta.userAgent },
+      data: { organizationId: user.organizationId, actorId: user.id, action: "RECOVERY_CODE_USED", entityType: "User", entityId: user.id, after: JSON.stringify({ batchId: row.batchId, remaining, sessionsRevoked: revoked.count, devicesRevoked }), ip: meta.ip, userAgent: meta.userAgent },
     });
     return { now, remaining, sessionsRevoked: revoked.count };
   });

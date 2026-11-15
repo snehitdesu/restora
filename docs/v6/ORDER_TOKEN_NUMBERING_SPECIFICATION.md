@@ -33,7 +33,8 @@ notes keep their own rows in the same table (`invoicing.ts`):
      issue unique.
    - **Merge:** a target that has a token keeps it. A target without one (a held bill) takes the merged order's token.
      The folded order's token is retired.
-4. **Never reused.** Cancelling or refunding an order retires its token, and the counter never goes back.
+4. **Never reused** (daily mode). Cancelling or refunding an order retires its token, and the counter never goes back.
+   Outlets use **cyclic mode** (§8) by default: it reuses numbers on purpose, but never while another live order holds one.
 5. **Business date.** The date is the outlet's business date at the moment of issue (`toBusinessDate` on the outlet
    calendar, `services/businessDay.ts outletDayCalendar`). It is the same function that day close, finance and reports
    use. It is stored on the order (`tokenDate`) and never recomputed, so a later business-day rule change does not
@@ -111,3 +112,68 @@ because the previous release reads `MAX(number) + 1`.
 | `tests/db/token-business-day.test.ts` | Token date = finance business date at 00:00 / 01:30 / 03:59 / 04:00, midnight and 04:00 outlets |
 | `tests/acceptance/token-and-bill.test.ts` | TOK-01..TOK-07; TOK-08..TOK-10 replace TOK-GAP-1..3 |
 | `e2e/order-token.spec.ts` (TOKEN-001) | Browser, production build: send a takeaway order; the token in the toast, open orders, bill, KDS ticket (first line and accessible description) and Manager search |
+
+## 8. Cyclic token range (the default)
+
+Counters call a small set of numbers (token boards, numbered pagers). Every outlet, new and existing, numbers tokens
+**1–30 in a loop** unless an administrator changes the range or switches to the daily series. Settings › Outlets ›
+**Tokens** (`outlet.manage`).
+
+| | Cyclic (default, 1–30) | Daily |
+|---|---|---|
+| Numbers | `tokenRangeMin`..`tokenRangeMax` in a loop (presets 1–20, 1–30, 1–50; any 1 ≤ min < max ≤ 999) | 1, 2, 3 … per business day |
+| Reuse | after release, and only when the cursor comes round again | never |
+| Storage | `ORDER_TOKEN_CYCLE` counter (period `ALL`, last number issued) + `ActiveToken` (one row per held number) | `ORDER_TOKEN` counter per business day |
+
+Code: `domain/token.ts` (`pickCyclicToken`, `tokenRangeProblem`), `services/orderToken.ts`, `services/counters.ts`
+(`lockCounter`, `setCounter`, `raiseCounter`). Migration `20261115100000_cyclic_tokens` (SQLite + PostgreSQL, additive).
+
+**Rules**
+
+1. **Issue point unchanged:** confirmation (first kitchen send, or settlement without a ticket), once per order, label
+   and business date stored as issued (§2).
+2. **Cursor.** The next token is the first number at or after *last issued + 1* that no live order holds, wrapping
+   at the maximum. A number released early is **not** reissued before the cursor reaches it. The cursor only moves
+   when a token is issued, and never moves back on release.
+3. **Held.** A number is held by an `ActiveToken` row, unique per `(outletId, number)`: two live orders can never hold
+   the same number, whatever the application does. A split bill shares its order's row (`Order.activeTokenId`); the
+   number is free only when no order holds it.
+4. **Full range.** Every number held → the confirmation is refused with 409 *"All customer tokens 1–30 are in use"*
+   (it says how many belong to settled orders). The kitchen send rolls back: the order stays held, nothing is created,
+   the cursor does not move. Never a duplicate, never a number outside the range.
+5. **Release** (`Order.tokenReleasedAt` is set; the label stays on the order for receipts and reprints):
+   - the order is **cancelled** (also: merged away) or **refunded**;
+   - the order is **paid AND every kitchen ticket is served or cancelled** (payment alone is not hand-over: a prepaid
+     takeaway keeps its number until the food is out; a table that has eaten but not paid keeps it too);
+   - a manager releases one order (`POST /api/orders/:id/token/release`, `order.cancel`, audited) or all settled
+     orders (`POST /api/master/outlets/:id/tokens/release-settled`, `outlet.manage`, audited);
+   - **day close** releases the numbers still held by that day's settled orders (kitchens that never mark tickets
+     served), recorded on the day-close audit row.
+6. **Reopened order.** A released order that sends more food holds a number again: its own if still free, else the
+   next one from the cursor (audited, printed on the new ticket). Never a duplicate.
+7. **Merge.** A target without a token takes the merged order's number *and* its hold; otherwise the merged-away
+   order's number is released.
+8. **Range changes** (take effect for the next confirmation):
+   - held numbers are never released or renumbered by a change;
+   - a range that leaves held numbers outside it is refused (409, listing them) until the administrator confirms;
+     those orders keep their tokens and those numbers are not issued again;
+   - the cursor is kept; only a cursor outside the new range restarts the loop at the minimum.
+9. **Upgrade and mode switches.** The first cyclic token at an outlet (also the first one after this release is
+   installed) first holds the numbers of that day's live orders that already carry a daily number in the range. Daily → cyclic holds the numbers of today's live orders inside the range (so a new order never
+   repeats a number a guest is waiting with). Cyclic → daily raises today's daily counter past the highest token
+   issued today; held numbers stay held until their orders are released.
+
+**Concurrency.** The cursor row is locked in the confirming transaction (`lockCounter`: PostgreSQL
+`INSERT … ON CONFLICT DO UPDATE … RETURNING` takes the row lock; SQLite writers are serialized by `runInTx`). Under
+READ COMMITTED (new-order placement) a second confirmation waits and then reads the new cursor and holds; under
+SERIALIZABLE a conflict is retried by `runInTx`. The unique `ActiveToken (outletId, number)` is the final guard.
+
+**Desktop and Cloud Mode.** Each database holds its own cycle. An outlet that takes orders on both a desktop and the
+cloud (Cloud Mode, §5) must not use the same numbers on both: give them **non-overlapping ranges** (for example
+desktop 1–30, cloud 31–40) or different prefixes. Mirrored cloud orders show the cloud's token and hold no local number.
+No distributed allocation is attempted.
+
+**Tests.** `tests/domain/token-cyclic.test.ts` (the rule, including a 500-step property run),
+`tests/db/order-token-cyclic.test.ts` (channels, release lifecycle, split / merge, reopen, full range, range and mode
+changes, idempotency, concurrency), `tests/api/token-routes.test.ts` (permissions, 409 / confirm, release),
+`tests/ui/token-settings.test.tsx` (the settings dialog).

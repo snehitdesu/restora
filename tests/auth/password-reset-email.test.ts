@@ -89,6 +89,12 @@ function createDb(user: UserRow | null) {
         throw new Error("AuditLog is append-only: UPDATE is not allowed");
       },
     },
+    // A completed reset also revokes the user's linked-desktop credentials (AUTH-02, server/auth/devices.ts); this user
+    // has none. The behaviour itself is covered against the real database in tests/auth/device-revocation.test.ts.
+    cloudDevice: {
+      findMany: async () => [],
+      updateMany: async () => ({ count: 0 }),
+    },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(db),
   };
   return { db, tokens, audits };

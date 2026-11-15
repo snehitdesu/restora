@@ -4,6 +4,7 @@ import { createRouter } from "@/server/api/router";
 import { createOrder, placeOrder, addOrderItem, updateOrderItem, applyDiscount, submitOrder, fireOrderItems, cancelOrder, getOrder, listOrders, addOrderRound, removeOrderItem, removeVoidedItem, requestBill } from "@/server/services/orders";
 import { transferOrderTable, setOrderTable, listQrOrdersForTables, mergeOrders, splitOrder } from "@/server/services/orderOps";
 import { getOrderBill } from "@/server/services/bill";
+import { releaseOrderToken } from "@/server/services/orderToken";
 import { issueInvoice, setOrderBuyer } from "@/server/services/invoicing";
 import { runAfterCommit } from "@/server/services/afterCommit";
 import type { AccessContext } from "@/server/db/scope";
@@ -49,6 +50,7 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "DELETE", path: "items/:itemId", permission: "order.modify", handler: ({ ctx, params }) => removeOrderItem(ctx, params.itemId) },
   // A line the kitchen voided comes off the bill only with a manager's fresh password (billing rule 2026-10-25, orders.ts removeVoidedItem).
   { method: "POST", path: "items/:itemId/remove-voided", permission: "order.cancel", reauth: "order.void_item", handler: ({ ctx, params, body }) => removeVoidedItem(ctx, params.itemId, body as never) },
+  { method: "POST", path: ":id/token/release", permission: "order.cancel", handler: ({ ctx, params, body }) => releaseOrderToken(ctx, params.id, (body ?? {}) as never) },
   { method: "POST", path: ":id/request-bill", permission: "order.modify", handler: ({ ctx, params }) => requestBill(ctx, params.id) },
   { method: "POST", path: ":id/submit", permission: "order.modify", handler: ({ ctx, params }) => submitOrder(ctx, params.id).then((r) => kotsCreated(ctx, params.id, r)) },
   { method: "POST", path: ":id/fire", permission: "order.modify", handler: ({ ctx, params }) => fireOrderItems(ctx, params.id).then((r) => (r.length ? kotsCreated(ctx, params.id, r) : r)) },

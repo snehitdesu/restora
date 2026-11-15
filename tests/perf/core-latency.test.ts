@@ -39,7 +39,9 @@ async function measure(label: string, n: number, fn: (i: number) => Promise<unkn
 
 beforeAll(async () => {
   orgId = (await prisma.organization.create({ data: { name: `Perf ${RUN}` } })).id;
-  outletId = (await prisma.outlet.create({ data: { organizationId: orgId, code: `PF${RUN}`.slice(0, 12), name: "Perf", timezone: "Asia/Kolkata" } })).id;
+  // The default (cyclic) token path is measured; 40 orders stay live during the place phase, so the range is the 1–50
+  // preset (the 1–30 default would refuse order 31 by design: tests/db/order-token-cyclic.test.ts).
+  outletId = (await prisma.outlet.create({ data: { organizationId: orgId, code: `PF${RUN}`.slice(0, 12), name: "Perf", timezone: "Asia/Kolkata", tokenMode: "CYCLIC", tokenRangeMin: 1, tokenRangeMax: 50 } })).id;
   ctx = systemContext(orgId, [outletId]);
   await prisma.menuItem.createMany({ data: Array.from({ length: 200 }, (_, i) => ({ organizationId: orgId, name: `Perf dish ${i} ${RUN}`, price: 50 + (i % 30) * 10, taxPct: 5, station: i % 5 === 0 ? "BAR" : "KITCHEN" })) });
   dishes.push(...(await prisma.menuItem.findMany({ where: { organizationId: orgId }, select: { id: true }, orderBy: { name: "asc" } })).map((d) => d.id));

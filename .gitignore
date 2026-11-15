@@ -80,5 +80,7 @@ npm-debug.log*
 # Local agent tooling and generated promo renders (not application source)
 /.agents/
 /.claude/
+/.handoffs/
 /brag-output/
 /skills-lock.json
+

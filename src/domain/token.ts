@@ -44,3 +44,50 @@ export function parseTokenQuery(q: string): { label: string; number: number } | 
   if (!Number.isInteger(n) || n < 1) return null;
   return { label: `${m[1]}${n}`.toUpperCase(), number: n };
 }
+
+// ---------------------------------------------------------------- cyclic mode (§8 of the token specification)
+
+/** How an outlet numbers its tokens: CYCLIC (default: a configured range in a loop) or DAILY (1, 2, 3 … per business day, never reused). */
+export const TOKEN_MODES = ["DAILY", "CYCLIC"] as const;
+export type TokenMode = (typeof TOKEN_MODES)[number];
+
+/** Ranges an administrator picks with one tap; any other valid range can be typed in. */
+export const TOKEN_RANGE_PRESETS: ReadonlyArray<{ min: number; max: number }> = [
+  { min: 1, max: 20 },
+  { min: 1, max: 30 },
+  { min: 1, max: 50 },
+];
+/** The range every outlet starts with (cyclic is the default mode). */
+export const DEFAULT_TOKEN_RANGE = { min: 1, max: 30 } as const;
+/** Largest token number cyclic mode allows (three digits: what a counter can call out and a display can show). */
+export const MAX_TOKEN_NUMBER = 999;
+
+/** Why a range cannot be used, or null when it can: whole numbers, 1 ≤ min < max ≤ 999. */
+export function tokenRangeProblem(min: number, max: number): string | null {
+  if (!Number.isInteger(min) || !Number.isInteger(max)) return "The token range must be whole numbers";
+  if (min < 1) return "The first token must be 1 or more";
+  if (max > MAX_TOKEN_NUMBER) return `The last token can be at most ${MAX_TOKEN_NUMBER}`;
+  if (max <= min) return "The last token must be greater than the first";
+  return null;
+}
+
+/** The number the cursor points at: the one after the last token issued, wrapping at max; outside the range: min. */
+export function cyclicCursor(range: { min: number; max: number }, last: number | null | undefined): number {
+  if (last == null || !Number.isInteger(last) || last < range.min || last >= range.max) return range.min;
+  return last + 1;
+}
+
+/**
+ * The next cyclic token: scan forward from the cursor (the number after the last one issued), wrap at max, skip
+ * numbers held by live orders. An early-released number is NOT taken before the cursor comes round to it. Returns
+ * null when every number in the range is held (the caller refuses, never issues a duplicate or a number outside).
+ */
+export function pickCyclicToken(range: { min: number; max: number }, last: number | null | undefined, held: ReadonlySet<number>): number | null {
+  const size = range.max - range.min + 1;
+  let n = cyclicCursor(range, last);
+  for (let i = 0; i < size; i++) {
+    if (!held.has(n)) return n;
+    n = n >= range.max ? range.min : n + 1;
+  }
+  return null;
+}

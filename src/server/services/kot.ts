@@ -15,7 +15,7 @@ import { createNotificationTx } from "@/server/services/notifications";
 import { runAfterCommit, isRootClient } from "@/server/services/afterCommit";
 import { assertKitchenReleasableTx } from "@/server/services/kitchenGate";
 import { nextCounter, KOT_PERIOD } from "@/server/services/counters";
-import { assignOrderTokenTx } from "@/server/services/orderToken";
+import { assignOrderTokenTx, reacquireTokenTx, releaseIfCompleteTx } from "@/server/services/orderToken";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -67,6 +67,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   await assertKitchenReleasableTx(tx, order);
   // Confirmation: the order's customer token is issued with its first kitchen ticket (kept for later rounds).
   await assignOrderTokenTx(tx, orderId);
+  // Cyclic tokens: an order whose token was released early and now sends more food holds a number again.
+  await reacquireTokenTx(tx, ctx, orderId);
 
   const byStation = new Map<string, typeof pending>();
   for (const it of pending) {
@@ -159,6 +161,8 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     await tx.kotItem.updateMany({ where: { kotId }, data: { status: to } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: kot.outletId, before: { status: kot.status }, after: { status: to } });
     if (to === "CANCELLED") cancelledOrder = kot.orderId;
+    // Cyclic tokens: the last ticket of a paid order served (or cancelled) frees its token.
+    if (to === "SERVED" || to === "CANCELLED") await releaseIfCompleteTx(tx, ctx, kot.orderId);
     if (to === "READY") {
       const pending = await tx.kot.count({ where: { orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
       if (pending === 0) {

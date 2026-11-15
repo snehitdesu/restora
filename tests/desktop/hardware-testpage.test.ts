@@ -20,3 +20,10 @@ describe("Windows test page", () => {
     expect(testPage("<b>x</b>").html).toContain("v&lt;b&gt;x&lt;/b&gt;");
   });
 });
+
+describe("ticket print options", () => {
+  it("send the page in monochrome so the thermal driver prints solid black (no dithered grey)", async () => {
+    const { ticketPrintOptions } = await import("../../desktop/main/hardware");
+    expect(ticketPrintOptions("EPSON TM-T82")).toEqual({ silent: true, deviceName: "EPSON TM-T82", printBackground: false, color: false, usePrinterDefaultPageSize: true, margins: { marginType: "printableArea" } });
+  });
+});

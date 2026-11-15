@@ -52,6 +52,7 @@ import { runInTx } from "@/server/services/_workflow";
 import { runAfterResponse } from "@/server/api/afterResponse";
 import { deliverSecurityNotice, noticePlan, passwordChangedMessage, recoveryRequestedMessage, type NoticeOutcome } from "@/server/auth/securityMail";
 import { OWNER_RECOVERY_PUBLIC_KEYS, type RecoveryPublicKey } from "@/server/auth/ownerRecoveryKey";
+import { revokeUserDevicesTx } from "@/server/auth/devices";
 
 type Meta = { ip?: string; userAgent?: string };
 
@@ -280,11 +281,13 @@ export async function completeOwnerRecovery(db: PrismaClient, input: z.input<typ
     await tx.user.update({ where: { id: user.id }, data: { passwordHash } });
     await retireUserTokens(tx, user.id, at);
     const revoked = await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: at, reauthScope: null, reauthExpiresAt: null } });
+    // AUTH-02: linked-desktop credentials end with the sessions, in this transaction.
+    const devicesRevoked = await revokeUserDevicesTx(tx, { organizationId: user.organizationId, userId: user.id, reason: "assisted_recovery", at, ...meta });
     const codes = await tx.recoveryCode.deleteMany({ where: { userId: user.id } });
     await tx.auditLog.create({
       data: {
         organizationId: user.organizationId, actorId: user.id, action: "OWNER_RECOVERY_COMPLETED", entityType: "User", entityId: user.id,
-        after: JSON.stringify({ requestId: matched.id, authorizedByKey: keyId, authorizationFingerprint: createHash("sha256").update(auth.signature).digest("hex").slice(0, 16), authorizationExpiresAt: authExpiresAt, sessionsRevoked: revoked.count, recoveryCodesDeleted: codes.count }),
+        after: JSON.stringify({ requestId: matched.id, authorizedByKey: keyId, authorizationFingerprint: createHash("sha256").update(auth.signature).digest("hex").slice(0, 16), authorizationExpiresAt: authExpiresAt, sessionsRevoked: revoked.count, devicesRevoked, recoveryCodesDeleted: codes.count }),
         ip: meta.ip, userAgent: meta.userAgent,
       },
     });

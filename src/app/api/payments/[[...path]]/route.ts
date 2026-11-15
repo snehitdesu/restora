@@ -11,7 +11,8 @@ export const { GET, POST } = createRouter(
     // Create a PENDING payment for an order; success is only ever set by server-side verification.
     // Idempotency-Key header (preferred) or body field: a retry returns the original payment.
     {
-      method: "POST", path: "", permission: "payment.take",
+      // device: a linked desktop forwards a counter payment on a cloud order (sync/mirrorGuard.ts, AUTH-01).
+      method: "POST", path: "", permission: "payment.take", device: true,
       handler: ({ ctx, body, req }) => {
         const { orderId, ...input } = z.object({ orderId: z.string() }).passthrough().parse(body);
         const key = req.headers.get("idempotency-key") ?? undefined;
@@ -28,7 +29,7 @@ export const { GET, POST } = createRouter(
     { method: "POST", path: "gateway-refunds/:id/resolve", permission: "payment.refund", reauth: "payment.refund", handler: ({ ctx, params, body }) => resolveGatewayRefund(ctx, params.id, body as never) },
     // Acknowledgment of one confirmed payment (amount received, method, balance still due); not a bill or invoice.
     { method: "GET", path: ":id/acknowledgment", permission: "order.view", handler: ({ ctx, params }) => getPaymentAck(prisma, ctx, params.id) },
-    { method: "POST", path: ":id/verify", permission: "payment.take", handler: ({ ctx, params, body }) => verifyPayment(ctx, params.id, z.object({ providerRef: z.string().optional() }).parse(body)) },
+    { method: "POST", path: ":id/verify", permission: "payment.take", device: true, handler: ({ ctx, params, body }) => verifyPayment(ctx, params.id, z.object({ providerRef: z.string().optional() }).parse(body)) },
     // A counter payment that was not received (declined at the terminal, never handed over): PENDING -> FAILED, nothing else changes.
     { method: "POST", path: ":id/decline", permission: "payment.take", handler: ({ ctx, params, body }) => declineCounterPayment(ctx, params.id, (body ?? {}) as never) },
     { method: "POST", path: ":id/refund", permission: "payment.refund", reauth: "payment.refund", handler: ({ ctx, params, body }) => refundPayment(ctx, params.id, body as never) },

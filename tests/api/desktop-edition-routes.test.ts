@@ -203,11 +203,13 @@ describe("core APIs on RESTORA Desktop", () => {
 });
 
 describe("security on RESTORA Desktop", () => {
-  it("a linked-desktop device token is not a credential here (it is on hosted)", async () => {
+  it("a linked-desktop device token is not a credential here, nor on hosted outside the sync routes (AUTH-01)", async () => {
     const auth = { authorization: `Bearer ${deviceToken}` };
     expect((await call(Orders, "GET", `?outletId=${outletId}`, { headers: auth })).status).toBe(401);
     hosted();
-    expect((await call(Orders, "GET", `?outletId=${outletId}`, { headers: auth })).status).toBe(200);
+    // AUTH-01: on hosted the device credential is accepted only on routes declaring `device: true` (sync feed and
+    // operations, forwarded counter payment: tests/sync/cloud-sync-api.test.ts); the orders API is not one of them.
+    expect((await call(Orders, "GET", `?outletId=${outletId}`, { headers: auth })).status).toBe(401);
   });
 
   it.runIf(desktopEngine)("refuses a gateway payment and keeps counter payments", async () => {

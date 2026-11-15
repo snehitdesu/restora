@@ -74,3 +74,27 @@ describe("ticket page for a Windows printer", () => {
     expect(html).not.toContain("\u001b");
   });
 });
+
+/**
+ * Faint kitchen tickets: Courier New at ~7 pt is a thin-stroke face and a thermal driver dithers its grey
+ * anti-aliased edges, so a KOT printed light. Kitchen pages (`dark`) are bold throughout with thickened strokes in
+ * pure black; receipts and bills keep their page exactly.
+ */
+describe("dark kitchen-ticket page", () => {
+  const darkCss = "body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}";
+
+  it("a KOT page with dark set carries the dark style and keeps the width maths (font size unchanged)", () => {
+    const plainPage = docToHtml(kot(48), { paperWidthMm: 80, chars: 48, title: "kot" });
+    const darkPage = docToHtml(kot(48), { paperWidthMm: 80, chars: 48, title: "kot", dark: true });
+    expect(darkPage).toContain(darkCss);
+    expect(plainPage).not.toContain("text-stroke");
+    const size = (h: string) => /font-size:([\d.]+)mm/.exec(h)![1];
+    expect(size(darkPage)).toBe(size(plainPage));
+    expect(darkPage.replace(darkCss, "")).toBe(plainPage);
+  });
+
+  it("every line of a kitchen ticket is bold (no normal-weight line left to print grey)", () => {
+    const doc = kotDoc({ number: 9, token: "T3", station: "KITCHEN", table: "T4", channel: "DINE_IN", orderRef: "AB12CD", createdAt: "25/10/26, 1:05 pm", round: 2, earlierKots: [8], items: [{ name: "Idli", qty: 2, modifiers: ["Extra sambar"], notes: "soft" }, { name: "Vada", qty: 1, modifiers: [], notes: null }] }, 48, { reprint: true, reprintedAt: "25/10/26, 1:20 pm" });
+    for (const l of doc.filter((x) => !x.raw)) expect(l.bold, `"${l.text}"`).toBe(true);
+  });
+});

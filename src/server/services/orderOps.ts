@@ -20,6 +20,7 @@ import { runInTx } from "@/server/services/_workflow";
 import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError, ConflictError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
+import { releaseOrderTokenTx } from "@/server/services/orderToken";
 import { D, money } from "@/domain/money";
 import { calculateOrderTotals, recomputeTotals, releaseTableTx, getOrder } from "@/server/services/orders";
 import { nextKotNumber } from "@/server/services/kot";
@@ -267,12 +268,16 @@ export async function mergeOrders(ctx: AccessContext, targetOrderId: string, inp
         notes: [target.notes, from.notes].filter(Boolean).join(" · ") || null,
         // The guest's token follows the food: a target without a token (a held bill) takes the merged order's. A target
         // that has one keeps it; the folded order's token is retired with it (never reissued: counters.ts).
-        ...(target.tokenNo == null && from.tokenNo != null ? { token: from.token, tokenNo: from.tokenNo, tokenDate: from.tokenDate } : {}),
+        // Cyclic tokens: the held number goes with it.
+        ...(target.tokenNo == null && from.tokenNo != null ? { token: from.token, tokenNo: from.tokenNo, tokenDate: from.tokenDate, activeTokenId: from.activeTokenId, tokenReleasedAt: from.tokenReleasedAt } : {}),
       },
     });
     await recomputeTotals(tx, target.id);
     await recomputeTotals(tx, from.id);
+    // The folded order's held token: handed to the target above (no release), or released with the order.
+    if (target.tokenNo == null && from.tokenNo != null) await tx.order.update({ where: { id: from.id, organizationId: ctx.organizationId }, data: { activeTokenId: null } });
     await tx.order.update({ where: { id: from.id }, data: { status: "CANCELLED", notes: `Merged into order #${ref(target.id)}` } });
+    await releaseOrderTokenTx(tx, ctx, from.id, `merged into order #${ref(target.id)}`);
     if (from.tableId && from.tableId !== target.tableId) await releaseTableTx(tx, from.tableId, from.id);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: from.id, outletId: from.outletId, before: { status: from.status, tableId: from.tableId }, after: { status: "CANCELLED", mergedInto: target.id, lines: lines.count, tickets: tickets.count } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: target.id, outletId: target.outletId, before: { status: target.status, covers: target.covers }, after: { merged: from.id, lines: lines.count, tickets: tickets.count, ...(target.tokenNo == null && from.token ? { token: from.token } : {}) } });
@@ -352,6 +357,8 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
       status: source.status, billedAt: source.billedAt, covers: data.covers ?? 1, createdById: actor(ctx), createdAt: source.createdAt, idempotencyKey: key ?? null, requestHash: key ? hash : null,
       // The split-off bill keeps the guest's token: the food on it was ordered under that token.
       token: source.token, tokenNo: source.tokenNo, tokenDate: source.tokenDate,
+      // Cyclic tokens: both bills hold the same number; it is free again only when both are done.
+      activeTokenId: source.activeTokenId,
     },
   });
   await tx.order.update({ where: { id: orderId }, data: { covers: Math.max(1, source.covers - (data.covers ?? 1)) } });

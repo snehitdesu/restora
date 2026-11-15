@@ -35,6 +35,7 @@ import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
+import { releaseSettledTokensTx } from "@/server/services/orderToken";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { raiseAnomaly } from "@/server/services/anomaly";
@@ -499,7 +500,9 @@ function closeDayTx(ctx: AccessContext, data: z.infer<typeof closeSchema>, db: C
         message: `Bank ${day.date}: deposited ₹${figures.bank.deposited} vs expected ₹${figures.bank.expected} (gap ₹${figures.bank.gap})`,
       });
     }
-    await writeAudit(tx, ctx, { action: "APPROVE", entityType: "DayClose", entityId: row.id, outletId: data.outletId, after: { businessDate: day.date, revision: row.revision, status: "CLOSED", ...snapshot.bank, billed: snapshot.pos.billed } });
+    // Cyclic tokens still held by the day's settled orders (a kitchen that never marks tickets served) are released.
+    const tokensReleased = await releaseSettledTokensTx(tx, ctx, data.outletId, `day ${day.date} closed`, day.date);
+    await writeAudit(tx, ctx, { action: "APPROVE", entityType: "DayClose", entityId: row.id, outletId: data.outletId, after: { businessDate: day.date, revision: row.revision, status: "CLOSED", ...snapshot.bank, billed: snapshot.pos.billed, ...(tokensReleased.length ? { tokensReleased } : {}) } });
     return { close: row, figures: snapshot };
   });
 }

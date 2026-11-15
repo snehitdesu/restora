@@ -23,7 +23,15 @@ export const DEFAULT_CHARS: Record<PaperWidthMm, number> = { 58: 32, 80: 48 };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number; title: string }): string {
+/**
+ * `dark` (kitchen tickets): every line bold, glyph strokes thickened by a hairline outline (text-stroke does not change
+ * the 0.6 em advance, so the layout above still holds) and pure black requested from the driver. Courier New at
+ * ~7 pt is a thin-stroke face; on a thermal driver its anti-aliased grey edges are dithered and the ticket prints
+ * faint. Receipts and bills do not set it: their pages are unchanged.
+ */
+const DARK_CSS = `body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}`;
+
+export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number; title: string; dark?: boolean }): string {
   const paper: PaperWidthMm = opts.paperWidthMm === 58 ? 58 : 80;
   const printable = PRINTABLE_MM[paper];
   const chars = Math.max(16, Math.min(64, Math.round(opts.chars) || DEFAULT_CHARS[paper]));
@@ -43,7 +51,7 @@ export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number;
     `@page{margin:0}html,body{margin:0;padding:0;background:#fff;color:#000}` +
     `body{width:${printable}mm;font-family:"Courier New",Courier,monospace;font-size:${fontMm}mm;line-height:1.25}` +
     `.l{white-space:pre-wrap;overflow-wrap:anywhere}.c{text-align:center}.b{font-weight:bold}.x{font-size:2em;line-height:1.15}` +
-    `.end{height:5mm}</style></head>` +
+    `.end{height:5mm}${opts.dark ? DARK_CSS : ""}</style></head>` +
     `<body data-paper="${paper}" data-chars="${chars}">${lines}<div class="end"></div></body></html>`
   );
 }

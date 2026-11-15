@@ -215,13 +215,14 @@ async function runJob(db: PrismaClient, ctx: AccessContext, j: JobInput) {
     log.info("print job queued for RESTORA Desktop", { event: "print_queued", jobId: job.id, kind: job.kind, printerId: j.printer.id });
     return { job, duplicate: false };
   }
-  return { job: await send(db, ctx, job, j.printer, bytes(j.doc, { cut: j.cut, kickDrawer: j.kick })), duplicate: false };
+  return { job: await send(db, ctx, job, j.printer, bytes(j.doc, { cut: j.cut, kickDrawer: j.kick, doubleStrike: j.kind === "KOT" })), duplicate: false };
 }
 
 /** The page a Windows printer receives: the same lines as the ESC/POS ticket, sized for the printer's roll. */
 function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width" | "kotDoubleSize">, doc: Doc, kind: string) {
   const profile = printerProfile(printer);
-  return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: profile.chars, title: `RESTORA ${kind.toLowerCase()}` });
+  // Kitchen tickets (and their VOID slips, also kind KOT) print dark; receipts and bills keep their page.
+  return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: profile.chars, title: `RESTORA ${kind.toLowerCase()}`, dark: kind === "KOT" });
 }
 
 async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; attempts: number; kind: string; outletId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null }, printer: PrinterRow, data: Buffer) {
@@ -523,7 +524,7 @@ export async function retryPrintJob(ctx: AccessContext, jobId: string, db: Prism
     await db.$transaction((tx) => writeAudit(tx, ctx, { action: "PRINT", entityType: "PrintJob", entityId: job.id, outletId: job.outletId, after: { kind: job.kind, printer: job.printer.name, status: "QUEUED", retry: true, attempt: job.attempts + 1 } }));
     return jobView(await db.printJob.findUniqueOrThrow({ where: { id: job.id } }));
   }
-  const updated = await send(db, ctx, job, job.printer, bytes(doc, { cut: job.kind !== "DRAWER", kickDrawer: job.kind === "DRAWER" }));
+  const updated = await send(db, ctx, job, job.printer, bytes(doc, { cut: job.kind !== "DRAWER", kickDrawer: job.kind === "DRAWER", doubleStrike: job.kind === "KOT" }));
   return jobView(updated);
 }
 
