@@ -16,6 +16,7 @@ import { passwordResetMessage, resendPasswordDelivery } from "@/server/auth/pass
 import { accountMailerFor, resetEmailAvailable } from "@/server/auth/accountMail";
 import { runAfterResponse } from "@/server/api/afterResponse";
 import { deliverSecurityNotice, noticePlan, passwordChangedMessage, type NoticeOutcome } from "@/server/auth/securityMail";
+import { revokeUserDevicesTx } from "@/server/auth/devices";
 
 type Meta = { ip?: string; userAgent?: string };
 
@@ -47,7 +48,7 @@ export const completeSchema = z.object({ token: z.string().min(1).max(200), pass
  * Set the password for the token's user. The policy is checked BEFORE the token
  * is consumed, so a rejected password does not burn the link. On success the
  * token (and every other outstanding token of the user) is spent and all of the
- * user's sessions are revoked. The user then signs in normally. A verified
+ * user's sessions and linked-desktop credentials are revoked (AUTH-02). The user then signs in normally. A verified
  * address is told about the change (after the response).
  */
 export async function completePasswordToken(db: PrismaClient, input: z.input<typeof completeSchema>, meta: Meta = {}): Promise<{ email: string; purpose: "SETUP" | "RESET"; notice: NoticeOutcome }> {
@@ -62,7 +63,9 @@ export async function completePasswordToken(db: PrismaClient, input: z.input<typ
     if (updated.count !== 1) throw new ValidationError(INVALID_TOKEN_MESSAGE);
     await retireUserTokens(tx, row.userId, now);
     const revoked = await tx.session.updateMany({ where: { userId: row.userId, revokedAt: null }, data: { revokedAt: now } });
-    await audit(tx, { organizationId: row.organizationId, actorId: row.userId, action: "PASSWORD_SET", entityId: row.userId, after: { purpose: row.purpose, sessionsRevoked: revoked.count }, ...meta });
+    // AUTH-02: a reset ends the user's linked-desktop credentials too, in this transaction.
+    const devicesRevoked = await revokeUserDevicesTx(tx, { organizationId: row.organizationId, userId: row.userId, reason: "password_reset", at: now, ...meta });
+    await audit(tx, { organizationId: row.organizationId, actorId: row.userId, action: "PASSWORD_SET", entityId: row.userId, after: { purpose: row.purpose, sessionsRevoked: revoked.count, devicesRevoked }, ...meta });
     return { email: row.user.email, purpose: row.purpose as "SETUP" | "RESET", now };
   });
   const notice = await notifyPasswordChanged(db, row.user, "reset_link", done.now, meta);
