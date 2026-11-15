@@ -36,7 +36,7 @@ import { D, money, moneyAmount, num, type Decimalish } from "@/domain/money";
 import { IntegrationError } from "@/integrations/http";
 import { ProviderUnavailableError } from "@/integrations/policy";
 import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, splitShare } from "@/domain/billSplit";
-import { assignOrderTokenTx } from "@/server/services/orderToken";
+import { assignOrderTokenTx, releaseIfCompleteTx, releaseOrderTokenTx } from "@/server/services/orderToken";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -465,6 +465,7 @@ export async function declineCounterPayment(ctx: AccessContext, paymentId: strin
 export async function settleOrderTx(tx: Tx, ctx: AccessContext, order: { id: string; billedAt: Date | null; tableId: string | null }) {
   await tx.order.update({ where: { id: order.id }, data: { status: "PAID", paidAt: new Date(), billedAt: order.billedAt ?? new Date() } });
   await assignOrderTokenTx(tx, order.id); // no-op when the kitchen ticket already issued it; a counter-only sale gets it here
+  await releaseIfCompleteTx(tx, ctx, order.id); // cyclic tokens: paid with every kitchen ticket out = done
   await issueInvoiceTx(tx, ctx, order.id);
   await consumeInventoryForOrder(tx, ctx, order.id);
   await afterOrderPaidTx(tx, ctx, order.id); // loyalty, referral reward, feedback request: idempotent, no-ops without a customer
@@ -590,6 +591,7 @@ async function recordRefundTx(tx: Tx, ctx: AccessContext, paymentId: string, dat
     const outstanding = await tx.payment.count({ where: { orderId: payment.orderId, status: { in: ["SUCCESS", "PARTIAL"] } } });
     if (outstanding === 0 && (payment.order.status === "PAID")) {
       await tx.order.update({ where: { id: payment.orderId }, data: { status: "REFUNDED" } });
+      await releaseOrderTokenTx(tx, ctx, payment.orderId, "refunded");
       await reverseOrderLoyaltyTx(tx, ctx, payment.orderId);
       await reverseReferralRewardTx(tx, ctx, payment.orderId);
       // A fully refunded order frees its coupon (usage limits count only orders that stood).

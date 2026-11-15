@@ -41,9 +41,11 @@ export class MockPrinterDriver implements PrinterDriver {
  * Print options for a thermal ticket (receipt / KOT from the print queue): the paper size the printer's driver is set
  * to (an Epson TM driver: its roll, e.g. 80 × 297 mm or 58 mm), and margins = the printer's printable area, which the
  * ticket page (src/integrations/printer/html.ts) is sized to fill. Electron 44 WebContentsPrintOptions.
+ * `color: false`: a thermal printer prints black only; sending the page in monochrome lets the driver threshold the
+ * text to solid black instead of dithering grey anti-aliased edges, which is what makes a ticket print faint.
  */
 export function ticketPrintOptions(deviceName: string): Electron.WebContentsPrintOptions {
-  return { silent: true, deviceName, printBackground: false, usePrinterDefaultPageSize: true, margins: { marginType: "printableArea" } };
+  return { silent: true, deviceName, printBackground: false, color: false, usePrinterDefaultPageSize: true, margins: { marginType: "printableArea" } };
 }
 
 export const PRINT_ANSWER_TIMEOUT_MS = 60_000;

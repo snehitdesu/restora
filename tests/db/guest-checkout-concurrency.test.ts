@@ -26,7 +26,8 @@ const tokens: string[] = [];
 
 beforeAll(async () => {
   orgId = (await prisma.organization.create({ data: { name: `Guest Conc ${RUN}` } })).id;
-  outletId = (await prisma.outlet.create({ data: { organizationId: orgId, code: `GC${RUN}`.slice(0, 12), name: "GC" } })).id;
+  // Daily token series: this suite is about concurrent guest checkouts, not token-range exhaustion (cyclic 1–30 is the default; tests/db/order-token-cyclic.test.ts).
+  outletId = (await prisma.outlet.create({ data: { organizationId: orgId, code: `GC${RUN}`.slice(0, 12), name: "GC", tokenMode: "DAILY" } })).id;
   await prisma.kitchenStation.create({ data: { organizationId: orgId, outletId, name: "KITCHEN", kind: "KITCHEN" } });
   dish = (await prisma.menuItem.create({ data: { organizationId: orgId, name: `GC dish ${RUN}`, price: 85, taxPct: 5, station: "KITCHEN" } })).id;
   for (let i = 0; i < N; i++) {

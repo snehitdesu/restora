@@ -41,6 +41,8 @@ type Placed = Awaited<ReturnType<typeof placeOrder>>;
 
 async function outlet(org: string, extra: Record<string, unknown> = {}) {
   const o = await createOutlet(systemContext(org), { code: `K${RUN}${++seq}`, name: `Tok ${seq}`, timezone: "Asia/Kolkata", ...extra } as Parameters<typeof createOutlet>[1]);
+  // These are the daily-series rules (§2); outlets default to the cyclic range (§8, tests/db/order-token-cyclic.test.ts).
+  await prisma.outlet.update({ where: { id: o.id }, data: { tokenMode: "DAILY" } });
   return o.id;
 }
 const ctxFor = (org: string, outletId: string) => systemContext(org, [outletId]);

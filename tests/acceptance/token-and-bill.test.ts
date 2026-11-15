@@ -47,8 +47,8 @@ async function payInFull(orderId: string, method = "CASH") {
 
 beforeAll(async () => {
   orgId = (await prisma.organization.create({ data: { name: `Token Org ${RUN}`, legalName: "Token Foods Pvt Ltd" } })).id;
-  A = (await prisma.outlet.create({ data: { organizationId: orgId, code: `TA${RUN}`, name: "Token A", address: "1 First Road, Hyderabad", gstin: GSTIN_TS, invoiceSeries: "TOKA" } })).id;
-  B = (await prisma.outlet.create({ data: { organizationId: orgId, code: `TB${RUN}`, name: "Token B", invoiceSeries: "TOKB" } })).id;
+  A = (await prisma.outlet.create({ data: { organizationId: orgId, code: `TA${RUN}`, name: "Token A", address: "1 First Road, Hyderabad", gstin: GSTIN_TS, invoiceSeries: "TOKA", tokenMode: "DAILY" } })).id;
+  B = (await prisma.outlet.create({ data: { organizationId: orgId, code: `TB${RUN}`, name: "Token B", invoiceSeries: "TOKB", tokenMode: "DAILY" } })).id;
   sys = systemContext(orgId, [A, B]);
   dosa = (await createMenuItem(sys, { name: `Dosa ${RUN}`, price: 100, taxPct: 5, station: "KITCHEN" } as Parameters<typeof createMenuItem>[1])).id;
   lassi = (await createMenuItem(sys, { name: `Lassi ${RUN}`, price: 60, taxPct: 5, station: "BAR" } as Parameters<typeof createMenuItem>[1])).id;
@@ -163,7 +163,7 @@ describe("token (KOT) numbers", () => {
   });
 
   it("TOK-10 (was TOK-GAP-3) KOT numbers and tokens are per outlet on SQLite and PostgreSQL alike (ACC-D3 fixed)", async () => {
-    const C = (await prisma.outlet.create({ data: { organizationId: orgId, code: `TC${RUN}`, name: "Token C" } })).id;
+    const C = (await prisma.outlet.create({ data: { organizationId: orgId, code: `TC${RUN}`, name: "Token C", tokenMode: "DAILY" } })).id;
     const sysC = systemContext(orgId, [A, B, C]);
     const first = await placeOrder(sysC, { outletId: C, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: dosa, qty: 1 }] } as Parameters<typeof placeOrder>[1]);
     const [c1] = await kotNumbers(first.id);

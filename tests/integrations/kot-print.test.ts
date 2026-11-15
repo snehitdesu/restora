@@ -248,3 +248,29 @@ describe("customer documents are unchanged (§E: KOT work never reaches receipts
     expect(t).not.toContain("?");
   });
 });
+
+describe("darker kitchen tickets on ESC/POS printers", () => {
+  const STRIKE_ON = Buffer.from([0x1b, 0x47, 0x01]);
+  const STRIKE_OFF = Buffer.from([0x1b, 0x47, 0x00]);
+
+  it("a KOT sent with doubleStrike starts double-strike right after ESC @ and switches it off before the cut", () => {
+    const b = bytes(kotDoc(ticket(groupKotLines([line("Paneer Butter Masala", 5)])), 48, {}), { doubleStrike: true });
+    expect(b.subarray(0, 5)).toEqual(Buffer.from([0x1b, 0x40, 0x1b, 0x47, 0x01]));
+    expect(b.indexOf(STRIKE_OFF)).toBeGreaterThan(b.indexOf(Buffer.from("5 x Paneer")));
+    expect(b.indexOf(STRIKE_OFF)).toBeLessThan(b.indexOf(Buffer.from([0x1d, 0x56, 0x42, 0x00])));
+    expect(plain(kotDoc(ticket(groupKotLines([line("Paneer Butter Masala", 5)])), 48, {}))).toContain("5 x Paneer");
+  });
+
+  it("without the option (receipts, bills, acknowledgments, test pages) no double-strike byte is sent", () => {
+    for (const w of FIXTURE_WIDTHS) {
+      const b = bytes(receiptDoc(fixtureBill("RECEIPT"), w, { timeLabel: FIXTURE_TIME }));
+      expect(b.indexOf(STRIKE_ON)).toBe(-1);
+      expect(b.indexOf(STRIKE_OFF)).toBe(-1);
+    }
+  });
+
+  it("the VOID slip is bold on every line too", () => {
+    const doc = kotVoidDoc(ticket(groupKotLines([line("Paneer Butter Masala", 5, { modifiers: ["Less spicy"] })])), 48, { cancelledAt: "13/11/26, 7:50 pm" });
+    for (const l of doc.filter((x) => !x.raw)) expect(l.bold, `"${l.text}"`).toBe(true);
+  });
+});

@@ -3,6 +3,7 @@ import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
 import { scanTableQr } from "@/server/qr/scan";
+import { getTokenSettings, updateTokenSettings, releaseSettledTokens } from "@/server/services/orderToken";
 import {
   createUnit, updateUnit, listUnits, createUnitConversion, createMaterialCategory,
   createMaterial, updateMaterial, listMaterials, getMaterial,
@@ -62,6 +63,10 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "GET", path: "outlets", access: "signed-in", /* lists only the outlets the caller is assigned to (all outlets for organization-wide roles) */ handler: ({ ctx }) => listOutlets(prisma, ctx) },
   { method: "POST", path: "outlets", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => createOutlet(ctx, body as never) },
   { method: "PATCH", path: "outlets/:id", permission: "outlet.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => updateOutlet(ctx, params.id, body as never) },
+  // Customer token numbering (daily / cyclic range), held tokens and their release (services/orderToken.ts).
+  { method: "GET", path: "outlets/:id/tokens", permission: "outlet.manage", handler: ({ ctx, params }) => getTokenSettings(prisma, ctx, params.id) },
+  { method: "PATCH", path: "outlets/:id/tokens", permission: "outlet.manage", handler: ({ ctx, params, body }) => updateTokenSettings(ctx, params.id, body as never) },
+  { method: "POST", path: "outlets/:id/tokens/release-settled", permission: "outlet.manage", handler: ({ ctx, params }) => releaseSettledTokens(ctx, params.id) },
   // integration connections (webhook tenant binding; secrets are write-only)
   { method: "GET", path: "integrations", permission: "integration.manage", handler: ({ ctx }) => listIntegrations(prisma, ctx) },
   { method: "POST", path: "integrations", permission: "integration.manage", reauth: "settings.manage", handler: ({ ctx, body }) => upsertIntegration(ctx, body as never) },

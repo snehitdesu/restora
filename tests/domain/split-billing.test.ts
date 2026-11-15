@@ -58,8 +58,9 @@ async function payShare(orderId: string, count: number, method: "CASH" | "CARD" 
 
 beforeAll(async () => {
   orgId = (await prisma.organization.create({ data: { name: `Split Org ${RUN}`, legalName: "Split Foods Pvt Ltd" } })).id;
-  A = (await prisma.outlet.create({ data: { organizationId: orgId, code: `SA${RUN}`, name: "Split A", invoiceSeries: "SPLA" } })).id;
-  R = (await prisma.outlet.create({ data: { organizationId: orgId, code: `SR${RUN}`, name: "Split Reports", invoiceSeries: "SPLR" } })).id;
+  // Daily token series: this suite is about split billing, not token-range exhaustion (cyclic 1–30 is the default; tests/db/order-token-cyclic.test.ts).
+  A = (await prisma.outlet.create({ data: { organizationId: orgId, code: `SA${RUN}`, name: "Split A", invoiceSeries: "SPLA", tokenMode: "DAILY" } })).id;
+  R = (await prisma.outlet.create({ data: { organizationId: orgId, code: `SR${RUN}`, name: "Split Reports", invoiceSeries: "SPLR", tokenMode: "DAILY" } })).id;
   sys = systemContext(orgId, [A, R]);
   cashier = role("cash", "CASHIER", [A, R]);
   manager = role("mgr", "MANAGER", [A, R]);

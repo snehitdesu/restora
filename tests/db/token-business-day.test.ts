@@ -25,6 +25,8 @@ beforeAll(async () => {
   orgId = (await prisma.organization.create({ data: { name: `TokDay ${RUN}` } })).id;
   midnight = (await createOutlet(systemContext(orgId), { code: `TM${RUN}`, name: "Midnight", timezone: "Asia/Kolkata" })).id;
   late = (await createOutlet(systemContext(orgId), { code: `TL${RUN}`, name: "Late", timezone: "Asia/Kolkata", businessDayStartsAt: "04:00" })).id;
+  // Daily token series: this suite tests the daily series and its business-day reset, not token-range exhaustion (cyclic 1–30 is the default; tests/db/order-token-cyclic.test.ts).
+  await prisma.outlet.updateMany({ where: { id: { in: [midnight, late] } }, data: { tokenMode: "DAILY" } });
   sys = systemContext(orgId, [midnight, late]);
 });
 

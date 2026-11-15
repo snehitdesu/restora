@@ -24,6 +24,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan } from "@/server/auth/rbac";
 import { repriceAppliedCoupon } from "@/server/services/couponPricing";
 import { writeAudit } from "@/server/audit/log";
+import { releaseOrderTokenTx } from "@/server/services/orderToken";
 import { discountGuardTx } from "@/server/services/orderDiscountPolicy";
 import { D, dMul, dDiv, money, moneyAmount } from "@/domain/money";
 import { priceMenuSelection } from "@/server/services/menu";
@@ -767,6 +768,7 @@ export async function cancelOrder(ctx: AccessContext, orderId: string, reason: s
     const held = await heldTx(tx, orderId);
     if (held.net.gt(0)) throw new ValidationError(`This order holds ${money(held.net).toString()} in payments; refund them before cancelling`);
     const updated = await tx.order.update({ where: { id: orderId }, data: { status: "CANCELLED", notes: reason } });
+    await releaseOrderTokenTx(tx, ctx, orderId, "cancelled");
     await tx.couponRedemption.updateMany({ where: { orderId, status: "APPLIED" }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Order cancelled" } });
     // Stop the kitchen: tickets not yet READY are cancelled (READY food already exists; KOT_TRANSITIONS lets it be served/cleared).
     const live = await tx.kot.findMany({ where: { orderId, status: { in: ["NEW", "ACCEPTED", "PREPARING"] } }, select: { id: true, number: true } });

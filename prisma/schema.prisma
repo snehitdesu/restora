@@ -81,6 +81,12 @@ model Outlet {
   // Customer order token: optional prefix (≤ 4 letters, digits or "-"), e.g. "T" -> T17. Tokens restart at 1 every
   // business day (the outlet's business-day calendar, dayRules). Changing the prefix affects tokens issued afterwards only.
   tokenPrefix         String?
+  // Token numbering mode (docs/v6/ORDER_TOKEN_NUMBERING_SPECIFICATION.md §8). CYCLIC (default, 1–30):
+  // tokenRangeMin..tokenRangeMax in a loop; a number is held while its order is live (ActiveToken) and comes round
+  // again only after the cursor wraps. DAILY: 1, 2, 3 … per business day, never reused.
+  tokenMode           String       @default("CYCLIC")
+  tokenRangeMin       Int          @default(1)
+  tokenRangeMax       Int          @default(30)
   // The restaurant's common QR (one code for every table): a random token like
   // RestaurantTable.qrToken, never derived from the outlet. Null = not issued.
   guestQrToken   String?      @unique
@@ -1156,6 +1162,10 @@ model Order {
   tokenNo        Int?
   tokenDate      String?
   token          String?
+  // CYCLIC token mode only: the ActiveToken this order holds (split bills share one), and when it was released (order
+  // done, cancelled, refunded, released by a manager or at day close). The label above is kept for receipts and reprints.
+  activeTokenId   String?
+  tokenReleasedAt DateTime?
   subtotal       Decimal          @default(0)
   discount       Decimal          @default(0)
   tax            Decimal          @default(0)
@@ -1189,6 +1199,7 @@ model Order {
 
   @@unique([outletId, invoiceNo])
   @@index([outletId, tokenDate, tokenNo])
+  @@index([activeTokenId])
   @@unique([outletId, source, externalRef])
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, outletId, createdAt])
@@ -2539,12 +2550,25 @@ model OutletDayRule {
   @@index([organizationId, outletId])
 }
 
+/// A customer token number currently held at an outlet in CYCLIC token mode (orderToken.ts). One row per held number:
+/// the unique (outletId, number) is what makes two live orders with the same token impossible. Orders point at it
+/// through Order.activeTokenId (a split bill shares its parent's row); the row is deleted when no order holds it.
+model ActiveToken {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  number         Int
+  createdAt      DateTime @default(now())
+
+  @@unique([outletId, number])
+}
+
 model InvoiceSequence {
   id             String   @id @default(cuid())
   organizationId String
   outletId       String
   fiscalYear     String // the period: "2026-27" (invoices), "ALL" (KOT), "YYYY-MM-DD" business date (ORDER_TOKEN)
-  kind           String // INVOICE | CREDIT_NOTE | KOT | ORDER_TOKEN
+  kind           String // INVOICE | CREDIT_NOTE | KOT | ORDER_TOKEN | ORDER_TOKEN_CYCLE (period "ALL": last cyclic token issued)
   lastNumber     Int      @default(0)
   updatedAt      DateTime @updatedAt
 

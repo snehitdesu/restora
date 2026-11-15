@@ -30,7 +30,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import type { Tx } from "@/server/services/_workflow";
 
-export type CounterKind = "KOT" | "ORDER_TOKEN";
+export type CounterKind = "KOT" | "ORDER_TOKEN" | "ORDER_TOKEN_CYCLE";
 /** KOT numbers are one continuous series per outlet. */
 export const KOT_PERIOD = "ALL";
 /** Connections of the dedicated counter pool (PostgreSQL). Each holds a row lock for one statement only. */
@@ -79,4 +79,46 @@ export async function nextCounter(tx: Tx, organizationId: string, outletId: stri
     update: { lastNumber: { increment: 1 } },
   });
   return row.lastNumber;
+}
+
+/**
+ * Read a counter row and hold it for the rest of the caller's transaction (cyclic tokens: the cursor must not move
+ * between reading it and writing the number issued). Creates the row at 0 on first use and returns its lastNumber.
+ *  - PostgreSQL: an INSERT … ON CONFLICT DO UPDATE in the caller's transaction takes the row lock; a concurrent caller
+ *    waits for the commit and then reads the new value (READ COMMITTED) or is retried by runInTx (SERIALIZABLE).
+ *  - SQLite: writers are serialized by runInTx, so a plain upsert is enough.
+ */
+export async function lockCounter(tx: Tx, organizationId: string, outletId: string, kind: CounterKind, period: string): Promise<number> {
+  if (onPostgres()) {
+    const id = `cnt_${randomUUID()}`;
+    const [row] = await tx.$queryRaw<{ n: number }[]>`
+      INSERT INTO "InvoiceSequence" ("id", "organizationId", "outletId", "fiscalYear", "kind", "lastNumber", "updatedAt")
+      VALUES (${id}, ${organizationId}, ${outletId}, ${period}, ${kind}, 0, (now() AT TIME ZONE 'UTC'))
+      ON CONFLICT ("outletId", "fiscalYear", "kind")
+      DO UPDATE SET "updatedAt" = (now() AT TIME ZONE 'UTC')
+      RETURNING "lastNumber"::int AS n`;
+    return Number(row.n);
+  }
+  const row = await tx.invoiceSequence.upsert({
+    where: { outletId_fiscalYear_kind: { outletId, fiscalYear: period, kind }, organizationId },
+    create: { organizationId, outletId, fiscalYear: period, kind, lastNumber: 0 },
+    update: { updatedAt: new Date() },
+  });
+  return row.lastNumber;
+}
+
+/** Set a counter row (created if missing) to `n`: the cyclic cursor after a token is issued. */
+export async function setCounter(tx: Tx, organizationId: string, outletId: string, kind: CounterKind, period: string, n: number): Promise<void> {
+  await tx.invoiceSequence.upsert({
+    where: { outletId_fiscalYear_kind: { outletId, fiscalYear: period, kind }, organizationId },
+    create: { organizationId, outletId, fiscalYear: period, kind, lastNumber: n },
+    update: { lastNumber: n },
+  });
+}
+
+/** Raise a counter row to at least `n` (never lowers it): switching back to daily tokens never reissues a number. */
+export async function raiseCounter(tx: Tx, organizationId: string, outletId: string, kind: CounterKind, period: string, n: number): Promise<void> {
+  const row = await tx.invoiceSequence.findUnique({ where: { outletId_fiscalYear_kind: { outletId, fiscalYear: period, kind }, organizationId } });
+  if (!row) await tx.invoiceSequence.create({ data: { organizationId, outletId, fiscalYear: period, kind, lastNumber: n } });
+  else if (row.lastNumber < n) await tx.invoiceSequence.update({ where: { id: row.id, organizationId }, data: { lastNumber: n } });
 }

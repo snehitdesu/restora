@@ -16,6 +16,9 @@ export const ESC = {
   left: [0x1b, 0x61, 0x00],
   doubleOn: [0x1d, 0x21, 0x11],
   doubleOff: [0x1d, 0x21, 0x00],
+  /** ESC G n — double-strike: each dot row is printed twice, a darker ticket on printers that support it (others ignore it). */
+  doubleStrikeOn: [0x1b, 0x47, 0x01],
+  doubleStrikeOff: [0x1b, 0x47, 0x00],
   feed3: [0x1b, 0x64, 0x03],
   /** GS V B 0 — feed and partial cut. */
   cut: [0x1d, 0x56, 0x42, 0x00],
@@ -69,8 +72,13 @@ const centered = (s: string, width: number) => wrap(s, width).map((text) => ({ t
 /** A document is a list of text lines with optional styling; `bytes()` turns it into ESC/POS. */
 export type Doc = Array<{ text?: string; bold?: boolean; center?: boolean; big?: boolean; raw?: readonly number[] }>;
 
-export function bytes(doc: Doc, opts: { cut?: boolean; kickDrawer?: boolean } = {}): Buffer {
+/**
+ * `doubleStrike` (kitchen tickets): the whole ticket is printed double-strike, so it stays legible on a kitchen printer
+ * with a weak head or low density. Receipts, bills and acknowledgments never set it (their bytes are unchanged).
+ */
+export function bytes(doc: Doc, opts: { cut?: boolean; kickDrawer?: boolean; doubleStrike?: boolean } = {}): Buffer {
   const out: number[] = [...ESC.init];
+  if (opts.doubleStrike) out.push(...ESC.doubleStrikeOn);
   for (const l of doc) {
     if (l.raw) {
       out.push(...l.raw);
@@ -80,6 +88,7 @@ export function bytes(doc: Doc, opts: { cut?: boolean; kickDrawer?: boolean } = 
     out.push(...Buffer.from(ascii(l.text ?? "") + "\n", "ascii"));
   }
   out.push(...ESC.boldOff, ...ESC.doubleOff, ...ESC.left);
+  if (opts.doubleStrike) out.push(...ESC.doubleStrikeOff);
   if (opts.kickDrawer) out.push(...ESC.drawerKick);
   if (opts.cut !== false) out.push(...ESC.feed3, ...ESC.cut);
   return Buffer.from(out);
@@ -273,23 +282,24 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; r
   const itemCols = big ? Math.max(8, Math.floor(width / 2)) : width;
   const round = kot.round && kot.round > 0 ? kot.round : null;
   const doc: Doc = [
-    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true, big: big && width >= 30 }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true }] : [])] : []),
+    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true, big: big && width >= 30 }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true, bold: true }] : [])] : []),
     ...kotHeader(kot, width, big),
     ...(round ? [{ text: round === 1 ? "NEW ORDER" : `ADD-ON: ROUND ${round}`, bold: true, center: true }] : []),
-    ...(round && round > 1 && kot.earlierKots?.length ? wrap(`Earlier KOT: ${kot.earlierKots.join(", ")}`, width).map((text) => ({ text, center: true })) : []),
-    { text: `Sent ${kot.createdAt}` },
-    { text: rule },
+    ...(round && round > 1 && kot.earlierKots?.length ? wrap(`Earlier KOT: ${kot.earlierKots.join(", ")}`, width).map((text) => ({ text, center: true, bold: true })) : []),
+    // Every kitchen-ticket line is bold: a normal-weight line prints grey on a worn or low-density kitchen printer.
+    { text: `Sent ${kot.createdAt}`, bold: true },
+    { text: rule, bold: true },
   ];
   let qtyTotal = 0;
   kot.items.forEach((it, i) => {
-    if (i > 0) doc.push({ text: thin });
+    if (i > 0) doc.push({ text: thin, bold: true });
     const q = String(it.qty);
     qtyTotal += Number(q);
     for (const text of hanging(`${q} x `, it.name, itemCols)) doc.push({ text, bold: true, ...(big ? { big: true } : {}) });
     for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
     if (it.notes) for (const text of wrap(`    NOTE: ${kotText(it.notes)}`, width)) doc.push({ text, bold: true });
   });
-  doc.push({ text: rule });
+  doc.push({ text: rule, bold: true });
   doc.push({ text: pad(`Items: ${kot.items.length}`, `Qty: ${Number(qtyTotal.toFixed(4))}`, width), bold: true });
   return doc;
 }
@@ -306,14 +316,14 @@ export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: str
     ...emphasis("*** VOID ***", width, big, { bold: true, center: true }),
     ...kotHeader(kot, width, big),
     { text: `Cancelled ${opts.cancelledAt}`, bold: true },
-    { text: `Ticket sent ${kot.createdAt}` },
-    { text: rule },
+    { text: `Ticket sent ${kot.createdAt}`, bold: true },
+    { text: rule, bold: true },
   ];
   for (const it of kot.items) {
     for (const text of hanging(`VOID ${String(it.qty)} x `, it.name, itemCols)) doc.push({ text, bold: true, ...(big ? { big: true } : {}) });
-    for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text });
+    for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
   }
-  doc.push({ text: rule });
+  doc.push({ text: rule, bold: true });
   doc.push(...emphasis("DO NOT PREPARE", width, big, { bold: true, center: true }));
   return doc;
 }
