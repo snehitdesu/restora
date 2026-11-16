@@ -10,7 +10,8 @@
  *  2. upgrade — a restaurant database from the previous release (ad547ae, 9
  *               migrations, real rows) is upgraded by the real binary on start:
  *               verified pre-migration backup, data intact, Owner signs in over
- *               the real API, automatic backup verified;
+ *               the real API, automatic backup verified; session cookie HttpOnly + SameSite=Lax;
+ *               a foreign Host (DNS rebinding) gets 421 on a page and on the sign-in API (AUTH-05);
  *  3. attacks — ELECTRON_RUN_AS_NODE, NODE_OPTIONS, --inspect and
  *               --remote-debugging-port cannot run code / attach a debugger;
  *  4. asar    — a tampered app.asar refuses to load (embedded integrity);
@@ -23,6 +24,7 @@
  */
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -103,6 +105,19 @@ function exitWithin(p: ChildProcess, ms: number): Promise<number | null> {
     });
   });
 }
+/** One HTTP request to the loopback server with headers fetch() will not send (Host); resolves to the status code. */
+function rawRequest(port: number, method: string, urlPath: string, headers: Record<string, string>, body?: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path: urlPath, headers: body === undefined ? headers : { ...headers, "content-length": String(Buffer.byteLength(body)) } }, (res) => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode ?? 0));
+    });
+    req.on("error", reject);
+    req.setTimeout(30_000, () => req.destroy(new Error(`${method} ${urlPath} timed out`)));
+    req.end(body);
+  });
+}
+
 function listening(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const s = net.connect({ port, host: "127.0.0.1" });
@@ -202,6 +217,18 @@ async function verifyUpgrade() {
     const me = await fetch(`${origin}/api/auth/me`, { headers: { cookie } });
     const body = (await me.json().catch(() => null)) as { data?: { user?: { email?: string }; access?: { roles?: string[] } } } | null;
     check("session works against the upgraded data", me.status === 200 && body?.data?.user?.email === OWNER.email && !!body?.data?.access?.roles?.includes("OWNER"));
+
+    // W10: the session cookie the packaged server sets (attributes as the server sent them, not a test double).
+    const sessionCookie = (login.headers.getSetCookie?.() ?? [login.headers.get("set-cookie") ?? ""]).find((c) => c.startsWith("aharos_session=")) ?? "";
+    check("packaged app: session cookie is HttpOnly and SameSite=Lax", /;\s*HttpOnly/i.test(sessionCookie) && /;\s*SameSite=Lax/i.test(sessionCookie), sessionCookie.replace(/^aharos_session=[^;]*/, "aharos_session=<redacted>"));
+
+    // W8 / AUTH-05 (D3): DNS rebinding. A page on attacker.example resolving to 127.0.0.1 reaches this port with its own
+    // Host header; the packaged server must refuse it (421) on pages AND on the sign-in API, and serve the loopback names.
+    const foreignHost = `attacker.example:${port.port}`;
+    const rebindPage = await rawRequest(port.port, "GET", "/login", { host: foreignHost });
+    const rebindLogin = await rawRequest(port.port, "POST", "/api/auth/login", { host: foreignHost, origin: `http://${foreignHost}`, "content-type": "application/json" }, JSON.stringify(OWNER));
+    const loopbackPage = await rawRequest(port.port, "GET", "/login", { host: `localhost:${port.port}` });
+    check("packaged app: foreign Host is refused with 421 (page and sign-in API); localhost is served", rebindPage === 421 && rebindLogin === 421 && loopbackPage !== 421 && loopbackPage < 400, `page=${rebindPage} login=${rebindLogin} localhost=${loopbackPage}`);
 
     const auto = await waitFor("automatic backup", () => fs.readdirSync(backups).find((f) => /-auto\.json$/.test(f)), 90_000).catch(() => undefined);
     check("automatic verified backup after start-up", !!auto);

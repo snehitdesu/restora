@@ -3,10 +3,11 @@
 # are never generated or used concurrently in the same node_modules.
 #
 #   sqlite   — dev/test/desktop engine: migrations, drift, typecheck, lint, tests, web build
-#   postgres — the production path: fresh database → `npm run db:pg:deploy`
-#              (prisma migrate deploy) → migrate status → drift → full suite
+#   postgres — the production path, on PostgreSQL 16 AND 17: fresh database →
+#              `npm run db:pg:deploy` (prisma migrate deploy) → migrate status → drift → full suite
 #   desktop  — Windows: desktop build, desktop E2E (unpacked), packaged-app
-#              verification (fuses, upgrade, launch attacks, asar integrity)
+#              verification (fuses, upgrade, launch attacks, asar integrity), then the
+#              NSIS installer + portable exe from that verified build, SHA-256 sums, artifact
 #   desktop-macos — the same on macOS, once per arch (Apple Silicon + Intel
 #              runners), plus the RESTORA.app + DMG for that arch
 #   web-e2e  — the web release gate: every browser spec (e2e/*.spec.ts) against the
@@ -86,12 +87,18 @@ jobs:
         run: npm run build
 
   postgres:
-    name: PostgreSQL 16 (production path)
+    # 16 = the CI / staging baseline; 17 = the hosted (Antideploy) server major (17.12 reported, 2026-11-16).
+    # Each version gets its own runner and fresh databases; one failing never cancels the other.
+    name: PostgreSQL ${{ matrix.pg }} (production path)
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["16", "17"]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg }}
         env:
           POSTGRES_USER: aharos
           POSTGRES_PASSWORD: aharos
@@ -294,6 +301,25 @@ jobs:
         run: npx electron-builder --dir --publish never
       - name: "Packaged app: fuses, upgrade from previous release, launch attacks, asar integrity"
         run: npm run desktop:verify
+      # The installer is built FROM the folder verified above (--prepackaged), so it ships exactly those bytes
+      # (flipped fuses, embedded asar hash); electron-builder does not repackage the app for it.
+      - name: "Package: NSIS installer + portable exe from the verified build (never published)"
+        run: npx electron-builder --win --prepackaged dist-desktop/win-unpacked --publish never
+      - name: "Package integrity: SHA-256 of the release artifacts"
+        shell: bash
+        run: |
+          cd dist-desktop
+          ls RESTORA-Setup-*.exe RESTORA-Portable-*.exe
+          sha256sum RESTORA-Setup-*.exe RESTORA-Portable-*.exe | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restora-windows-x64
+          path: |
+            dist-desktop/RESTORA-Setup-*.exe
+            dist-desktop/RESTORA-Portable-*.exe
+            dist-desktop/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   desktop-macos:
     name: Desktop (macOS ${{ matrix.arch }}) build, E2E, packaged-app verification and DMG
