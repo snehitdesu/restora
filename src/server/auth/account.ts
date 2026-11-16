@@ -6,7 +6,7 @@
 import { log } from "@/server/observability/log";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { passwordProblems, PASSWORD_MAX_BYTES } from "@/constants/password";
+import { passwordProblems, PASSWORD_INPUT_MAX_CHARS, PASSWORD_MAX_BYTES } from "@/constants/password";
 import { ValidationError, UnauthorizedError } from "@/server/db/scope";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
 import { hashToken } from "@/server/auth/session";
@@ -201,7 +201,7 @@ export async function requestPasswordReset(db: PrismaClient, input: z.input<type
 
 // ---------------- Authenticated change ----------------
 
-export const changeSchema = z.object({ currentPassword: z.string().min(1).max(200), newPassword: passwordField });
+export const changeSchema = z.object({ currentPassword: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS), newPassword: passwordField });
 
 /**
  * Change the caller's password. Requires the current password; the new one

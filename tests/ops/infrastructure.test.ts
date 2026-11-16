@@ -135,7 +135,8 @@ describe("structured logging", () => {
 // ---------------------------------------------------------------- configuration
 
 describe("production configuration (Phase 9)", () => {
-  const base = { NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789" } as NodeJS.ProcessEnv;
+  // A PostgreSQL production server must share its rate limits (AUTH-03), so the valid baseline selects the database store.
+  const base = { NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789", RATE_LIMIT_STORE: "database" } as NodeJS.ProcessEnv;
   const fails = (over: Record<string, string>, re: RegExp) => expect(() => validateProductionEnv({ ...base, ...over })).toThrow(re);
 
   it("refuses development placeholder webhook secrets and mock providers unless mocks are explicitly allowed", () => {
@@ -237,11 +238,12 @@ describe("production configuration (Phase 9)", () => {
     expect(productionEnvWarnings({ NODE_ENV: "development" })).toEqual([]);
   });
 
-  it("the shared rate-limit store is accepted, and a PostgreSQL deployment still counting per process is warned about", () => {
+  it("a PostgreSQL production server requires the shared rate-limit store; per-process counting is refused (AUTH-03)", () => {
     expect(() => validateProductionEnv({ ...base, RATE_LIMIT_STORE: "database" })).not.toThrow();
-    expect(() => validateProductionEnv({ ...base, RATE_LIMIT_STORE: "Memory" })).not.toThrow();
+    fails({ RATE_LIMIT_STORE: "Memory" }, /RATE_LIMIT_STORE must be "database" on a PostgreSQL production server deployment/);
+    fails({ RATE_LIMIT_STORE: "" }, /RATE_LIMIT_STORE must be "database" on a PostgreSQL production server deployment/);
     fails({ RATE_LIMIT_STORE: "redis" }, /RATE_LIMIT_STORE must be "memory".*"database"/);
-    expect(productionEnvWarnings({ ...base }).join("\n")).toMatch(/RATE_LIMIT_STORE is not "database"/);
+    expect(productionEnvWarnings({ ...base, RATE_LIMIT_STORE: undefined }).join("\n")).toMatch(/RATE_LIMIT_STORE is not "database"/);
     expect(productionEnvWarnings({ ...base, RATE_LIMIT_STORE: "database" }).join("\n")).not.toMatch(/RATE_LIMIT_STORE/);
     expect(productionEnvWarnings({ ...base, DATABASE_URL: "file:./x.db" }).join("\n")).not.toMatch(/RATE_LIMIT_STORE/); // SQLite is one instance
   });
@@ -294,6 +296,33 @@ describe("health, readiness and graceful shutdown", () => {
       expect(await checkMigrations({ $queryRawUnsafe: async () => [{ migration_name: "20200101000000_old", finished_at: new Date(), rolled_back_at: null }] } as never)).toBe("pending");
     } finally {
       c.restore();
+      resetReadinessCache();
+    }
+  });
+
+  it("a database migrated by a NEWER build is a failed deploy, not 'ok' (rollback guard, AUTH-06)", async () => {
+    resetReadinessCache();
+    const done = new Date();
+    const rows = [
+      { migration_name: EXPECTED_MIGRATION, finished_at: done, rolled_back_at: null },
+      { migration_name: "29990101000000_from_a_newer_build", finished_at: done, rolled_back_at: null },
+    ];
+    const c = capture();
+    try {
+      expect(await checkMigrations({ $queryRawUnsafe: async () => rows } as never)).toBe("failed");
+      expect(c.text()).toContain("database_newer_than_build");
+    } finally {
+      c.restore();
+      resetReadinessCache();
+    }
+    // A newer migration that was rolled back (Prisma semantics: not applied) does not count as newer.
+    const rolledBack = [rows[0], { ...rows[1], rolled_back_at: done }];
+    const c2 = capture();
+    try {
+      await checkMigrations({ $queryRawUnsafe: async (sql: string) => (sql.includes("_prisma_migrations") ? rolledBack : []) } as never);
+      expect(c2.text()).not.toContain("database_newer_than_build");
+    } finally {
+      c2.restore();
       resetReadinessCache();
     }
   });

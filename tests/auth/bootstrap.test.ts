@@ -79,13 +79,13 @@ describe.skipIf(pg)("bootstrapOwner service", () => {
     expect(await counts(db)).toEqual(EMPTY);
   });
 
-  it("creates organization, outlet and an org-wide OWNER with a bcrypt hash, and audits it", async () => {
+  it("creates organization, outlet and an org-wide OWNER with a scrypt hash (AUTH-06), and audits it", async () => {
     const r = await bootstrapOwner(db, input({ timezone: "Asia/Kolkata", currency: "INR" }));
     expect(await counts(db)).toEqual({ orgs: 1, outlets: 1, users: 1, memberships: 1, audits: 1 });
     const owner = await db.user.findUniqueOrThrow({ where: { id: r.ownerId }, include: { memberships: true } });
     expect(owner.email).toBe("anita.rao@spiceroute.example");
     expect(owner.organizationId).toBe(r.organizationId);
-    expect(owner.passwordHash).toMatch(/^\$2[aby]\$10\$/);
+    expect(owner.passwordHash).toMatch(/^\$scrypt\$v=1\$ln=15,r=8,p=3\$/);
     expect(owner.passwordHash).not.toContain(PASSWORD);
     expect(await verifyPassword(PASSWORD, owner.passwordHash)).toBe(true);
     expect(owner.memberships).toEqual([expect.objectContaining({ role: "OWNER", outletId: null, active: true, organizationId: r.organizationId })]);

@@ -2,11 +2,17 @@
  * Password policy — shared by the server (authoritative) and the forms (hints).
  * Client-safe: no Node APIs.
  *
- * bcrypt only uses the first 72 BYTES of its input, so longer passwords would be
- * silently truncated; the policy rejects them instead.
+ * New passwords are hashed with scrypt over the whole input (server/auth/password.ts, AUTH-06), so the old 72-byte
+ * bcrypt ceiling no longer applies. The maximum is measured in UTF-8 BYTES (a multibyte character counts for what it
+ * costs) and is generous — passphrases are welcome — while still bounding the work one request can ask for.
  */
 export const PASSWORD_MIN_LENGTH = 10;
-export const PASSWORD_MAX_BYTES = 72;
+export const PASSWORD_MAX_BYTES = 256;
+/**
+ * Longest password a sign-in / confirmation form accepts (characters). Any password the policy allows fits (a
+ * character is at least one byte); longer input is refused before any hashing work.
+ */
+export const PASSWORD_INPUT_MAX_CHARS = PASSWORD_MAX_BYTES;
 
 const COMMON = new Set([
   "password", "password1", "password12", "password123", "password1234", "passw0rd", "p@ssw0rd", "p@ssword",
@@ -19,7 +25,7 @@ const COMMON = new Set([
 export function passwordProblems(password: string, ctx: { email?: string; name?: string } = {}): string[] {
   const problems: string[] = [];
   if (password.length < PASSWORD_MIN_LENGTH) problems.push(`Use at least ${PASSWORD_MIN_LENGTH} characters`);
-  if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) problems.push(`Use at most ${PASSWORD_MAX_BYTES} bytes (about ${PASSWORD_MAX_BYTES} plain characters)`);
+  if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) problems.push(`Use at most ${PASSWORD_MAX_BYTES} bytes (about ${PASSWORD_MAX_BYTES} plain characters; fewer with accented or non-Latin letters)`);
   if (password.trim() !== password) problems.push("Do not start or end with a space");
   if (!/[A-Za-z]/.test(password) || !/[^A-Za-z]/.test(password)) problems.push("Include at least one letter and one number or symbol");
   if (/^(.)\1+$/.test(password)) problems.push("Do not repeat a single character");

@@ -280,6 +280,8 @@ export const AuditAction = makeEnum([
   "APPROVE",
   "REJECT",
   "LOGIN",
+  // a refused password sign-in against a real account (server/auth/login.ts, AUTH-04); `after` = { reason, requestId }
+  "LOGIN_FAILED",
   "LOGOUT",
   "ROLE_CHANGE",
   "PAYMENT",

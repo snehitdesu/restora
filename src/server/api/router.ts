@@ -27,6 +27,7 @@ import { type AccessContext, ForbiddenError, NotFoundError, UnauthorizedError, V
 import { ok, fail } from "@/server/api/respond";
 import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { clientIp, enforceRateLimit, type RatePolicy } from "@/server/api/rateLimit";
+import { desktopHostAllowed, missingOriginDecision, trustedForwardedHosts } from "@/server/api/originPolicy";
 import { applyTimingHeaders, logSlowRequest, newRequestId } from "@/server/observability/timing";
 import { withRequestContext, currentRequestContext, log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
@@ -132,27 +133,37 @@ function configuredOrigin(v: string | undefined): string | null {
 }
 
 /**
- * Reject browser requests whose Origin is not this deployment (CSRF defence-in-depth).
+ * Reject state-changing requests that a browser did not send from this deployment (CSRF defence-in-depth). Called by
+ * every unsafe method of createRouter / createGuestRouter and by the session / auth routes.
  *
- * Same-origin means the Origin's host is the Host the request was addressed to,
- * or one of the hosts the reverse-proxy chain recorded in X-Forwarded-Host (every
- * hop appends one, so it can be a list), or the Origin is exactly the configured
- * public origin (PUBLIC_BASE_URL / NEXT_PUBLIC_SITE_URL) — a proxy that rewrites
- * Host to the upstream address and sends no X-Forwarded-Host would otherwise
- * make every sign-in a 403. A cross-site page cannot forge any of these: its
- * browser sends the attacker's Origin, and it cannot set X-Forwarded-Host
- * without a CORS preflight that this app never grants.
+ *  1. Desktop Host (AUTH-05, originPolicy.ts): the desktop server answers only "localhost" / "127.0.0.1", so a
+ *     DNS-rebinding page — which is same-origin with itself — is refused before its Origin is even considered.
+ *  2. Missing Origin (AUTH-07, missingOriginDecision): allowed only for a non-browser client (no Sec-Fetch-Site) or a
+ *     browser that states Sec-Fetch-Site: same-origin. A browser request that omits Origin is no longer a bypass.
+ *  3. "null" or malformed Origin: refused (sandboxed frames, data: URLs, privacy redirects — none is a RESTORA page).
+ *  4. Same-origin means the Origin's host is the Host the request was addressed to, or one of the X-Forwarded-Host
+ *     entries written by a TRUSTED proxy (the last TRUSTED_PROXY_HOPS entries; never on the desktop), or the Origin is
+ *     exactly the configured public origin (PUBLIC_BASE_URL / NEXT_PUBLIC_SITE_URL) — a proxy that rewrites Host to
+ *     the upstream address and sends no X-Forwarded-Host would otherwise make every sign-in a 403. A cross-site page
+ *     cannot forge any of these: its browser sends the attacker's Origin, and it cannot set X-Forwarded-Host without
+ *     a CORS preflight that this app never grants. The Referer header is never consulted.
  */
 export function assertSameOrigin(req: NextRequest) {
+  if (!desktopHostAllowed(req.headers.get("host"))) throw new ForbiddenError("Untrusted host");
   const origin = req.headers.get("origin");
-  if (!origin) return; // non-browser clients
+  if (origin === null) {
+    if (missingOriginDecision(req.headers.get("sec-fetch-site")) === "allow") return;
+    throw new ForbiddenError("Cross-origin request rejected");
+  }
+  if (origin.trim().toLowerCase() === "null") throw new ForbiddenError("Cross-origin request rejected");
   let parsed: URL;
   try {
     parsed = new URL(origin);
   } catch {
     throw new ForbiddenError("Invalid Origin header");
   }
-  const hosts = [req.headers.get("host"), ...(req.headers.get("x-forwarded-host") ?? "").split(",")]
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ForbiddenError("Invalid Origin header");
+  const hosts = [req.headers.get("host"), ...trustedForwardedHosts(req.headers.get("x-forwarded-host"))]
     .map((h) => h?.trim().toLowerCase())
     .filter(Boolean);
   if (hosts.includes(parsed.host.toLowerCase())) return;

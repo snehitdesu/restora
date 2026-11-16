@@ -107,7 +107,10 @@ export async function fakeCloud(): Promise<FakeCloud> {
       const method = (init.method ?? "GET").toUpperCase();
       state.calls.push({ method, path: u.pathname });
       const headers = new Headers(init.headers);
-      headers.set("host", "cloud.restora.test");
+      // The in-process "cloud" shares this test process's AHAROS_DESKTOP=1, under which the server answers only its
+      // loopback names (AUTH-05, server/api/originPolicy.ts). A real hosted server has no such restriction, so the fake
+      // cloud is addressed by a loopback Host; the URL (and so every absolute link it builds) stays CLOUD_ORIGIN.
+      headers.set("host", "localhost");
       headers.set("x-forwarded-for", "203.0.113.77");
       const cookie = headers.get("cookie") ?? "";
       const req = new NextRequest(u, { method, headers, body: init.body as string | undefined });

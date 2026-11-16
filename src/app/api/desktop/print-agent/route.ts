@@ -15,11 +15,14 @@ import { z } from "zod";
 import { claimWindowsJobs, failInterruptedWindowsJobs, finishWindowsJob, windowsResultSchema } from "@/server/services/printing";
 import { prisma } from "@/server/db/client";
 import { log } from "@/server/observability/log";
+import { assertJsonBounds } from "@/server/api/jsonBounds";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const headers = { "Cache-Control": "no-store" };
+/** A request is at most a job id, a flag and a 300-character error (windowsResultSchema). */
+const MAX_BODY = 16_000;
 const notFound = () => Response.json({ ok: false, error: { code: "NotFoundError", message: "Unknown endpoint" } }, { status: 404, headers });
 
 /** The per-launch agent token, when this server runs inside RESTORA Desktop (null otherwise: endpoint disabled). */
@@ -47,8 +50,19 @@ export async function POST(req: Request): Promise<Response> {
   if (!agentAuthorized(req.headers.get("authorization"), token)) {
     return Response.json({ ok: false, error: { code: "UnauthorizedError", message: "Authentication required" } }, { status: 401, headers });
   }
-  const parsed = bodySchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return Response.json({ ok: false, error: { code: "ValidationError", message: "Invalid request" } }, { status: 400, headers });
+  const invalid = () => Response.json({ ok: false, error: { code: "ValidationError", message: "Invalid request" } }, { status: 400, headers });
+  // Same order as the routed API (router.ts): size cap, JSON, shape bounds, then Zod (GHSA-mrhx-c7xc-m3w5 mitigation).
+  const text = await req.text();
+  if (text.length > MAX_BODY) return Response.json({ ok: false, error: { code: "PayloadTooLarge", message: "Payload too large" } }, { status: 413, headers });
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+    assertJsonBounds(raw);
+  } catch {
+    return invalid();
+  }
+  const parsed = bodySchema.safeParse(raw);
+  if (!parsed.success) return invalid();
   const body = parsed.data;
   try {
     if (!("result" in body)) {

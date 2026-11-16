@@ -12,6 +12,7 @@
  */
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
+import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import { REAUTH_SCOPES, isReauthScope, type ReauthScope } from "@/constants/auth";
 import { verifyPassword } from "@/server/auth/password";
 import type { ActiveSession } from "@/server/auth/session";
@@ -39,7 +40,7 @@ export class ReauthRequiredError extends Error {
 }
 
 export const reauthSchema = z.object({
-  password: z.string().min(1).max(200),
+  password: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS),
   scope: z.string().refine(isReauthScope, "Unknown re-authentication scope"),
 });
 

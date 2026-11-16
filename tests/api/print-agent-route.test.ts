@@ -45,4 +45,15 @@ describe("print agent endpoint", () => {
     const unknown = await POST(req({ action: "result", result: { jobId: "no-such-job", ok: true } }, `Bearer ${TOKEN}`));
     expect((await unknown.json()).data).toEqual({ recorded: false });
   });
+
+  it("bounds the body before parsing it (size cap, then shape bounds)", async () => {
+    process.env.AHAROS_DESKTOP = "1";
+    process.env.AHAROS_PRINT_AGENT_TOKEN = TOKEN;
+    const oversized = await POST(req({ action: "claim", pad: "x".repeat(20_000) }, `Bearer ${TOKEN}`));
+    expect(oversized.status).toBe(413);
+    const wide = await POST(req({ action: "result", result: Array.from({ length: 5_000 }, () => 0) }, `Bearer ${TOKEN}`));
+    expect(wide.status).toBe(400);
+    const raw = new Request("http://127.0.0.1/api/desktop/print-agent", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: "{not json" });
+    expect((await POST(raw)).status).toBe(400);
+  });
 });

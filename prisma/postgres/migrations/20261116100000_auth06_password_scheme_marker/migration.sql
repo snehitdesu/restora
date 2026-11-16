@@ -1,0 +1,12 @@
+-- AUTH-06 compatibility marker. No schema change: this migration exists to be recorded in "_prisma_migrations".
+--
+-- From this release on, account passwords are hashed with scrypt and legacy bcrypt hashes are upgraded at the next
+-- successful sign-in. Builds released before AUTH-06 verify bcrypt only, so opening this database with one of them
+-- would lock every upgraded account out.
+--
+-- Recording this migration makes that impossible to do by accident:
+--   * every desktop build since 2026-10-04 refuses, at start-up and without touching the file, a database that holds a
+--     migration it does not know ("written by a newer version");
+--   * this build and every later build report not-ready when the database holds a migration newer than their own.
+--
+-- See docs/security/AUTH06_ROLLBACK_COMPATIBILITY.md. The SQLite and PostgreSQL copies of this file are identical.
