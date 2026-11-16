@@ -1,5 +1,11 @@
 # Better Auth architecture assessment
 
+> **Superseded 2026-11-16, kept as historical architecture evidence.** Its "partially adopt" recommendation was
+> conditional on OQ-1..OQ-4. The follow-up audit read `better-auth@1.7.25` source: OQ-1 failed (session tokens stored
+> raw) and OQ-4 failed (no session-validation veto). Owner decision: **keep existing RESTORA authentication; Better
+> Auth not installed**. See `BETTER_AUTH_INTEGRATION_AUDIT_2026-11-16.md` and the redefined 6b in
+> `RESTORA_V6_IMPLEMENTATION_PLAN.md`. Note this document predates AUTH-01..08 (e.g. passwords are now scrypt, AUTH-06).
+
 | | |
 |---|---|
 | Work item | 6b: Better Auth unified authentication (mandatory V6 requirement). Gate A of 3 |

@@ -5,6 +5,30 @@ deployment. Legal notification duties (e.g. CERT-In reporting windows, DPDP Act
 breach notification) are summarised for awareness only — **confirm them with a
 lawyer**._
 
+## 0. Incident contact register
+
+**Status (2026-11-16): NOT APPROVED, because the Owner has not supplied the contacts.** Every `OWNER TO PROVIDE` cell must be
+filled by the Owner. These values must not be invented or guessed. Keep phone numbers and personal e-mail
+addresses out of the public repository if the repository is ever made public. In that case record the location of the private
+register instead (for example, a password-manager note).
+
+| Role | Responsibility | Primary (name, method) | Backup (name, method) | Hours |
+|---|---|---|---|---|
+| Incident owner | Declares severity, names the incident lead, makes the go/no-go and rollback decisions | OWNER TO PROVIDE | OWNER TO PROVIDE | OWNER TO PROVIDE |
+| Business owner | Restaurant operations, customer communication, legal notification decisions (§5) | OWNER TO PROVIDE | OWNER TO PROVIDE | OWNER TO PROVIDE |
+| Technical escalation | Application defects, deploy and rollback (§4 "Bad deploy") | OWNER TO PROVIDE | OWNER TO PROVIDE | OWNER TO PROVIDE |
+| Database escalation | PostgreSQL availability, restore into a new database (§4 "Database down") | OWNER TO PROVIDE | OWNER TO PROVIDE | OWNER TO PROVIDE |
+| Hosting escalation | Antideploy (production), Railway (staging), Neon. Provider support channel and account holder | OWNER TO PROVIDE | OWNER TO PROVIDE | Provider SLA |
+| Security escalation | Leaked secret, account compromise, breach handling (§4, §5) | OWNER TO PROVIDE | OWNER TO PROVIDE | OWNER TO PROVIDE |
+| Backup / recovery owner | Holds `BACKUP_ENCRYPTION_KEY`, authorizes and runs restores | OWNER TO PROVIDE | OWNER TO PROVIDE | OWNER TO PROVIDE |
+
+| Item | Value |
+|---|---|
+| Incident communication channel (where the incident log and updates go) | OWNER TO PROVIDE |
+| Alert destination (`ALERT_WEBHOOK_URL` / monitoring receiver), see Phase 1 B-07 | OWNER TO PROVIDE |
+| Escalation sequence | SEV-1: incident owner and technical escalation immediately, then the relevant DB / hosting / security contact, then the business owner. SEV-2: technical escalation within 30 min, then the incident owner. SEV-3: technical escalation the same business day. If the primary contact does not acknowledge within 15 min (SEV-1) or 30 min (SEV-2), contact the backup. *(Proposed default; awaiting Owner approval.)* |
+| Approved by / date | OWNER TO PROVIDE |
+
 ## 1. Severity
 | Sev | Examples | Response |
 |---|---|---|
@@ -20,7 +44,7 @@ lawyer**._
 - Anomalies in the app (cash variance, reconciliation mismatch, negative stock, unmapped items).
 
 ## 3. First 15 minutes (any SEV-1 / SEV-2)
-1. Name an incident lead; open an incident log (time-stamped notes: what, who, when).
+1. Name an incident lead; notify the contacts for the severity (§0 escalation sequence); open an incident log in the §0 channel (time-stamped notes: what, who, when).
 2. Keep the restaurant running: POS outage → paper bills and printed / handwritten KOTs; payments by terminal / UPI QR at the counter; write down every bill for later entry.
 3. Scope: which outlets, since when (first alert / log time), what changed recently (deploy, migration, config, provider).
 4. Stabilise, do not destroy evidence: do **not** delete logs, databases or backups; snapshot before any fix that writes data.
@@ -81,5 +105,5 @@ affected window; run `db-verify.mjs` if data was restored.
 ## 7. Readiness checklist (quarterly)
 - Alert webhook delivers to a monitored channel (send a test alert).
 - Restore drill done (`backup-drill.mjs`) and timed.
-- On-call contacts and provider support numbers up to date.
+- On-call contacts and provider support numbers in §0 are up to date and re-approved.
 - Paper fallback (bill pads, KOT pads) available at every outlet.

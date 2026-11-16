@@ -1,5 +1,10 @@
 # Unified identity architecture (RESTORA website, desktop, Cloud Mode, future mobile)
 
+> **Superseded 2026-11-16, kept as historical evidence.** The principle "authentication moves to Better Auth" was
+> rejected by Owner decision (`BETTER_AUTH_INTEGRATION_AUDIT_2026-11-16.md`). Authentication AND authorization stay in
+> RESTORA's existing architecture (`src/server/auth`, `docs/security/AUTHENTICATION_SECURITY_AUDIT.md`). The
+> authorization and offline sections still describe current behaviour; the Better Auth sections do not apply.
+
 | | |
 |---|---|
 | Work item | 6b (Better Auth), architecture. Gate A document |

@@ -27,7 +27,7 @@ per environment: a value set in `staging` is not visible in `production`.
 | `INTEGRATION_SECRETS_KEY` | Encrypts per-tenant integration secrets independently of `AUTH_SECRET` | Fresh staging-only random value, ≥ 32 characters |
 | `METRICS_TOKEN` | Enables `/api/health/metrics` (bearer) | Optional; ≥ 24 random characters. Unset = endpoint 404 |
 | `TRUSTED_PROXY_HOPS` | X-Forwarded-For hops to trust | `1` (Railway's edge proxy) |
-| `RATE_LIMIT_STORE` | `memory` (1 instance) or `database` | `memory`, with `numReplicas: 1` |
+| `RATE_LIMIT_STORE` | `memory` (1 instance) or `database` | **production: `database` (required — startup refuses anything else, AUTH-03)**; staging: must be set explicitly (`database` recommended, `memory` only with `numReplicas: 1`). On Railway a store failure answers 503 (fail closed), never per-process counting |
 
 ## 3. External integrations (blocked or unverified; leave unset on staging)
 
