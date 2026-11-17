@@ -4,7 +4,7 @@
  * Every credential below is invented.
  */
 import { describe, expect, it, vi } from "vitest";
-import { directDatabaseUrl, environmentGuardProblems, HostedMigrateError, main, maskUrls, noMigrationsFound } from "../../scripts/hosted-migrate.mjs";
+import { directDatabaseUrl, environmentGuardProblems, historyDirFor, HostedMigrateError, main, maskUrls, migrationGateProblems, noMigrationsFound, shippedMigrations } from "../../scripts/hosted-migrate.mjs";
 
 const POOLED = "postgresql://neondb_owner:npg_FAKE0pass@ep-quiet-sun-a1b2c3d4-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
 
@@ -104,6 +104,50 @@ describe("hosted-migrate: server / database environment guard runs before migrat
     const out = errors.join("\n");
     expect(out).toMatch(/refusing to migrate/);
     expect(out).not.toMatch(/is missing: build with/);
+    expect(out).not.toMatch(/npg_FAKE0pass|postgres(ql)?:\/\//);
+  });
+});
+
+// V6 release Phase C (INF-02): on production, main() also needs the approved schema target and the backup recorded
+// for it, checked against the history this image ships, before any child process or connection.
+describe("hosted-migrate: production migration gate", () => {
+  const PROD_HOST = "ep-quiet-sun-a1b2c3d4.c-4.ap-southeast-1.aws.neon.tech";
+  const POOLED_PROD = `postgresql://neondb_owner:npg_FAKE0pass@ep-quiet-sun-a1b2c3d4-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`;
+  const prod = { DATABASE_URL: POOLED_PROD, RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: PROD_HOST };
+  // The repository root has no prisma.config.ts, so the history is the committed prisma/postgres/migrations.
+  const latest = shippedMigrations(historyDirFor(process.cwd())).at(-1)!;
+
+  it("reads the committed PostgreSQL history the way Prisma counts it", () => {
+    const names = shippedMigrations(historyDirFor(process.cwd()));
+    expect(names.length).toBe(41);
+    expect(names).toEqual([...names].sort());
+    expect(latest).toBe("20261116100000_auth06_password_scheme_marker");
+  });
+
+  it("environment guard: NODE_ENV missing does not switch it off (hosted scripts always check)", () => {
+    expect(environmentGuardProblems({ DATABASE_URL: POOLED_PROD }).join("\n")).toMatch(/RESTORA_DEPLOYMENT_ENVIRONMENT is required/);
+  });
+
+  it("gate: production needs RESTORA_MIGRATION_TARGET and RESTORA_PRE_MIGRATION_BACKUP bound to the newest migration", () => {
+    const dir = historyDirFor(process.cwd());
+    expect(migrationGateProblems(prod, dir).join("\n")).toMatch(/RESTORA_MIGRATION_TARGET is required[\s\S]*RESTORA_PRE_MIGRATION_BACKUP is required/);
+    expect(migrationGateProblems({ ...prod, RESTORA_MIGRATION_TARGET: latest, RESTORA_PRE_MIGRATION_BACKUP: `${latest}:ref` }, dir)).toEqual([]);
+    expect(migrationGateProblems({ ...prod, RESTORA_DEPLOYMENT_ENVIRONMENT: "staging", RESTORA_DATABASE_ENVIRONMENT: "staging", DATABASE_URL: "postgresql://u:p@ep-staging-2.example.invalid/db" }, dir)).toEqual([]);
+  });
+
+  it("main() refuses a production server without the gate before printing anything or starting Prisma", async () => {
+    const errors: string[] = [];
+    const err = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void errors.push(a.join(" ")));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      expect(await main({ ...prod, NODE_ENV: "production", RESTORA_MIGRATION_TARGET: latest }, process.cwd())).toBe(1);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      err.mockRestore();
+      log.mockRestore();
+    }
+    const out = errors.join("\n");
+    expect(out).toMatch(/refusing to migrate[\s\S]*RESTORA_PRE_MIGRATION_BACKUP is required/);
     expect(out).not.toMatch(/npg_FAKE0pass|postgres(ql)?:\/\//);
   });
 });

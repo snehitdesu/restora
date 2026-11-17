@@ -18,13 +18,18 @@
  * - Retries only when the database could not be reached (a suspended Neon compute wakes on the first connection).
  * - Before anything else, the server / database environment guard (src/server/config/database-environment.mjs) must
  *   pass: an unclassified production server, or one whose database is declared for another environment, migrates
- *   nothing and does not start.
+ *   nothing and does not start. On a production server the migration gate (migrationGateProblems) must pass too:
+ *   an approved schema target that equals this release's newest migration, and a backup recorded for that target.
+ * - The hosted prisma.config.ts runs the SAME two checks inside Antideploy's own `prisma migrate deploy` step, which
+ *   runs before this file (INF-02): a missing or wrong setting fails that step, and a failed migration step never goes
+ *   live (the previous version keeps serving).
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { databaseEnvironmentProblems } from "../src/server/config/database-environment.mjs";
+import { classifyServerEnvironment, databaseEnvironmentProblems } from "../src/server/config/database-environment.mjs";
 
 export const PG_SCHEMA = "prisma/postgres/schema.prisma";
 const NEON_POOLER = /^(ep-[a-z0-9-]+?)-pooler(\..+)$/i;
@@ -95,19 +100,94 @@ function runMigrateOnce(url) {
 }
 
 /**
+ * The environment the guard judges. This file and the hosted prisma.config.ts run only inside a hosted image, so the
+ * server is ALWAYS treated as a production-mode server: a missing or different NODE_ENV (a platform migrate step that
+ * does not inherit the image's ENV, an operator's one-off shell) never turns the guard off, and neither does a stray
+ * AHAROS_DESKTOP. The caller's environment object is not changed.
+ * @param {Record<string, string | undefined>} env
+ */
+const hostedView = (env) => ({ ...env, NODE_ENV: "production", AHAROS_DESKTOP: undefined });
+
+/**
  * The same server / database environment rules the app enforces at start (src/server/config/database-environment.mjs),
  * checked here FIRST: a server that is unclassified, or whose database belongs to another environment, must refuse
  * before `migrate deploy` touches that database. Returns the problems (variable names only, never values).
+ * Used by main() below AND by the hosted prisma.config.ts (scripts/hosted-prisma-config.ts), which is what Antideploy's
+ * own migration step loads before the container starts (INF-02).
  * @param {Record<string, string | undefined>} [env]
  * @returns {string[]}
  */
 export function environmentGuardProblems(env = process.env) {
-  return databaseEnvironmentProblems(env);
+  return databaseEnvironmentProblems(hostedView(env));
 }
 
-/** @param {Record<string, string | undefined>} [env] */
-export async function main(env = process.env) {
-  const refused = environmentGuardProblems(env);
+/** Release-specific approval of the production schema target (INF-02 / V6 release Phase C). */
+export const MIGRATION_TARGET_VAR = "RESTORA_MIGRATION_TARGET";
+/** "<migration target>:<backup reference>": the verified pre-migration backup, bound to the target it protects. */
+export const MIGRATION_BACKUP_VAR = "RESTORA_PRE_MIGRATION_BACKUP";
+
+/**
+ * The migration folders a history ships, oldest first (Prisma applies them in name order). Only folders that contain
+ * a migration.sql count, exactly as Prisma counts them.
+ * @param {string} historyDir
+ * @returns {string[]}
+ */
+export function shippedMigrations(historyDir) {
+  return readdirSync(historyDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(path.join(historyDir, d.name, "migration.sql")))
+    .map((d) => d.name)
+    .sort();
+}
+
+/**
+ * Production-only migration gate, checked after the environment guard and before any database connection:
+ *  - RESTORA_MIGRATION_TARGET must name the newest migration this release ships. An operator approves a schema
+ *    target explicitly; a release that ships a different history (an unexpected build, a stale variable) migrates
+ *    nothing.
+ *  - RESTORA_PRE_MIGRATION_BACKUP must be "<that same target>:<backup reference>": the operator records the verified
+ *    backup taken for this target. A backup recorded for an older target is refused, so every new schema target needs
+ *    a new backup record. This is an attestation (no code here can inspect the provider's backup); the release
+ *    runbook requires the backup to be verified before the variable is set.
+ * Staging and unclassified servers are not gated here (the environment guard already refuses unclassified ones).
+ * Messages name variables and the shipped migration name only, never the backup reference.
+ * @param {Record<string, string | undefined>} env
+ * @param {string} historyDir
+ * @returns {string[]}
+ */
+export function migrationGateProblems(env, historyDir) {
+  const c = classifyServerEnvironment(hostedView(env));
+  if (!c.checked || c.tier !== "production") return [];
+  let names;
+  try {
+    names = shippedMigrations(historyDir);
+  } catch {
+    return [`the migration history ${historyDir} cannot be read`];
+  }
+  if (names.length === 0) return [`the migration history ${historyDir} has no migration`];
+  const latest = names[names.length - 1];
+  const problems = [];
+  const target = env[MIGRATION_TARGET_VAR]?.trim();
+  if (!target) problems.push(`${MIGRATION_TARGET_VAR} is required on the production deployment: set it to "${latest}", the newest migration this release ships, to approve that schema target`);
+  else if (target !== latest) problems.push(`${MIGRATION_TARGET_VAR} does not match the newest migration this release ships ("${latest}"): the approved schema target and the release differ`);
+  const backup = env[MIGRATION_BACKUP_VAR]?.trim() ?? "";
+  const sep = backup.indexOf(":");
+  if (!backup) problems.push(`${MIGRATION_BACKUP_VAR} is required on the production deployment: "${latest}:<reference of the verified backup taken before this migration>"`);
+  else if (sep <= 0 || sep === backup.length - 1) problems.push(`${MIGRATION_BACKUP_VAR} must be "<migration target>:<backup reference>"`);
+  else if (backup.slice(0, sep) !== latest) problems.push(`${MIGRATION_BACKUP_VAR} records a backup for another schema target: take and verify a backup for "${latest}" first`);
+  return problems;
+}
+
+/** The history `prisma migrate deploy` uses in this image: the Antideploy upload's (prisma.config.ts) or the committed one. */
+export const historyDirFor = (root = process.cwd()) =>
+  existsSync(path.join(root, "prisma.config.ts")) ? path.join(root, "prisma", "migrations") : path.join(root, "prisma", "postgres", "migrations");
+
+/**
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [root] the image's working directory (tests pass a scratch copy)
+ */
+export async function main(env = process.env, root = process.cwd()) {
+  const refused = [...environmentGuardProblems(env)];
+  if (refused.length === 0) refused.push(...migrationGateProblems(env, historyDirFor(root)));
   if (refused.length) {
     console.error(`hosted-migrate: refusing to migrate; the server / database environment is not safe:\n- ${refused.join("\n- ")}`);
     return 1;
