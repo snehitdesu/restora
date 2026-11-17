@@ -590,7 +590,8 @@ export function ReconciliationScreen() {
       <FinanceNav />
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <DayPicker value={day} onChange={setDay} />
-        <SelectFilter label="Kind" value={kind} onChange={(v) => setKind((v || "PAYMENTS") as Kind)} options={[{ value: "PAYMENTS", label: "Daily payments" }, ...(feature("aggregators") ? [{ value: "POS", label: "POS sales" }] : []), ...(feature("onlinePayments") ? [{ value: "GATEWAY", label: "Payment gateway" }] : []), { value: "VENDOR", label: "Vendor payments" }]} anyLabel="Daily payments" />
+        {/* The empty "any" entry IS daily payments (OBS-V6-03: listing PAYMENTS as well showed the label twice). */}
+        <SelectFilter label="Kind" value={kind === "PAYMENTS" ? "" : kind} onChange={(v) => setKind((v || "PAYMENTS") as Kind)} options={[...(feature("aggregators") ? [{ value: "POS", label: "POS sales" }] : []), ...(feature("onlinePayments") ? [{ value: "GATEWAY", label: "Payment gateway" }] : []), { value: "VENDOR", label: "Vendor payments" }]} anyLabel="Daily payments" />
       </div>
       {one.error ? <ErrorState error={one.error} onRetry={one.reload} /> : one.loading && one.data === undefined ? <LoadingState /> : (
         <div className="mb-6 flex flex-col gap-3">

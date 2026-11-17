@@ -71,6 +71,8 @@ describe("anomaly creation + dedupe (condition: negative stock)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ outletId: outletA, status: "OPEN", severity: "HIGH", entityType: "Material" });
     expect(rows[0].message).toContain("-3");
+    expect(rows[0].message).toContain("for SALT");
+    expect(rows[0].message).not.toContain(mSalt);
 
     const audit = await prisma.auditLog.findFirst({ where: { entityType: "Anomaly", entityId: rows[0].id, action: "CREATE" } });
     expect(audit).not.toBeNull();
@@ -110,6 +112,10 @@ describe("event anomalies (vendor price spike) are raised once", () => {
     expect(found.filter((f) => f.type === "PRICE_SPIKE" && f.created)).toHaveLength(1);
     const [spike] = await anomaliesFor({ type: "PRICE_SPIKE" });
     expect(spike).toMatchObject({ entityType: "GoodsReceiptLine", severity: "HIGH", outletId: outletA });
+    // OBS-V6-02: people read this message; it names the vendor and material, never their ids.
+    expect(spike.message).toContain(`Anomaly Vendor ${RUN} rate 200 for RICE on `);
+    expect(spike.message).not.toContain(vendorId);
+    expect(spike.message).not.toContain(mRice);
 
     await resolveAnomaly(mgrA, spike.id, "Market price confirmed");
     await detectAnomalies(ctx, { outletId: outletA });
@@ -121,7 +127,7 @@ describe("event anomalies (vendor price spike) are raised once", () => {
     await postReceipt(mOil, 155);
     await detectAnomalies(ctx, { outletId: outletA });
     const spikes = await anomaliesFor({ type: "PRICE_SPIKE" });
-    expect(spikes.every((s) => !s.message.includes(mOil))).toBe(true);
+    expect(spikes.every((s) => !s.message.includes("for OIL "))).toBe(true);
   });
 });
 

@@ -182,7 +182,7 @@ served and browser-tested on hosted, and are off only in the desktop edition.
 | Analytics, estimated P&L | Working | `analytics.spec` | — | — |
 | Reports and CSV | Working | REPORT-001 | Token column | 4 |
 | Background exports | Working locally; **Partial on hosted** (temp disk, B-15) | SEC-EXP-001 | Durable storage | 12 |
-| Anomalies, notifications | Working | `anomalies.spec` ANOMALY-001/002 (V6 inc 11). Observed: the price-spike message names vendor and material by id (OBS-V6-02) | Readable names in anomaly messages | 14 |
+| Anomalies, notifications | Working | `anomalies.spec` ANOMALY-001/002 (V6 inc 11). OBS-V6-02 (messages named records by id) fixed 2026-11-18; service test green, browser rerun pending | Readable names in anomaly messages | 14 |
 | Customer retention / campaign analytics | Partial: no dedicated retention or campaign-analytics screen exists. Campaign outcome (sent / waiting / skipped) is on the campaign page | Campaign outcome `growth.spec` GROWTH-004 (status Sent on screen, counts via API); segments `segments.spec` SEGMENT-001 | Decide whether a retention screen is in scope (product) | 9 |
 
 ## I. Platform, integrations, infrastructure
