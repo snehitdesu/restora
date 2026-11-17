@@ -90,8 +90,12 @@ async function records(orderId: string) {
   return { orders, payments, kots, invoices, ledgerRows: ledger.length, consumed: ledger.reduce((a, l) => a + Number(l.qty), 0) };
 }
 
+// Printer names are unique per outlet (`@@unique([outletId, name])`), and every test here shares one outlet. A counter,
+// not a random suffix: the earlier 4-character `Math.random` suffix (36^4 values) could repeat within a run
+// (F-6.1: "Counter Epson mwjh2kdj gozg" already exists), failing a test that has nothing to do with naming.
+let printerSeq = 0;
 const windowsPrinter = (over: Record<string, unknown> = {}) =>
-  createPrinter(manager, { outletId, name: `Counter Epson ${RUN} ${Math.random().toString(36).slice(2, 6)}`, role: "BOTH", transport: "WINDOWS", windowsPrinterName: EPSON, width: 48, paperWidthMm: 80, ...over } as never);
+  createPrinter(manager, { outletId, name: `Counter Epson ${RUN} ${++printerSeq}`, role: "BOTH", transport: "WINDOWS", windowsPrinterName: EPSON, width: 48, paperWidthMm: 80, ...over } as never);
 
 describe("configuring a Windows printer", () => {
   it("is RESTORA Desktop only, needs the Windows name, cannot kick a drawer, and keeps its settings", async () => {

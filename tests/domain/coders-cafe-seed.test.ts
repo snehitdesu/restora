@@ -10,6 +10,7 @@ import { systemContext } from "@/server/auth/context";
 import { createMenuItem } from "@/server/services/menu";
 import { placeOrder, submitOrder } from "@/server/services/orders";
 import { createPayment, verifyPayment } from "@/server/services/payment";
+import { settleAfterCommit } from "@/server/services/afterCommit";
 import { seedCodersCafe, findCafe, legacyCafeTableToken, CAFE, demoStaffPasswordForCli } from "../../prisma/coders-cafe/seed";
 import { menuItemCount, UNRESOLVED, CODERS_CAFE_MENU } from "../../prisma/coders-cafe/menu";
 
@@ -46,9 +47,13 @@ describe("Coders' Cafe seed", () => {
     await submitOrder(ctx, o.id);
     const pay = await createPayment(ctx, o.id, { method: "CASH", amount: Number(o.total) });
     expect((await verifyPayment(ctx, pay.id)).orderSettled).toBe(true);
+    // The payment's after-commit hooks (drawer kick, integrations) must finish before the reset deletes the outlet,
+    // or they race it for SQLite's single writer lock ("cash drawer kick failed: Outlet not found").
+    await settleAfterCommit();
     expect(await prisma.taxInvoice.count({ where: { organizationId: first.organizationId } })).toBe(1);
 
-    const second = await seedCodersCafe(prisma, { reset: true });
+    // The reset still deletes a cafe WITH draft recipes (first seed); rebuilding the recipes is covered by coders-cafe-recipes / -upi.
+    const second = await seedCodersCafe(prisma, { reset: true, draftRecipes: false });
     expect(second.organizationId).not.toBe(first.organizationId);
     for (const m of ["order", "payment", "kot", "taxInvoice", "menuItem", "restaurantTable", "user", "auditLog"] as const) {
       expect(await (prisma[m] as unknown as { count(a: unknown): Promise<number> }).count({ where: { organizationId: first.organizationId } }), m).toBe(0);
