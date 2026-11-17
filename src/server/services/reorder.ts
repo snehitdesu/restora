@@ -631,7 +631,7 @@ async function recheck(tx: Tx, ctx: AccessContext, outletId: string, lookbackDay
   const changed: Array<{ materialId: string; name: string; expectedIncoming: number; incoming: number; documents: string[] }> = [];
   for (const l of lines) {
     const e = byId.get(l.materialId);
-    if (!e) throw new ValidationError(`Material ${l.materialId} not found`);
+    if (!e) throw new ValidationError("A material on this order is not in your materials list (it may have been removed); reload and try again");
     if (!e.active) throw new ValidationError(`${e.row.name} is inactive and cannot be ordered`);
     if (D(e.row.incoming).gt(D(l.expectedIncoming).plus(INCOMING_EPSILON))) {
       changed.push({ materialId: l.materialId, name: e.row.name, expectedIncoming: l.expectedIncoming, incoming: e.row.incoming, documents: e.row.incomingDocs.map((d) => d.number) });

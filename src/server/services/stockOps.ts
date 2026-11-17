@@ -23,6 +23,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { D, dMul, money } from "@/domain/money";
 import { type Client, type Tx, runInTx, assertTransition, nextNumber } from "@/server/services/_workflow";
+import { materialName } from "@/server/services/displayNames";
 import { indentFulfilment } from "@/server/services/indentFulfilment";
 
 function actor(ctx: AccessContext): string | null {
@@ -87,13 +88,13 @@ export function dispatchTransfer(ctx: AccessContext, transferId: string, overrid
     assertCan(ctx, "inventory.transfer", transfer.fromOutletId);
     assertTransition(TRANSFER_TRANSITIONS, transfer.status as TransferStatus, "DISPATCHED", "transfer");
     const overrideMap = new Map((overrides ?? []).map((o) => [o.lineId, o.dispatchedQty]));
-    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError(`Line ${id} is not part of this transfer`);
+    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError("A line on this form is not part of this transfer; reload the transfer and try again");
     const plan = [];
     const need = new Map<string, Prisma.Decimal>();
     for (const line of transfer.lines) {
       const qty = D(overrideMap.get(line.id) ?? line.requestedQty);
       if (qty.lt(0)) throw new ValidationError("Dispatched quantity cannot be negative");
-      if (qty.gt(D(line.requestedQty))) throw new ValidationError(`Cannot dispatch more than requested (${line.requestedQty.toString()}) for line ${line.id}`);
+      if (qty.gt(D(line.requestedQty))) throw new ValidationError(`Cannot dispatch more than requested (${line.requestedQty.toString()}) of ${await materialName(tx, ctx, line.materialId)}`);
       const base = await toBaseUnits(tx, ctx, line.materialId, qty, line.unitId);
       plan.push({ line, qty, base });
       if (base.qty.gt(0)) need.set(line.materialId, (need.get(line.materialId) ?? D(0)).plus(base.qty));
@@ -130,7 +131,7 @@ export function receiveTransfer(ctx: AccessContext, transferId: string, override
     assertCan(ctx, "inventory.transfer", transfer.toOutletId);
     assertTransition(TRANSFER_TRANSITIONS, transfer.status as TransferStatus, "RECEIVED", "transfer");
     const overrideMap = new Map((overrides ?? []).map((o) => [o.lineId, o]));
-    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError(`Line ${id} is not part of this transfer`);
+    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError("A line on this form is not part of this transfer; reload the transfer and try again");
     const losses = [];
     for (const line of transfer.lines) {
       const o = overrideMap.get(line.id);
@@ -138,8 +139,8 @@ export function receiveTransfer(ctx: AccessContext, transferId: string, override
       const received = D(o?.receivedQty ?? dispatched);
       const damaged = D(o?.damagedQty ?? 0);
       if (received.lt(0) || damaged.lt(0)) throw new ValidationError("Quantities cannot be negative");
-      if (received.gt(dispatched)) throw new ValidationError(`Cannot receive more than was dispatched (${dispatched.toString()}) for line ${line.id}`);
-      if (damaged.gt(received)) throw new ValidationError(`Damaged quantity cannot exceed the received quantity for line ${line.id}`);
+      if (received.gt(dispatched)) throw new ValidationError(`Cannot receive more than was dispatched (${dispatched.toString()}) of ${await materialName(tx, ctx, line.materialId)}`);
+      if (damaged.gt(received)) throw new ValidationError(`Damaged quantity cannot exceed the received quantity of ${await materialName(tx, ctx, line.materialId)}`);
       const good = received.minus(damaged);
       if (good.gt(0)) {
         const base = await toBaseUnits(tx, ctx, line.materialId, good, line.unitId);
@@ -200,7 +201,7 @@ async function assertIssueMatchesIndent(tx: Tx, ctx: AccessContext, outletId: st
   if (indent.status !== "APPROVED") throw new ValidationError(`Only an approved indent can be issued against (this one is ${indent.status.toLowerCase()})`);
   const f = await indentFulfilment(tx, ctx, indentId, lines);
   const asked = new Map(f.lines.map((l) => [l.materialId, l]));
-  for (const l of lines) if (!asked.has(l.materialId)) throw new ValidationError(`Material ${l.materialId} is not on indent ${indent.number}`);
+  for (const l of lines) if (!asked.has(l.materialId)) throw new ValidationError(`${await materialName(tx, ctx, l.materialId)} is not on indent ${indent.number}`);
   for (const l of f.lines) {
     const over = l.issued - (l.requested);
     if (over > 1e-9) throw new ValidationError(`Issuing this would move ${over} more than indent ${indent.number} asked for (${l.requested} in all, base units)`);
@@ -382,7 +383,7 @@ export function enterStockCounts(ctx: AccessContext, countId: string, entries: A
     for (const e of entries) {
       if (!Number.isFinite(e.physicalQty) || e.physicalQty < 0) throw new ValidationError("Physical quantity cannot be negative");
       const line = count.lines.find((l) => l.materialId === e.materialId);
-      if (!line) throw new ValidationError(`Material ${e.materialId} not part of this count`);
+      if (!line) throw new ValidationError(`${await materialName(tx, ctx, e.materialId)} is not part of this count`);
       const physical = (await toBaseUnits(tx, ctx, e.materialId, e.physicalQty, e.unitId)).qty;
       const variance = physical.minus(D(line.bookQty));
       const avg = await getAvgCost(tx, ctx, count.outletId, e.materialId);
