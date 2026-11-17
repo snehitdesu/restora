@@ -13,6 +13,7 @@ import { createGRN, postGRN } from "@/server/services/procurement";
 import { createOrder, addOrderItem } from "@/server/services/orders";
 import { createPayment, verifyPayment } from "@/server/services/payment";
 import { openCashDrawer, closeCashDrawer, saveDailyReconciliation } from "@/server/services/finance";
+import { createStockCount, startStockCount, enterStockCounts, submitStockCountForReview, approveStockCount } from "@/server/services/stockOps";
 import { detectAnomalies, listAnomalies, getAnomaly, acknowledgeAnomaly, resolveAnomaly, dismissAnomaly } from "@/server/services/anomaly";
 import { ANOMALY_TRANSITIONS } from "@/constants/enums";
 
@@ -71,6 +72,9 @@ describe("anomaly creation + dedupe (condition: negative stock)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ outletId: outletA, status: "OPEN", severity: "HIGH", entityType: "Material" });
     expect(rows[0].message).toContain("-3");
+    // OBS-V6-02: staff read the material's name, never its database id (the id stays in entityId).
+    expect(rows[0].message).toBe("Negative stock -3 for SALT");
+    expect(rows[0].message).not.toContain(mSalt);
 
     const audit = await prisma.auditLog.findFirst({ where: { entityType: "Anomaly", entityId: rows[0].id, action: "CREATE" } });
     expect(audit).not.toBeNull();
@@ -110,6 +114,11 @@ describe("event anomalies (vendor price spike) are raised once", () => {
     expect(found.filter((f) => f.type === "PRICE_SPIKE" && f.created)).toHaveLength(1);
     const [spike] = await anomaliesFor({ type: "PRICE_SPIKE" });
     expect(spike).toMatchObject({ entityType: "GoodsReceiptLine", severity: "HIGH", outletId: outletA });
+    // OBS-V6-02: the message (screen and notification) names the vendor and the material, not their ids.
+    expect(spike.message).toMatch(new RegExp(`^Vendor Anomaly Vendor ${RUN} rate 200 on .+ is 100% above prior avg 100 for RICE$`));
+    for (const id of [vendorId, mRice, spike.entityId!]) expect(spike.message).not.toContain(id);
+    const note = await prisma.notification.findFirst({ where: { organizationId: orgId, type: "ANOMALY", title: "Anomaly: PRICE_SPIKE" } });
+    expect(note?.body).toBe(spike.message);
 
     await resolveAnomaly(mgrA, spike.id, "Market price confirmed");
     await detectAnomalies(ctx, { outletId: outletA });
@@ -121,7 +130,29 @@ describe("event anomalies (vendor price spike) are raised once", () => {
     await postReceipt(mOil, 155);
     await detectAnomalies(ctx, { outletId: outletA });
     const spikes = await anomaliesFor({ type: "PRICE_SPIKE" });
-    expect(spikes.every((s) => !s.message.includes(mOil))).toBe(true);
+    // Messages no longer carry ids (OBS-V6-02): match the anomaly's GRN line to the OIL receipts instead.
+    const oilLines = (await prisma.goodsReceiptLine.findMany({ where: { organizationId: orgId, materialId: mOil }, select: { id: true } })).map((l) => l.id);
+    expect(oilLines.length).toBe(2);
+    expect(spikes.filter((s) => oilLines.includes(s.entityId!))).toHaveLength(0);
+    expect(spikes.every((s) => !s.message.includes("OIL"))).toBe(true);
+  });
+});
+
+describe("COUNT_VARIANCE names the material, not its id (OBS-V6-02)", () => {
+  it("an approved count with a large variance raises a message staff can read", async () => {
+    const unitId = (await prisma.unit.findFirstOrThrow({ where: { organizationId: orgId } })).id;
+    const mFlour = (await prisma.material.create({ data: { organizationId: orgId, sku: `FLOUR-${RUN}`, name: "FLOUR", baseUnitId: unitId } })).id;
+    const count = await createStockCount(ctx, { outletId: outletB });
+    await startStockCount(ctx, count.id, { materialIds: [mFlour] });
+    await enterStockCounts(ctx, count.id, [{ materialId: mFlour, physicalQty: 10, unitId }]); // book 0 -> variance +10
+    await submitStockCountForReview(ctx, count.id);
+    await approveStockCount(ctx, count.id);
+
+    const found = await detectAnomalies(ctx, { outletId: outletB });
+    expect(found.filter((f) => f.type === "COUNT_VARIANCE" && f.created)).toHaveLength(1);
+    const [row] = await anomaliesFor({ type: "COUNT_VARIANCE", outletId: outletB });
+    expect(row.message).toMatch(new RegExp(`^Count ${count.number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: variance 10 \\(₹-?\\d+(\\.\\d+)?\\) for FLOUR$`));
+    for (const id of [mFlour, row.entityId!]) expect(row.message).not.toContain(id);
   });
 });
 
