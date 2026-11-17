@@ -8,7 +8,7 @@ import { toggleOption, validateSelection, summarizeSelection, needsConfiguration
 import { estimateTotals } from "@/features/pos/estimate";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
 import { planPayment, amountDue } from "@/features/pos/paymentMath";
-import { groupTickets, primaryAction, canCancel, urgency, ticketLabel, type KdsTicket } from "@/features/kitchen/kds";
+import { groupTickets, primaryAction, canCancel, canRecall, RECALL_ACTION, urgency, ticketLabel, type KdsTicket } from "@/features/kitchen/kds";
 import { visibleNav, navFor, NAV_ITEMS } from "@/lib/nav";
 import { permissionsForRoles } from "@/server/auth/rbac";
 import { calculateOrderTotals } from "@/server/services/orders";
@@ -199,6 +199,9 @@ describe("KDS lifecycle", () => {
     expect(primaryAction("SERVED")).toBeNull();
     expect(canCancel("PREPARING")).toBe(true);
     expect(canCancel("READY")).toBe(false);
+    // Recall: only a READY ticket can be taken back, and only to PREPARING.
+    expect(RECALL_ACTION).toEqual({ to: "PREPARING", label: "Not ready" });
+    expect((["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] as const).filter(canRecall)).toEqual(["READY"]);
     const t0 = Date.parse("2026-01-01T10:00:00Z");
     expect(urgency("2026-01-01T10:00:00Z", t0 + 9 * 60000)).toBe("normal");
     expect(urgency("2026-01-01T10:00:00Z", t0 + 12 * 60000)).toBe("warn");

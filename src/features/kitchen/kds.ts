@@ -1,9 +1,10 @@
 /**
  * KDS board logic, derived from the backend's KOT lifecycle (KOT_TRANSITIONS):
  *   NEW -> ACCEPTED -> PREPARING -> READY -> SERVED   (any pre-READY state -> CANCELLED)
+ *   READY -> PREPARING is the recall of a ticket marked ready by mistake.
  * Columns group live statuses; SERVED/CANCELLED tickets leave the board.
  */
-import { KOT_TRANSITIONS, canTransition, type KOTStatus } from "@/constants/enums";
+import { KOT_TRANSITIONS, canTransition, isKotRecall, type KOTStatus } from "@/constants/enums";
 
 export type KdsTicket = {
   id: string;
@@ -45,6 +46,12 @@ export function primaryAction(status: KOTStatus): { to: KOTStatus; label: string
 
 export function canCancel(status: KOTStatus): boolean {
   return canTransition(KOT_TRANSITIONS, status, "CANCELLED");
+}
+
+/** "Not ready": take back a ticket that was marked ready by mistake (only if the backend allows that move). */
+export const RECALL_ACTION = { to: "PREPARING", label: "Not ready" } as const satisfies { to: KOTStatus; label: string };
+export function canRecall(status: KOTStatus): boolean {
+  return isKotRecall(status, RECALL_ACTION.to) && canTransition(KOT_TRANSITIONS, status, RECALL_ACTION.to);
 }
 
 /** Visual urgency by ticket age (minutes). */

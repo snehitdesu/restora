@@ -337,6 +337,23 @@ describe("KDS", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("a ticket marked ready by mistake can be taken back with one tap; other columns offer no recall", async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    const { unmount } = render(<TicketCard ticket={ticket({ status: "READY" })} now={Date.now()} pending={false} canUpdate onAction={onAction} />);
+    expect(screen.getByRole("button", { name: "Served" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void" })).toBeNull(); // ready food is not voided from the KDS
+    await user.click(screen.getByRole("button", { name: "Not ready" }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith("PREPARING");
+    unmount();
+    for (const status of ["NEW", "ACCEPTED", "PREPARING"] as const) {
+      const r = render(<TicketCard ticket={ticket({ status })} now={Date.now()} pending={false} canUpdate onAction={onAction} />);
+      expect(screen.queryByRole("button", { name: "Not ready" })).toBeNull();
+      r.unmount();
+    }
+  });
+
   it("polls tickets into columns and refreshes from the server after an action", async () => {
     const user = userEvent.setup();
     let status: KdsTicket["status"] = "NEW";

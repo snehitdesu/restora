@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { KdsTicket } from "@/features/kitchen/kds";
-import { NO_EXPECTATIONS, canCancel, needsTable, primaryAction, ticketLabel, ticketLateness, type PrepExpectations } from "@/features/kitchen/kds";
+import { NO_EXPECTATIONS, RECALL_ACTION, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, type PrepExpectations } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { formatElapsed, formatQty, shortRef } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
@@ -63,6 +63,12 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
           {canCancel(ticket.status) && (
             <Button variant="ghost" size="lg" disabled={pending} onClick={() => setConfirmVoid(true)}>
               Void
+            </Button>
+          )}
+          {/* Marked ready by mistake: one tap sends it back to "In progress" (reversible, so no confirmation). */}
+          {canRecall(ticket.status) && (
+            <Button variant="ghost" size="lg" disabled={pending} onClick={() => onAction(RECALL_ACTION.to)} title="Marked ready by mistake: send this ticket back to In progress">
+              {RECALL_ACTION.label}
             </Button>
           )}
         </footer>

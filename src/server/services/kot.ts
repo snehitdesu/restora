@@ -5,7 +5,7 @@
  * a KOT is produced per station. KDS status changes follow KOT_TRANSITIONS.
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { KOTStatus, KOT_TRANSITIONS, canTransition } from "@/constants/enums";
+import { KOTStatus, KOT_TRANSITIONS, canTransition, isKotRecall } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { runInTx } from "@/server/services/_workflow";
 import { type AccessContext, ConflictError, ValidationError, NotFoundError, assertOutletAccess } from "@/server/db/scope";
@@ -106,11 +106,12 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   return created;
 }
 
-/** The KOT column that records when a ticket reached a status (transitions are sequential, so each is stamped once). */
 /**
- * Lifecycle stamp written by the transition that reaches each state. KOT_TRANSITIONS
- * is linear (NEW -> ACCEPTED -> PREPARING -> READY -> SERVED), so each stamp has
- * exactly one transition that can set it. CANCELLED carries no stamp.
+ * Lifecycle stamp written by the transition that reaches each state. Forward moves are linear
+ * (NEW -> ACCEPTED -> PREPARING -> READY -> SERVED), so each stamp has exactly one forward
+ * transition that can set it. CANCELLED carries no stamp. The one backward move, the recall
+ * READY -> PREPARING, clears readyAt (the food was not ready), so the next READY stamps the
+ * real moment; acceptedAt and startedAt are kept.
  */
 export const KOT_STAMP: Partial<Record<KOTStatus, "acceptedAt" | "startedAt" | "readyAt" | "servedAt">> = {
   ACCEPTED: "acceptedAt",
@@ -118,6 +119,19 @@ export const KOT_STAMP: Partial<Record<KOTStatus, "acceptedAt" | "startedAt" | "
   READY: "readyAt",
   SERVED: "servedAt",
 };
+
+/**
+ * What floor staff read in the "Order ready" notification: where the food goes (table, or the order's channel), its
+ * token when the outlet uses tokens, and the short order reference printed on the bill. Never the database id, which
+ * tells a waiter nothing (same rule as the anomaly messages, OBS-V6-02). The reference keeps the text unique per
+ * order, which the notification's dedupe relies on.
+ */
+const CHANNEL_LABEL: Record<string, string> = { DINE_IN: "Dine-in", TAKEAWAY: "Takeaway", DELIVERY: "Delivery", QR: "QR order" };
+export async function orderReadyBody(tx: Tx, orderId: string): Promise<string> {
+  const o = await tx.order.findUnique({ where: { id: orderId }, select: { channel: true, token: true, table: { select: { code: true } } } });
+  const where = o?.table ? `Table ${o.table.code}` : o ? (CHANNEL_LABEL[o.channel] ?? "Order") : "Order";
+  return [where, o?.token ? `Token ${o.token}` : null, `order #${orderId.slice(-6).toUpperCase()}`].filter(Boolean).join(" · ");
+}
 
 /**
  * KDS status change (audited). When every live KOT of an order is READY, an
@@ -128,6 +142,11 @@ export const KOT_STAMP: Partial<Record<KOTStatus, "acceptedAt" | "startedAt" | "
  * a retried or duplicate request never overwrites it, a refused transition
  * never writes it. The write is a compare-and-set on the status that was read,
  * so two concurrent requests cannot both apply the move.
+ *
+ * Recall (READY -> PREPARING, kitchen only): a ticket marked ready by mistake goes back to the
+ * "In progress" column. readyAt is cleared so that measured prep times use the real ready moment,
+ * and the audit row keeps the discarded stamp. A guest message or floor notification already sent
+ * for the first "ready" is not withdrawn; neither is sent a second time (both are deduplicated).
  */
 export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOTStatus, db: Client = prisma) {
   KOTStatus.zod.parse(to);
@@ -147,9 +166,10 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     }
     // The moment each stage was reached: what the measured prep times and the late-ticket alerts are built from.
     const stamp = KOT_STAMP[to];
+    const recall = isKotRecall(kot.status, to);
     const moved = await tx.kot.updateMany({
       where: { id: kotId, status: kot.status },
-      data: { status: to, ...(stamp && kot[stamp] === null ? { [stamp]: new Date() } : {}) },
+      data: { status: to, ...(stamp && kot[stamp] === null ? { [stamp]: new Date() } : {}), ...(recall ? { readyAt: null } : {}) },
     });
     if (moved.count !== 1) {
       // Another request moved the ticket between our read and this write.
@@ -159,14 +179,14 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     }
     const updated = await tx.kot.findUniqueOrThrow({ where: { id: kotId } });
     await tx.kotItem.updateMany({ where: { kotId }, data: { status: to } });
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: kot.outletId, before: { status: kot.status }, after: { status: to } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: kot.outletId, before: recall ? { status: kot.status, readyAt: kot.readyAt?.toISOString() ?? null } : { status: kot.status }, after: recall ? { status: to, recalled: true } : { status: to } });
     if (to === "CANCELLED") cancelledOrder = kot.orderId;
     // Cyclic tokens: the last ticket of a paid order served (or cancelled) frees its token.
     if (to === "SERVED" || to === "CANCELLED") await releaseIfCompleteTx(tx, ctx, kot.orderId);
     if (to === "READY") {
       const pending = await tx.kot.count({ where: { orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
       if (pending === 0) {
-        await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "ORDER_READY", title: "Order ready", body: kot.orderId, dedupeWindowMinutes: 60 });
+        await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "ORDER_READY", title: "Order ready", body: await orderReadyBody(tx, kot.orderId), dedupeWindowMinutes: 60 });
         orderReady = kot.orderId;
       }
     }

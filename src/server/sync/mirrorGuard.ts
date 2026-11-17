@@ -17,7 +17,7 @@
  * Orders that are not mirrors (counter sales made on this desktop) never reach any of this.
  */
 import type { PrismaClient } from "@prisma/client";
-import { canTransition, KOT_TRANSITIONS, type KOTStatus } from "@/constants/enums";
+import { canTransition, isKotRecall, KOT_TRANSITIONS, type KOTStatus } from "@/constants/enums";
 import { assertCan, can } from "@/server/auth/rbac";
 import { type AccessContext, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { mirrorId } from "@/lib/sync/ids";
@@ -170,6 +170,9 @@ async function kotStatusMirrored(db: PrismaClient, ctx: AccessContext, map: MapR
     if (p.kotId === map.cloudId && p.to) effective = p.to;
   }
   if (effective === to) return withSync(db, ctx, kot.orderId, { state: effective === kot.status ? "CONFIRMED" : "QUEUED", outcome: "ALREADY" });
+  // The cloud applies kitchen steps forwards only (a step behind the ticket's state is SUPERSEDED there), so a recall
+  // queued here would never take effect and the two sides would disagree.
+  if (isKotRecall(effective, to)) throw new ConflictError("A cloud order's ticket that is already ready cannot be taken back on this device: correct it on the hosted POS");
   if (!canTransition(KOT_TRANSITIONS, effective as KOTStatus, to)) throw new ValidationError(`Cannot move KOT from ${effective} to ${to}`);
   const orderMap = await mirroredBy(db, ctx.organizationId, "ORDER", kot.orderId);
   if (!orderMap) throw new NotFoundError("Order not found");

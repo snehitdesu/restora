@@ -389,10 +389,16 @@ export const KOT_TRANSITIONS: Record<KOTStatus, KOTStatus[]> = {
   NEW: ["ACCEPTED", "CANCELLED"],
   ACCEPTED: ["PREPARING", "CANCELLED"],
   PREPARING: ["READY", "CANCELLED"],
-  READY: ["SERVED"],
+  // READY -> PREPARING is the kitchen's recall: "Ready" tapped on the wrong ticket, or a dish sent back before it
+  // left the pass. It is the only backward move; SERVED food cannot be recalled (a correction after service is an
+  // order change at the POS).
+  READY: ["SERVED", "PREPARING"],
   SERVED: [],
   CANCELLED: [],
 };
+
+/** The kitchen's recall of a ticket marked ready by mistake (the only backward KOT move). */
+export const isKotRecall = (from: KOTStatus | string, to: KOTStatus | string): boolean => from === "READY" && to === "PREPARING";
 
 export const RfqStatus = makeEnum(["DRAFT", "ISSUED", "QUOTING", "AWARDED", "CLOSED", "CANCELLED"] as const);
 export type RfqStatus = (typeof RfqStatus.values)[number];
