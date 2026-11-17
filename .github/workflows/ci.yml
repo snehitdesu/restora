@@ -165,6 +165,47 @@ jobs:
         env:
           TEST_DATABASE_URL: ${{ env.PG_BASE }}/aharos_test?connection_limit=10
         run: npx vitest run
+      # Phase 1 B-08 / B-04 synthetic evidence. They run even if a test step failed. The rehearsal creates the disposable
+      # `restora_upgrade_drill`; the backup drill then uses that same database as its source (read its result together
+      # with the rehearsal's). They do NOT replace the rehearsal on a restored production copy.
+      - name: "PostgreSQL client tools ${{ matrix.pg }} (pg_dump must match the server major)"
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-${{ matrix.pg }}
+          /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_dump --version
+      - name: "Upgrade rehearsal: production state (33 migrations) + synthetic rows → pending migrations → integrity"
+        if: ${{ !cancelled() }}
+        env:
+          PG_BIN_DIR: /usr/lib/postgresql/${{ matrix.pg }}/bin
+        run: |
+          mkdir -p phase1-evidence
+          docker exec ${{ job.services.postgres.id }} createdb -U aharos restora_upgrade_drill
+          DATABASE_URL=$PG_BASE/restora_upgrade_drill node scripts/ops/pg-upgrade-rehearsal.mjs \
+            --from 20261112100000_password_recovery --json phase1-evidence/upgrade-rehearsal-pg${{ matrix.pg }}.json
+      - name: "Backup / restore drill: encrypted backup, verify-restore, tamper + wrong-key refusal, destroy, restore, fingerprint"
+        if: ${{ !cancelled() }}
+        env:
+          PG_BIN_DIR: /usr/lib/postgresql/${{ matrix.pg }}/bin
+          DRILL_ADMIN_URL: ${{ env.PG_BASE }}/aharos_ci
+        # Explicit bash = -eo pipefail, so a failed drill is not hidden by `tee`.
+        shell: bash
+        run: |
+          mkdir -p phase1-evidence
+          # Ephemeral key for synthetic CI data only: generated per run, never stored or printed.
+          export BACKUP_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          start=$(date +%s)
+          node scripts/ops/backup-drill.mjs --source restora_upgrade_drill --dir "$RUNNER_TEMP/drill-backups" \
+            | tee phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
+          echo "drill_seconds=$(( $(date +%s) - start ))" | tee -a phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: phase1-evidence-pg${{ matrix.pg }}
+          path: phase1-evidence/
+          if-no-files-found: warn
+          retention-days: 30
 
   web-e2e:
     name: Web E2E (real browser, production build, SQLite) + investor acceptance
