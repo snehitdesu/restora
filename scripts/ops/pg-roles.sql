@@ -4,9 +4,12 @@
 -- first `npm run db:pg:deploy` (so the tables exist), and again after any
 -- migration that adds tables if default privileges were not in effect:
 --
---   psql "postgresql://admin@db-host/restora" -v ON_ERROR_STOP=1 \
---        -v owner_password="'...'" -v app_password="'...'" -v backup_password="'...'" \
---        -f scripts/ops/pg-roles.sql
+--   ROLES_ADMIN_URL="postgresql://admin@db-host/restora" ROLE_PASSWORDS_FILE=/secure/role-passwords.json \
+--     node scripts/ops/apply-roles.mjs
+--
+-- This file reads three psql variables, :owner_password, :app_password and :backup_password, each a quoted SQL
+-- literal. apply-roles.mjs (and backup-drill.mjs --roles-file) set them on psql's standard input. Do NOT pass them
+-- as `psql -v owner_password=...`: every password would be visible in the process list and in shell history.
 --
 -- Roles:
 --   restora_owner  owns the schema; `prisma migrate deploy` runs as this role ONLY.

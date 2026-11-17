@@ -394,7 +394,7 @@ is older than `BACKUP_MAX_AGE_HOURS`, default 26):
 2. Pick the recovery point: latest backup, or (PITR) a time just **before** the bad change — take it from the audit log / incident timeline.
 3. Restore into a **new** database (never over the live one): `pg-restore.mjs --file <backup> --target <new db url>` as the owner role (PITR: provider "restore to point in time", or `pitr-drill.mjs`'s recovery steps on a new data directory).
 4. Verify: `db-verify.mjs <new db url>` (migrations, constraints, payment / ledger / invoice invariants) and compare key counts with expectations.
-5. Re-apply roles/grants: `psql -f scripts/ops/pg-roles.sql` on the new database.
+5. Re-apply roles/grants on the new database: `node scripts/ops/apply-roles.mjs` (role passwords from `ROLE_PASSWORDS_FILE` or a secret store, sent to psql on standard input; never `psql -v …_password=…`).
 6. Point `DATABASE_URL` at the new database, start the app, wait for `/api/health/ready`.
 7. `scripts/ops/smoke-test.mjs` (read-only) as a manager/owner; then reopen to staff.
 8. Reconcile the gap between the recovery point and the incident: payments taken at the gateway in that window (gateway dashboard / settlement report), printed KOTs and paper bills; re-enter or reconcile them, and record it in the incident report.
