@@ -240,7 +240,11 @@ describe("a table's limits hold when its QR submits several orders at once", () 
   // table's in-transaction limit count) leaves no customer record and no customer audit row behind.
   it("submissions refused at the limit leave no customer record; the placed one is linked to its guest's", async () => {
     const t = await tableWith([{ status: "OPEN", n: MAX_WAITING_GUEST_ORDERS - 1 }]);
-    const phones = Array.from({ length: 4 }, (_, i) => `97${String(Date.now()).slice(-8)}${i}`);
+    // One clock reading for all four numbers: the audit lookup below matches on their shared first 10 digits. Reading
+    // the clock per number let a millisecond tick split the prefix, so a winner created after the tick was not found
+    // (F-10.1: expected [] to deeply equal [customer id]).
+    const stamp = String(Date.now()).slice(-8);
+    const phones = Array.from({ length: 4 }, (_, i) => `97${stamp}${i}`);
     const rs = await Promise.allSettled(phones.map((phone, i) =>
       placeGuestOrder(t.token, { items: [{ menuItemId: dish, qty: 1 }], paymentMethod: "ONLINE", customer: { name: `Guest ${i}`, phone } }, `tl-${RUN}-cust-${i}-key`, { ip: "10.5.5.5" })));
     expect(placedIds(rs)).toHaveLength(1);
