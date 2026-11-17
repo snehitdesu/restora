@@ -16,11 +16,15 @@
  * - Fails closed with a message that names the problem only: a connection string is never printed. Prisma's own
  *   output is passed through with any URL masked.
  * - Retries only when the database could not be reached (a suspended Neon compute wakes on the first connection).
+ * - Before anything else, the server / database environment guard (src/server/config/database-environment.mjs) must
+ *   pass: an unclassified production server, or one whose database is declared for another environment, migrates
+ *   nothing and does not start.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { databaseEnvironmentProblems } from "../src/server/config/database-environment.mjs";
 
 export const PG_SCHEMA = "prisma/postgres/schema.prisma";
 const NEON_POOLER = /^(ep-[a-z0-9-]+?)-pooler(\..+)$/i;
@@ -90,8 +94,24 @@ function runMigrateOnce(url) {
   });
 }
 
+/**
+ * The same server / database environment rules the app enforces at start (src/server/config/database-environment.mjs),
+ * checked here FIRST: a server that is unclassified, or whose database belongs to another environment, must refuse
+ * before `migrate deploy` touches that database. Returns the problems (variable names only, never values).
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string[]}
+ */
+export function environmentGuardProblems(env = process.env) {
+  return databaseEnvironmentProblems(env);
+}
+
 /** @param {Record<string, string | undefined>} [env] */
 export async function main(env = process.env) {
+  const refused = environmentGuardProblems(env);
+  if (refused.length) {
+    console.error(`hosted-migrate: refusing to migrate; the server / database environment is not safe:\n- ${refused.join("\n- ")}`);
+    return 1;
+  }
   if (!existsSync(PG_SCHEMA)) throw new HostedMigrateError(`${PG_SCHEMA} is missing: build with PRISMA_CLIENT=postgresql (npm run build) first`);
   const url = directDatabaseUrl(env);
   for (let attempt = 0; ; attempt++) {

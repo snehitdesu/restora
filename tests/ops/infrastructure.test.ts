@@ -136,7 +136,11 @@ describe("structured logging", () => {
 
 describe("production configuration (Phase 9)", () => {
   // A PostgreSQL production server must share its rate limits (AUTH-03), so the valid baseline selects the database store.
-  const base = { NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789", RATE_LIMIT_STORE: "database" } as NodeJS.ProcessEnv;
+  // With no platform variable it must also declare its environment (Phase 2 WS-A3, tests/config/env-validation.test.ts).
+  const base = {
+    NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789", RATE_LIMIT_STORE: "database",
+    RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: "db",
+  } as NodeJS.ProcessEnv;
   const fails = (over: Record<string, string>, re: RegExp) => expect(() => validateProductionEnv({ ...base, ...over })).toThrow(re);
 
   it("refuses development placeholder webhook secrets and mock providers unless mocks are explicitly allowed", () => {

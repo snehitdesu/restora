@@ -19,6 +19,7 @@
  */
 
 import { resendPasswordProblems } from "@/server/auth/passwordResetMail";
+import { databaseEnvironmentProblems, hostedDeployment as sharedHostedDeployment } from "./database-environment.mjs";
 
 /** Public, well-known development placeholder for AUTH_SECRET (safe to reference). */
 export const DEV_AUTH_SECRET_PLACEHOLDER = "dev-only-insecure-secret-change-me-please-32chars-min";
@@ -65,34 +66,16 @@ export class EnvValidationError extends Error {
   }
 }
 
-const hostOf = (url: string | undefined): string | null => {
-  try {
-    return url ? new URL(url).hostname.toLowerCase() : null;
-  } catch {
-    return null;
-  }
-};
-
 /**
  * The hosted platform environment this server runs in, when the platform says so:
  *  - Vercel: VERCEL=1 with VERCEL_ENV "production" (→ production) or "preview" (→ staging);
  *  - Railway: RAILWAY_ENVIRONMENT_NAME, which Railway sets on every deployment. Only the environment named exactly
  *    "production" is production; every other Railway environment (staging, a PR environment) is staging.
  * null for the desktop app, local runs and hosts that set neither (Antideploy).
+ * Implemented in ./database-environment.mjs, which scripts/hosted-migrate.mjs shares.
  */
 export type HostedDeployment = { tier: "production" | "staging"; label: string; stagingLabel: string };
-export function hostedDeployment(env: NodeJS.ProcessEnv = process.env): HostedDeployment | null {
-  const vercelEnv = env.VERCEL_ENV;
-  if (env.VERCEL === "1" && (vercelEnv === "production" || vercelEnv === "preview")) {
-    return { tier: vercelEnv === "production" ? "production" : "staging", label: `Vercel ${vercelEnv}`, stagingLabel: "Preview (staging)" };
-  }
-  const railwayEnv = env.RAILWAY_ENVIRONMENT_NAME?.trim();
-  if (railwayEnv) {
-    const tier = railwayEnv.toLowerCase() === "production" ? "production" : "staging";
-    return { tier, label: `Railway ${tier}`, stagingLabel: "Railway non-production (staging)" };
-  }
-  return null;
-}
+export const hostedDeployment: (env?: NodeJS.ProcessEnv) => HostedDeployment | null = sharedHostedDeployment;
 
 /**
  * AUTH-03: where sign-in, recovery and the other limits must be shared by every instance (RATE_LIMIT_STORE=database)
@@ -111,33 +94,15 @@ export function sharedRateLimitDeployment(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * A hosted (Vercel, Railway) deployment must say which database it was given, and a staging deployment must
- * never reach the production database (docs/production-isolation-and-backup-evidence.md):
- *  - RESTORA_DATABASE_ENVIRONMENT ("production" | "staging") is set next to each DATABASE_URL record and must
- *    match the deployment (Vercel Production / Railway "production" → production; Vercel Preview / any other
- *    Railway environment → staging);
- *  - PRODUCTION_DATABASE_HOST (the production database's host name — a label, not a secret; set it for all
- *    environments) makes any non-production deployment whose DATABASE_URL points at that host refuse to start.
- * The desktop app (neither platform) is not affected. Messages name variables only, never values.
+ * A production server must say which environment it is and which database it was given, and a staging server must
+ * never reach the production database (docs/production-isolation-and-backup-evidence.md). Rules, fail-closed
+ * classification and messages: ./database-environment.mjs (also run by scripts/hosted-migrate.mjs BEFORE migrating).
+ *  - Vercel / Railway: the platform states the environment; RESTORA_DATABASE_ENVIRONMENT must match it.
+ *  - Any other PostgreSQL production server (Antideploy, self-hosted): RESTORA_DEPLOYMENT_ENVIRONMENT,
+ *    RESTORA_DATABASE_ENVIRONMENT and PRODUCTION_DATABASE_HOST are all required and must agree. Missing → refused.
+ * The desktop app and development / test runs are not affected. Messages name variables only, never values.
  */
-export function databaseIsolationProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const hosted = hostedDeployment(env);
-  if (!hosted) return [];
-  const problems: string[] = [];
-  const expected = hosted.tier;
-  const declared = env.RESTORA_DATABASE_ENVIRONMENT?.trim().toLowerCase();
-  if (!declared) problems.push(`RESTORA_DATABASE_ENVIRONMENT is required on a hosted deployment (expected "${expected}" for ${hosted.label})`);
-  else if (declared !== expected) problems.push(`RESTORA_DATABASE_ENVIRONMENT does not match this ${hosted.label} deployment (expected "${expected}"): the database records are assigned to the wrong environment`);
-  const prodHost = env.PRODUCTION_DATABASE_HOST?.trim().toLowerCase();
-  const dbHost = hostOf(env.DATABASE_URL);
-  if (hosted.tier === "staging" && prodHost && dbHost && dbHost === prodHost) {
-    problems.push(`DATABASE_URL points at PRODUCTION_DATABASE_HOST on a ${hosted.stagingLabel} deployment: staging must use its own database or branch`);
-  }
-  if (hosted.tier === "production" && prodHost && dbHost && dbHost !== prodHost) {
-    problems.push("DATABASE_URL does not point at PRODUCTION_DATABASE_HOST on the Production deployment");
-  }
-  return problems;
-}
+export const databaseIsolationProblems: (env?: NodeJS.ProcessEnv) => string[] = databaseEnvironmentProblems;
 
 /**
  * Validate the environment for production. No-op outside production.
@@ -163,7 +128,7 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
     problems.push(`AUTH_SECRET must be at least ${MIN_AUTH_SECRET_LENGTH} characters in production`);
   }
 
-  // --- Staging / production database isolation (hosted deployments) ---
+  // --- Server / database environment classification and isolation (fail-closed; database-environment.mjs) ---
   for (const p of databaseIsolationProblems(env)) problems.push(p);
 
   // --- Rate limiting must stay enabled in production ---

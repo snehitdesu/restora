@@ -3,8 +3,8 @@
  * (a transaction-mode pooler cannot hold Prisma Migrate's advisory lock) and fails closed without echoing a URL.
  * Every credential below is invented.
  */
-import { describe, expect, it } from "vitest";
-import { directDatabaseUrl, HostedMigrateError, maskUrls, noMigrationsFound } from "../../scripts/hosted-migrate.mjs";
+import { describe, expect, it, vi } from "vitest";
+import { directDatabaseUrl, environmentGuardProblems, HostedMigrateError, main, maskUrls, noMigrationsFound } from "../../scripts/hosted-migrate.mjs";
 
 const POOLED = "postgresql://neondb_owner:npg_FAKE0pass@ep-quiet-sun-a1b2c3d4-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
 
@@ -66,5 +66,44 @@ describe("hosted-migrate: direct database URL", () => {
 
   it("masks every URL in passed-through output", () => {
     expect(maskUrls(`Datasource "db": PostgreSQL at ${POOLED} and https://x.example/y?z=1`)).toBe('Datasource "db": PostgreSQL at postgresql://<redacted> and https://<redacted>');
+  });
+});
+
+// Phase 2 WS-A3: the environment guard runs BEFORE `migrate deploy`, so an unclassified server, or one whose database
+// is declared for another environment, never migrates. main() returns before any schema check or child process.
+describe("hosted-migrate: server / database environment guard runs before migrating", () => {
+  const PROD_HOST = "ep-quiet-sun-a1b2c3d4.c-4.ap-southeast-1.aws.neon.tech";
+  const declared = { NODE_ENV: "production", DATABASE_URL: POOLED, RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: PROD_HOST };
+
+  it("passes a consistently declared production server (the pooled URL is the production host's pooler)", () => {
+    expect(environmentGuardProblems(declared)).toEqual([]);
+  });
+
+  it("refuses an Antideploy-style server that declares nothing", () => {
+    expect(environmentGuardProblems({ NODE_ENV: "production", DATABASE_URL: POOLED }).join("\n")).toMatch(/RESTORA_DEPLOYMENT_ENVIRONMENT is required/);
+  });
+
+  it("refuses a staging server pointed at the production database, by DATABASE_URL or DIRECT_DATABASE_URL", () => {
+    const staging = { ...declared, RESTORA_DEPLOYMENT_ENVIRONMENT: "staging", RESTORA_DATABASE_ENVIRONMENT: "staging" };
+    expect(environmentGuardProblems(staging).join("\n")).toMatch(/DATABASE_URL points at PRODUCTION_DATABASE_HOST/);
+    const viaDirect = { ...staging, DATABASE_URL: "postgresql://u:p@ep-staging-1.example.neon.tech/db", DIRECT_DATABASE_URL: `postgresql://u:p@${PROD_HOST}/neondb` };
+    expect(environmentGuardProblems(viaDirect).join("\n")).toMatch(/DIRECT_DATABASE_URL points at PRODUCTION_DATABASE_HOST/);
+  });
+
+  it("main() exits 1 before checking the schema or starting Prisma, and prints no URL or password", async () => {
+    const errors: string[] = [];
+    const err = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void errors.push(a.join(" ")));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      expect(await main({ NODE_ENV: "production", DATABASE_URL: POOLED, RESTORA_DATABASE_ENVIRONMENT: "staging" })).toBe(1);
+      expect(log).not.toHaveBeenCalled(); // "applying committed PostgreSQL migrations" is never printed
+    } finally {
+      err.mockRestore();
+      log.mockRestore();
+    }
+    const out = errors.join("\n");
+    expect(out).toMatch(/refusing to migrate/);
+    expect(out).not.toMatch(/is missing: build with/);
+    expect(out).not.toMatch(/npg_FAKE0pass|postgres(ql)?:\/\//);
   });
 });

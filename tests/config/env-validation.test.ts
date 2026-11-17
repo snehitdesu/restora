@@ -232,8 +232,11 @@ describe("rate-limit store on hosted deployments (AUTH-03)", () => {
     for (const env of [prod({ DATABASE_URL: PG }), prod({ DATABASE_URL: PG, RATE_LIMIT_STORE: "memory" }), prod({ DATABASE_URL: "postgres://app@db.example.internal/restora", RATE_LIMIT_STORE: " " })]) {
       expect(errorOf(env)).toMatch(/RATE_LIMIT_STORE must be "database" on a PostgreSQL production server deployment/);
     }
-    expect(errorOf(prod({ DATABASE_URL: PG, RATE_LIMIT_STORE: "database" }))).toBe("");
-    expect(errorOf(prod({ DATABASE_URL: ` ${PG.toUpperCase()}`, RATE_LIMIT_STORE: "Database" }))).toBe("");
+    // Phase 2 WS-A3: such a server must also declare its environment (tests below); declared here so that only the
+    // store is under test.
+    const declared = { RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: "db.example.internal" };
+    expect(errorOf(prod({ DATABASE_URL: PG, RATE_LIMIT_STORE: "database", ...declared }))).toBe("");
+    expect(errorOf(prod({ DATABASE_URL: ` ${PG.toUpperCase()}`, RATE_LIMIT_STORE: "Database", ...declared }))).toBe("");
   });
 
   it("local production-mode runs and the desktop app are not hosted: the store stays optional", () => {
@@ -249,5 +252,91 @@ describe("rate-limit store on hosted deployments (AUTH-03)", () => {
     const msg = errorOf(vercelProd({ RESTORA_DATABASE_ENVIRONMENT: "staging", RATE_LIMIT_STORE: "memory" }));
     expect(msg).toMatch(/RESTORA_DATABASE_ENVIRONMENT does not match/);
     expect(msg).toMatch(/RATE_LIMIT_STORE must be "database"/);
+  });
+});
+
+// Phase 2 WS-A3: a PostgreSQL production server with no hosting-platform variable (Antideploy, self-hosted) is
+// classified only by explicit declaration. Unknown is refused, never treated as development.
+describe("PostgreSQL production server without a platform variable: explicit, fail-closed environment (WS-A3)", () => {
+  const errorOf = (env: NodeJS.ProcessEnv) => {
+    try {
+      validateProductionEnv(env);
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const PROD_HOST = "ep-prod-123.ap-southeast-1.aws.neon.tech";
+  const PROD_URL = `postgresql://app:s3cret-pw@${PROD_HOST}/restora`;
+  const PROD_POOLED_URL = "postgresql://app:s3cret-pw@ep-prod-123-pooler.ap-southeast-1.aws.neon.tech/restora";
+  const STAGING_URL = "postgresql://app:s3cret-pw@ep-staging-456.ap-southeast-1.aws.neon.tech/restora";
+  const server = (over: Record<string, string | undefined> = {}) =>
+    prod({ DATABASE_URL: PROD_URL, RATE_LIMIT_STORE: "database", RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: PROD_HOST, ...over });
+  const staging = (over: Record<string, string | undefined> = {}) =>
+    server({ DATABASE_URL: STAGING_URL, RESTORA_DEPLOYMENT_ENVIRONMENT: "staging", RESTORA_DATABASE_ENVIRONMENT: "staging", ...over });
+
+  it("starts when production is declared consistently, and when staging is declared consistently", () => {
+    expect(errorOf(server())).toBe("");
+    expect(errorOf(server({ DATABASE_URL: PROD_POOLED_URL }))).toBe(""); // Neon pooled endpoint of the same database
+    expect(errorOf(staging())).toBe("");
+    expect(errorOf(server({ RESTORA_DEPLOYMENT_ENVIRONMENT: " Production ", RESTORA_DATABASE_ENVIRONMENT: "PRODUCTION" }))).toBe("");
+  });
+
+  it("refuses to start when the server's environment is not declared (unknown is never development)", () => {
+    for (const v of [undefined, "", "   "]) {
+      expect(errorOf(server({ RESTORA_DEPLOYMENT_ENVIRONMENT: v }))).toMatch(/RESTORA_DEPLOYMENT_ENVIRONMENT is required on a PostgreSQL production server with no hosting-platform variable/);
+    }
+  });
+
+  it("refuses any value other than production / staging, without echoing it", () => {
+    for (const v of ["development", "dev", "test", "prod", "local", PROD_URL]) {
+      const msg = errorOf(server({ RESTORA_DEPLOYMENT_ENVIRONMENT: v }));
+      expect(msg).toMatch(/RESTORA_DEPLOYMENT_ENVIRONMENT must be "production" or "staging"/);
+      expect(msg).not.toContain("s3cret-pw");
+      if (v !== "prod" && v !== "test") expect(msg).not.toContain(v); // "prod"/"test" occur inside fixed words of other messages
+    }
+  });
+
+  it("refuses when the database is not declared, or is declared for the other environment", () => {
+    expect(errorOf(server({ RESTORA_DATABASE_ENVIRONMENT: undefined }))).toMatch(/RESTORA_DATABASE_ENVIRONMENT is required on a PostgreSQL production server \(expected "production"/);
+    expect(errorOf(server({ RESTORA_DATABASE_ENVIRONMENT: "staging" }))).toMatch(/RESTORA_DATABASE_ENVIRONMENT does not match this declared production server deployment \(expected "production"\)/);
+    expect(errorOf(staging({ RESTORA_DATABASE_ENVIRONMENT: "production" }))).toMatch(/RESTORA_DATABASE_ENVIRONMENT does not match this declared staging server deployment \(expected "staging"\)/);
+  });
+
+  it("requires PRODUCTION_DATABASE_HOST, the only check against the URL itself", () => {
+    expect(errorOf(server({ PRODUCTION_DATABASE_HOST: undefined }))).toMatch(/PRODUCTION_DATABASE_HOST is required on a PostgreSQL production server/);
+    expect(errorOf(staging({ PRODUCTION_DATABASE_HOST: " " }))).toMatch(/PRODUCTION_DATABASE_HOST is required/);
+  });
+
+  it("a declared staging server refuses the production database, also through its pooled endpoint or DIRECT_DATABASE_URL", () => {
+    expect(errorOf(staging({ DATABASE_URL: PROD_URL }))).toMatch(/DATABASE_URL points at PRODUCTION_DATABASE_HOST on a declared staging server deployment/);
+    expect(errorOf(staging({ DATABASE_URL: PROD_POOLED_URL }))).toMatch(/DATABASE_URL points at PRODUCTION_DATABASE_HOST/);
+    expect(errorOf(staging({ DIRECT_DATABASE_URL: PROD_URL }))).toMatch(/DIRECT_DATABASE_URL points at PRODUCTION_DATABASE_HOST .*must never migrate the production database/);
+  });
+
+  it("a declared production server refuses a database that is not the production host", () => {
+    expect(errorOf(server({ DATABASE_URL: STAGING_URL }))).toMatch(/DATABASE_URL does not point at PRODUCTION_DATABASE_HOST/);
+    expect(errorOf(server({ DIRECT_DATABASE_URL: STAGING_URL }))).toMatch(/DIRECT_DATABASE_URL does not point at PRODUCTION_DATABASE_HOST/);
+  });
+
+  it("an explicit declaration that contradicts the platform is refused", () => {
+    const railwayStaging = prod({ RAILWAY_ENVIRONMENT_NAME: "staging", DATABASE_URL: STAGING_URL, RESTORA_DATABASE_ENVIRONMENT: "staging", RATE_LIMIT_STORE: "database" });
+    expect(errorOf(railwayStaging)).toBe(""); // unchanged: the platform states the environment
+    expect(errorOf({ ...railwayStaging, RESTORA_DEPLOYMENT_ENVIRONMENT: "staging" })).toBe("");
+    expect(errorOf({ ...railwayStaging, RESTORA_DEPLOYMENT_ENVIRONMENT: "production" })).toMatch(/RESTORA_DEPLOYMENT_ENVIRONMENT does not match this Railway staging deployment \(expected "staging"\)/);
+  });
+
+  it("every problem is reported at once, and no message contains a URL or password", () => {
+    const msg = errorOf(server({ RESTORA_DEPLOYMENT_ENVIRONMENT: undefined, PRODUCTION_DATABASE_HOST: undefined, RATE_LIMIT_STORE: "memory" }));
+    expect(msg).toMatch(/RESTORA_DEPLOYMENT_ENVIRONMENT is required/);
+    expect(msg).toMatch(/RATE_LIMIT_STORE must be "database"/);
+    expect(msg).not.toMatch(/postgres(ql)?:\/\/|s3cret-pw/);
+  });
+
+  it("the desktop app, development / test runs and SQLite production-mode runs are unaffected", () => {
+    expect(errorOf(prod())).toBe("");
+    expect(errorOf(prod({ AHAROS_DESKTOP: "1", DATABASE_URL: PROD_URL, RATE_LIMIT_STORE: "memory" }))).toBe("");
+    expect(() => validateProductionEnv({ NODE_ENV: "development", DATABASE_URL: PROD_URL })).not.toThrow();
+    expect(() => validateProductionEnv({ NODE_ENV: "test", DATABASE_URL: PROD_URL })).not.toThrow();
   });
 });

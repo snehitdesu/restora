@@ -111,6 +111,14 @@ with which name and e-mail, and types the password.
   erases that disk on every deploy and the app sleeps when idle, so an export must be downloaded soon after it is made;
   a later download can fail. Durable export storage (the bucket) is not implemented.
 - The app sleeps when idle: the first request after a quiet spell takes several seconds, including the migration check.
+- **Environment declaration (Phase 2 WS-A3, `phase2/engineering`, not yet deployed):** Antideploy sets no platform
+  variable, so the server must declare which environment it is. Set all three, or the container refuses to migrate
+  (`scripts/hosted-migrate.mjs`, before `migrate deploy`) and refuses to start (`src/server/config/env.ts`):
+  `RESTORA_DEPLOYMENT_ENVIRONMENT=production` (or `staging`), `RESTORA_DATABASE_ENVIRONMENT` equal to it, and
+  `PRODUCTION_DATABASE_HOST=<the production database's host name>` (a label, not a secret; Neon's `-pooler` host and
+  its direct host count as the same database). A staging server whose `DATABASE_URL` or `DIRECT_DATABASE_URL` points
+  at that host, or a production server whose URL points elsewhere, is refused. Rules:
+  `src/server/config/database-environment.mjs`. **Set these before deploying a build that contains WS-A3.**
 - **Rate-limit store (AUTH-03, from the 2026-11-16 working tree on):** a production server on PostgreSQL — Antideploy
   included, although it sets no platform variable — must set `RATE_LIMIT_STORE=database`; startup refuses any other
   value (`src/server/config/env.ts` `sharedRateLimitDeployment`). A store failure then answers 503 (fail closed).
