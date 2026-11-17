@@ -1,4 +1,26 @@
-# Session handoff — 2026-11-02 (updated after the F1 / F2 fixes)
+# Session handoff — 2026-11-17 (final-completion programme; stopped on usage limit)
+
+Nothing committed, pushed, merged or deployed. The 2026-11-02 handoff below is history.
+
+- **Phase 1** (`restora-next`, `phase1/qualification` @ `75a07a0`): full local SQLite regression **326 files, 3,830 passed,
+  0 failed, 13 skipped** (guest-journey included). F-10.1 test fix → the proposed 4th commit is now **9 files**. Docs updated (master §10.7).
+- **Phase 2** (this worktree, `phase2/engineering` @ `75a07a0`): P2-R21, P2-R20 fixed; P2-R18 reduced; OPS-K1 recall;
+  OPS-N1 readable ready-notification; reconciliation-filter test jsdom fix. Focused tests 13 files 220/0/2; ESLint 30 files clean.
+- **OPS-M1 (untested):** inventory/procurement errors named material ids → `src/server/services/displayNames.ts` + edits in
+  `procurement.ts`, `inventory.ts`, `stockOps.ts`, `wastage.ts`, `reorder.ts`; new `tests/domain/staff-facing-names.test.ts`. NOT RUN, not linted.
+- **Running at stop:** full Phase 2 regression in the disposable copy `C:\Users\ADMIN\.claude\jobs\0024855d\tmp\p2copy`
+  (taken before OPS-M1). Logs: `C:\Users\ADMIN\Documents\restora-qualification-evidence\2026-11-17\p2-g*.log`.
+- **Next:** (1) read `p2-g*.log`; (2) refresh the copy, run `staff-facing-names`, `inventory-procurement`, `purchasing-rules`,
+  `advanced-inventory`, `setup-recipes-stock`, `coders-cafe-menu-import` tests + ESLint on the OPS-M1 files; (3) HTTP test for the
+  recall route (kitchen 200; captain/cashier/store/accountant 403) via `tests/api/routeSupport.ts`; (4) fill "Session 3 checks"
+  in `docs/phase2/PHASE_2_IMPLEMENTATION_LOG.md` and write the other `docs/final/*` docs.
+- **Blocked (owner):** see `docs/final/RESTORA_FINAL_BLOCKER_REGISTER.md` R-1…R-9 (CI annotation B-10, tsc/build memory,
+  PostgreSQL/Docker/browser/packaged desktop, restored DB copy, hosting decisions, Zod, commit approvals, `npm ci`).
+- Verdicts unchanged: Phase 1 NOT COMPLETE (external blockers); Phase 2 IMPLEMENTED, NOT QUALIFIED; production BLOCKED BY EXTERNAL DEPENDENCIES.
+
+---
+
+# (history) Session handoff — 2026-11-02 (updated after the F1 / F2 fixes)
 
 **Gate:** `docs/handover/deployment-gate-2026-11-02.md` (sections 1–14). **Audit:** `docs/handover/coders-cafe-audit-2026-11-02.md`
 (data counts, acceptance numbers, findings F1–F6, feature matrix).
