@@ -19,6 +19,15 @@
 #
 # Every step is named for what it proves, so a red step says which area failed.
 # Nothing is reset or pushed: no `db push`, no `--force-reset`, no `|| true`.
+#
+# V6 release (C-1, C-5, C-6, C-7, C-8):
+#   - runs on main, every release/** branch and pull requests; release.yml calls this same workflow for a v* tag, so
+#     a release is built only by a fully green run of these jobs;
+#   - every action is pinned to a commit SHA (Dependabot proposes updates: .github/dependabot.yml);
+#   - the Windows job signs ONLY on a v* tag run (never a branch or pull request build), and writes
+#     build-provenance.json (commit, run, Node / npm, lockfile hash, runner image, electron-builder) next to the sums;
+#   - the DEF-01 guard (tests/desktop/portable-unpack.test.ts) runs before anything is packaged.
+# Nothing here deploys. Deployments are deploy-staging.yml / deploy-production.yml (manual, protected environments).
 name: ci
 
 # Pushes to main and every pull request run CI (a branch with a pull request would
@@ -26,8 +35,10 @@ name: ci
 # macOS runners are the expensive part). `workflow_dispatch` runs it on any branch by hand.
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
+  # release.yml runs this whole workflow for a v* tag and packages only if every job passed.
+  workflow_call:
   workflow_dispatch:
     inputs:
       scope:
@@ -58,8 +69,8 @@ jobs:
       # and `next build` fail without it (there is no .env in CI). Never a real database.
       DATABASE_URL: file:./ci-build.db
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       - name: Install dependencies
         run: npm ci
@@ -115,8 +126,8 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
       PG_BASE: postgresql://aharos:aharos@localhost:5432
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       - name: Install dependencies
         run: npm ci
@@ -199,7 +210,7 @@ jobs:
           node scripts/ops/backup-drill.mjs --source restora_upgrade_drill --dir "$RUNNER_TEMP/drill-backups" \
             | tee phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
           echo "drill_seconds=$(( $(date +%s) - start ))" | tee -a phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: phase1-evidence-pg${{ matrix.pg }}
@@ -216,8 +227,8 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
       DATABASE_URL: file:./ci-build.db
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       - name: Install dependencies
         run: npm ci
@@ -233,7 +244,7 @@ jobs:
         run: npm run e2e:acceptance
       - name: Keep the acceptance evidence (order, payment, KOT and invoice ids, every step's observations, screenshots)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: acceptance-evidence-coders-cafe
           path: e2e/.evidence-acceptance
@@ -241,7 +252,7 @@ jobs:
           if-no-files-found: ignore
       - name: Keep the report and traces when a spec fails
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: web-e2e-failure
           path: |
@@ -275,8 +286,8 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
       PG_BASE: postgresql://aharos:aharos@localhost:5432
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       - name: Install dependencies
         run: npm ci
@@ -295,7 +306,7 @@ jobs:
         run: npx playwright test
       - name: Keep the report and traces when a spec fails
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: web-e2e-postgres-failure
           path: |
@@ -311,13 +322,15 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       # Unsigned unless signing secrets are configured (docs/desktop-release.md); never committed.
       # CSC_* are exported ONLY when the secret is non-empty: electron-builder treats an empty
       # CSC_LINK as a certificate path (the checkout directory) and aborts with "not a file".
-      - name: "Signing: export code-signing certificate if configured"
+      # C-5: only a v* tag run (release.yml) may sign. Branch and pull request builds are always unsigned.
+      - name: "Signing: export code-signing certificate if configured (v* tag runs only)"
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -331,6 +344,8 @@ jobs:
           fi
       - name: Install dependencies
         run: npm ci
+      - name: "DEF-01 guard: portable exe extracts every launch into its own folder (C-8)"
+        run: npx vitest run tests/desktop/portable-unpack.test.ts tests/desktop/identity-freeze.test.ts
       - name: "Build: desktop payload (next standalone + secret scan)"
         run: npm run desktop:build
       # starter.spec drives the guest / staff browsers with Playwright's own Chromium (the app itself runs in Electron).
@@ -352,14 +367,19 @@ jobs:
           cd dist-desktop
           ls RESTORA-Setup-*.exe RESTORA-Portable-*.exe
           sha256sum RESTORA-Setup-*.exe RESTORA-Portable-*.exe | tee SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - name: "Provenance: commit, run, toolchain, lockfile and artifact hashes (C-7)"
+        shell: bash
+        run: node scripts/ci/build-provenance.mjs dist-desktop/SHA256SUMS.txt > dist-desktop/build-provenance.json && cat dist-desktop/build-provenance.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: restora-windows-x64
           path: |
             dist-desktop/RESTORA-Setup-*.exe
             dist-desktop/RESTORA-Portable-*.exe
             dist-desktop/SHA256SUMS.txt
-          retention-days: 14
+            dist-desktop/build-provenance.json
+          # C-2: a tag run keeps its artifacts for the maximum (the draft GitHub Release keeps them for good).
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 14 }}
           if-no-files-found: error
 
   desktop-macos:
@@ -380,8 +400,8 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
       # Unsigned (ad-hoc) unless a Developer ID certificate is configured (docs/desktop-release.md);
       # never committed. CSC_* are exported ONLY when the secret is non-empty: an empty CSC_LINK
@@ -414,7 +434,7 @@ jobs:
         run: npm run desktop:verify
       - name: "Package: DMG"
         run: npx electron-builder --mac --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: restora-mac-${{ matrix.arch }}
           path: dist-desktop/*.dmg

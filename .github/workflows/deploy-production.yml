@@ -1,0 +1,124 @@
+# Production deploy (V6 release C-3 / C-4 / Phase J). MANUAL ONLY: there is no push, tag or schedule trigger, so a
+# normal branch push can never deploy. The deploy job runs in the GitHub environment `production`, which the owner
+# configures with required reviewers (two owners), "prevent self-review", and deployment refs limited to v* tags;
+# ANTIDEPLOY_TOKEN is a secret of that environment only, and ANTIDEPLOY_APPLICATION_ID / PRODUCTION_URL are its
+# variables. Nothing runs until a reviewer approves.
+#
+# Order (each step stops the run on failure):
+#   1. the tag exists, its GitHub Release is PUBLISHED (a person reviewed the draft from release.yml), the typed
+#      confirmation names this tag;
+#   2. (approval) the production variables are all set on Antideploy (names only), and the live deployment id is
+#      recorded as the rollback target;
+#   3. the upload is built from the tag's commit (build-upload.mjs: allow-list, café-data and secret scan, manifest);
+#   4. upload and watch. Antideploy's own migration step runs `prisma migrate deploy` through the hosted
+#      prisma.config.ts, which refuses before any connection unless the server / database environment guard and the
+#      production migration gate (RESTORA_MIGRATION_TARGET + RESTORA_PRE_MIGRATION_BACKUP) pass. A failed build or
+#      migration never goes live: the previous version keeps serving;
+#   5. health / readiness (database up, migrations ok) and the read-only smoke test, from outside.
+# Rollback: docs/release-qualification/v6/16_ROLLBACK_AND_DISASTER_RECOVERY.md (forward-fix only once anyone has signed
+# in on the new version, AUTH-06). This workflow never rolls back by itself.
+name: deploy-production
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to deploy, e.g. v1.0.0-rc.7 (its GitHub Release must be published)"
+        required: true
+        type: string
+      confirm:
+        description: 'Type exactly: deploy <tag> to production'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag, published release and confirmation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - name: Confirmation names this tag
+        env:
+          TAG: ${{ inputs.tag }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "not a release tag"; exit 1 ;; esac
+          test "$CONFIRM" = "deploy $TAG to production" || { echo "confirmation text does not match"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - id: tag
+        name: Tag commit and package version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          test "$TAG" = "v$(node -p "require('./package.json').version")" || { echo "tag and package.json version differ"; exit 1; }
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: The tag's GitHub Release is published (not a draft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          test "$draft" = "false" || { echo "release $TAG is missing or still a draft"; exit 1; }
+
+  deploy:
+    name: Deploy ${{ inputs.tag }} to production (approval required)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: "Preflight: required production variables are set (names only)"
+        env:
+          ANTIDEPLOY_TOKEN: ${{ secrets.ANTIDEPLOY_TOKEN }}
+        run: node deploy/antideploy/deploy.mjs preflight --app "${{ vars.ANTIDEPLOY_APPLICATION_ID }}"
+      - name: "Rollback target: the live deployment before this one"
+        env:
+          ANTIDEPLOY_TOKEN: ${{ secrets.ANTIDEPLOY_TOKEN }}
+        run: |
+          id="$(node deploy/antideploy/deploy.mjs live --app "${{ vars.ANTIDEPLOY_APPLICATION_ID }}")"
+          echo "rollback target: $id" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: "Build the upload from the tag commit (allow-list, café-data and secret scan, manifest)"
+        run: node deploy/antideploy/build-upload.mjs --out "$RUNNER_TEMP/upload" --ref "${{ needs.verify.outputs.commit }}"
+      - name: "Upload and watch (the platform migrate step runs the guard and the migration gate first)"
+        env:
+          ANTIDEPLOY_TOKEN: ${{ secrets.ANTIDEPLOY_TOKEN }}
+        run: node deploy/antideploy/deploy.mjs deploy --app "${{ vars.ANTIDEPLOY_APPLICATION_ID }}" --archive "$RUNNER_TEMP/upload/restora-upload.tgz"
+      - name: "Verify from outside: readiness (database up, migrations ok)"
+        env:
+          URL: ${{ vars.PRODUCTION_URL }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            body="$(curl -fsS --max-time 20 "$URL/api/health/ready" || true)"
+            if echo "$body" | grep -q '"database":"up"' && echo "$body" | grep -q '"migrations":"ok"'; then echo "ready"; exit 0; fi
+            sleep 20
+          done
+          echo "readiness not confirmed"; exit 1
+      - name: "Verify from outside: read-only smoke test"
+        run: node deploy/railway/smoke.mjs "${{ vars.PRODUCTION_URL }}"
+      - name: Keep the upload manifest (what was deployed)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: production-upload-manifest-${{ inputs.tag }}
+          path: ${{ runner.temp }}/upload/upload-manifest.json
+          retention-days: 90
+          if-no-files-found: warn
