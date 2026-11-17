@@ -53,11 +53,13 @@ export function resolveDesktopMode(config: { mode?: unknown; cloudOrigin?: unkno
 }
 
 /**
- * Ask "local or cloud?" before anything is created: only on a brand-new install (config.json was just created) that has
- * no restaurant database yet. An existing install, or one whose database already exists, is never asked again here.
+ * Ask "local or cloud?" before anything is created: whenever no mode has been chosen yet and there is no restaurant
+ * database. config.json is written before the question, so a first run closed, killed or crashed on the mode page leaves
+ * a config without a mode; the next start asks again instead of silently becoming a local restaurant. An install with a
+ * restaurant database (every install made before Cloud Mode has one and no mode: it stays local) is never asked here.
  */
-export function needsModeChoice(configCreated: boolean, databaseExists: boolean): boolean {
-  return configCreated && !databaseExists;
+export function needsModeChoice(config: { mode?: unknown }, databaseExists: boolean): boolean {
+  return config.mode === undefined && !databaseExists;
 }
 
 export type ModeChoice = { mode: "local" } | { mode: "cloud"; origin: string };

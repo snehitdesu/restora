@@ -33,6 +33,7 @@ import { PrismaClient } from "@prisma/client";
 import { getCurrentFuseWire, FuseV1Options } from "@electron/fuses";
 import { applyMigrations, inspectMigrations, loadMigrations } from "../runtime/migrator";
 import { sqliteUrl } from "../runtime/backup";
+import { loadOrCreateConfig, saveConfig, type DesktopConfig, type SecretCodec } from "../main/config";
 
 // @electron/fuses (via electron-builder) does not export its FuseState enum: a fuse byte is ASCII '0' / '1'.
 enum FuseState {
@@ -252,14 +253,38 @@ async function verifyUpgrade() {
 }
 
 // ---------------- 2b. first run: setup wizard ----------------
+/**
+ * A brand-new install first shows the Local/Cloud mode page (mode.html), which this script cannot click: the packaged
+ * exe's debugging fuses are off. That page is driven for real by desktop/e2e/desktop.spec.ts. Here the choice it would
+ * write ({ mode: "local" } in config.json) is written beforehand, through the app's own config module, into a disposable
+ * data folder; the real binary then skips the mode page and must migrate an empty database and open the setup wizard.
+ */
 async function verifyFirstRun() {
   const dataDir = path.join(work, "first-run");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const configFile = path.join(dataDir, "config.json");
+  // Test only: no OS key store, so the disposable secret is stored as { enc: "plain" } (the app reads it as such).
+  const plaintextCodec: SecretCodec = {
+    available: false,
+    encrypt: () => {
+      throw new Error("test codec: no encryption");
+    },
+    decrypt: () => {
+      throw new Error("test codec: no decryption");
+    },
+  };
+  const { config } = loadOrCreateConfig(configFile, plaintextCodec);
+  saveConfig(configFile, { ...config, mode: "local" });
   const app = launch(dataDir);
   try {
     await waitFor("database ready", () => /Database ready \(journal=wal, initialized=false\)/.test(readLog(dataDir)) || undefined, 90_000);
-    await sleep(8_000); // the setup wizard (file:// page in app.asar) opens now
+    // Positive signal (desktop/main/main.ts, setup:defaults): setup.html loaded from app.asar, setup.js ran, and the
+    // main process accepted the page as the setup window's sender. Same 8 s budget the fixed wait used to have.
+    const wizard = await waitFor("setup wizard loaded", () => /Setup wizard loaded \(setup\.html, bridge ready\)/.test(readLog(dataDir)) || undefined, 8_000).catch(() => false);
     const pages = pagesLoaded(app, dataDir);
-    check("first run: empty database migrated, setup wizard page loads", pages.ok && app.exitCode === null, pages.detail);
+    const kept = JSON.parse(fs.readFileSync(configFile, "utf8")) as { installId?: string; mode?: string };
+    const configAccepted = kept.installId === config.installId && kept.mode === "local" && !fs.readdirSync(dataDir).some((f) => f.startsWith("config.json.corrupt-") || f.startsWith("config.json.unreadable-"));
+    check("first run (local mode chosen): empty database migrated, setup wizard page loads", wizard === true && pages.ok && configAccepted && app.exitCode === null, `setup wizard loaded=${wizard === true}; ${pages.detail}; prepared local-mode config kept=${configAccepted}`);
   } finally {
     killTree(app);
     await exitWithin(app, 10_000);
@@ -277,6 +302,14 @@ async function verifyEarlyCrash() {
     killTree(app);
     await exitWithin(app, 10_000);
   }
+  // The first launch was killed on the Local/Cloud page, so its config.json has no mode and the next start would ask
+  // again (desktop/main/cloudMode.ts needsModeChoice), which this script cannot click. Record the choice the page would
+  // write, keeping everything the killed launch wrote, above all its secret: that secret is what this check is about.
+  const configFile = path.join(dataDir, "config.json");
+  const written = JSON.parse(fs.readFileSync(configFile, "utf8")) as DesktopConfig;
+  saveConfig(configFile, { ...written, mode: "local" });
+  const prepared = JSON.parse(fs.readFileSync(configFile, "utf8")) as DesktopConfig;
+  if (prepared.secret.enc !== written.secret.enc || prepared.secret.value !== written.secret.value || prepared.installId !== written.installId) throw new Error("early-crash: preparing the local-mode config changed the first launch's secret");
   // Windows keeps Electron's safeStorage key in "Local State", written lazily, so a power cut can lose it (the app must
   // then re-issue the secret). macOS keeps it in the Keychain, written before anything is encrypted, so there the
   // secret must simply survive.

@@ -202,6 +202,8 @@ function runSetupWizard(tool: DbTool): Promise<void> {
     };
     ipcMain.handle("setup:defaults", (e) => {
       fromSetup(e);
+      // setup.js asks for its defaults as soon as it runs: the page loaded, its script ran and the bridge answered.
+      log.info("Setup wizard loaded (setup.html, bridge ready)");
       return { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata", currency: "INR", version: app.getVersion() };
     });
     let creating = false;
@@ -445,8 +447,8 @@ async function boot() {
   const loaded = loadOrCreateConfig(paths.config, codec);
   config = loaded.config;
 
-  // V6 increment 16: a brand-new install chooses local or cloud before anything is created.
-  if (needsModeChoice(loaded.created, fs.existsSync(paths.dbFile))) {
+  // V6 increment 16: a brand-new install chooses local or cloud before anything is created (again after an interrupted choice).
+  if (needsModeChoice(config, fs.existsSync(paths.dbFile))) {
     try {
       await runModeChoice(true);
     } catch (e) {

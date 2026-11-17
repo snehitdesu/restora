@@ -28,6 +28,31 @@ schedule or print agent run, and **no privileged preload** is loaded for the rem
 stay local-mode only). Navigation outside the origin is refused (the existing `isAppUrl` / `isAllowedRendererRequest`
 take the origin as a parameter).
 
+**First-run mode selection** (`needsModeChoice` in `desktop/main/cloudMode.ts`, called from `boot()` in
+`desktop/main/main.ts`):
+
+- **No mode chosen and no restaurant database → mode selection is required.** The Local/Cloud page (`static/mode.html`)
+  opens before any secret check, port, database, migration, server, backup schedule or print agent. `config.json` is
+  written before the question, so whether the install is brand-new is decided by `config.mode` being absent, not by
+  whether `config.json` was just created.
+- **Closing or interrupting mode selection → the user must choose again.** Closing the mode page exits the app
+  (`Mode choice closed before completion; exiting`) with no mode saved and no database created; a first run killed or
+  crashed on that page leaves the same state. The next start shows the mode page again; it never silently becomes a
+  local restaurant.
+- **Existing installations with a database keep backward-compatible local behavior.** Every install made before Cloud
+  Mode has a restaurant database and no `mode`: it is never asked, and `resolveDesktopMode` treats the missing mode as
+  `local`. An install that has already chosen a mode is never asked at start-up either.
+- **Cloud mode creates no local database.** Choosing cloud saves `mode: "cloud"` and `cloudOrigin` only; `boot()`
+  returns before the secret, DB tool, migrations or server run, so no database file and no `DATABASE_URL` exist (DC-02).
+  Choosing local saves `mode: "local"`; the empty database is then created and migrated and the setup wizard opens.
+
+Tests (2026-11-17; results not yet recorded): `tests/desktop/cloud-mode.test.ts` (policy),
+`desktop/e2e/mode-choice.spec.ts` (close, kill and re-ask on the real app; local choice creates the database and opens
+setup; a chosen mode with a database is not asked again),
+`desktop/e2e/cloud.spec.ts` (cloud mode, no database). The packaged-exe check (`desktop/scripts/verify-package.ts`)
+cannot click the mode page, so it pre-writes `mode: "local"` through the app's config module before its first-run and
+early-crash launches.
+
 **Security model.**
 
 - Session: the hosted session cookie (HttpOnly, Secure, SameSite) lives in the app's own persistent partition; logout
