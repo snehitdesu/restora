@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { REAUTH_SCOPES, isReauthScope } from "@/constants/auth";
+import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import { ApiError, request, setReauthPrompt, type ReauthOutcome } from "@/lib/api/client";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -122,7 +123,7 @@ export function ReauthProvider({ children }: { children: React.ReactNode }) {
           {!sessionEnded && (
             <label className="flex flex-col gap-1 text-sm">
               <span className="font-medium text-ink-700">Current password</span>
-              <Input type="password" name="current-password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={busy} data-autofocus required maxLength={200} aria-label="Current password" />
+              <Input type="password" name="current-password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={busy} data-autofocus required maxLength={PASSWORD_INPUT_MAX_CHARS} aria-label="Current password" />
             </label>
           )}
         </form>

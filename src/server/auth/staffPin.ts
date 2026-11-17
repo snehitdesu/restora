@@ -31,6 +31,7 @@
 import { randomBytes } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import bcrypt from "bcryptjs";
 import { PIN_APPROVAL_TTL_SECONDS, PIN_DISABLE_AFTER_FAILURES, PIN_LOCK_AFTER_FAILURES, PIN_LOCK_MINUTES, PIN_MAX_LENGTH, PIN_MIN_LENGTH, TERMINAL_TTL_DAYS, isPinApprovalScope, type PinApprovalScope } from "@/constants/auth";
 import type { Role } from "@/constants/enums";
@@ -189,7 +190,7 @@ export async function listPinProfiles(db: PrismaClient, terminal: ResolvedTermin
 // ---------------------------------------------------------------------------------------------------------------
 // Setting, resetting and revoking PINs
 
-const setOwnSchema = z.object({ pin: z.string(), password: z.string().min(1).max(200) }).strict();
+const setOwnSchema = z.object({ pin: z.string(), password: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS) }).strict();
 
 /** A person sets (or changes) their own PIN; the account password confirms it is them. */
 export async function setOwnPin(db: PrismaClient, current: { userId: string; organizationId: string }, input: z.input<typeof setOwnSchema>, meta: Meta = {}): Promise<{ set: true }> {

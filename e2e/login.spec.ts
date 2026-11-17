@@ -22,6 +22,12 @@ test.describe("authentication", () => {
     const cookies = await page.context().cookies();
     const session = cookies.find((c) => c.name === "aharos_session");
     expect(session?.httpOnly).toBe(true);
+    // A-04 in a real browser: what Chromium stored, not what a route test saw. The E2E server is the production build
+    // (NODE_ENV=production), which sets Secure; Chromium keeps Secure cookies on http://localhost. The https edge itself
+    // is checked on staging (S20).
+    expect(session?.sameSite).toBe("Lax");
+    expect(session?.secure).toBe(true);
+    expect(session?.path).toBe("/");
     expect(html).not.toContain(session!.value);
     expect(await page.evaluate(() => document.cookie)).not.toContain("aharos_session");
 

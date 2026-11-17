@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import { can } from "@/server/auth/rbac";
 import { buildAccessContext } from "@/server/auth/context";
 import { writeAudit } from "@/server/audit/log";
@@ -39,7 +40,7 @@ export const completePairingSchema = z.object({
 });
 export const enrollSchema = z.object({
   email: z.string().trim().email().max(200),
-  password: z.string().min(1).max(200),
+  password: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS),
   outletCode: z.string().trim().max(40).optional(),
   deviceName: z.string().trim().max(80).optional(),
   installId: z.string().trim().min(8).max(80).optional(),

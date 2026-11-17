@@ -10,6 +10,7 @@ import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { applyTimingHeaders, logSlowRequest, newRequestId } from "@/server/observability/timing";
 import { log, withRequestContext } from "@/server/observability/log";
 import { recordAuthFailure } from "@/server/observability/alerts";
+import { inc } from "@/server/observability/metrics";
 
 export const runtime = "nodejs";
 
@@ -44,10 +45,13 @@ async function login(req: NextRequest, requestId: string) {
     return res;
   } catch (e) {
     const res = fail(e);
-    // Wrong credentials / inactive account / throttled: counted for the brute-force alert (no email or password logged).
-    if (res.status === 401 || res.status === 429) {
-      recordAuthFailure();
-      log.warn("sign-in failed", { event: "auth_failure", status: res.status, ip: clientIp(req) });
+    // Refused sign-ins feed the brute-force alert (no email or password logged). A 401 was already classified and
+    // audited by loginWithPassword (AUTH-04: reason, subject reference, LOGIN_FAILED row for a real account). A 429 never
+    // reached it — the attempt is logged here, without an audit row (an attacker must not be able to fill the database).
+    if (res.status === 401 || res.status === 429) recordAuthFailure();
+    if (res.status === 429) {
+      inc("restora_sign_in_failures_total", { reason: "rate_limited" });
+      log.warn("sign-in throttled", { event: "auth_failure", reason: "rate_limited", status: 429, ip: clientIp(req) });
     }
     const durationMs = performance.now() - started;
     applyTimingHeaders(res.headers, requestId, durationMs);

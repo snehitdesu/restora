@@ -3,10 +3,11 @@
 # are never generated or used concurrently in the same node_modules.
 #
 #   sqlite   — dev/test/desktop engine: migrations, drift, typecheck, lint, tests, web build
-#   postgres — the production path: fresh database → `npm run db:pg:deploy`
-#              (prisma migrate deploy) → migrate status → drift → full suite
+#   postgres — the production path, on PostgreSQL 16 AND 17: fresh database →
+#              `npm run db:pg:deploy` (prisma migrate deploy) → migrate status → drift → full suite
 #   desktop  — Windows: desktop build, desktop E2E (unpacked), packaged-app
-#              verification (fuses, upgrade, launch attacks, asar integrity)
+#              verification (fuses, upgrade, launch attacks, asar integrity), then the
+#              NSIS installer + portable exe from that verified build, SHA-256 sums, artifact
 #   desktop-macos — the same on macOS, once per arch (Apple Silicon + Intel
 #              runners), plus the RESTORA.app + DMG for that arch
 #   web-e2e  — the web release gate: every browser spec (e2e/*.spec.ts) against the
@@ -86,12 +87,18 @@ jobs:
         run: npm run build
 
   postgres:
-    name: PostgreSQL 16 (production path)
+    # 16 = the CI / staging baseline; 17 = the hosted (Antideploy) server major (17.12 reported, 2026-11-16).
+    # Each version gets its own runner and fresh databases; one failing never cancels the other.
+    name: PostgreSQL ${{ matrix.pg }} (production path)
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["16", "17"]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg }}
         env:
           POSTGRES_USER: aharos
           POSTGRES_PASSWORD: aharos
@@ -158,6 +165,47 @@ jobs:
         env:
           TEST_DATABASE_URL: ${{ env.PG_BASE }}/aharos_test?connection_limit=10
         run: npx vitest run
+      # Phase 1 B-08 / B-04 synthetic evidence. They run even if a test step failed. The rehearsal creates the disposable
+      # `restora_upgrade_drill`; the backup drill then uses that same database as its source (read its result together
+      # with the rehearsal's). They do NOT replace the rehearsal on a restored production copy.
+      - name: "PostgreSQL client tools ${{ matrix.pg }} (pg_dump must match the server major)"
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-${{ matrix.pg }}
+          /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_dump --version
+      - name: "Upgrade rehearsal: production state (33 migrations) + synthetic rows → pending migrations → integrity"
+        if: ${{ !cancelled() }}
+        env:
+          PG_BIN_DIR: /usr/lib/postgresql/${{ matrix.pg }}/bin
+        run: |
+          mkdir -p phase1-evidence
+          docker exec ${{ job.services.postgres.id }} createdb -U aharos restora_upgrade_drill
+          DATABASE_URL=$PG_BASE/restora_upgrade_drill node scripts/ops/pg-upgrade-rehearsal.mjs \
+            --from 20261112100000_password_recovery --json phase1-evidence/upgrade-rehearsal-pg${{ matrix.pg }}.json
+      - name: "Backup / restore drill: encrypted backup, verify-restore, tamper + wrong-key refusal, destroy, restore, fingerprint"
+        if: ${{ !cancelled() }}
+        env:
+          PG_BIN_DIR: /usr/lib/postgresql/${{ matrix.pg }}/bin
+          DRILL_ADMIN_URL: ${{ env.PG_BASE }}/aharos_ci
+        # Explicit bash = -eo pipefail, so a failed drill is not hidden by `tee`.
+        shell: bash
+        run: |
+          mkdir -p phase1-evidence
+          # Ephemeral key for synthetic CI data only: generated per run, never stored or printed.
+          export BACKUP_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          start=$(date +%s)
+          node scripts/ops/backup-drill.mjs --source restora_upgrade_drill --dir "$RUNNER_TEMP/drill-backups" \
+            | tee phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
+          echo "drill_seconds=$(( $(date +%s) - start ))" | tee -a phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: phase1-evidence-pg${{ matrix.pg }}
+          path: phase1-evidence/
+          if-no-files-found: warn
+          retention-days: 30
 
   web-e2e:
     name: Web E2E (real browser, production build, SQLite) + investor acceptance
@@ -294,6 +342,25 @@ jobs:
         run: npx electron-builder --dir --publish never
       - name: "Packaged app: fuses, upgrade from previous release, launch attacks, asar integrity"
         run: npm run desktop:verify
+      # The installer is built FROM the folder verified above (--prepackaged), so it ships exactly those bytes
+      # (flipped fuses, embedded asar hash); electron-builder does not repackage the app for it.
+      - name: "Package: NSIS installer + portable exe from the verified build (never published)"
+        run: npx electron-builder --win --prepackaged dist-desktop/win-unpacked --publish never
+      - name: "Package integrity: SHA-256 of the release artifacts"
+        shell: bash
+        run: |
+          cd dist-desktop
+          ls RESTORA-Setup-*.exe RESTORA-Portable-*.exe
+          sha256sum RESTORA-Setup-*.exe RESTORA-Portable-*.exe | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restora-windows-x64
+          path: |
+            dist-desktop/RESTORA-Setup-*.exe
+            dist-desktop/RESTORA-Portable-*.exe
+            dist-desktop/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   desktop-macos:
     name: Desktop (macOS ${{ matrix.arch }}) build, E2E, packaged-app verification and DMG

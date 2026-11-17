@@ -7,6 +7,7 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { PATH_HEADER, SESSION_COOKIE } from "@/constants/auth";
+import { desktopHostAllowed } from "@/server/api/originPolicy";
 
 // Paths that require a session. Auth + webhook endpoints are intentionally open;
 // /api/qr is the anonymous guest-ordering API (table token / order key checked by its services).
@@ -32,6 +33,12 @@ const BEARER = /^Bearer\s+\S+$/i;
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  // AUTH-05: RESTORA Desktop serves only its loopback names. A DNS-rebinding page (attacker.example -> 127.0.0.1) is
+  // refused here for every page and API route — before any redirect is built from the request URL — and again in
+  // assertSameOrigin for state-changing API calls (originPolicy.ts). Hosted deployments: no-op.
+  if (!desktopHostAllowed(req.headers.get("host"))) {
+    return new NextResponse("Misdirected request", { status: 421, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  }
   const hasSession = Boolean(req.cookies.get(SESSION_COOKIE)?.value);
 
   if (pathname.startsWith("/api/")) {
@@ -67,5 +74,8 @@ export const config = {
     "/reservations/:path*", "/tables/:path*", "/menu/:path*", "/recipes/:path*", "/inventory/:path*", "/procurement/:path*", "/master/:path*", "/customers/:path*",
     "/staff/:path*", "/finance/:path*", "/analytics/:path*", "/reports/:path*", "/exports/:path*", "/anomalies/:path*", "/notifications/:path*", "/settings/:path*", "/audit/:path*",
     "/account/:path*", "/setup/:path*",
+    // AUTH-05: every other page too (sign-in, recovery, guest and public pages), so the desktop Host check covers the
+    // whole local server. Build output and static files are excluded; the handler is a no-op for them on hosted.
+    "/((?!_next/static|_next/image|favicon.ico).*)",
   ],
 };

@@ -6,11 +6,13 @@
  *    and single-instance deployments.
  *  - DatabaseRateLimitStore (rateLimitDb.ts): the counters live in the application
  *    database, so several instances share them. REQUIRED when more than one
- *    instance serves the same restaurant. Any other value fails loudly instead of
- *    silently degrading to per-process limits.
+ *    instance serves the same restaurant, and mandatory on hosted production
+ *    (config/env.ts, AUTH-03). On a hosted deployment a database failure fails
+ *    closed (503, RateLimitStoreUnavailableError) instead of counting per process.
+ *    Any other value fails loudly instead of silently degrading to per-process limits.
  *
- * Keys are `policy:sha256(subject)` (rateLimitKey), so no store — the database
- * one included — ever holds the email address or IP it counts.
+ * Keys are `policy:HMAC-SHA256(AUTH_SECRET-derived key, subject)` (rateLimitKey), so no store — the database
+ * one included — ever holds the email address or IP it counts, nor a hash reversible from a list of them.
  *
  * Env: RATE_LIMIT_DISABLED=true turns limiting off (e.g. load tests);
  *      RATE_LIMIT_STORE=memory|database.
@@ -23,10 +25,11 @@
  * client pick a fresh "IP" per request, defeating the per-IP login limit and
  * flooding the store. Login is ALSO limited per email.
  */
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { DatabaseRateLimitStore } from "@/server/api/rateLimitDb";
 import { MemoryRateLimitStore, type RateLimitStore } from "@/server/api/rateLimitStore";
+import { trustedProxyHops } from "@/server/api/originPolicy";
 
 export class RateLimitError extends Error {
   status = 429;
@@ -38,7 +41,7 @@ export class RateLimitError extends Error {
   }
 }
 
-export { MemoryRateLimitStore, type RateLimitStore } from "@/server/api/rateLimitStore";
+export { MemoryRateLimitStore, RateLimitStoreUnavailableError, type RateLimitStore } from "@/server/api/rateLimitStore";
 
 let store: RateLimitStore | null = null;
 export function getRateLimitStore(): RateLimitStore {
@@ -52,6 +55,11 @@ export function getRateLimitStore(): RateLimitStore {
 /** Tests only: forget the chosen store so the next call reads RATE_LIMIT_STORE again. */
 export function resetRateLimitStoreForTests(): void {
   store = null;
+}
+
+/** Tests only: use this store (e.g. a DatabaseRateLimitStore over an unreachable database) until the next reset. */
+export function setRateLimitStoreForTests(s: RateLimitStore): void {
+  store = s;
 }
 
 export type RatePolicy = { name: string; limit: number; windowMs: number };
@@ -108,10 +116,8 @@ export const RATE_POLICIES = {
   guestUnsubscribePerIp: { name: "guest-unsub-ip", limit: 30, windowMs: 10 * 60_000 },
 } satisfies Record<string, RatePolicy>;
 
-export function trustedProxyHops(): number {
-  const n = Number(process.env.TRUSTED_PROXY_HOPS ?? 1);
-  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 1;
-}
+// One definition shared with the forwarded-host rule (originPolicy.ts), so client-address and host trust cannot diverge.
+export { trustedProxyHops };
 
 export function clientIp(req: NextRequest | Request, hops = trustedProxyHops()): string {
   const chain = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -121,9 +127,20 @@ export function clientIp(req: NextRequest | Request, hops = trustedProxyHops()):
   return (ip || "unknown").slice(0, 64);
 }
 
-/** The store key for one subject (email, IP, user, table) under a policy: the subject is hashed. */
+/**
+ * The store key for one subject (email, IP, user, table) under a policy: `policy:HMAC-SHA256(secret, policy|subject)`.
+ *
+ * Keyed, not a plain sha256: an IPv4 address is recoverable from its sha256 by enumerating 2^32 addresses and an
+ * email by hashing a list of addresses, so the shared database store (RATE_LIMIT_STORE=database) would otherwise
+ * reveal who tried to sign in and from where to anyone able to read that table. Every instance of one deployment
+ * shares AUTH_SECRET, so they still count a subject together. Rotating AUTH_SECRET (or upgrading from the unkeyed
+ * scheme) starts fresh counters once: the windows are minutes long and the rows hold nothing else.
+ * Without AUTH_SECRET (development / tests only — production refuses to start without it) a fixed label is used.
+ */
 export function rateLimitKey(policy: Pick<RatePolicy, "name">, subject: string): string {
-  return `${policy.name}:${createHash("sha256").update(subject).digest("hex")}`;
+  const secret = process.env.AUTH_SECRET || "restora-rate-limit-dev";
+  const digest = createHmac("sha256", `restora-rate-limit-v1:${secret}`).update(`${policy.name}\u0000${subject}`).digest("hex");
+  return `${policy.name}:${digest}`;
 }
 
 /** Count a hit and throw RateLimitError (429 + Retry-After) when over the limit. */

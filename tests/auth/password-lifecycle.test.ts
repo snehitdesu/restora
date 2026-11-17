@@ -71,15 +71,19 @@ afterEach(() => setPasswordLinkDelivery(null));
 afterAll(async () => { await prisma.$disconnect(); });
 
 describe("password policy", () => {
-  it("enforces length, character mix, bcrypt's 72-byte limit and obvious choices", () => {
+  it("enforces length, character mix, the 256-byte limit (no bcrypt 72-byte ceiling since AUTH-06) and obvious choices", () => {
     expect(passwordProblems(GOOD)).toEqual([]);
     expect(passwordProblems("Short1!")[0]).toMatch(String(PASSWORD_MIN_LENGTH));
     expect(passwordProblems("onlyletterslong").length).toBeGreaterThan(0);
     expect(passwordProblems("1234567890").length).toBeGreaterThan(0);
     expect(passwordProblems("aaaaaaaaaaaa").length).toBeGreaterThan(0);
     expect(passwordProblems("password123")).toContain("This password is too common");
-    expect(passwordProblems(`A1${"x".repeat(80)}`).some((p) => p.includes("72"))).toBe(true);
-    expect(passwordProblems("é".repeat(37) + "1").some((p) => p.includes("72"))).toBe(true); // 75 bytes
+    // A long passphrase beyond bcrypt's old 72 bytes is now accepted (scrypt hashes the whole input) ...
+    expect(passwordProblems(`A1${"x".repeat(80)}`)).toEqual([]);
+    expect(passwordProblems("A" + "é".repeat(37) + "1")).toEqual([]); // 76 bytes
+    // ... up to 256 UTF-8 bytes, counted in bytes (a multibyte character costs what it encodes to).
+    expect(passwordProblems(`A1${"x".repeat(255)}`).some((p) => p.includes("256"))).toBe(true);
+    expect(passwordProblems("é".repeat(128) + "1").some((p) => p.includes("256"))).toBe(true); // 257 bytes, 129 characters
     expect(passwordProblems(" Leading1space")).toContain("Do not start or end with a space");
     expect(passwordProblems("ravi.kumar2024!", { email: "ravi.kumar@x.test" })).toContain("Do not use your email address");
     expect(passwordProblems("SunitaSharma#1", { name: "Sunita Sharma" })).toContain("Do not use your name");
@@ -107,7 +111,8 @@ describe("staff setup link", () => {
 
     // The raw token never reaches the audit log.
     const audits = await prisma.auditLog.findMany({ where: { entityId: created.id } });
-    expect(audits.map((a) => a.action).sort()).toEqual(["CREATE", "PASSWORD_LINK"]);
+    // LOGIN_FAILED: the refused sign-in just above, audited since AUTH-04 (reason only — no password, no token).
+    expect(audits.map((a) => a.action).sort()).toEqual(["CREATE", "LOGIN_FAILED", "PASSWORD_LINK"]);
     for (const a of audits) expect(`${a.before}${a.after}`).not.toContain(created.setup.token);
   });
 

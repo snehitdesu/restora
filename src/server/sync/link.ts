@@ -10,6 +10,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { type AccessContext, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
@@ -22,7 +23,7 @@ export const connectSchema = z
   .object({
     baseUrl: z.string().trim().min(1).max(300),
     email: z.string().trim().email().max(200).optional(),
-    password: z.string().min(1).max(200).optional(),
+    password: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS).optional(),
     pairingCode: z.string().trim().min(8).max(20).optional(),
     cloudOutletCode: z.string().trim().max(40).optional(),
     localOutletCode: z.string().trim().max(40).optional(),

@@ -95,6 +95,22 @@ export function hostedDeployment(env: NodeJS.ProcessEnv = process.env): HostedDe
 }
 
 /**
+ * AUTH-03: where sign-in, recovery and the other limits must be shared by every instance (RATE_LIMIT_STORE=database)
+ * and a store failure must fail closed (503) instead of counting per process.
+ *  - every hosted platform hostedDeployment() recognises (Vercel / Railway, production and staging);
+ *  - ANY other production server on PostgreSQL. Antideploy and self-hosted servers set no platform variable, so
+ *    hostedDeployment() is null there; before 2026-11-16 that silently exempted them from the gate. A PostgreSQL
+ *    server can always be scaled out or restarted (each restart would reset per-process counters).
+ * null for the desktop app (AHAROS_DESKTOP=1: one loopback process) and SQLite / non-production runs.
+ */
+export function sharedRateLimitDeployment(env: NodeJS.ProcessEnv = process.env): { tier: "production" | "staging"; label: string } | null {
+  const hosted = hostedDeployment(env);
+  if (hosted) return hosted;
+  if (env.NODE_ENV !== "production" || env.AHAROS_DESKTOP === "1") return null;
+  return /^postgres(ql)?:\/\//i.test(env.DATABASE_URL?.trim() ?? "") ? { tier: "production", label: "PostgreSQL production server" } : null;
+}
+
+/**
  * A hosted (Vercel, Railway) deployment must say which database it was given, and a staging deployment must
  * never reach the production database (docs/production-isolation-and-backup-evidence.md):
  *  - RESTORA_DATABASE_ENVIRONMENT ("production" | "staging") is set next to each DATABASE_URL record and must
@@ -255,7 +271,16 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
   }
 
   // --- Operational tuning ---
-  if (isSet(env.RATE_LIMIT_STORE) && !["memory", "database"].includes(env.RATE_LIMIT_STORE.trim().toLowerCase())) problems.push('RATE_LIMIT_STORE must be "memory" (one instance) or "database" (counters shared by every instance)');
+  const rateLimitStore = env.RATE_LIMIT_STORE?.trim().toLowerCase();
+  if (rateLimitStore && !["memory", "database"].includes(rateLimitStore)) problems.push('RATE_LIMIT_STORE must be "memory" (one instance) or "database" (counters shared by every instance)');
+  else {
+    // AUTH-03: hosted production shares its limits through the database (per-process counters multiply with every
+    // instance and reset with every cold start); hosted staging must say which store it uses. A PostgreSQL production
+    // server on a host without platform variables (Antideploy, self-hosted) counts as production. Desktop / SQLite: unchanged.
+    const hosted = sharedRateLimitDeployment(env);
+    if (hosted?.tier === "production" && rateLimitStore !== "database") problems.push(`RATE_LIMIT_STORE must be "database" on a ${hosted.label} deployment (sign-in and recovery limits must be shared by every instance)`);
+    if (hosted?.tier === "staging" && !rateLimitStore) problems.push(`RATE_LIMIT_STORE must be set explicitly on a ${hosted.label} deployment ("database" recommended; "memory" only with a single instance)`);
+  }
   if (isSet(env.LOG_LEVEL) && !LOG_LEVELS.includes(env.LOG_LEVEL.toLowerCase())) problems.push(`LOG_LEVEL must be one of ${LOG_LEVELS.join(", ")}`);
   if (isSet(env.LOG_FORMAT) && !["json", "pretty"].includes(env.LOG_FORMAT)) problems.push('LOG_FORMAT must be "json" or "pretty"');
   for (const p of [

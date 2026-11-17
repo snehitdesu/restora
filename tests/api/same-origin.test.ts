@@ -4,7 +4,7 @@ import { assertSameOrigin } from "@/server/api/router";
 import { insecureOriginProblem } from "@/server/auth/cookies";
 
 const req = (headers: Record<string, string>) => new NextRequest("http://127.0.0.1:3000/api/auth/login", { method: "POST", headers });
-const saved = { PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL, NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL };
+const saved = { PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL, NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL, TRUSTED_PROXY_HOPS: process.env.TRUSTED_PROXY_HOPS };
 
 afterEach(() => {
   for (const [k, v] of Object.entries(saved)) {
@@ -24,10 +24,19 @@ describe("assertSameOrigin (CSRF defence-in-depth)", () => {
     expect(() => assertSameOrigin(req({ host: "pos.example.com", origin: "not a url" }))).toThrow(/Invalid Origin/);
   });
 
-  it("accepts the public host forwarded by the proxy chain (X-Forwarded-Host lists every hop)", () => {
+  it("accepts the public host forwarded by the TRUSTED proxy chain (the last TRUSTED_PROXY_HOPS X-Forwarded-Host entries)", () => {
     expect(() => assertSameOrigin(req({ host: "127.0.0.1:3000", "x-forwarded-host": "pos.example.com", origin: "https://pos.example.com" }))).not.toThrow();
+    // Two proxies (each appends the Host it received): both entries are trusted only when the deployment says so.
+    process.env.TRUSTED_PROXY_HOPS = "2";
     expect(() => assertSameOrigin(req({ host: "127.0.0.1:3000", "x-forwarded-host": "pos.example.com, lb.internal:3000", origin: "https://pos.example.com" }))).not.toThrow();
     expect(() => assertSameOrigin(req({ host: "127.0.0.1:3000", "x-forwarded-host": "pos.example.com, lb.internal:3000", origin: "https://evil.example" }))).toThrow(/Cross-origin/);
+  });
+
+  it("ignores X-Forwarded-Host entries a client added in front of the trusted proxy's (AUTH-07)", () => {
+    process.env.TRUSTED_PROXY_HOPS = "1";
+    // The client sent X-Forwarded-Host: evil.example; the one trusted proxy appended the real host.
+    expect(() => assertSameOrigin(req({ host: "127.0.0.1:3000", "x-forwarded-host": "evil.example, pos.example.com", origin: "https://evil.example" }))).toThrow(/Cross-origin/);
+    expect(() => assertSameOrigin(req({ host: "127.0.0.1:3000", "x-forwarded-host": "evil.example, pos.example.com", origin: "https://pos.example.com" }))).not.toThrow();
   });
 
   it("accepts the configured public origin when the proxy rewrites Host and sends no X-Forwarded-Host", () => {

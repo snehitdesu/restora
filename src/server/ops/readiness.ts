@@ -24,7 +24,7 @@ import { isDraining } from "@/server/ops/lifecycle";
  * BOTH prisma/migrations (SQLite) and prisma/postgres/migrations —
  * tests/ops/infrastructure.test.ts fails the build otherwise.
  */
-export const EXPECTED_MIGRATION = "20261115100000_cyclic_tokens";
+export const EXPECTED_MIGRATION = "20261116100000_auth06_password_scheme_marker";
 
 export type CheckState = "up" | "down";
 export type MigrationState = "ok" | "pending" | "failed" | "unknown";
@@ -67,8 +67,16 @@ export async function checkMigrations(db: PrismaClient = prisma, now = Date.now(
   try {
     const rows = await timeout(db.$queryRawUnsafe<MigrationRow[]>('SELECT migration_name, finished_at, rolled_back_at FROM "_prisma_migrations"'), dbTimeoutMs(), "migration check");
     // A migration that started but neither finished nor was rolled back is a failed / in-progress deploy.
+    const applied = rows.filter((r) => r.finished_at && !r.rolled_back_at);
+    // Prisma migration names start with a UTC timestamp, so a name that sorts after EXPECTED_MIGRATION was written by a
+    // newer build. Serving it with this (older) build is a rollback the data may not survive — e.g. scrypt password
+    // hashes an older build cannot verify (AUTH-06) — so it is a failed deploy, never "ok".
+    const newer = applied.filter((r) => r.migration_name > EXPECTED_MIGRATION).map((r) => r.migration_name);
     if (rows.some((r) => !r.finished_at && !r.rolled_back_at)) state = "failed";
-    else if (!rows.some((r) => r.migration_name === EXPECTED_MIGRATION && r.finished_at && !r.rolled_back_at)) state = "pending";
+    else if (newer.length) {
+      log.error("readiness: the database was migrated by a newer build; refusing to serve it with this one", { event: "database_newer_than_build", expected: EXPECTED_MIGRATION, newer });
+      state = "failed";
+    } else if (!applied.some((r) => r.migration_name === EXPECTED_MIGRATION)) state = "pending";
     else state = "ok";
     // The migrations ran, but the database must also still refuse edits to the audit trail and the ledger (a table rebuild by a
     // later migration drops triggers silently). Counted as a failed deploy: it should not serve until someone restores them.

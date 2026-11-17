@@ -320,7 +320,9 @@ describe("step-up re-authentication on every sensitive endpoint", () => {
     let last = 0;
     for (let i = 0; i < 31; i++) last = (await reauth(token, "payment.refund", "Wrong#Password1")).status;
     expect(last).toBe(429);
-  });
+    // 31 deliberate scrypt verifications (AUTH-06 parameters, ~0.5 s each on a slow machine): the default 20 s was
+    // exceeded under full-suite load on a low-memory PC (2026-11-16, 17.8 s when run alone). Same assertions.
+  }, 60_000);
 
   it("re-auth never adds a permission: a cashier with a refund grant still cannot refund", async () => {
     const ownerToken = await login(ownerId);

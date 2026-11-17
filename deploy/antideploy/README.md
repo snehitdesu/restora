@@ -111,8 +111,15 @@ with which name and e-mail, and types the password.
   erases that disk on every deploy and the app sleeps when idle, so an export must be downloaded soon after it is made;
   a later download can fail. Durable export storage (the bucket) is not implemented.
 - The app sleeps when idle: the first request after a quiet spell takes several seconds, including the migration check.
-- One instance: rate limits are counted in memory per process (fine for one instance).
-- Client IPs for per-IP limits come from `X-Forwarded-For` with `TRUSTED_PROXY_HOPS=1` (default); behind Antideploy's
-  proxies that may be the proxy's address. The per-account limits are unaffected.
+- **Rate-limit store (AUTH-03, from the 2026-11-16 working tree on):** a production server on PostgreSQL — Antideploy
+  included, although it sets no platform variable — must set `RATE_LIMIT_STORE=database`; startup refuses any other
+  value (`src/server/config/env.ts` `sharedRateLimitDeployment`). A store failure then answers 503 (fail closed).
+  Deployments built before AUTH-03 counted in memory per process.
+- **Client IPs and forwarded hosts: hop count UNVERIFIED.** Per-IP limits read `X-Forwarded-For`, and (AUTH-07) only
+  the last `TRUSTED_PROXY_HOPS` entries of `X-Forwarded-Host` are trusted. The default `1` has not been measured
+  behind Antideploy's proxies: if it is wrong, every client may share the proxy's address (one per-IP login budget for
+  everyone) or a client-supplied entry may be read. Measure it before relying on per-IP limits
+  (`docs/security/AUTHENTICATION_FINAL_SIGNOFF_2026-11-16.md`, item Q3). Per-account limits are unaffected. Set
+  `PUBLIC_BASE_URL` to the https origin so sign-in does not depend on forwarded hosts.
 - No email delivery is configured (password resets are issued by a manager), no online payment provider (SBI UPI is not
   implemented), no printers or cash drawers (desktop only).

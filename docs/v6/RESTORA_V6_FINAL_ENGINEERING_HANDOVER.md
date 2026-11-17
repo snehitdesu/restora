@@ -34,7 +34,7 @@ nothing about its activation changed.
 | 4 | TESTED L2, L3 | Real foreign ids all 404; static ratchet. **No database RLS** |
 | 5 | VERIFIED L2–L4 | Cashier 403 on 16 finance reads; till day completes |
 | 6 | TESTED L2, L4 | One Owner under concurrent first run; OWNREC-001/002 |
-| 6b | BLOCKED (gate B: your approval and package versions) | Assessment documents only |
+| 6b | REDEFINED 2026-11-16: keep existing authentication (Better Auth rejected). Qualification items open: see `docs/security/AUTHENTICATION_FINAL_SIGNOFF_2026-11-16.md` | AUTH-01/02 committed (`a0188ec`); AUTH-03..08 uncommitted, awaiting approval |
 | 7 | TESTED L2, L3 | 8-till race, split-share race, 4,500 seeded split cases |
 | 8 | TESTED L2–L4 | Golden receipts unchanged; TEMPLATE-001/002 |
 | 9 (ACC-D4) | NOT REPRODUCED | 36 dev-build loads on PostgreSQL, including slow APIs: 0 errors. Root cause not established |
@@ -65,7 +65,7 @@ nothing about its activation changed.
 ## 5. Assessment by area
 
 - **Financial integrity.** No overpayment or double settlement under 2- to 8-way races on both databases. Split shares are exact to the paisa. Refund caps and idempotency hold. Templates cannot change amounts. Kitchen sends no longer fail with 503 under bursts.
-- **Authentication, authorization and tenant isolation.** Cashier least privilege is fixed. The route authorization sweep is green. Cross-tenant access with real ids returns 404. Unknown and foreign ids are indistinguishable on detail routes. `settings.receipts` is Owner and Admin only. Better Auth is blocked at gate B. There is no database RLS.
+- **Authentication, authorization and tenant isolation.** Cashier least privilege is fixed. The route authorization sweep is green. Cross-tenant access with real ids returns 404. Unknown and foreign ids are indistinguishable on detail routes. `settings.receipts` is Owner and Admin only. Better Auth was evaluated and rejected (2026-11-16); RESTORA keeps its own authentication (AUTH-01..08). There is no database RLS.
 - **Offline and sync.** Desktop works offline (local mode). Cloud Mode is a thin client: nothing is stored locally, and an offline page reconnects automatically. Sync V2 (offline two-way) is not built and is blocked. The product statement is unchanged: online means hosted, offline means desktop.
 - **Desktop and hardware.** The unpacked build is tested. The clean-VM install, upgrade and uninstall are not run, and there is no signed installer. No printing has been done on paper.
 - **Backup and DR.** The desktop backup and restore suites pass. There is no provider-level PostgreSQL restore rehearsal: no `pg_dump` is available, and provider access is external.
@@ -73,7 +73,7 @@ nothing about its activation changed.
 
 ## 6. Owner actions, in order of impact
 
-1. Decisions: Better Auth gate B; per-device invoice and KOT numbering for Sync V2 (with a tax reviewer); D-4, loyalty points on partial refunds (a default is recorded).
+1. Decisions: ~~Better Auth gate B~~ (decided 2026-11-16: keep existing authentication); approval to commit AUTH-03..08; per-device invoice and KOT numbering for Sync V2 (with a tax reviewer); D-4, loyalty points on partial refunds (a default is recorded).
 2. Hosting: export bucket and scheduler (`DURABLE_EXPORTS_AND_SCHEDULER.md`); hosted Owner bootstrap (B-01).
 3. Hardware session (`HARDWARE_QUALIFICATION_CHECKLIST.md`); a clean Windows VM approved for this work; a code-signing certificate.
 4. Independent penetration test; tax and legal reviews (`COMPLIANCE_REVIEW_PACKAGE.md`).

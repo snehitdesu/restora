@@ -1,5 +1,8 @@
 # Better Auth migration plan
 
+> **Not to be executed. Superseded 2026-11-16, kept as historical evidence.** Owner decision: keep existing RESTORA
+> authentication; Better Auth rejected (`BETTER_AUTH_INTEGRATION_AUDIT_2026-11-16.md`). No migration in this plan runs.
+
 | | |
 |---|---|
 | Work item | 6b (Better Auth), gate C plan. Runs only after Owner approval (gate B) |

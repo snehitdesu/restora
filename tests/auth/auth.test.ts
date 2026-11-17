@@ -49,8 +49,8 @@ describe("login", () => {
     await expect(loginWithPassword(prisma, { email: `nobody-${RUN}@demo.local`, password: PASSWORD })).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
-  it("rejects an inactive user", async () => {
-    await expect(loginWithPassword(prisma, { email: `inactive-${RUN}@demo.local`, password: PASSWORD })).rejects.toThrow(/inactive/i);
+  it("rejects an inactive user with the same generic error as a wrong password (AUTH-08)", async () => {
+    await expect(loginWithPassword(prisma, { email: `inactive-${RUN}@demo.local`, password: PASSWORD })).rejects.toThrow(/^Invalid email or password$/);
     void inactiveUserId;
   });
 

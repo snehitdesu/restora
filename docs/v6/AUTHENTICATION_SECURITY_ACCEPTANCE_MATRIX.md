@@ -1,10 +1,30 @@
-# Authentication security acceptance matrix (work item 6b, Better Auth)
+# Authentication security acceptance matrix (work item 6b)
 
 | | |
 |---|---|
-| Status | Defined 2026-11-14. **Every row is NOT STARTED**: no implementation exists. A row is VERIFIED only with evidence at the levels it lists. Installing the package verifies nothing |
+| Status | Defined 2026-11-14 for Better Auth. **Re-scoped 2026-11-16** (Owner decision: keep existing RESTORA authentication; Better Auth rejected). Rows now apply to the existing architecture as interpreted in §0. Per-row results: `docs/security/AUTHENTICATION_FINAL_SIGNOFF_2026-11-16.md` |
 | Levels | L2 SQLite automated · L3 PostgreSQL automated · L4 browser (hosted build) · L5 desktop E2E |
-| Recommendation under test | **Partially adopt Better Auth** (`BETTER_AUTH_ARCHITECTURE_ASSESSMENT.md`) |
+| Architecture under test | **Existing RESTORA authentication** (`src/server/auth`, AUTH-01..08). The 2026-11-14 recommendation "Partially adopt Better Auth" is superseded (`BETTER_AUTH_INTEGRATION_AUDIT_2026-11-16.md`) |
+
+## 0. Re-scope 2026-11-16 (existing architecture)
+
+The rows in §3 are kept verbatim as the historical definition. Read them against the existing architecture as follows:
+
+| Row | Interpretation without Better Auth |
+|---|---|
+| A-01 | No migration. Existing bcrypt accounts sign in and are rehashed once to scrypt on success (AUTH-06); the replaced hash no longer verifies |
+| A-05 | Already true: `Session.tokenHash` holds SHA-256 only. The original OQ-1 concern was about Better Auth |
+| A-11 | `revokeSessionsOnPasswordReset` is a Better Auth option; the requirement is RESTORA's own revocation on change / reset / recovery, plus linked devices (AUTH-02) |
+| A-14 | "Better Auth and RESTORA endpoints" → every RESTORA state-changing endpoint (`assertSameOrigin`, AUTH-07) plus the desktop Host allowlist (AUTH-05) |
+| A-15 | "A Better Auth session" → a RESTORA session |
+| A-22 | Electron system-browser sign-in was a Better Auth plugin feature. Cloud Sync is deferred in the desktop edition (`src/lib/edition.ts`): **NOT APPLICABLE** to the current scope; the existing pairing-code / one-time password enrolment and hashed `CloudDevice` credential remain |
+| A-27 | Applies to `AUTH_SECRET` uses in RESTORA (sign-in subject reference, integration-secret key fallback); sessions are not derived from `AUTH_SECRET` |
+| A-28 | No identity migration takes place: **NOT APPLICABLE** |
+| A-29 | Applies to the existing schema only (no auth schema change in AUTH-01..08). The AUTH-06 marker migration (`20261116100000_auth06_password_scheme_marker`) has no SQL; it only blocks downgrades |
+
+**Current results (2026-11-16, final tree):** see `docs/security/AUTHENTICATION_FINAL_SIGNOFF_2026-11-16.md` §5 and
+§8. Summary: every applicable row is PASS at L2. A-04, A-05 and A-27 now have dedicated tests. L3 (PostgreSQL), L4
+(browser) and L5 (packaged desktop) are BLOCKED or NOT RUN. Authentication is **not yet signed off**.
 
 ## 1. Current architecture
 
@@ -98,4 +118,5 @@ Rows A-01 to A-30 verified at their levels. Rows A-31 and A-32 are optional and 
 
 ## 13. Recommendation
 
-**Partially adopt Better Auth**, gated by this matrix.
+~~**Partially adopt Better Auth**, gated by this matrix.~~ Superseded 2026-11-16: **keep existing RESTORA
+authentication**, gated by this matrix as re-scoped in §0.

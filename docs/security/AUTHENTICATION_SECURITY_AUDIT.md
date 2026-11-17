@@ -175,3 +175,76 @@ desktop Host (AUTH-05).
 
 Production readiness additionally needs a review of deployment configuration, secret management (`AUTH_SECRET`,
 provider keys), e-mail delivery for recovery, and operations procedures. Passing unit tests alone does not show it.
+
+## 10. Remediation status (2026-11-16, branch `engineering/mega`, uncommitted working tree)
+
+"Implemented + tested" means code and focused Vitest suites (SQLite test database) pass on the development PC. It
+does NOT mean deployed, verified on PostgreSQL, verified in the packaged desktop app, or type-checked by a full
+`tsc --noEmit` (see each row). Deployment verification is a separate status.
+
+| ID | Status | Implementation | Tests |
+|---|---|---|---|
+| AUTH-01 | Done (commit a0188ec) | Route flag `device: true` | `tests/api/device-credential-scope.test.ts` |
+| AUTH-02 | Done (commit a0188ec) | `revokeUserDevicesTx` on reset / recovery | `tests/auth/device-revocation.test.ts` |
+| AUTH-03 | Implemented + tested | Hosted production requires `RATE_LIMIT_STORE=database` (startup refuses otherwise; staging must set it explicitly); hosted store failure fails closed: `RateLimitStoreUnavailableError` → 503 + Retry-After; desktop / local keep the per-process store | `tests/config/env-validation.test.ts`, `tests/api/rate-limit-store*.test.ts`. Not run against a real PostgreSQL |
+| AUTH-04 | Implemented + tested | `server/auth/login.ts recordSignInFailure`: `LOGIN_FAILED` row (reason, request id, IP, UA) for a real account; unknown address → log only with a keyed `subjectRef`; throttled → log `rate_limited`, no row; best-effort awaited write, failure → error log + metric, still the generic 401. Covers the web sign-in and desktop device enrolment (both call `loginWithPassword`) | `tests/auth/sign-in-hardening.test.ts` |
+| AUTH-05 | Implemented + tested (unit / route level) | `server/api/originPolicy.ts`: on `AHAROS_DESKTOP=1` only `localhost` / `127.0.0.1` Host names; middleware 421 on every path (matcher widened to all non-static paths) + `assertSameOrigin`; `X-Forwarded-Host` ignored on the desktop | `tests/api/origin-policy.test.ts`. Packaged-desktop E2E not run |
+| AUTH-06 | Implemented + tested | `server/auth/password.ts`: scrypt (N=2^15, r=8, p=3) for new hashes, NFKC, no truncation, max 256 UTF-8 bytes; legacy bcrypt verified and upgraded on sign-in; no new dependency | `tests/auth/password-hashing.test.ts`, `sign-in-hardening.test.ts` |
+| AUTH-07 | Implemented + tested | Missing Origin accepted only without `Sec-Fetch-Site` (non-browser) or with `same-origin`; `null` / malformed / non-http(s) Origin refused; `X-Forwarded-Host` limited to the last `TRUSTED_PROXY_HOPS` entries | `tests/api/origin-policy.test.ts`, `tests/api/same-origin.test.ts` |
+| AUTH-08 | Implemented + tested | One `SignInFailedError` (401, "Invalid email or password") for unknown / wrong password / inactive; one scrypt + one bcrypt per attempt whatever the scheme | `tests/auth/sign-in-hardening.test.ts`, `tests/auth/auth.test.ts` |
+
+Design decisions and residual risks:
+- **AUTH-06 algorithm.** Argon2id needs a native package (not approved; awkward in the Electron build). Node's built-in
+  scrypt is memory-hard, has no 72-byte limit and is available in Electron's Node (checked: Electron 44 / Node 24.21).
+  bcrypt cost 12 in pure-JS bcryptjs took ~550 ms per check on the development PC, with no memory hardness. Measured
+  scrypt ≈ 400 ms on the same PC (runs on the libuv thread pool, not the event loop). Staff PINs keep bcrypt (out of
+  scope; lockout is their control).
+- **AUTH-04 timing.** A refusal against a real account awaits one audit insert that an unknown address does not; the
+  difference (a few ms) is small next to the ~400 ms hashing jitter and is sampled at most 10 times / 15 min per
+  address by the sign-in limit. Accepted; documented.
+- **AUTH-05 edge runtime.** The middleware reads `AHAROS_DESKTOP` at run time; `assertSameOrigin` (Node runtime)
+  repeats the Host check for every state-changing API call, so protection does not depend on the edge reading the
+  variable. Confirm in the packaged-desktop E2E (`desktop/e2e`) that the window, sign-in, printing and Cloud Mode work.
+- **AUTH-07.** A browser too old to send `Origin` or `Sec-Fetch-Site` is treated as a non-browser client; the
+  `SameSite=Lax` session cookie still protects it.
+- **Password policy.** The existing rule "at least one letter" checks `[A-Za-z]`, so a password written only in a
+  non-Latin script is refused. Pre-existing, unchanged here; consider a Unicode letter class.
+
+## 11. Architecture decision (2026-11-16)
+
+**KEEP EXISTING RESTORA AUTHENTICATION.** Better Auth is not installed or integrated (Owner decision, 2026-11-16).
+Evidence: `docs/v6/BETTER_AUTH_INTEGRATION_AUDIT_2026-11-16.md`, which read `better-auth@1.7.25` source:
+- session tokens are stored raw and looked up raw (`dist/db/internal-adapter.mjs`), whereas RESTORA stores only
+  SHA-256 (§2): a database leak would become live sessions;
+- `getSession` cannot be vetoed (existence + `expiresAt` only; sliding refresh; revocation deletes the row), so the
+  idle timeout, `revokedAt`, terminal revocation and inactive-user checks could not be preserved directly;
+- its sign-in would weaken AUTH-06 / AUTH-08 (no rehash hook, no inactive-account parity, single-scheme decoy);
+- a hybrid would keep every RESTORA control and add a framework whose session contract is bypassed.
+
+V6 item 6b is redefined as: meet the authentication security acceptance matrix using RESTORA's existing
+authentication architecture (`docs/v6/RESTORA_V6_IMPLEMENTATION_PLAN.md`; matrix re-scoped in
+`docs/v6/AUTHENTICATION_SECURITY_ACCEPTANCE_MATRIX.md` §0). Nothing in AUTH-01..08 is replaced: password hashing,
+session management, device credentials and every security test stay as they are.
+
+## 12. Final qualification (2026-11-16)
+
+Results, classified PASS / FAIL / BLOCKED / NOT RUN, are in
+`docs/security/AUTHENTICATION_FINAL_SIGNOFF_2026-11-16.md`. No item failed.
+
+| Item | Result |
+|---|---|
+| Q1 PostgreSQL rate-limit qualification | BLOCKED: no disposable PostgreSQL on this PC; shared databases deliberately not used |
+| Q2 Packaged-desktop Host / DNS-rebinding E2E | NOT RUN: existing package predates AUTH-05; rebuild exceeds free RAM |
+| Q3 Antideploy trusted-proxy hop count | BLOCKED: not guessed; needs Antideploy's proxy chain or an approved diagnostic deploy |
+| Q4 Full SQLite regression | PASS: 321 files, 3,790 passed, 0 failed, 13 skipped |
+| Q5 `tsc --noEmit` | NOT RUN: free RAM (vitest does not type-check) |
+| Q6 Security review of the working tree | PASS: no code defect; deployment finding D1 (Antideploy must set `RATE_LIMIT_STORE=database` before the next deploy, or startup refuses) |
+
+Test gaps found: no `AUTH_SECRET` rotation test (A-27); no L2 assertion of session-cookie flags (A-04) or of "no raw
+session token stored" (A-05, proven indirectly).
+
+**Update (later 2026-11-16):** the three gaps are closed at L2 (`tests/auth/auth-secret-rotation.test.ts`,
+`tests/auth/session-credential-security.test.ts` 7B / 7C). The AUTH-06 rollback hazard (D4) is resolved by a marker
+migration and a readiness guard (`docs/security/AUTH06_ROLLBACK_COMPATIBILITY.md`). `tests/auth` re-run on the final
+tree: 25 files, 629 passed, 0 failed. Q1, Q2, Q3 and Q5 are unchanged (not signed off). Release-wide view:
+`docs/security/RESTORA_SECURITY_RELEASE_AUDIT.md`, `docs/release/RESTORA_PRODUCTION_READINESS_MATRIX.md`.

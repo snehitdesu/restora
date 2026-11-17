@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { isDatabaseBusy, isDatabaseUnavailable, isSerializationConflict } from "@/server/db/conflict";
 import { log } from "@/server/observability/log";
 import { CloudAuthError, CloudOfflineError, CloudUnavailableError } from "@/server/api/cloudErrors";
+import { RateLimitStoreUnavailableError } from "@/server/api/rateLimitStore";
 
 type WithStatus = { status?: number; message?: string; name?: string; details?: unknown; retryAfterSeconds?: number };
 
@@ -19,6 +20,11 @@ export function fail(error: unknown) {
   // Zod validation at a service boundary is a client error, not a 500.
   if (error instanceof ZodError) {
     return NextResponse.json({ ok: false, error: { code: "ValidationError", message: "Validation failed", details: error.flatten() } }, { status: 422 });
+  }
+  // The shared rate-limit store is unreachable on a hosted deployment (AUTH-03): the limiter failed closed. A fixed,
+  // client-safe body and Retry-After; the database error was already logged (throttled) and counted by the store.
+  if (error instanceof RateLimitStoreUnavailableError) {
+    return NextResponse.json({ ok: false, error: { code: error.name, message: error.message } }, { status: 503, headers: { "Retry-After": String(error.retryAfterSeconds) } });
   }
   if (isNumericOutOfRange(error)) {
     return NextResponse.json({ ok: false, error: { code: "ValidationError", message: "A numeric value is out of range" } }, { status: 422 });

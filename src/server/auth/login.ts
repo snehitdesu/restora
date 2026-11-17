@@ -2,15 +2,19 @@
  * Login / logout (pure, transport-agnostic so they are unit-testable).
  * HTTP concerns (cookies) live in the route handlers.
  */
+import { createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { UnauthorizedError } from "@/server/db/scope";
-import { verifyPassword } from "@/server/auth/password";
+import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
+import { hashPassword, verifyPasswordForSignIn } from "@/server/auth/password";
 import { createSession, revokeToken, type CreatedSession } from "@/server/auth/session";
+import { currentRequestContext, log } from "@/server/observability/log";
+import { inc } from "@/server/observability/metrics";
 
 export const loginSchema = z.object({
   email: z.string().email().max(200),
-  password: z.string().min(1).max(200),
+  password: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS),
 });
 export type LoginInput = z.input<typeof loginSchema>;
 
@@ -19,17 +23,79 @@ export type SafeUser = { id: string; name: string; email: string; organizationId
 export type LoginResult = { session: CreatedSession; user: SafeUser };
 
 /**
- * Valid bcrypt hash (cost 10, same as real password hashes) compared against
- * when the account does not exist, so unknown-email and wrong-password logins
- * take the same time. Precomputed: no hashing at request time. Its plaintext is
- * irrelevant — the result is always rejected because there is no user.
+ * Why a sign-in was refused — INTERNAL ONLY (audit row, server log, metric). Never sent to the client: every reason
+ * answers the same 401 "Invalid email or password" (AUTH-08), so a caller cannot learn whether an account exists or
+ * is deactivated.
  */
-const NONEXISTENT_USER_HASH = "$2a$10$YBd5Bj/nMWBkx6MYoOJi2e4baZLzex5ZEwOVslUAbO6pWVVnnB3wm";
+export type SignInFailureReason = "unknown_account" | "invalid_password" | "inactive_account";
+
+/** The one externally visible sign-in failure (message, status 401, code "UnauthorizedError" — same for every reason). */
+export const SIGN_IN_FAILED_MESSAGE = "Invalid email or password";
+
+export class SignInFailedError extends UnauthorizedError {
+  /** Internal classification; respond.fail serializes only name / message / details, never this. */
+  readonly reason: SignInFailureReason;
+  constructor(reason: SignInFailureReason) {
+    super(SIGN_IN_FAILED_MESSAGE);
+    this.name = "UnauthorizedError";
+    this.reason = reason;
+  }
+}
+
+/**
+ * A stable, non-reversible reference for the identifier a sign-in named, so repeated attempts against the same
+ * address can be correlated in the logs without writing the address itself (keyed by the install / deployment
+ * secret, so a list of known addresses cannot be hashed to reverse it).
+ */
+export function signInSubjectRef(email: string): string {
+  const key = process.env.AUTH_SECRET || "restora-sign-in-subject";
+  return createHmac("sha256", key).update(`sign-in:${email.toLowerCase().trim()}`).digest("hex").slice(0, 16);
+}
+
+/**
+ * Record a refused sign-in (AUTH-04).
+ *  - Every refusal: one structured warning (event "auth_failure", reason, subjectRef, ip, request id via the log
+ *    context) and the restora_sign_in_failures_total{reason} metric. Never the address, the password or any hash.
+ *  - A refusal against a real account also writes an AuditLog row LOGIN_FAILED in that account's organization, visible
+ *    to its owner in the audit screen. Unknown addresses have no organization to file them under and stay in the log
+ *    only — which also means nobody can fill a restaurant's audit log by inventing addresses. Rows per account are
+ *    bounded by the per-address sign-in rate limit, which runs before any of this.
+ *  - Reliability policy: the audit row is written synchronously (awaited) but best-effort. If it cannot be written,
+ *    the failure is logged at error level with its own metric and the caller still gets the same generic 401 —
+ *    never a 500, which would answer differently for a real account than for an unknown one.
+ */
+async function recordSignInFailure(
+  db: PrismaClient,
+  reason: SignInFailureReason,
+  email: string,
+  user: { id: string; organizationId: string } | null,
+  meta: { ip?: string; userAgent?: string },
+): Promise<void> {
+  const requestId = currentRequestContext()?.requestId;
+  inc("restora_sign_in_failures_total", { reason });
+  log.warn("sign-in failed", { event: "auth_failure", reason, subjectRef: signInSubjectRef(email), ip: meta.ip, status: 401 });
+  if (!user) return;
+  try {
+    await db.auditLog.create({
+      data: {
+        organizationId: user.organizationId, actorId: null, action: "LOGIN_FAILED", entityType: "User", entityId: user.id,
+        after: JSON.stringify({ reason, ...(requestId ? { requestId } : {}) }), ip: meta.ip, userAgent: meta.userAgent?.slice(0, 500),
+      },
+    });
+  } catch (error) {
+    inc("restora_auth_audit_write_failures_total");
+    log.error("failed sign-in could not be audited", { event: "auth_audit_write_failed", reason, error });
+  }
+}
 
 /**
  * Authenticate by email + password. Returns a new session on success.
- * Uses one uniform error for unknown-user and wrong-password (no account
- * enumeration) and rejects inactive users.
+ *
+ * Non-enumerating (AUTH-08): an unknown address, a wrong password and a deactivated account all end in the same
+ * SignInFailedError (401, same code and message), after the same hashing work (verifyPasswordForSignIn runs one scrypt
+ * and one bcrypt computation whatever the account's state), and without a session. The real reason is audited.
+ *
+ * A successful sign-in against a legacy (bcrypt) hash upgrades it to the current scheme (AUTH-06).
  */
 export async function loginWithPassword(
   db: PrismaClient,
@@ -37,16 +103,18 @@ export async function loginWithPassword(
   meta: { ip?: string; userAgent?: string } = {},
   opts: { replacesToken?: string | null } = {}
 ): Promise<LoginResult> {
-  const { email, password } = loginSchema.parse(input);
+  const { email: rawEmail, password } = loginSchema.parse(input);
+  const email = rawEmail.toLowerCase().trim();
 
-  const user = await db.user.findUnique({ where: { email: email.toLowerCase().trim() } });
-  // Always run a full bcrypt compare (against a real hash) so response time does
-  // not reveal whether the account exists.
-  const hash = user?.passwordHash ?? NONEXISTENT_USER_HASH;
-  const ok = await verifyPassword(password, hash);
+  const user = await db.user.findUnique({ where: { email } });
+  const check = await verifyPasswordForSignIn(password, user?.passwordHash);
 
-  if (!user || !ok) throw new UnauthorizedError("Invalid email or password");
-  if (!user.active) throw new UnauthorizedError("Account is inactive");
+  const reason: SignInFailureReason | null = !user ? "unknown_account" : !check.ok ? "invalid_password" : !user.active ? "inactive_account" : null;
+  if (reason || !user) {
+    const why = reason ?? "unknown_account";
+    await recordSignInFailure(db, why, email, user ? { id: user.id, organizationId: user.organizationId } : null, meta);
+    throw new SignInFailedError(why);
+  }
 
   const session = await createSession(db, user.id, meta);
   // The browser's previous session (same or another account) is ended, not just
@@ -56,11 +124,27 @@ export async function loginWithPassword(
   await db.auditLog.create({
     data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, ...(replaced ? { after: JSON.stringify({ replacedSession: true }) } : {}) },
   });
+  if (check.needsRehash) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, password);
 
   return {
     session,
     user: { id: user.id, name: user.name, email: user.email, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin },
   };
+}
+
+/**
+ * Replace a legacy hash with a current-scheme hash of the password that just verified (AUTH-06). Only if the stored
+ * hash is still the one that verified (a concurrent password change wins). Best-effort: a failure leaves the legacy
+ * hash in place (still valid; retried on the next sign-in) and never fails the sign-in.
+ */
+async function upgradePasswordHash(db: PrismaClient, user: { id: string; organizationId: string; passwordHash: string }, password: string): Promise<void> {
+  try {
+    const passwordHash = await hashPassword(password);
+    const done = await db.user.updateMany({ where: { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, data: { passwordHash } });
+    if (done.count) inc("restora_password_rehash_total");
+  } catch (error) {
+    log.warn("password hash upgrade failed; the existing hash stays valid", { event: "password_rehash_failed", error });
+  }
 }
 
 /** Revoke the given session token (logout). Writes an audit row if we can resolve the user. */
