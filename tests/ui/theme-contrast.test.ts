@@ -61,6 +61,17 @@ const PAIRS: Pair[] = [
   ["status dot ok vs badge tint", (p) => p.ok[500], (p) => p.ok[50], 3],
   ["status dot warn vs badge tint", (p) => p.warn[500], (p) => p.warn[50], 2],
   ["status dot bad vs badge tint", (p) => p.bad[500], (p) => p.bad[50], 3],
+  ["floor tile: table code on available", (p) => p.ink[900], (p) => p.ok[50], 7],
+  ["floor tile: table code on occupied", (p) => p.ink[900], (p) => p.warn[50], 7],
+  ["floor tile: table code on bill printed", (p) => p.ink[900], (p) => p.bad[50], 7],
+  ["floor tile: table code on reserved", (p) => p.ink[900], (p) => p.info[50], 7],
+  ["floor tile: seats on available", (p) => p.ink[700], (p) => p.ok[50], 4.5],
+  ["floor tile: seats on bill printed", (p) => p.ink[700], (p) => p.bad[50], 4.5],
+  ["floor tile: seats on reserved", (p) => p.ink[700], (p) => p.info[50], 4.5],
+  ["floor tile: reserved timer chip", (p) => p.info[700], (p) => p.paper.DEFAULT, 4.5],
+  ["floor tile: border available vs canvas", (p) => p.ok[500], (p) => p.paper.DEFAULT, 3],
+  ["floor tile: border occupied vs card", (p) => p.warn[500], (p) => p.paper.DEFAULT, 2],
+  ["floor tile: border bill printed vs card", (p) => p.bad[500], (p) => p.paper.DEFAULT, 3],
 ];
 
 describe.each([
