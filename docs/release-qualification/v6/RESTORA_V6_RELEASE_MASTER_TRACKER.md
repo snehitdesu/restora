@@ -22,6 +22,28 @@ The runbook for owner actions is `RC7_RELEASE_RUNBOOK.md`, in this folder.
 | Version | `package.json` `1.0.0-rc.6`. The RC.7 bump waits for the content freeze (runbook §4) |
 | Not inspected | GitHub issues and pull requests (Actions runs: §1a step 3) |
 
+## 1c. Direction (owner, 2026-11-18, supersedes earlier wording)
+
+The target is **`restorsmain/restora`**: the existing repository, transferred. It deploys to the **existing** Antideploy
+application `restora-website` (`3c20882d-d927-43d8-8bcf-f8c372bb6419`, `restora-download.antideploy.app`) and keeps the
+existing production PostgreSQL. CI runs under the organization, never on the old account's billing. No second
+application, no new repository, no deploy of the GitHub-linked app `restora` (`e182c086…`).
+
+| Phase | Step | State | Evidence / next |
+|---|---|---|---|
+| 1 Ownership | Repository and commits verified | DONE | Local HEAD `315a6a0` (macOS kept out of the release gate) on top of `a725077`; `release/v6-rc7` = `aedc861` on `snehitdesu/restora` |
+| 1 | Organization exists | **NO**: `orgs/restorsmain` 404 (re-checked) | **Owner:** create it (runbook §1.1) |
+| 1 | Transfer prepared | DONE | Baseline inventory in runbook §1.1a (12 branches, 0 tags, 1 draft release, 6 PRs, 2 collaborators, environments `Preview` and `Production` unprotected, 0 secrets, 0 variables). Post-transfer audit in runbook §1.3 |
+| 1 | Secrets, variables, environments, permissions identified | DONE | Runbook §1.3. Environment `Production`: protect it, then add `ANTIDEPLOY_TOKEN` (the account that owns `restora-website`), `ANTIDEPLOY_APPLICATION_ID`, `PRODUCTION_URL`. Signing secrets later (A-10). Workflow token read-only. Organization member `dokkuprashanth7` with write access (this laptop pushes as that user) |
+| 1 | Transfer | WAITING | A-01 (organization) → A-04 (owner transfers as `snehitdesu`, the only admin) |
+| 2 CI | Workflows in the new repository | Automatic on transfer (`release/v6-rc7` carries them) | Then push the local commits since `aedc861` (approval) |
+| 2 | Full CI under `restorsmain` | NOT STARTED | After the transfer and the organization's Actions billing |
+| 2 | RC.7 build, provenance, checksums | NOT STARTED | Green CI → version bump → tag (approval) |
+| 3 Antideploy | Access to the account that owns `restora-website` | **MISSING** | The local token's account cannot see it (§1b). **Owner:** device login on the right account |
+| 3 | Mechanism | Upload-based (from deploy history); re-confirm with the right account | §1b |
+| 3 | 5 setting names, database, backup, 33 → 41 rehearsal, guard before migrations | NOT STARTED | Needs the access above; A-09, A-11 |
+| 4 Production | Deploy RC.7 to `restora-website` | NOT STARTED | Only after every §7 gate is GO and A-14 |
+
 ## 1a. Execution log (final scope, 2026-11-18)
 
 The scope is final: RESTORA V6 only.
@@ -34,7 +56,7 @@ The scope is final: RESTORA V6 only.
 | 0 Verify working tree, branch, remote, history | DONE | Branch `deploy/v6-render`. HEAD `ea999df` → `96f1f54` → `0567613` → `1d5badb` → `4e181ea`. `origin` = `snehitdesu/restora`. Remote has `release/v6-rc6` = `bc194ad` and `main` = `0b83096`; no `release/v6-rc7`, no `v1.0.0-rc.*` tags. Untracked: only the 6 `*.before-*` backups and `rc6/`. `restorsmain`: 404 (orgs and users) |
 | 1 Verify release branch and CI changes | DONE (local) | Fix: the DEF-01 guard step ran before `prisma generate`, and vitest's setup needs the client. It now runs after `desktop:build` and still before any packaging. Results: isolated `tsc --strict` clean; `eslint` on every changed file: exit 0; workflow, guard and hosted tests 67/67; all workflows parse. Not run locally: the full typecheck, the full suites and the E2E tests (RAM 2 GB; CI runs them) |
 | 2 Push the release branch | **DONE** (A-02 approved 2026-11-18) | `git push origin deploy/v6-render:refs/heads/release/v6-rc7` → `* [new branch]`. `git ls-remote`: `release/v6-rc7` = `aedc861abdaebde835437c1818d190bfc0569a84`. No tag, no force |
-| 3 GitHub Actions | **BLOCKED: GitHub billing** | Run `44212862874` (ci, push, `aedc861`). **All 8 jobs `failure` within 2–3 s; no step ran.** Annotation on every job: *"The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings."* Same on the RC.6 run `44092711597` (`bc194ad`, 2026-11-17). Nothing to fix in code; there is **no CI evidence yet**. Inspected read-only through the REST API with git's stored credential, which was never printed |
+| 3 GitHub Actions | **Old account: refused by billing (path abandoned; CI moves to `restorsmain`, §1c)** | Run `44212862874` (ci, push, `aedc861`). **All 8 jobs `failure` within 2–3 s; no step ran.** Annotation on every job: *"The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings."* Same on the RC.6 run `44092711597` (`bc194ad`, 2026-11-17). Nothing to fix in code; there is **no CI evidence yet**. Inspected read-only through the REST API with git's stored credential, which was never printed |
 | 4 Transfer to `restorsmain` | BLOCKED | `orgs/restorsmain` 404; needs A-01, then A-04 |
 | 5 Antideploy mechanism | **VERIFIED (partly)**; see §1b | Production `restora-website` (`3c20882d…`) is **upload-based**: every recorded deploy (d34ba5b8, 264e7bfe) was an archive from `build-upload.mjs`. It is **not visible** to the account token on this laptop |
 | 6 Five production settings | **NOT VERIFIABLE with the local token** | `GET /secrets?applicationId=3c20882d…` → 404 "No such application" |

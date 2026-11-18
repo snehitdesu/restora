@@ -6,15 +6,16 @@ The release tracker is `RESTORA_V6_RELEASE_MASTER_TRACKER.md`, in the same folde
 
 ## 0. Prerequisites found on 2026-11-18 (owner actions, before anything else)
 
-1. **GitHub Actions billing.** The `snehitdesu` account cannot start Actions jobs.
-   - Every job of run `44212862874` (`release/v6-rc7`) and of the RC.6 run `44092711597` was refused with: "recent
-     account payments have failed or your spending limit needs to be increased".
-   - Fix it at <https://github.com/settings/billing>: update the payment method, or raise the Actions spending limit.
-   - Then re-run run `44212862874` (Actions → the run → "Re-run all jobs"), or tell Claude to do it. A re-run needs no
-     new push.
-   - The two macOS jobs are billed at about 10× Linux minutes on a private repository. `ci.yml`'s manual
-     `scope=qualification` skips them, but a push to `release/**` always runs everything.
-   - After the transfer, `restorsmain`'s own plan and billing apply: set them up before relying on CI there.
+1. **CI runs under `restorsmain`, not the old account.**
+   - Actions minutes are billed to the repository owner. The `snehitdesu` account refuses every job ("recent account
+     payments have failed..."; runs `44212862874` and `44092711597`). That path is abandoned.
+   - After the transfer, CI is billed to the `restorsmain` organization's plan.
+   - A Free organization includes a monthly allowance of private-repository minutes (check the current figure on
+     GitHub's billing page). With no payment method and a $0 spending limit, jobs stop when it runs out.
+   - CI is now sized for that: the macOS jobs run only on a manual `scope=full` run, never on a push or a tag. The
+     Windows release gate is the SQLite, PostgreSQL 16/17, web E2E (SQLite and PostgreSQL) and Windows desktop jobs.
+   - If the allowance is not enough, the organization needs a paid plan or a spending limit. That is a billing
+     decision for the owner.
 2. **Antideploy account for production.** `restora-website` (`3c20882d-d927-43d8-8bcf-f8c372bb6419`, serving
    `restora-download.antideploy.app`) is not visible to the account token on this laptop (404 "No such application").
    - Sign in to the Antideploy dashboard and find which account owns `restora-website`.
@@ -51,11 +52,36 @@ name is not taken by a public account or organization. The current repository, `
    - Repository deletion and transfer: owners only.
 7. Tell Claude the organization exists. Claude then checks for HTTP 200 on `GET /orgs/restorsmain` and continues.
 
+### 1.1a Transfer baseline (read-only inventory, 2026-11-18; must match after the transfer)
+
+| Item | `snehitdesu/restora` now |
+|---|---|
+| Visibility / default branch | private / `main`; size about 10.4 MB |
+| Branches (12) | `claude/serene-ramanujan-rmvdss`, `engineering/mega`, `feat/cyclic-customer-tokens`, `feat/password-recovery`, `feat/production-hardening`, `fix/windows-release-gates`, `main`, `phase1/qualification`, `phase2/engineering`, `release/coders-cafe-2026-10-13`, `release/v6-rc6`, `release/v6-rc7` (`aedc861`) |
+| Tags | 0 |
+| Releases | 1: `v1.0.0-rc.1`, **draft**, 2 assets |
+| Pull requests | 6: #6 open (`phase1/qualification`); #1–#5 closed |
+| Issues | 0, besides the pull requests |
+| Collaborators | `snehitdesu` (admin), `dokkuprashanth7` (write) |
+| Environments | `Preview`, `Production`, both **without protection rules** |
+| Actions secrets / variables | 0 / 0 |
+| Workflows | `ci` (`.github/workflows/ci.yml`). `release.yml`, `deploy-production.yml` and `deploy-staging.yml` exist only on `release/v6-rc7` until it is merged |
+| Not readable (needs admin) | webhooks, deploy keys, rulesets, Actions permissions, branch protection, Pages |
+
+Who can do what:
+- The credential stored on this laptop is **`dokkuprashanth7`** (write access). Pushes from this laptop are made as that
+  user.
+- Only `snehitdesu` (admin) can transfer the repository or read its admin settings.
+
+After the transfer, Claude runs the same inventory against `restorsmain/restora`
+(job tmp `gh-inventory.mjs`) and compares it with this table.
+
 ### 1.2 Repository transfer (**APPROVAL A-04**; the owner performs it)
 
 Before the transfer, confirm:
 - `restorsmain/restora` does not exist. It returns 404 today. If it ever exists, do not transfer; ask first.
-- The release tags are pushed (A-02), so the transfer carries them.
+- `release/v6-rc7` (`aedc861`) is already on GitHub, so the transfer carries it with the workflows. There are no tags
+  yet: the RC.7 tag is created under `restorsmain` after a green CI.
 
 Steps:
 1. As `snehitdesu`, go to <https://github.com/snehitdesu/restora/settings> → Danger Zone → **Transfer**. Enter
@@ -71,8 +97,11 @@ Steps:
 
 | Item | Action | Approval |
 |---|---|---|
-| Local remotes (3 checkouts) | `git remote set-url origin https://github.com/restorsmain/restora.git`, then `git ls-remote` | A-05 |
-| Environments | Create `production`: required reviewers = both owners, prevent self-review, deployment branches and tags = `v*` tags only. Create `staging`: deployment branches = `release/**`, `main` | owner |
+| Local remotes | This release worktree first: `git remote set-url origin https://github.com/restorsmain/restora.git`, then `git ls-remote origin refs/heads/release/v6-rc7` must equal `aedc861`. The RC.5 checkout and the mega-engineering worktree are **not** changed by Claude (scope rule); GitHub's redirect keeps them working until the owner updates them | A-05 |
+| First CI under `restorsmain` | Push the local commits made since `aedc861` to `release/v6-rc7` (a new push: approval). The push starts `ci` on the organization's minutes. Claude watches every job and fixes real failures | A-02b |
+| Environments | `Production` **already exists, unprotected**. GitHub environment names are case-insensitive, so `deploy-production.yml`'s `production` resolves to it. Before any deploy, set required reviewers = both owners, prevent self-review, deployment branches and tags = `v*` tags only. `Preview` exists and is not used by these workflows. Create `staging` (deployment branches `release/**`, `main`) only if staging acceptance runs | owner |
+| Organization membership | Add `dokkuprashanth7` (the account this laptop pushes as) to the organization with **write** on `restora`, or have another member push. Without it, Claude cannot push to the new repository | owner |
+| Actions billing | The organization's plan pays for minutes from now on (§0.1) | owner |
 | Environment secrets | `production`: `ANTIDEPLOY_TOKEN`. Signing secrets per §5. Never repository-level | owner |
 | Environment variables | `production`: `ANTIDEPLOY_APPLICATION_ID`, `PRODUCTION_URL`. `staging`: `STAGING_URL` | owner |
 | Branch protection / rulesets | `main` and `release/**`: pull request required, status checks = the `ci` jobs, no force push, no deletion. Tag ruleset `v*`: owners only | owner |
