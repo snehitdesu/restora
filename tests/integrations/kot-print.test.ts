@@ -9,6 +9,10 @@ import { groupKotLines, preparationKey, formatQty, roundLabel, type KotSourceLin
 import { bytes, kotDoc, kotText, kotVoidDoc, paymentAckDoc, plain, receiptDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
 import { docToHtml } from "@/integrations/printer/html";
 import { fixtureAck, fixtureBill, FIXTURE_TIME, FIXTURE_WIDTHS } from "../support/printFixtures";
+import { kotItemList, kotItems, kotVoidList } from "../support/kotItems";
+
+/** Item lines are double size when half the columns leave room for both quantities and a name (80 mm rolls). */
+const itemsBigAt = (width: number) => Math.floor(width / 2) >= 20;
 
 const line = (name: string, qty: number | string, extra: Partial<KotSourceLine> = {}): KotSourceLine => ({ name, qty, menuItemId: `m-${name}`, variantId: null, modifiers: [], notes: null, ...extra });
 const ticket = (items: KotData["items"], extra: Partial<KotData> = {}): KotData => ({ number: 245, token: "T17", station: "KITCHEN", table: "12", channel: "DINE_IN", orderRef: "K3F9QZ", createdAt: "13/11/26, 7:42 pm", round: 1, earlierKots: [], items, ...extra });
@@ -85,16 +89,16 @@ describe("layout (§6)", () => {
   ]);
 
   for (const width of FIXTURE_WIDTHS) {
-    it(`${width === 32 ? "11. 58 mm" : "12. 80 mm"} (${width} columns): every line fits, item lines are double size and bold, grouped quantities shown`, () => {
+    it(`${width === 32 ? "11. 58 mm" : "12. 80 mm"} (${width} columns): every line fits, item lines bold (double size on 80 mm), grouped quantities on both ends of the line`, () => {
       const doc = kotDoc(ticket(items), width, {});
       expectFits(doc, width);
       const t = plain(doc);
-      expect(t).toContain("5 x Paneer");
-      expect(t).toContain("3 x Butter Naan");
-      expect(t).not.toMatch(/2 x Paneer|1 x Butter Naan/);
-      const itemLines = doc.filter((l) => /^\d+ x /.test(l.text ?? ""));
+      // Exactly the two grouped items, each "5(X) Paneer ... 5(X)": never the ungrouped 2 + 3 or 1 + 2.
+      expect(kotItemList(t)).toEqual(["5 Paneer Butter Masala", "3 Butter Naan"]);
+      const itemLines = doc.filter((l) => /^\S+\(X\) .*\(X\)$/.test(l.text ?? ""));
       expect(itemLines).toHaveLength(2);
-      for (const l of itemLines) expect(l).toMatchObject({ big: true, bold: true });
+      for (const l of itemLines) expect(l).toMatchObject({ bold: true, ...(itemsBigAt(width) ? { big: true } : {}) });
+      if (!itemsBigAt(width)) for (const l of itemLines) expect(l.big).toBeFalsy();
       expect(t).toContain("+ Spice: Medium");
       expect(t).toContain("NOTE: less oil");
       expect(t).toMatch(/Items: 2\s+Qty: 8/);
@@ -102,28 +106,66 @@ describe("layout (§6)", () => {
       expect(doc.filter((l) => l.text === "-".repeat(width))).toHaveLength(1);
       // The Windows page carries the same lines at the roll's width.
       const html = docToHtml(doc, { paperWidthMm: width === 32 ? 58 : 80, chars: width, title: "KOT" });
-      expect(html).toContain("5 x Paneer");
+      expect(html).toContain("5(X) Paneer");
     });
   }
 
-  it("13. long item names wrap under the name, never cut, with the quantity column kept clear", () => {
+  it("13. long item names wrap under the name, never cut, never into the right-hand quantity", () => {
     const name = "Hyderabadi Dum Biryani Special Family Pack With Extra Raita";
     for (const width of FIXTURE_WIDTHS) {
       const doc = kotDoc(ticket([{ name, qty: "12", modifiers: [], notes: null }]), width, {});
       expectFits(doc, width);
-      const big = doc.filter((l) => l.big && !/TOKEN|Table/.test(l.text ?? ""));
-      expect(big[0].text!.startsWith("12 x ")).toBe(true);
-      for (const l of big.slice(1)) expect(l.text!.startsWith("     ")).toBe(true); // hanging indent under the name
-      expect(big.map((l) => l.text!.trim()).join(" ").replace(/^12 x /, "")).toBe(name);
+      const [item] = kotItems(plain(doc));
+      expect(item).toMatchObject({ qty: "12", name });
+      expect(item.lines[0].startsWith("12(X) ")).toBe(true);
+      expect(item.lines[0].endsWith("12(X)")).toBe(true);
+      expect(item.lines.length).toBeGreaterThan(1);
+      for (const l of item.lines.slice(1)) {
+        expect(l.startsWith("      ")).toBe(true); // hanging indent under the name
+        expect(l).not.toContain("(X)"); // the right-hand quantity is on the first line only
+      }
     }
   });
 
-  it("13b. a single word longer than the line is split across lines, and the quantity never stands alone", () => {
+  it("13b. a single word longer than the line is split across lines, and both quantities stay on the first line", () => {
     const doc = kotDoc(ticket([{ name: "Supercalifragilisticexpialidocious", qty: 1, modifiers: [], notes: null }]), 32, {});
     expectFits(doc, 32);
-    const big = doc.filter((l) => l.big && !/TOKEN|Table/.test(l.text ?? "")).map((l) => l.text!);
-    expect(big[0]).toMatch(/^1 x Super/);
-    expect(big.map((t) => t.trim()).join("").replace(/^1 x /, "")).toBe("Supercalifragilisticexpialidocious");
+    const t = plain(doc).split("\n");
+    const i = t.findIndex((l) => l.startsWith("1(X) "));
+    expect(t[i]).toMatch(/^1\(X\) Super.*1\(X\)$/);
+    expect(t[i].slice(5, -4).trim() + t[i + 1].trim()).toBe("Supercalifragilisticexpialidocious");
+  });
+
+  it("13c. a first word that fits whole on the next line is moved there, not split; the quantities still bracket the first line", () => {
+    for (const width of FIXTURE_WIDTHS) {
+      const doc = kotVoidDoc(ticket([{ name: "Crunchy Chicken (3 Pc)", qty: "12", modifiers: [], notes: null }]), width, { cancelledAt: "13/11/26, 7:50 pm" });
+      expectFits(doc, width);
+      const [item] = kotItems(plain(doc));
+      expect(item).toMatchObject({ qty: "12", void: true, name: "Crunchy Chicken (3 Pc)" });
+      for (const l of item.lines) expect(l).not.toMatch(/Crunch$|^\s+y /);
+    }
+  });
+
+  it("13d. the Coders' Cafe ticket of 2026-11-18 on the TM-T88V (80 mm, 42 columns): each item reads 'N(X) name ... N(X)'", () => {
+    const doc = kotDoc(
+      ticket([
+        { name: "Crunchy Chicken (3 Pc)", qty: "3", modifiers: [], notes: null },
+        { name: "Spicy Grilled Chicken", qty: "1", modifiers: [], notes: null },
+        { name: "Chicken Strips (3 Pc)", qty: "1", modifiers: [], notes: null },
+      ], { table: null, channel: "TAKEAWAY", token: "10" }),
+      42,
+      {},
+    );
+    expectFits(doc, 42);
+    const t = plain(doc);
+    expect(kotItemList(t)).toEqual(["3 Crunchy Chicken (3 Pc)", "1 Spicy Grilled Chicken", "1 Chicken Strips (3 Pc)"]);
+    expect(t.split("\n")).toContain("3(X) Crunchy     3(X)");
+    expect(t).toMatch(/Items: 3\s+Qty: 5/);
+  });
+
+  it("13e. a kitchen ticket carries no prices, rates or amounts: only quantities", () => {
+    const t = plain(kotDoc(ticket(items), 42, {}));
+    expect(t).not.toMatch(/Rs\.?\s*\d|₹|\d+\.\d{2}\b|TOTAL|Subtotal|Tax/i);
   });
 
   it("14. long notes and modifiers wrap with an indent and lose nothing", () => {
@@ -150,21 +192,23 @@ describe("layout (§6)", () => {
     const b = bytes(doc);
     expect([...b].every((x) => x < 0x80)).toBe(true);
     const t = plain(doc);
-    expect(t).toContain("1 x ? ?");
+    expect(kotItemList(t)).toEqual(["1 ? ?"]);
     expect(t).toContain("+ Spice: ?");
     const html = docToHtml(doc, { paperWidthMm: 58, chars: 32, title: "KOT" });
     expect(html).toContain("&lt;no onion&gt; &amp; &quot;ghee&quot;");
     expect(html).not.toContain("<no onion>");
   });
 
-  it("16. the quantity is the first thing on its line, in double size, at every width (never wrapped away or clipped)", () => {
+  it("16. the quantity is first AND last on the item's first line at every width (never wrapped away or clipped); double size on 80 mm", () => {
     for (const width of FIXTURE_WIDTHS) {
       for (const q of ["1", "12", "1.5", "100"]) {
         const doc = kotDoc(ticket([{ name: "Masala Dosa Extra Crisp Family Size", qty: q, modifiers: [], notes: null }]), width, {});
         expectFits(doc, width);
-        const first = doc.find((l) => l.big && (l.text ?? "").startsWith(`${q} x `));
+        const first = doc.find((l) => (l.text ?? "").startsWith(`${q}(X) `));
         expect(first, `qty ${q} on ${width}`).toBeTruthy();
-        expect(first!.text!.length * 2).toBeLessThanOrEqual(width);
+        expect(first!.text!.endsWith(`${q}(X)`), `right-hand qty ${q} on ${width}`).toBe(true);
+        expect(Boolean(first!.big)).toBe(itemsBigAt(width));
+        expect(first!.text!.length * (first!.big ? 2 : 1)).toBeLessThanOrEqual(width);
       }
     }
   });
@@ -208,8 +252,7 @@ describe("layout (§6)", () => {
       const t = plain(doc);
       expect(doc[0]).toMatchObject({ text: "*** VOID ***", big: true, bold: true });
       for (const s of ["TOKEN T17", "Table 12", "KOT 245", "#K3F9QZ", "Cancelled 13/11/26, 7:50 pm", "DO NOT PREPARE"]) expect(t).toContain(s);
-      expect(t.replace(/\s+/g, " ")).toContain("VOID 5 x Paneer Butter Masala");
-      expect(t.replace(/\s+/g, " ")).toContain("VOID 3 x Butter Naan");
+      expect(kotVoidList(t)).toEqual(["5 Paneer Butter Masala", "3 Butter Naan"]);
     }
   });
 });
@@ -256,9 +299,10 @@ describe("darker kitchen tickets on ESC/POS printers", () => {
   it("a KOT sent with doubleStrike starts double-strike right after ESC @ and switches it off before the cut", () => {
     const b = bytes(kotDoc(ticket(groupKotLines([line("Paneer Butter Masala", 5)])), 48, {}), { doubleStrike: true });
     expect(b.subarray(0, 5)).toEqual(Buffer.from([0x1b, 0x40, 0x1b, 0x47, 0x01]));
-    expect(b.indexOf(STRIKE_OFF)).toBeGreaterThan(b.indexOf(Buffer.from("5 x Paneer")));
+    expect(b.indexOf(Buffer.from("5(X) Paneer"))).toBeGreaterThan(0);
+    expect(b.indexOf(STRIKE_OFF)).toBeGreaterThan(b.indexOf(Buffer.from("5(X) Paneer")));
     expect(b.indexOf(STRIKE_OFF)).toBeLessThan(b.indexOf(Buffer.from([0x1d, 0x56, 0x42, 0x00])));
-    expect(plain(kotDoc(ticket(groupKotLines([line("Paneer Butter Masala", 5)])), 48, {}))).toContain("5 x Paneer");
+    expect(kotItemList(plain(kotDoc(ticket(groupKotLines([line("Paneer Butter Masala", 5)])), 48, {})))).toEqual(["5 Paneer Butter Masala"]);
   });
 
   it("without the option (receipts, bills, acknowledgments, test pages) no double-strike byte is sent", () => {

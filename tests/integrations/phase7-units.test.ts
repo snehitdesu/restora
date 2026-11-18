@@ -27,7 +27,7 @@ describe("ESC/POS", () => {
   it("KOT shows station, table, quantities, modifiers and notes; reprints are marked", () => {
     const doc = kotDoc({ number: 12, station: "BAR", table: "T4", channel: "DINE_IN", orderRef: "ABC123", createdAt: "05/10/26, 7:30 pm", items: [{ name: "Cold coffee", qty: "2", modifiers: ["Extra shot"], notes: "no ice" }] }, 32, { reprint: true });
     const t = plain(doc);
-    for (const s of ["KOT 12", "BAR", "Table T4", "#ABC123", "2 x Cold coffee", "+ Extra shot", "NOTE: no ice", "REPRINT"]) expect(t).toContain(s);
+    for (const s of ["KOT 12", "BAR", "Table T4", "#ABC123", "2(X) Cold coffee", "+ Extra shot", "NOTE: no ice", "REPRINT"]) expect(t).toContain(s);
     // V6 3c: the closing sentence wraps on a 32-character roll instead of running off it.
     expect(plain(testDoc("Front", 32, "now")).replace(/\s+/g, " ")).toContain("printing works");
   });

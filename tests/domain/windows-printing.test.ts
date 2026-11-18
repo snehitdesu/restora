@@ -27,7 +27,8 @@ import {
 import { afterKotsCreated, afterPaymentSettled } from "@/server/services/integrationHooks";
 import { recoverStuckWork } from "@/server/ops/worker";
 import { settleAfterCommit } from "@/server/services/afterCommit";
-import { num } from "@/domain/money";
+import { num } from "@/domain/money";
+import { kotItemList } from "../support/kotItems";
 
 const RUN = Date.now().toString(36);
 const EPSON = `EPSON TM-T82III Receipt ${RUN}`;
@@ -138,7 +139,10 @@ describe("one Windows printer for receipts and kitchen tickets", () => {
     expect(queued.map((j) => j.kind).sort()).toEqual(["KOT", "KOT", "RECEIPT"]);
     expect(queued.every((j) => j.status === "QUEUED" && j.html && j.nextAttemptAt)).toBe(true);
     const kotPages = queued.filter((j) => j.kind === "KOT").map((j) => j.html!);
-    expect(kotPages.some((h) => h.includes(`Masala Dosa ${RUN}`.slice(0, 20)) && !h.includes("Chai"))).toBe(true);
+    // Item names wrap under themselves on the kitchen ticket ("1(X) Masala Dosa ... 1(X)" / "     <RUN>"): read the items.
+    const kotJobs = queued.filter((j) => j.kind === "KOT");
+    expect(kotJobs.some((j) => kotItemList(j.content).some((x) => x.endsWith(`Masala Dosa ${RUN}`)) && !j.html!.includes("Chai"))).toBe(true);
+    expect(kotPages.some((h) => h.includes("Masala Dosa") && !h.includes("Chai"))).toBe(true);
     expect(kotPages.some((h) => h.includes("less sugar") && !h.includes("Dosa"))).toBe(true);
     expect(queued.find((j) => j.kind === "RECEIPT")!.html).toContain("TOTAL");
     // The page is inert: no script, nothing external, a CSP forbidding both.
@@ -188,7 +192,10 @@ describe("separate printers per kitchen station", () => {
     expect(k[0].html).not.toContain("Chai");
     expect(k[0].html).toContain('data-paper="58" data-chars="32"');
     expect(b[0].html).toContain("Chai");
-    expect(b[0].html).toContain('data-paper="80" data-chars="48"');
+    // Kitchen tickets on an 80 mm roll use at most 42 columns (TM-T88V Font A), in a centred block narrower than the
+    // printable width (html.ts KITCHEN_INSET_MM): a printer set to 48 still gets a 42-column kitchen page.
+    expect(b[0].html).toContain('data-paper="80" data-chars="42" data-block-mm="68"');
+    expect(k[0].html).toContain('data-block-mm="44"');
     for (const line of k[0].content.split("\n")) expect(line.length).toBeLessThanOrEqual(32);
     expect(await prisma.printJob.count({ where: { printerId: counter.id } })).toBe(0); // automatic receipt is opt-in
     expect(await printReceipt(cashier, orderId)).toMatchObject({ status: "QUEUED" }); // the cashier's button still works

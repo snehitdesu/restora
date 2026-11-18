@@ -8,10 +8,11 @@
  */
 import { describe, it, expect } from "vitest";
 import { kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
-import { docToHtml } from "@/integrations/printer/html";
-import { CHARS_RANGE, paperForChars, printerProfile, widthProblem } from "@/integrations/printer/profile";
+import { docToHtml, KITCHEN_INSET_MM, PRINTABLE_MM } from "@/integrations/printer/html";
+import { CHARS_RANGE, kotColumns, paperForChars, printerProfile, widthProblem } from "@/integrations/printer/profile";
 import { groupKotLines } from "@/domain/kotPrint";
-import { fixtureAck, fixtureBill, FIXTURE_TIME } from "../support/printFixtures";
+import { fixtureAck, fixtureBill, FIXTURE_TIME } from "../support/printFixtures";
+import { kotItemList } from "../support/kotItems";
 
 /** The profiles RESTORA supports: 58 mm Font A, 80 mm at 42 and 48 characters. */
 const PROFILES = [
@@ -86,12 +87,14 @@ describe("kitchen ticket double size is per printer (§8.1)", () => {
     const normal = kotDoc(ticket(), 32, { doubleSize: false });
     expect(big.some((l) => l.big)).toBe(true);
     expect(normal.some((l) => l.big)).toBe(false);
-    const item = normal.find((l) => /^12 x /.test(l.text ?? ""))!;
+    const item = normal.find((l) => /^12\(X\) /.test(l.text ?? ""))!;
     expect(item).toMatchObject({ bold: true });
     // Full width: the first item line carries more of the name than a 16-column double-size line can.
     expect(item.text!.length).toBeGreaterThan(16);
     const flat = (d: Doc) => plain(d).replace(/\s+/g, " ");
-    for (const s of ["12 x Hyderabadi Dum Biryani Special Family Pack With Extra Raita", "2.5 x Butter Naan", "TOKEN T117", "Table Terrace 12", "KOT 1245", "#K3F9QZ", "ADD-ON: ROUND 2", "Earlier KOT: 1201, 1222", "Items: 2"]) {
+    // Both quantities bracket each item's first line; the name reads whole across its lines.
+    for (const d of [normal, big]) expect(kotItemList(plain(d))).toEqual(["12 Hyderabadi Dum Biryani Special Family Pack With Extra Raita", "2.5 Butter Naan"]);
+    for (const s of ["TOKEN T117", "Table Terrace 12", "KOT 1245", "#K3F9QZ", "ADD-ON: ROUND 2", "Earlier KOT: 1201, 1222", "Items: 2"]) {
       expect(flat(normal)).toContain(s);
       expect(flat(big)).toContain(s);
     }
@@ -124,9 +127,43 @@ describe("the Windows page is sized from the profile (§8.2)", () => {
     const wide = kotDoc(ticket(), 48, {});
     expectFits(narrow, 32, "58 mm");
     expectFits(wide, 48, "80 mm");
-    expect(narrow.length).toBeGreaterThan(wide.length);
-    const flat = (d: Doc) => plain(d).replace(/\s+/g, " ");
-    expect(flat(narrow)).toContain("12 x Hyderabadi");
-    expect(flat(wide)).toContain("12 x Hyderabadi");
+    // Laid out per printer: 58 mm item lines are normal size over 32 columns, 80 mm ones double size over 24.
+    expect(plain(narrow)).not.toBe(plain(wide));
+    expect(narrow.some((l) => /\(X\)$/.test(l.text ?? "") && l.big)).toBe(false);
+    expect(wide.some((l) => /\(X\)$/.test(l.text ?? "") && l.big)).toBe(true);
+    for (const d of [narrow, wide]) expect(kotItemList(plain(d))[0]).toBe("12 Hyderabadi Dum Biryani Special Family Pack With Extra Raita");
+  });
+});
+
+describe("kitchen tickets on the Windows driver (Coders' Cafe TM-T88V, 2026-11-18: the left edge cut the quantity off)", () => {
+  it("kitchen columns: at most 42 on an 80 mm roll (TM-T88V Font A) and 32 on 58 mm, never more than the printer is set to", () => {
+    expect(kotColumns({ paperWidthMm: 80, width: 48 })).toBe(42);
+    expect(kotColumns({ paperWidthMm: 80, width: 42 })).toBe(42);
+    expect(kotColumns({ paperWidthMm: 80, width: 40 })).toBe(40);
+    expect(kotColumns({ paperWidthMm: 58, width: 32 })).toBe(32);
+    expect(kotColumns({ paperWidthMm: 58, width: 24 })).toBe(24);
+  });
+
+  for (const [paper, width, block] of [[80, 48, 68], [58, 32, 44]] as const) {
+    it(`${paper} mm: the kitchen page is a centred ${block} mm block (printable width minus ${KITCHEN_INSET_MM} mm a side), font sized to its columns`, () => {
+      const chars = kotColumns({ paperWidthMm: paper, width });
+      const html = docToHtml(kotDoc(ticket(), chars, {}), { paperWidthMm: paper, chars, title: "KOT", dark: true, insetMm: KITCHEN_INSET_MM });
+      expect(block).toBe(PRINTABLE_MM[paper] - 2 * KITCHEN_INSET_MM);
+      expect(html).toContain(`data-block-mm="${block}"`);
+      expect(html).toContain(`.t{width:${block}mm;margin:0 auto}`);
+      expect(html).toContain('<div class="t">');
+      const font = Number(/font-size:([\d.]+)mm/.exec(html)![1]);
+      // Courier advances 0.6 em per character: `chars` characters fill the block, never the full printable width.
+      expect(font * 0.6 * chars).toBeCloseTo(block, 1);
+      expect(font * 0.6 * chars).toBeLessThan(PRINTABLE_MM[paper]);
+    });
+  }
+
+  it("receipts, bills and test pages keep their page exactly: no inset, no centred block", () => {
+    const doc = receiptDoc(fixtureBill("RECEIPT"), 48, { timeLabel: FIXTURE_TIME });
+    const html = docToHtml(doc, { paperWidthMm: 80, chars: 48, title: "RESTORA receipt" });
+    expect(html).toContain("body{width:72mm}");
+    expect(html).not.toContain('class="t"');
+    expect(html).not.toContain("data-block-mm");
   });
 });

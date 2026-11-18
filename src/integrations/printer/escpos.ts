@@ -234,6 +234,62 @@ const hanging = (lead: string, text: string, cols: number) => {
   return out;
 };
 
+/**
+ * A kitchen-ticket item with its quantity on BOTH sides of the first line (Coders' Cafe, 2026-11-18: on the TM-T88V the
+ * left edge was cut and "3 x Crunchy Chicken" printed as "x Crunchy Chicken"):
+ *   "3(X) Crunchy     3(X)"
+ *   "     Chicken (3 Pc)"
+ * `lead` starts the first line ("3(X) ", or "VOID 3(X) "); `tag` ends it, right-aligned ("3(X)"). The name wraps
+ * under itself and never runs into the right-hand quantity; a word longer than the room is split, never cut off.
+ * A word is never split on the first line when it fits whole on the next one: the first line then carries only the two
+ * quantities. Falls back to the plain hanging layout only when the two quantities alone do not fit on one line.
+ */
+export function qtyLines(lead: string, tag: string, name: string, cols: number): string[] {
+  if (lead.trimEnd().length + 1 + tag.length > cols) return hanging(lead, name, cols);
+  const firstRoom = Math.max(0, cols - lead.length - 1 - tag.length);
+  const words = kotText(name).trim().split(/\s+/).filter(Boolean);
+  const indent = " ".repeat(lead.length <= cols - 6 ? lead.length : 0);
+  const room = cols - indent.length;
+  // First line: as many whole words as fit beside both quantities. A first word that does not fit there moves to the
+  // next line whole, unless it is too long for any line (then it is split, never cut off).
+  let first = "";
+  while (words.length) {
+    const w = words[0];
+    const candidate = first ? `${first} ${w}` : w;
+    if (candidate.length <= firstRoom) {
+      first = candidate;
+      words.shift();
+      continue;
+    }
+    if (!first && w.length > room && firstRoom > 0) {
+      first = w.slice(0, firstRoom);
+      words[0] = w.slice(firstRoom);
+    }
+    break;
+  }
+  const out = [(lead + first).padEnd(cols - tag.length) + tag];
+  // Following lines: the rest of the name, indented under it, using the full width.
+  let line = "";
+  for (let w of words) {
+    const candidate = line ? `${line} ${w}` : w;
+    if (candidate.length <= room) {
+      line = candidate;
+      continue;
+    }
+    if (line) out.push(indent + line);
+    while (w.length > room) {
+      out.push(indent + w.slice(0, room));
+      w = w.slice(room);
+    }
+    line = w;
+  }
+  if (line) out.push(indent + line);
+  return out;
+}
+
+/** The quantity as printed on a kitchen ticket: "3(X)" (decimals as they are: "0.5(X)"). */
+const qtyTag = (qty: string | number) => `${String(qty)}(X)`;
+
 /** One printed line of a kitchen ticket: identical preparations already grouped (domain/kotPrint.ts groupKotLines). */
 export type KotLine = { name: string; qty: string | number; modifiers: string[]; notes: string | null };
 
@@ -279,7 +335,10 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; r
   const thin = "-".repeat(width);
   // V6 3c: the printer's profile decides double size (Printer.kotDoubleSize, default on); off, item lines use the full width.
   const big = opts.doubleSize !== false;
-  const itemCols = big ? Math.max(8, Math.floor(width / 2)) : width;
+  // Item lines are double size only when that leaves room for both quantities and a readable name (an 80 mm roll:
+  // 21 columns); on a 58 mm roll (16 double-size columns) they print at normal size, bold.
+  const itemsBig = big && Math.floor(width / 2) >= 20;
+  const itemCols = itemsBig ? Math.floor(width / 2) : width;
   const round = kot.round && kot.round > 0 ? kot.round : null;
   const doc: Doc = [
     ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true, big: big && width >= 30 }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true, bold: true }] : [])] : []),
@@ -295,7 +354,7 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; r
     if (i > 0) doc.push({ text: thin, bold: true });
     const q = String(it.qty);
     qtyTotal += Number(q);
-    for (const text of hanging(`${q} x `, it.name, itemCols)) doc.push({ text, bold: true, ...(big ? { big: true } : {}) });
+    for (const text of qtyLines(`${qtyTag(q)} `, qtyTag(q), it.name, itemCols)) doc.push({ text, bold: true, ...(itemsBig ? { big: true } : {}) });
     for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
     if (it.notes) for (const text of wrap(`    NOTE: ${kotText(it.notes)}`, width)) doc.push({ text, bold: true });
   });
@@ -311,7 +370,8 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; r
 export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: string; doubleSize?: boolean }): Doc {
   const rule = "=".repeat(width);
   const big = opts.doubleSize !== false;
-  const itemCols = big ? Math.max(8, Math.floor(width / 2)) : width;
+  const itemsBig = big && Math.floor(width / 2) >= 20;
+  const itemCols = itemsBig ? Math.floor(width / 2) : width;
   const doc: Doc = [
     ...emphasis("*** VOID ***", width, big, { bold: true, center: true }),
     ...kotHeader(kot, width, big),
@@ -320,7 +380,7 @@ export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: str
     { text: rule, bold: true },
   ];
   for (const it of kot.items) {
-    for (const text of hanging(`VOID ${String(it.qty)} x `, it.name, itemCols)) doc.push({ text, bold: true, ...(big ? { big: true } : {}) });
+    for (const text of qtyLines(`VOID ${qtyTag(it.qty)} `, qtyTag(it.qty), it.name, itemCols)) doc.push({ text, bold: true, ...(itemsBig ? { big: true } : {}) });
     for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
   }
   doc.push({ text: rule, bold: true });

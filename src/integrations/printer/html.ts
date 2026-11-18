@@ -31,12 +31,27 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
  */
 const DARK_CSS = `body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}`;
 
-export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number; title: string; dark?: boolean }): string {
+/**
+ * Safety gap (mm) on each side of a kitchen ticket's text block. On the Coders' Cafe TM-T88V (2026-11-18) a page laid
+ * out edge to edge across the 72 mm printable width lost ~4 mm at the left: the quantity at the start of each line
+ * ("3 x") never printed. The kitchen block is therefore narrower than the printable width and CENTRED on the page,
+ * so it lands inside the printable area whether the driver's page starts at the paper edge (80 mm page: block at
+ * 6–74 mm, printable 4–76 mm) or at the printable edge (72 mm page: the same 6–74 mm on paper).
+ */
+export const KITCHEN_INSET_MM = 2;
+
+export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number; title: string; dark?: boolean; insetMm?: number }): string {
   const paper: PaperWidthMm = opts.paperWidthMm === 58 ? 58 : 80;
   const printable = PRINTABLE_MM[paper];
   const chars = Math.max(16, Math.min(64, Math.round(opts.chars) || DEFAULT_CHARS[paper]));
-  // Monospace advance is 0.6 em: `chars` characters take exactly the printable width.
-  const fontMm = (printable / (chars * 0.6)).toFixed(3);
+  const inset = Math.max(0, opts.insetMm ?? 0);
+  const blockMm = printable - 2 * inset;
+  // Monospace advance is 0.6 em: `chars` characters take exactly the block's width.
+  const fontMm = (blockMm / (chars * 0.6)).toFixed(3);
+  // Without an inset (receipts, bills, previews): the page as before, a block of the printable width.
+  const bodyCss = inset
+    ? `body{width:auto}.t{width:${blockMm}mm;margin:0 auto}`
+    : `body{width:${printable}mm}`;
   const lines = doc
     .filter((l) => !l.raw)
     .map((l) => {
@@ -49,9 +64,11 @@ export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number;
     `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">` +
     `<title>${esc(ascii(opts.title))}</title><style>` +
     `@page{margin:0}html,body{margin:0;padding:0;background:#fff;color:#000}` +
-    `body{width:${printable}mm;font-family:"Courier New",Courier,monospace;font-size:${fontMm}mm;line-height:1.25}` +
+    `body{font-family:"Courier New",Courier,monospace;font-size:${fontMm}mm;line-height:1.25}${bodyCss}` +
     `.l{white-space:pre-wrap;overflow-wrap:anywhere}.c{text-align:center}.b{font-weight:bold}.x{font-size:2em;line-height:1.15}` +
     `.end{height:5mm}${opts.dark ? DARK_CSS : ""}</style></head>` +
-    `<body data-paper="${paper}" data-chars="${chars}">${lines}<div class="end"></div></body></html>`
+    (inset
+      ? `<body data-paper="${paper}" data-chars="${chars}" data-block-mm="${blockMm}"><div class="t">${lines}</div><div class="end"></div></body></html>`
+      : `<body data-paper="${paper}" data-chars="${chars}">${lines}<div class="end"></div></body></html>`)
   );
 }

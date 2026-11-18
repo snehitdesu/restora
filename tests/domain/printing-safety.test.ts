@@ -115,8 +115,8 @@ describe("separate printers per station", () => {
     const kitchenTickets = texts(kitchen).slice(k0);
     const barTickets = texts(bar).slice(b0);
     expect(kitchenTickets).toHaveLength(1);
-    // Double-size item lines are word-wrapped at half the 32 columns, so the name may continue on the next line.
-    expect(kitchenTickets[0]).toContain("x Dosa");
+    // 58 mm (32 columns): item lines are normal size, bold, "1(X) Dosa <RUN> ... 1(X)"; the name may continue below.
+    expect(kitchenTickets[0]).toMatch(/2\(X\) Dosa/); // the order has 2 Dosa
     expect(kitchenTickets[0]).toContain(RUN);
     expect(kitchenTickets[0]).not.toContain("Chai");
     expect(barTickets).toHaveLength(1);

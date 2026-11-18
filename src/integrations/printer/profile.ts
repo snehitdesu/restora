@@ -39,6 +39,15 @@ export function widthProblem(paperWidthMm: number, chars: number): string | null
   return null;
 }
 
+/**
+ * Columns of a kitchen ticket: never more than the printer is set to, and at most the printer's standard font on that
+ * roll: 42 on 80 mm (EPSON TM-T88V Font A: 512 dots at 180 dpi = 72 mm), 32 on 58 mm. Receipts keep `width`.
+ */
+export const KOT_MAX_CHARS: Record<PaperWidthMm, number> = { 58: 32, 80: 42 };
+export function kotColumns(p: { paperWidthMm: number; width: number }): number {
+  return Math.min(p.width, KOT_MAX_CHARS[toPaper(p.paperWidthMm)]);
+}
+
 /** The profile of a stored printer. */
 export function printerProfile(p: { paperWidthMm: number; width: number; kotDoubleSize?: boolean | null }): PrinterProfile {
   const paper = toPaper(p.paperWidthMm);
