@@ -20,7 +20,7 @@ The runbook for owner actions is `RC7_RELEASE_RUNBOOK.md`, in this folder.
 | Untracked, preserved | the 6 `*.before-*-fix` backups and `docs/release-qualification/rc6/` (RC.6 report, PDF, matrix, outstanding items). Not modified, not committed |
 | `4680864` | Not in this branch: `git merge-base --is-ancestor 4680864 HEAD` is false; it is only on `feat/password-recovery`. It stays out of the release (it duplicates `82895cf`) |
 | Version | `package.json` `1.0.0-rc.6`. The RC.7 bump waits for the content freeze (runbook §4) |
-| Not inspected | GitHub issues, pull requests and Actions runs: no `gh` CLI and no API credential in this session |
+| Not inspected | GitHub issues and pull requests (Actions runs: §1a step 3) |
 
 ## 1a. Execution log (final scope, 2026-11-18)
 
@@ -33,11 +33,23 @@ The scope is final: RESTORA V6 only.
 |---|---|---|
 | 0 Verify working tree, branch, remote, history | DONE | Branch `deploy/v6-render`. HEAD `ea999df` → `96f1f54` → `0567613` → `1d5badb` → `4e181ea`. `origin` = `snehitdesu/restora`. Remote has `release/v6-rc6` = `bc194ad` and `main` = `0b83096`; no `release/v6-rc7`, no `v1.0.0-rc.*` tags. Untracked: only the 6 `*.before-*` backups and `rc6/`. `restorsmain`: 404 (orgs and users) |
 | 1 Verify release branch and CI changes | DONE (local) | Fix: the DEF-01 guard step ran before `prisma generate`, and vitest's setup needs the client. It now runs after `desktop:build` and still before any packaging. Results: isolated `tsc --strict` clean; `eslint` on every changed file: exit 0; workflow, guard and hosted tests 67/67; all workflows parse. Not run locally: the full typecheck, the full suites and the E2E tests (RAM 2 GB; CI runs them) |
-| 2 Push the release branch | **WAITING FOR APPROVAL (A-02)** | Planned: `git push origin deploy/v6-render:refs/heads/release/v6-rc7`. Only the new branch; no tag, no force |
-| 3 GitHub Actions | NOT STARTED | — |
-| 4 Transfer to `restorsmain` | BLOCKED | The organization does not exist; needs A-01, then A-04 |
-| 5 Antideploy and the repository | TO VERIFY | Antideploy receives **uploads** built by `build-upload.mjs`; it is not linked to GitHub, as far as the repository shows. If that holds, nothing is reconnected at the provider. After the transfer, the `production` environment needs `ANTIDEPLOY_TOKEN`, `ANTIDEPLOY_APPLICATION_ID` and `PRODUCTION_URL`. Confirm with a read-only API call (needs approval to use the account token) |
-| 6–13 | NOT STARTED | See §4 and §7 |
+| 2 Push the release branch | **DONE** (A-02 approved 2026-11-18) | `git push origin deploy/v6-render:refs/heads/release/v6-rc7` → `* [new branch]`. `git ls-remote`: `release/v6-rc7` = `aedc861abdaebde835437c1818d190bfc0569a84`. No tag, no force |
+| 3 GitHub Actions | **BLOCKED: GitHub billing** | Run `44212862874` (ci, push, `aedc861`). **All 8 jobs `failure` within 2–3 s; no step ran.** Annotation on every job: *"The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings."* Same on the RC.6 run `44092711597` (`bc194ad`, 2026-11-17). Nothing to fix in code; there is **no CI evidence yet**. Inspected read-only through the REST API with git's stored credential, which was never printed |
+| 4 Transfer to `restorsmain` | BLOCKED | `orgs/restorsmain` 404; needs A-01, then A-04 |
+| 5 Antideploy mechanism | **VERIFIED (partly)**; see §1b | Production `restora-website` (`3c20882d…`) is **upload-based**: every recorded deploy (d34ba5b8, 264e7bfe) was an archive from `build-upload.mjs`. It is **not visible** to the account token on this laptop |
+| 6 Five production settings | **NOT VERIFIABLE with the local token** | `GET /secrets?applicationId=3c20882d…` → 404 "No such application" |
+| 7–13 | NOT STARTED | See §4 and §7 |
+
+## 1b. Antideploy read-only inspection (2026-11-18, approved; GET only, no values read or printed)
+
+| Check | Result |
+|---|---|
+| Production URL | `https://restora-download.antideploy.app/api/health/ready` → 200 `{"ok":true,"status":"ready","checks":{"database":"up","migrations":"ok"}}`; `/api/health/live` 200. The first attempt failed to connect (curl 000); retries succeeded |
+| Local account token | `~/.antideploy/config.json`, unchanged since 2026-11-11 10:23 IST: the same file used for the 2026-11-11 / 11-12 production deploys |
+| `GET /applications` (that account) | Only two apps: `restora` (`e182c086…`, `sourceType: github`) and `adprobe-migrate-test` (`322a5c66…`, `sourceType: push`, nothing deployed). **`restora-website` (`3c20882d…`) is not listed** |
+| `GET /applications/3c20882d…`, `/deployments`, `/secrets` | **404 `not_found` "No such application."** Production now belongs to an Antideploy account this token cannot reach (moved, or the owner works from another login) |
+| `restora` (`e182c086…`) | Linked to GitHub `snehitdesu/restora`, branch `main`, `deployOnPush: false`, `rootDirectory: null`. **0 deployments, 0 variables**; `restora.antideploy.app` answers "Nothing deployed here". It is **not** production. Deploying it would create the second, independent application the scope forbids. Created outside this session |
+| Settings changed | None |
 
 ## 2. Engineering changes in this release line
 

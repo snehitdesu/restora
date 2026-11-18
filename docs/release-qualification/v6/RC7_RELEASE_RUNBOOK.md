@@ -4,6 +4,30 @@ Written 2026-11-18. It covers the owner actions and the exact steps that remain.
 the owner's explicit go-ahead at that moment; approval of one step does not carry over to the next.
 The release tracker is `RESTORA_V6_RELEASE_MASTER_TRACKER.md`, in the same folder.
 
+## 0. Prerequisites found on 2026-11-18 (owner actions, before anything else)
+
+1. **GitHub Actions billing.** The `snehitdesu` account cannot start Actions jobs.
+   - Every job of run `44212862874` (`release/v6-rc7`) and of the RC.6 run `44092711597` was refused with: "recent
+     account payments have failed or your spending limit needs to be increased".
+   - Fix it at <https://github.com/settings/billing>: update the payment method, or raise the Actions spending limit.
+   - Then re-run run `44212862874` (Actions → the run → "Re-run all jobs"), or tell Claude to do it. A re-run needs no
+     new push.
+   - The two macOS jobs are billed at about 10× Linux minutes on a private repository. `ci.yml`'s manual
+     `scope=qualification` skips them, but a push to `release/**` always runs everything.
+   - After the transfer, `restorsmain`'s own plan and billing apply: set them up before relying on CI there.
+2. **Antideploy account for production.** `restora-website` (`3c20882d-d927-43d8-8bcf-f8c372bb6419`, serving
+   `restora-download.antideploy.app`) is not visible to the account token on this laptop (404 "No such application").
+   - Sign in to the Antideploy dashboard and find which account owns `restora-website`.
+   - Give Claude read access to that account with Antideploy's device login (`POST /api/v1/device/code`). You approve
+     it in the browser on the right account. The token goes to `~/.antideploy/config.json` and is never shown.
+   - Do not deploy the GitHub-linked app `restora` (`e182c086…`, `snehitdesu/restora@main`, never deployed). It would
+     be a second, independent deployment. Delete it in the dashboard if it is not needed (account tokens cannot
+     delete apps).
+   - Production is **upload-based**: nothing at Antideploy points at the GitHub repository, so the transfer needs no
+     provider reconnection. Only the GitHub `production` environment needs `ANTIDEPLOY_TOKEN` (for the account that
+     owns `restora-website`), `ANTIDEPLOY_APPLICATION_ID` = `3c20882d-…` and `PRODUCTION_URL` =
+     `https://restora-download.antideploy.app`.
+
 ## 1. GitHub organization `restorsmain` (Phase F)
 
 Status on 2026-11-18: `GET https://api.github.com/orgs/restorsmain` and `/users/restorsmain` both return **404**. The
