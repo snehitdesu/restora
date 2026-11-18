@@ -72,9 +72,19 @@ export function ledgerSourceHref(sourceType: string | null, sourceId: string | n
   return base[sourceType] ? `${base[sourceType]}/${sourceId}` : null;
 }
 
+/** Ledger quantity: stock in is green with "+", stock out is red with "-" (the sign is the non-colour signal). */
 function SignedQty({ qty, unit }: { qty: number; unit?: string | null }) {
-  return <span className={qty < 0 ? "text-bad-500" : qty > 0 ? "text-ok-500" : ""}>{qty > 0 ? "+" : ""}{formatQty(qty)}{unit ? ` ${unit}` : ""}</span>;
+  return <span className={`font-semibold tabular-nums ${qty < 0 ? "text-bad-700" : qty > 0 ? "text-ok-700" : "text-ink-700"}`}>{qty > 0 ? "+" : ""}{formatQty(qty)}{unit ? ` ${unit}` : ""}</span>;
 }
+
+/** Movement-type pill: stock in (green), usage (blue), loss (red), corrections (amber). */
+const TXN_TONE: Record<string, "ok" | "info" | "bad" | "warn" | "neutral"> = {
+  OPENING_BALANCE: "ok", PURCHASE_RECEIPT: "ok", TRANSFER_IN: "ok", PRODUCTION_OUTPUT: "ok",
+  SALE_CONSUMPTION: "info", ISSUE: "info", PRODUCTION_CONSUMPTION: "info", STAFF_MEAL: "info", TRANSFER_OUT: "info",
+  WASTAGE: "bad", SPOILAGE: "bad",
+  COUNT_ADJUSTMENT: "warn", OTHER_ADJUSTMENT: "warn",
+  RETURN: "neutral",
+};
 
 function DocShell<T>({ q, children }: { q: { data: T | undefined; error: unknown; loading: boolean; reload: () => void }; children: (d: T) => React.ReactNode }) {
   if (q.loading && !q.data) return <LoadingState />;
@@ -158,7 +168,7 @@ export function StockScreen() {
           { key: "sku", header: "SKU", cell: (r) => r.sku ?? "—" },
           { key: "qty", header: "On hand", numeric: true, cell: (r) => <span className={`text-base font-semibold tabular-nums ${r.quantity < 0 ? "text-bad-600" : "text-ink-900"}`}>{formatQty(r.quantity)} <span className="text-xs font-medium text-ink-500">{r.unit ?? ""}</span></span> },
           { key: "reorder", header: "Reorder at", numeric: true, cell: (r) => (r.reorderLevel > 0 ? formatQty(r.reorderLevel) : "—") },
-          { key: "flag", header: "Status", cell: (r) => (r.quantity < 0 ? <Badge tone="bad">Negative</Badge> : lowIds.has(r.materialId) ? <Badge tone="warn">Low</Badge> : <Badge tone="ok">Healthy</Badge>) },
+          { key: "flag", header: "Status", cell: (r) => (r.quantity < 0 ? <Badge dot tone="bad">Negative</Badge> : lowIds.has(r.materialId) ? <Badge dot tone="warn">Low</Badge> : <Badge dot tone="ok">Healthy</Badge>) },
           ...(showCost ? [
             { key: "avg", header: "Avg cost", numeric: true, cell: (r: StockRow) => formatMoney(r.avgCost) },
             { key: "value", header: "Value", numeric: true, cell: (r: StockRow) => formatMoney(r.value) },
@@ -348,7 +358,7 @@ function LedgerTable({ rows, loading, error, onRetry, tz, showMaterial = true, f
   const cols: Column<LedgerRow>[] = [
     { key: "at", header: "When", cell: (r) => formatDateTime(r.createdAt, tz) },
     ...(showMaterial ? [{ key: "m", header: "Material", cell: (r: LedgerRow) => <Link className="text-brand-600 hover:underline" href={`/inventory/stock/${r.materialId}`}>{r.materialName} <span className="text-ink-500">({r.sku})</span></Link> }] : []),
-    { key: "t", header: "Type", cell: (r) => humanize(r.txnType) },
+    { key: "t", header: "Type", cell: (r) => <Badge tone={TXN_TONE[r.txnType] ?? "neutral"}>{humanize(r.txnType)}</Badge> },
     { key: "q", header: "Qty", numeric: true, cell: (r) => <SignedQty qty={r.qty} unit={r.unit} /> },
     ...(showCost ? [
       { key: "rate", header: "Rate", numeric: true, cell: (r: LedgerRow) => formatMoney(r.rate) },

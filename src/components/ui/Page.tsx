@@ -74,6 +74,24 @@ export function Card({ title, actions, children, className = "", bodyClassName =
   );
 }
 
+/**
+ * Bento tile: one fact per raised card, laid out in a grid (item details, summaries). `emphasis` makes the value large
+ * (prices, totals); `wide` spans the full row on every screen size (descriptions, notes).
+ */
+export function BentoTile({ label, children, emphasis = false, wide = false, className = "" }: { label: ReactNode; children: ReactNode; emphasis?: boolean; wide?: boolean; className?: string }) {
+  return (
+    <div className={`min-w-0 rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card ${wide ? "col-span-full" : ""} ${className}`}>
+      <dt className="eyebrow">{label}</dt>
+      <dd className={`mt-1.5 break-words text-ink-900 ${emphasis ? "font-display text-[1.6rem] font-semibold leading-8 tabular-nums" : "text-sm font-medium"}`}>{children ?? "\u2014"}</dd>
+    </div>
+  );
+}
+
+/** Grid wrapper for BentoTile (a description list, so label / value pairs stay associated for screen readers). */
+export function BentoGrid({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <dl className={`grid grid-cols-2 gap-3 md:grid-cols-4 ${className}`}>{children}</dl>;
+}
+
 /** Label / value grid for detail views. */
 export function Details({ items, cols = 3 }: { items: Array<[ReactNode, ReactNode] | null | false>; cols?: 2 | 3 | 4 }) {
   const grid = cols === 2 ? "sm:grid-cols-2" : cols === 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3";

@@ -72,6 +72,14 @@ const PAIRS: Pair[] = [
   ["floor tile: border available vs canvas", (p) => p.ok[500], (p) => p.paper.DEFAULT, 3],
   ["floor tile: border occupied vs card", (p) => p.warn[500], (p) => p.paper.DEFAULT, 2],
   ["floor tile: border bill printed vs card", (p) => p.bad[500], (p) => p.paper.DEFAULT, 3],
+  ["ledger stock-in qty on card", (p) => p.ok[700], (p) => p.paper.DEFAULT, 4.5],
+  ["ledger stock-in qty on zebra row", (p) => p.ok[700], (p) => p.ink[50], 4.5],
+  ["ledger stock-out qty on card", (p) => p.bad[700], (p) => p.paper.DEFAULT, 4.5],
+  ["ledger stock-out qty on zebra row", (p) => p.bad[700], (p) => p.ink[50], 4.5],
+  ["bento value on card", (p) => p.ink[900], (p) => p.paper.DEFAULT, 7],
+  ["veg mark vs card", (p) => p.veg.DEFAULT, (p) => p.paper.DEFAULT, 3],
+  ["non-veg mark vs card", (p) => p.nonveg.DEFAULT, (p) => p.paper.DEFAULT, 3],
+  ["beverage mark vs card", (p) => p.beverage.DEFAULT, (p) => p.paper.DEFAULT, 3],
 ];
 
 describe.each([

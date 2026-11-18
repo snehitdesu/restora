@@ -23,7 +23,9 @@ import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Checkbox, Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
-import { ActiveBadge, Card, Details, PageHeader, Stat } from "@/components/ui/Page";
+import { ActiveBadge, Card, BentoGrid, BentoTile, Details, PageHeader, Stat } from "@/components/ui/Page";
+import { KindMark, KindPill } from "@/components/ui/FoodKind";
+import { itemKind } from "@/features/pos/itemKind";
 import { EmptyState, ErrorState, LoadingState, NotFoundState } from "@/components/ui/States";
 import { FilterBar, SearchInput, SelectFilter } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
@@ -72,8 +74,9 @@ function useCategories() {
   return useQuery<MenuCategory[]>("/api/menu/categories");
 }
 
-function VegMark({ veg }: { veg: boolean }) {
-  return <span role="img" title={veg ? "Veg" : "Non-veg"} aria-label={veg ? "Veg" : "Non-veg"} className={`mr-1.5 inline-block h-2.5 w-2.5 rounded-sm border ${veg ? "border-ok-500 bg-ok-500" : "border-bad-500 bg-bad-500"}`} />;
+/** Veg / non-veg / beverage, by the same rule as the POS tile colours. */
+function kindOf(item: MenuItem) {
+  return itemKind({ isVeg: item.isVeg, station: item.station, category: item.category ? { id: item.category.id, name: item.category.name, sortOrder: 0 } : null });
 }
 
 /** Availability at the selected outlet, from the server's effective fields. */
@@ -277,7 +280,8 @@ export function MenuItemsScreen() {
         emptyHint={!search && !status && !categoryId && orgManage ? "Create categories first, then add items." : undefined}
         onRowClick={(r) => router.push(`/menu/items/${r.id}`)}
         columns={[
-          { key: "n", header: "Item", cell: (r) => <span className="font-medium text-ink-900"><VegMark veg={r.isVeg} />{r.name}</span> },
+          { key: "n", header: "Item", cell: (r) => <span className="inline-flex items-center gap-2 font-medium text-ink-900"><KindMark kind={kindOf(r)} />{r.name}</span> },
+          { key: "k", header: "Type", cell: (r) => <KindPill kind={kindOf(r)} /> },
           { key: "c", header: "Category", cell: (r) => <span>{r.category?.name ?? "—"}{tagsOf(r).length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{tagsOf(r).map((t) => <Badge key={t} tone="neutral">{t}</Badge>)}</span>}</span> },
           { key: "s", header: "Station", cell: (r) => humanize(r.station) },
           { key: "p", header: "Menu price", numeric: true, cell: (r) => formatMoney(r.price) },
@@ -389,7 +393,7 @@ export function MenuItemDetail({ id }: { id: string }) {
   const setOrg = (body: object) => api(`/api/menu/items/${item.id}/availability`, { method: "POST", body });
   return (
     <>
-      <PageHeader title={<><VegMark veg={item.isVeg} />{item.name}</>} badge={<ActiveBadge active={item.active} />} subtitle={item.category?.name ?? "Uncategorized"} back={{ href: "/menu", label: "Menu items" }}
+      <PageHeader title={item.name} badge={<span className="inline-flex items-center gap-1.5"><KindPill kind={kindOf(item)} /><ActiveBadge active={item.active} /></span>} subtitle={item.category?.name ?? "Uncategorized"} back={{ href: "/menu", label: "Menu items" }}
         actions={orgManage && (
           <>
             <Button onClick={() => setDialog("edit")}><Icon name="edit" /> Edit</Button>
@@ -403,12 +407,22 @@ export function MenuItemDetail({ id }: { id: string }) {
             </ActionButton>
           </>
         )} />
-      <Card className="mb-4">
-        <Details cols={4} items={[
-          ["Menu price", formatMoney(item.price)], ["Tax", formatPct(item.taxPct)], ["Station", humanize(item.station)], ["POS code", item.posCode],
-          ["Type", item.isVeg ? "Veg" : "Non-veg"], ["Cuisine tags", item.cuisineTags ? item.cuisineTags.split(",").join(", ") : null], ["Sold out (all outlets)", item.soldOut ? "Yes" : "No"], ["Description", item.description],
-        ]} />
-      </Card>
+      <BentoGrid className="mb-4">
+        <BentoTile label="Menu price" emphasis>{formatMoney(item.price)}</BentoTile>
+        <BentoTile label={`Price at ${outletName}`} emphasis>
+          {formatMoney(item.effectivePrice ?? item.price)}
+          {ov?.price != null && <Badge tone="info" className="ml-2 align-middle">Override</Badge>}
+        </BentoTile>
+        <BentoTile label="Type"><KindPill kind={kindOf(item)} /></BentoTile>
+        <BentoTile label="Sold out (all outlets)">{item.soldOut ? <Badge dot tone="bad">Yes</Badge> : <Badge dot tone="ok">No</Badge>}</BentoTile>
+        <BentoTile label="Station">{humanize(item.station)}</BentoTile>
+        <BentoTile label="Tax">{formatPct(item.taxPct)}</BentoTile>
+        <BentoTile label="POS code">{item.posCode ? <span className="font-mono">{item.posCode}</span> : null}</BentoTile>
+        <BentoTile label="Cuisine tags">
+          {item.cuisineTags ? <span className="flex flex-wrap gap-1">{item.cuisineTags.split(",").map((t) => t.trim()).filter(Boolean).map((t) => <Badge key={t}>{t}</Badge>)}</span> : null}
+        </BentoTile>
+        {item.description && <BentoTile label="Description" wide>{item.description}</BentoTile>}
+      </BentoGrid>
 
       <Card title={`At ${outletName}`} className="mb-4"
         actions={(priceOverride || availability) && item.active && (
@@ -421,8 +435,7 @@ export function MenuItemDetail({ id }: { id: string }) {
             </ActionButton>}
           </>
         )}>
-        <Details cols={4} items={[
-          ["Price here", <span key="p">{formatMoney(item.effectivePrice ?? item.price)}{ov?.price != null && <Badge tone="info" className="ml-1">Override</Badge>}</span>],
+        <Details cols={3} items={[
           ["Availability", <OutletState key="s" item={item} />],
           ["Offered here", item.offered === false ? "No" : "Yes"],
           ["Sold out here", ov?.soldOut ? "Yes" : "No"],

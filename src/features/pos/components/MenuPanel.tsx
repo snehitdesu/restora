@@ -6,31 +6,13 @@ import { needsConfiguration } from "@/features/pos/modifiers";
 import { formatMoney } from "@/lib/format";
 import { Icon } from "@/components/ui/Icon";
 import { ITEM_KIND_LABEL, itemKind, type ItemKind } from "@/features/pos/itemKind";
+import { KindMark } from "@/components/ui/FoodKind";
 
 type Props = { items: MenuItemDTO[]; onPick: (item: MenuItemDTO) => void };
 
 /** Owner spec: 4 px left border per tile, green veg, red non-veg, blue beverage. */
 const KIND_BORDER: Record<ItemKind, string> = { veg: "border-l-veg", nonveg: "border-l-nonveg", beverage: "border-l-beverage" };
 
-/**
- * The marks Indian menus use, so veg / non-veg is never told by colour alone: a square with a dot (veg), a square
- * with a triangle (non-veg), a cup for drinks.
- */
-function KindMark({ kind }: { kind: ItemKind }) {
-  const tone = kind === "veg" ? "text-veg" : kind === "nonveg" ? "text-nonveg" : "text-beverage";
-  return (
-    <svg viewBox="0 0 16 16" className={`h-4 w-4 shrink-0 ${tone}`} aria-hidden focusable="false" fill="none" stroke="currentColor" strokeWidth={1.6}>
-      {kind === "beverage" ? (
-        <path d="M3 5h8v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V5zM11 6.5h1.2a1.8 1.8 0 0 1 0 3.6H11M5 2.5v1.2M8 2v1.7" strokeLinecap="round" strokeLinejoin="round" />
-      ) : (
-        <>
-          <rect x="1.8" y="1.8" width="12.4" height="12.4" rx="1.5" />
-          {kind === "veg" ? <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" /> : <path d="M8 4.6l3.4 5.9H4.6z" fill="currentColor" stroke="none" />}
-        </>
-      )}
-    </svg>
-  );
-}
 
 /** Vertical category rail + search + item grid. Sold-out / not-offered items are visible but not selectable. */
 export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel({ items, onPick }, searchRef) {
