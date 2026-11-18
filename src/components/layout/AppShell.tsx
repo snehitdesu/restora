@@ -100,7 +100,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
             {shell.outletId ? (
               <div key={shell.outletId} className="animate-fade-in">{children}</div>
             ) : (
-              <div className="mx-auto mt-10 max-w-md rounded-lg border border-ink-900 bg-paper p-6 text-center shadow-print">
+              <div className="mx-auto mt-10 max-w-md rounded-xl border border-ink-200 bg-paper p-6 text-center shadow-pop">
                 <span className="mx-auto mb-2 inline-flex h-11 w-11 items-center justify-center rounded-full bg-vanilla-100 text-vanilla-700"><Icon name="store" className="h-5 w-5" /></span>
                 <p className="font-display text-lg font-semibold text-ink-800">No outlet assigned yet</p>
                 <p className="mt-1 text-sm text-ink-500">You don&apos;t have access to any active outlet. Ask a manager to add you to an outlet.</p>

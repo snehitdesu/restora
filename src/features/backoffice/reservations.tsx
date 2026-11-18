@@ -241,7 +241,7 @@ function Timeline({ rows, tables, day, tz, onPick }: { rows: Reservation[]; tabl
   const unassigned = live.filter((r) => !r.tableId);
   const now = Date.now();
   return (
-    <div className="overflow-x-auto rounded-lg border border-ink-200 bg-paper" data-testid="reservation-timeline">
+    <div className="overflow-x-auto rounded-xl border border-ink-200/70 bg-paper shadow-card" data-testid="reservation-timeline">
       <div className="min-w-[720px]">
         <div className="relative ml-20 h-6 border-b border-ink-100 text-[11px] text-ink-500">
           {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2" style={{ left: pct(t) }}>{hhmm(new Date(t), tz)}</span>)}

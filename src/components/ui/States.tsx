@@ -85,7 +85,7 @@ export function NotFoundState() {
 export function ForbiddenPage({ title, reason }: { title: string; reason: string }) {
   return (
     <main className="flex min-h-[60vh] items-center justify-center p-6">
-      <div role="alert" className="max-w-md rounded-lg border border-ink-900 bg-paper p-6 text-center shadow-print">
+      <div role="alert" className="max-w-md rounded-xl border border-ink-200 bg-paper p-6 text-center shadow-pop">
         <h1 className="text-[1.3rem] font-semibold">{title}</h1>
         <p className="mt-2 text-sm text-ink-500">{reason}</p>
         <a href="/dashboard" className="mt-4 inline-block text-sm font-medium text-brand-600 underline">

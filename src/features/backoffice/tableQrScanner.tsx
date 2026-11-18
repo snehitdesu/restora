@@ -365,7 +365,7 @@ const SOURCE_LABEL: Record<Source, string> = { camera: "camera", image: "uploade
 function Outcome({ check, onScanAnother }: { check: Check; onScanAnother: () => void }) {
   if (check.phase === "checking") {
     return (
-      <section className="rounded-lg border border-ink-200 bg-paper px-5 py-6 shadow-card" aria-busy="true">
+      <section className="rounded-xl border border-ink-200/70 bg-paper px-5 py-6 shadow-card" aria-busy="true">
         <p className="text-sm text-ink-700">Checking the QR from the {SOURCE_LABEL[check.source]}…</p>
       </section>
     );

@@ -50,6 +50,17 @@ const PAIRS: Pair[] = [
   ["KDS timer: overdue", (p) => (p === DARK ? p.ink[50] : WHITE), (p) => p.bad[500], 4.5],
   ["KDS quantity badge (inverted ink)", (p) => p.paper.DEFAULT, (p) => p.ink[900], 7],
   ["KDS lane text on band header tint", (p) => p.ink[700], (p) => p.warn[50], 4.5],
+  ["segmented tab (idle) on recessed track", (p) => p.ink[600], (p) => p.ink[100], 4.5],
+  ["segmented tab (active) on card pill", (p) => p.ink[900], (p) => p.paper.DEFAULT, 7],
+  ["table header on header band", (p) => p.ink[600], (p) => p.ink[50], 4.5],
+  ["table body text on zebra row", (p) => p.ink[900], (p) => p.ink[50], 7],
+  ["muted text on zebra row", (p) => p.ink[500], (p) => p.ink[50], 4.5],
+  ["neutral badge", (p) => p.ink[700], (p) => p.ink[100], 4.5],
+  ["brand badge", (p) => p.brand[700], (p) => p.brand[50], 4.5],
+  ["accent badge", (p) => p.vanilla[700], (p) => p.vanilla[100], 4.5],
+  ["status dot ok vs badge tint", (p) => p.ok[500], (p) => p.ok[50], 3],
+  ["status dot warn vs badge tint", (p) => p.warn[500], (p) => p.warn[50], 2],
+  ["status dot bad vs badge tint", (p) => p.bad[500], (p) => p.bad[50], 3],
 ];
 
 describe.each([

@@ -34,11 +34,11 @@ export function SubNav({ items, label }: { items: Array<{ href: string; label: s
   const visible = items.filter((i) => !i.hidden);
   if (visible.length < 2) return null;
   return (
-    <nav aria-label={label} className="mb-5 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-ink-200">
+    <nav aria-label={label} className="mb-5 flex w-fit max-w-full gap-1 overflow-x-auto overflow-y-hidden rounded-xl bg-ink-100 p-1 shadow-[inset_0_1px_2px_rgba(28,22,18,0.06)]">
       {visible.map((i) => {
         const active = pathname === i.href;
         return (
-          <Link key={i.href} href={i.href} aria-current={active ? "page" : undefined} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors ${active ? "border-brand-500 font-semibold text-brand-700" : "border-transparent font-medium text-ink-500 hover:border-ink-300 hover:text-ink-800"}`}>
+          <Link key={i.href} href={i.href} aria-current={active ? "page" : undefined} className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors ${active ? "bg-paper font-semibold text-ink-900 shadow-card" : "font-medium text-ink-600 hover:bg-paper/60 hover:text-ink-900"}`}>
             {i.label}
           </Link>
         );
@@ -50,9 +50,9 @@ export function SubNav({ items, label }: { items: Array<{ href: string; label: s
 /** In-page tabs (state-based). */
 export function Tabs<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string; hidden?: boolean }>; label: string }) {
   return (
-    <div role="tablist" aria-label={label} className="mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-ink-200">
+    <div role="tablist" aria-label={label} className="mb-4 flex w-fit max-w-full gap-1 overflow-x-auto overflow-y-hidden rounded-xl bg-ink-100 p-1 shadow-[inset_0_1px_2px_rgba(28,22,18,0.06)]">
       {options.filter((o) => !o.hidden).map((o) => (
-        <button key={o.value} type="button" role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors ${value === o.value ? "border-brand-500 font-semibold text-brand-700" : "border-transparent font-medium text-ink-500 hover:border-ink-300 hover:text-ink-800"}`}>
+        <button key={o.value} type="button" role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)} className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors ${value === o.value ? "bg-paper font-semibold text-ink-900 shadow-card" : "font-medium text-ink-600 hover:bg-paper/60 hover:text-ink-900"}`}>
           {o.label}
         </button>
       ))}
@@ -62,9 +62,9 @@ export function Tabs<T extends string>({ value, onChange, options, label }: { va
 
 export function Card({ title, actions, children, className = "", bodyClassName = "p-4" }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string }) {
   return (
-    <section className={`rounded-lg border border-ink-200 bg-paper shadow-card ${className}`}>
+    <section className={`rounded-xl border border-ink-200/70 bg-paper shadow-card ${className}`}>
       {(title || actions) && (
-        <div className="flex items-center justify-between gap-2 border-b border-ink-200 px-4 py-3">
+        <div className="flex items-center justify-between gap-2 border-b border-ink-200/70 px-4 py-3">
           {title && <h2 className="text-[1.02rem] font-semibold text-ink-900">{title}</h2>}
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </div>
@@ -94,7 +94,7 @@ export function Details({ items, cols = 3 }: { items: Array<[ReactNode, ReactNod
 
 export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "bad" | "ok" }) {
   return (
-    <div className="rounded-lg border border-ink-200 bg-paper p-4 shadow-card">
+    <div className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
       <p className="eyebrow">{label}</p>
       <p className={`mt-1.5 font-display text-[1.65rem] font-semibold tabular-nums leading-8 ${tone === "bad" ? "text-bad-600" : tone === "ok" ? "text-ok-600" : "text-ink-900"}`}>{value}</p>
       {hint && <p className="mt-1 text-xs text-ink-500">{hint}</p>}
@@ -124,10 +124,33 @@ const METRIC_ICON: Record<MetricTone, string> = {
  * Dashboard KPI card with a left accent rail, optional icon and emphasis.
  * `emphasis` lifts a primary metric above supporting ones.
  */
-export function MetricCard({ label, value, hint, icon, tone = "neutral", emphasis = false, href }: { label: string; value: ReactNode; hint?: ReactNode; icon?: IconName; tone?: MetricTone; emphasis?: boolean; href?: string }) {
+export type Trend = {
+  /** Short change text, e.g. "+12%". */
+  label: string;
+  direction: "up" | "down" | "flat";
+  /** Is this direction good news? (Sales up = good, voids up = bad.) */
+  good: boolean;
+  /** Read out to screen readers, e.g. "12% more than yesterday". */
+  srLabel: string;
+};
+
+/** Small pill beside a KPI: arrow + change; green when the change is good news, red when bad, grey when flat. */
+export function TrendBadge({ trend }: { trend: Trend }) {
+  const tone = trend.direction === "flat" ? "bg-ink-100 text-ink-700" : trend.good ? "bg-ok-50 text-ok-700" : "bg-bad-50 text-bad-700";
+  const arrow = trend.direction === "up" ? "\u2191" : trend.direction === "down" ? "\u2193" : "\u2192";
+  return (
+    <span className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${tone}`} data-trend={trend.direction}>
+      <span aria-hidden>{arrow}</span>
+      <span aria-hidden>{trend.label}</span>
+      <span className="sr-only">{trend.srLabel}</span>
+    </span>
+  );
+}
+
+export function MetricCard({ label, value, hint, icon, tone = "neutral", emphasis = false, href, trend }: { label: string; value: ReactNode; hint?: ReactNode; icon?: IconName; tone?: MetricTone; emphasis?: boolean; href?: string; trend?: Trend }) {
   const body = (
     <div
-      className={`relative overflow-hidden rounded-lg border bg-paper p-4 transition-[box-shadow,transform] before:absolute before:inset-y-0 before:left-0 before:w-1 before:content-[''] ${METRIC_ACCENT[tone]} ${emphasis ? "border-ink-900 shadow-print sm:p-5" : "border-ink-200 shadow-card"} ${href ? (emphasis ? "hover:-translate-y-px" : "hover:shadow-raised") : ""}`}
+      className={`relative h-full overflow-hidden rounded-xl border bg-paper p-4 transition-[box-shadow,transform] before:absolute before:inset-y-0 before:left-0 before:w-1 before:content-[''] ${METRIC_ACCENT[tone]} ${emphasis ? "border-brand-200 shadow-raised sm:p-5" : "border-ink-200/70 shadow-card"} ${href ? "hover:-translate-y-px hover:shadow-raised" : ""}`}
     >
       <div className="flex items-start justify-between gap-3 pl-1.5">
         <p className="eyebrow">{label}</p>
@@ -137,12 +160,15 @@ export function MetricCard({ label, value, hint, icon, tone = "neutral", emphasi
           </span>
         )}
       </div>
-      <p className={`mt-1.5 pl-1.5 font-display font-semibold tabular-nums text-ink-900 ${emphasis ? "text-[2.1rem] leading-[2.4rem]" : "text-[1.65rem] leading-8"}`}>{value}</p>
+      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1 pl-1.5">
+        <p className={`font-display font-semibold tabular-nums text-ink-900 ${emphasis ? "text-[2.1rem] leading-[2.4rem]" : "text-[1.65rem] leading-8"}`}>{value}</p>
+        {trend && <TrendBadge trend={trend} />}
+      </div>
       {hint && <p className="mt-1 pl-1.5 text-xs text-ink-500">{hint}</p>}
     </div>
   );
   return href ? (
-    <Link href={href} className="block rounded-lg outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
+    <Link href={href} className="block h-full rounded-xl outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
       {body}
     </Link>
   ) : (
@@ -175,7 +201,7 @@ const TONE: Record<string, "neutral" | "info" | "brand" | "accent" | "ok" | "war
 /** Consistent status badge for any workflow status string. */
 export function StatusBadge({ status }: { status: string | null | undefined }) {
   if (!status) return <span className="text-ink-500">—</span>;
-  return <Badge tone={TONE[status] ?? "neutral"}>{humanize(status)}</Badge>;
+  return <Badge dot tone={TONE[status] ?? "neutral"}>{humanize(status)}</Badge>;
 }
 
 export function ActiveBadge({ active }: { active: boolean }) {

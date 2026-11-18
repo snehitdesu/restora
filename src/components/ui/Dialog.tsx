@@ -75,7 +75,7 @@ export function Dialog({
   const width = size === "sm" ? "max-w-sm" : size === "lg" ? "max-w-3xl" : "max-w-lg";
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-espresso/45 p-4 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descId : undefined} tabIndex={-1} className={`flex max-h-[90vh] w-full ${width} flex-col overflow-hidden rounded-lg border border-ink-900 border-t-4 border-t-brand-500 bg-paper shadow-print outline-none animate-scale-in`}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descId : undefined} tabIndex={-1} className={`flex max-h-[90vh] w-full ${width} flex-col overflow-hidden rounded-xl border border-ink-200 border-t-4 border-t-brand-500 bg-paper shadow-pop outline-none animate-scale-in`}>
         <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-3">
           <div>
             <h2 id={titleId} className="text-[1.2rem] font-semibold leading-snug text-ink-900">{title}</h2>
