@@ -344,10 +344,11 @@ jobs:
           fi
       - name: Install dependencies
         run: npm ci
-      - name: "DEF-01 guard: portable exe extracts every launch into its own folder (C-8)"
-        run: npx vitest run tests/desktop/portable-unpack.test.ts tests/desktop/identity-freeze.test.ts
       - name: "Build: desktop payload (next standalone + secret scan)"
         run: npm run desktop:build
+      # After desktop:build (which runs `prisma generate`: vitest's setup needs the client) and before any packaging.
+      - name: "DEF-01 guard: portable exe extracts every launch into its own folder (C-8)"
+        run: npx vitest run tests/desktop/portable-unpack.test.ts tests/desktop/identity-freeze.test.ts
       # starter.spec drives the guest / staff browsers with Playwright's own Chromium (the app itself runs in Electron).
       - name: "Desktop E2E: install the Playwright browser"
         run: npx playwright install chromium

@@ -22,6 +22,23 @@ The runbook for owner actions is `RC7_RELEASE_RUNBOOK.md`, in this folder.
 | Version | `package.json` `1.0.0-rc.6`. The RC.7 bump waits for the content freeze (runbook §4) |
 | Not inspected | GitHub issues, pull requests and Actions runs: no `gh` CLI and no API credential in this session |
 
+## 1a. Execution log (final scope, 2026-11-18)
+
+The scope is final: RESTORA V6 only.
+- Repository: `snehitdesu/restora` transferred to the `restorsmain` organization.
+- Hosting: the existing Antideploy application and its existing production PostgreSQL.
+- Desktop: Windows installer and portable.
+
+| Step | State | Evidence |
+|---|---|---|
+| 0 Verify working tree, branch, remote, history | DONE | Branch `deploy/v6-render`. HEAD `ea999df` → `96f1f54` → `0567613` → `1d5badb` → `4e181ea`. `origin` = `snehitdesu/restora`. Remote has `release/v6-rc6` = `bc194ad` and `main` = `0b83096`; no `release/v6-rc7`, no `v1.0.0-rc.*` tags. Untracked: only the 6 `*.before-*` backups and `rc6/`. `restorsmain`: 404 (orgs and users) |
+| 1 Verify release branch and CI changes | DONE (local) | Fix: the DEF-01 guard step ran before `prisma generate`, and vitest's setup needs the client. It now runs after `desktop:build` and still before any packaging. Results: isolated `tsc --strict` clean; `eslint` on every changed file: exit 0; workflow, guard and hosted tests 67/67; all workflows parse. Not run locally: the full typecheck, the full suites and the E2E tests (RAM 2 GB; CI runs them) |
+| 2 Push the release branch | **WAITING FOR APPROVAL (A-02)** | Planned: `git push origin deploy/v6-render:refs/heads/release/v6-rc7`. Only the new branch; no tag, no force |
+| 3 GitHub Actions | NOT STARTED | — |
+| 4 Transfer to `restorsmain` | BLOCKED | The organization does not exist; needs A-01, then A-04 |
+| 5 Antideploy and the repository | TO VERIFY | Antideploy receives **uploads** built by `build-upload.mjs`; it is not linked to GitHub, as far as the repository shows. If that holds, nothing is reconnected at the provider. After the transfer, the `production` environment needs `ANTIDEPLOY_TOKEN`, `ANTIDEPLOY_APPLICATION_ID` and `PRODUCTION_URL`. Confirm with a read-only API call (needs approval to use the account token) |
+| 6–13 | NOT STARTED | See §4 and §7 |
+
 ## 2. Engineering changes in this release line
 
 | Commit | Change | Evidence |
