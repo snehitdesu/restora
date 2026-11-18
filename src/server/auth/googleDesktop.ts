@@ -55,7 +55,11 @@ function sweep(now: number) {
 export function startDesktopGoogle(origin: string, next: string, env: NodeJS.ProcessEnv = process.env, now = Date.now()) {
   if (!googleDesktopAvailable(env)) throw new GoogleSignInFailure("not_configured");
   sweep(now);
-  const redirectUri = `${origin.replace(/\/+$/, "")}${DESKTOP_CALLBACK_PATH}`;
+  // Google's desktop-client rules ask for the numeric loopback address. The window may be on localhost; the browser
+  // returns to 127.0.0.1 on the same port, which is the same server process, so the hand-over still works.
+  const loopback = new URL(origin);
+  loopback.hostname = "127.0.0.1";
+  const redirectUri = `${loopback.origin}${DESKTOP_CALLBACK_PATH}`;
   const { url, cookie } = beginGoogleSignIn(redirectUri, next, desktopEnv(env));
   const flow = readFlowCookie(cookie)!;
   flows.set(flow.state, { flow, redirectUri, expiresAt: now + DESKTOP_FLOW_TTL_MS });
