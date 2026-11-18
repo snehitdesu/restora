@@ -29,15 +29,14 @@ export function insecureOriginProblem(origin: string | null, env: NodeJS.Process
   return "RESTORA must be opened over HTTPS to sign in: this browser discards the secure session cookie on plain http://. Use the deployment's https:// address.";
 }
 
+/** The session cookie's attributes: one definition for every way a session is opened. */
+export function sessionCookieOptions(expiresAt: Date) {
+  return { httpOnly: true, sameSite: "lax" as const, secure: process.env.NODE_ENV === "production", path: "/", expires: expiresAt };
+}
+
 export async function setSessionCookie(token: string, expiresAt: Date): Promise<void> {
   const store = await cookies();
-  store.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    expires: expiresAt,
-  });
+  store.set(SESSION_COOKIE, token, sessionCookieOptions(expiresAt));
 }
 
 export async function clearSessionCookie(): Promise<void> {

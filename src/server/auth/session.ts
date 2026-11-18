@@ -37,8 +37,8 @@ export function hashToken(token: string): string {
 
 export type CreatedSession = { token: string; sessionId: string; expiresAt: Date };
 
-/** How a session was opened: with the account password, or with a staff PIN at an enrolled terminal. */
-export type AuthMethod = "PASSWORD" | "PIN";
+/** How a session was opened: with the account password, or with a staff PIN at an enrolled terminal, or with Google (an existing account's verified address). */
+export type AuthMethod = "PASSWORD" | "PIN" | "GOOGLE";
 
 /** Create a session and return the RAW token (only time it exists un-hashed). */
 export async function createSession(

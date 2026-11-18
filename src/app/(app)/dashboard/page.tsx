@@ -34,9 +34,9 @@ async function tile<T>(allowed: boolean, fn: () => Promise<T>): Promise<Tile<T>>
 function Stat({ label, value, hint, emphasis = false, tone = "brand" }: { label: string; value: React.ReactNode; hint?: React.ReactNode; emphasis?: boolean; tone?: "brand" | "accent" | "ok" | "warn" | "bad" | "neutral" }) {
   const rail = { brand: "before:bg-brand-500", accent: "before:bg-vanilla-300", ok: "before:bg-ok-500", warn: "before:bg-warn-500", bad: "before:bg-bad-500", neutral: "before:bg-ink-300" }[tone];
   return (
-    <div className={`relative overflow-hidden rounded-lg border bg-paper p-4 before:absolute before:inset-y-0 before:left-0 before:w-1 before:content-[''] ${rail} ${emphasis ? "border-ink-900 shadow-print sm:p-5" : "border-ink-200 shadow-card"}`}>
+    <div className={`relative min-w-0 overflow-hidden rounded-lg border bg-paper p-4 before:absolute ${emphasis ? "col-span-2 lg:col-span-1" : ""} before:inset-y-0 before:left-0 before:w-1 before:content-[''] ${rail} ${emphasis ? "border-ink-900 shadow-print sm:p-5" : "border-ink-200 shadow-card"}`}>
       <p className="eyebrow pl-1.5">{label}</p>
-      <p className={`mt-1.5 pl-1.5 font-display font-semibold tabular-nums text-ink-900 ${emphasis ? "text-[2.1rem] leading-[2.4rem]" : "text-[1.65rem] leading-8"}`}>{value}</p>
+      <p className={`mt-1.5 break-words pl-1.5 font-display font-semibold tabular-nums text-ink-900 ${emphasis ? "text-[1.85rem] leading-9 sm:text-[2.1rem] sm:leading-[2.4rem]" : "text-[1.4rem] leading-7 sm:text-[1.65rem] sm:leading-8"}`}>{value}</p>
       {hint && <p className="mt-1 pl-1.5 text-xs text-ink-500">{hint}</p>}
     </div>
   );
@@ -88,19 +88,19 @@ export default async function DashboardPage() {
           <h1 className="font-display text-[1.9rem] font-semibold leading-tight">{outlet.name}</h1>
           <p className="text-sm text-ink-500">Business day {today.date} · {outlet.timezone}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {has.has("order.create") && (
-            <Link href="/pos" className="inline-flex h-10 items-center rounded-md bg-brand-600 px-4 text-sm font-medium text-white shadow-xs hover:bg-brand-700">
+            <Link href="/pos" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg bg-brand-600 px-4 lg:h-10 text-sm font-medium text-white shadow-xs hover:bg-brand-700">
               Open POS
             </Link>
           )}
           {has.has("order.create") && (
-            <Link href="/captain" className="inline-flex h-10 items-center rounded-md border border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
+            <Link href="/captain" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
               Captain app
             </Link>
           )}
           {has.has("kot.view") && (
-            <Link href="/kitchen" className="inline-flex h-10 items-center rounded-md border border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
+            <Link href="/kitchen" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
               Kitchen display
             </Link>
           )}

@@ -55,7 +55,9 @@ const rel = (abs: string) => path.relative(API, abs).split(path.sep).join("/");
  */
 type HandwrittenAccess = "public" | "signed-in" | "machine";
 const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = {
-  "auth/login/route.ts": { access: "public", how: "email + password (rate limited); creates the session" },
+  "auth/login/route.ts": { access: "public", how: "email or mobile number + password (rate limited); creates the session" },
+  "auth/google/start/route.ts": { access: "public", how: "Sign in with Google step 1: redirects to Google with state / nonce / PKCE (rate limited; off unless configured, never on desktop)" },
+  "auth/google/callback/route.ts": { access: "public", how: "Sign in with Google step 2: state check, code exchange, ID-token verification; opens a session for an existing active user only (rate limited)" },
   "auth/logout/route.ts": { access: "public", how: "revokes whatever session the cookie names; same-origin" },
   "auth/me/route.ts": { access: "signed-in", how: "requireContext(): the caller's own profile and effective permissions" },
   "auth/reauth/route.ts": { access: "signed-in", how: "session cookie + the caller's password; grants step-up on that session" },

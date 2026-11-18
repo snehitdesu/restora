@@ -10,6 +10,7 @@ for (const [role, email] of Object.entries(ROLES)) {
   setup(`authenticate ${role}`, async ({ page }) => {
     await page.goto("/login");
     await page.getByLabel("Email").fill(email);
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/dashboard$/);

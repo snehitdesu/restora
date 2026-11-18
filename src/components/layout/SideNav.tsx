@@ -23,7 +23,7 @@ export function SideNav({ items, onNavigate }: { items: NavItem[]; onNavigate?: 
                 onClick={onNavigate}
                 aria-current={active ? "page" : undefined}
                 title={item.description}
-                className={`group relative flex items-center gap-2.5 rounded-md px-3 py-2 text-[0.8125rem] font-medium outline-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-400 ${
+                className={`group relative flex min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium outline-none lg:min-h-0 lg:text-[0.8125rem] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-400 ${
                   active
                     ? "bg-espresso-700 text-paper"
                     : "text-ink-200 hover:bg-espresso-800 hover:text-paper"

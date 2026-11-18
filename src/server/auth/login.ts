@@ -12,8 +12,17 @@ import { createSession, revokeToken, type CreatedSession } from "@/server/auth/s
 import { currentRequestContext, log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
+/** A mobile number as typed: optional +, digits, spaces, dashes or dots; 10 to 15 digits in all. */
+const MOBILE_INPUT = /^\+?[\d\s().-]{10,20}$/;
+export const isMobileIdentifier = (s: string) => !s.includes("@") && MOBILE_INPUT.test(s.trim()) && digitsOf(s).length >= 10 && digitsOf(s).length <= 15;
+const digitsOf = (s: string) => s.replace(/\D/g, "");
+
+/**
+ * `email` carries the sign-in identifier: an email address, or the mobile number saved on the person's staff
+ * profile (Petpooja-style "Email address or mobile number"). The field keeps its name for the existing API.
+ */
 export const loginSchema = z.object({
-  email: z.string().email().max(200),
+  email: z.string().trim().max(200).refine((v) => z.string().email().safeParse(v).success || isMobileIdentifier(v), "Enter an email address or a mobile number"),
   password: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS),
 });
 export type LoginInput = z.input<typeof loginSchema>;
@@ -106,7 +115,7 @@ export async function loginWithPassword(
   const { email: rawEmail, password } = loginSchema.parse(input);
   const email = rawEmail.toLowerCase().trim();
 
-  const user = await db.user.findUnique({ where: { email } });
+  const user = isMobileIdentifier(email) ? await userByMobile(db, email) : await db.user.findUnique({ where: { email } });
   const check = await verifyPasswordForSignIn(password, user?.passwordHash);
 
   const reason: SignInFailureReason | null = !user ? "unknown_account" : !check.ok ? "invalid_password" : !user.active ? "inactive_account" : null;
@@ -130,6 +139,18 @@ export async function loginWithPassword(
     session,
     user: { id: user.id, name: user.name, email: user.email, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin },
   };
+}
+
+/**
+ * The one user whose saved mobile number matches (compared on the last 10 digits, so "+91 98765 43210",
+ * "098765-43210" and "9876543210" are the same number). Zero or several matches → null: a shared or unknown number
+ * signs nobody in, and answers exactly like an unknown email (AUTH-08). The person can always use their email.
+ */
+async function userByMobile(db: PrismaClient, typed: string) {
+  const last10 = digitsOf(typed).slice(-10);
+  const candidates = await db.user.findMany({ where: { phone: { contains: last10.slice(-4) } }, take: 200 });
+  const hits = candidates.filter((u) => u.phone && digitsOf(u.phone).slice(-10) === last10);
+  return hits.length === 1 ? hits[0] : null;
 }
 
 /**

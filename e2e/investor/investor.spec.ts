@@ -54,6 +54,7 @@ async function staff(browser: Browser, who: keyof typeof USERS): Promise<{ conte
   const page = await context.newPage();
   await page.goto("/login");
   await page.getByLabel("Email").fill(USERS[who]);
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);

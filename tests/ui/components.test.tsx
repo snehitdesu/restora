@@ -386,11 +386,20 @@ describe("KDS", () => {
 });
 
 describe("login", () => {
+  // Two steps like the leading POS products: "Email address or mobile number" → Continue → Password → Sign in.
+  const identify = () => screen.getByLabelText("Email address or mobile number");
+  async function toPassword(user: ReturnType<typeof userEvent.setup>, id: string) {
+    await user.type(identify(), id);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+  }
+
   it("shows the server's error and never redirects off-site", async () => {
     const user = userEvent.setup();
     handler = () => ({ status: 401, error: { code: "UnauthorizedError", message: "Invalid email or password" } });
     render(<LoginForm next="//evil.example" />);
-    await user.type(screen.getByLabelText("Email"), "a@b.co");
+    await toPassword(user, "a@b.co");
+    expect(calls).toHaveLength(0); // the first step never asks the server (no account enumeration)
     await user.type(screen.getByLabelText("Password"), "wrong");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     // Bad credentials must read as bad credentials, not "session ended" (found in browser E2E LOGIN-002).
@@ -411,7 +420,7 @@ describe("login", () => {
     router.replace.mockClear();
     handler = (c) => (c.url === "/api/auth/me" ? { status: 401, error: { code: "UnauthorizedError", message: "Authentication required" } } : ok({ user: {} }));
     render(<LoginForm />);
-    await user.type(screen.getByLabelText("Email"), "a@b.co");
+    await toPassword(user, "a@b.co");
     await user.type(screen.getByLabelText("Password"), "secret");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("did not keep the sign-in cookie");
@@ -419,12 +428,16 @@ describe("login", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
   });
 
-  it("signs in with what is in the fields even if typing happened before React attached its handlers", async () => {
+  it("uses what is in the fields even if typing happened before React attached its handlers", async () => {
     handler = () => ok({ user: {} });
     router.replace.mockClear();
     const { container } = render(<LoginForm />);
     // Pre-hydration typing: the DOM holds the text but no change event reached React.
-    (screen.getByLabelText("Email") as HTMLInputElement).value = "early@b.co";
+    (identify() as HTMLInputElement).value = "early@b.co";
+    await act(async () => {
+      screen.getByRole("button", { name: "Continue" }).click();
+    });
+    expect(calls).toHaveLength(0);
     (screen.getByLabelText("Password") as HTMLInputElement).value = "early-secret";
     await act(async () => {
       screen.getByRole("button", { name: "Sign in" }).click();
@@ -435,22 +448,54 @@ describe("login", () => {
     expect(container.querySelector("form")).toHaveAttribute("method", "post");
   });
 
-  it("keeps Sign in actionable and explains empty fields without calling the API", async () => {
+  it("a password manager that fills both fields on the first screen signs in straight away", async () => {
+    handler = () => ok({ user: {} });
+    router.replace.mockClear();
+    const { container } = render(<LoginForm />);
+    (identify() as HTMLInputElement).value = "saved@b.co";
+    (container.querySelector('input[name="password"]') as HTMLInputElement).value = "saved-secret";
+    await act(async () => {
+      screen.getByRole("button", { name: "Continue" }).click();
+    });
+    expect(calls[0]?.body).toEqual({ email: "saved@b.co", password: "saved-secret" });
+    expect(router.replace).toHaveBeenCalled();
+  });
+
+  it("explains empty or malformed input without calling the API; a mobile number is accepted; Change goes back", async () => {
     const user = userEvent.setup();
     handler = () => ok({ user: {} });
     render(<LoginForm />);
-    const signIn = screen.getByRole("button", { name: "Sign in" });
-    expect(signIn).toBeEnabled();
-    await user.click(signIn);
-    expect(screen.getByText("Enter your email address.")).toBeInTheDocument();
+    const cont = screen.getByRole("button", { name: "Continue" });
+    expect(cont).toBeEnabled();
+    await user.click(cont);
+    expect(screen.getByText("Enter your email address or mobile number.")).toBeInTheDocument();
+    expect(identify()).toHaveAttribute("aria-invalid", "true");
+    await user.type(identify(), "not an address");
+    await user.click(cont);
+    expect(screen.getByText(/doesn't look like an email address or a 10-digit mobile number/)).toBeInTheDocument();
+    await user.clear(identify());
+    await user.type(identify(), "+91 98765 43210");
+    await user.click(cont);
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+    expect(identify()).toHaveValue("+91 98765 43210");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(screen.getByText("Enter your password.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Email")).toHaveAttribute("aria-invalid", "true");
     expect(calls).toHaveLength(0);
-    await user.type(screen.getByLabelText("Email"), "a@b.co");
-    expect(screen.queryByText("Enter your email address.")).toBeNull();
     await user.type(screen.getByLabelText("Password"), "secret");
     await user.click(screen.getByRole("button", { name: "Show" }));
     expect(screen.getByLabelText("Password")).toHaveAttribute("type", "text");
     expect(screen.getByRole("link", { name: "Forgot password?" })).toHaveAttribute("href", "/forgot-password");
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    expect(identify()).toHaveValue("+91 98765 43210");
+  });
+
+  it("offers Sign in with Google only when it is set up, keeps the return path, and shows a Google error", () => {
+    const { unmount } = render(<LoginForm />);
+    expect(screen.queryByRole("link", { name: "Sign in with Google" })).toBeNull();
+    unmount();
+    render(<LoginForm google next="/pos" notice="No RESTORA account uses this Google address." />);
+    expect(screen.getByRole("link", { name: "Sign in with Google" })).toHaveAttribute("href", "/api/auth/google/start?next=%2Fpos");
+    expect(screen.getByRole("alert")).toHaveTextContent("No RESTORA account uses this Google address.");
   });
 });
