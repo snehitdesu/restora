@@ -11,6 +11,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { LoadingState, ErrorState } from "@/components/ui/States";
 import { withToken } from "@/domain/token";
+import { BillPrintStatus } from "@/features/pos/components/BillPrintStatus";
 
 class PaymentDeclined extends Error {
   constructor() {
@@ -230,7 +231,8 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
         <div role="status" className="space-y-2 text-center">
           <p className="text-lg font-semibold text-ok-500">Paid in full</p>
           {phase.change > 0 && <p className="text-2xl font-semibold tabular-nums">Change {formatMoney(phase.change)}</p>}
-          <a href={`/pos/bill/${order.id}`} className="inline-block text-sm font-medium text-brand-700 hover:underline">Print receipt</a>
+          {/* Owner, 2026-11-19: the bill prints by itself when an automatic bill printer is set up; else one click. */}
+          <BillPrintStatus orderId={order.id} outletId={order.outletId} />
           {collected.length > 1 && phase.paymentId && (
             <a href={`/pos/payment/${phase.paymentId}`} className="ml-4 inline-block text-sm font-medium text-brand-700 hover:underline">Last payment acknowledgment</a>
           )}

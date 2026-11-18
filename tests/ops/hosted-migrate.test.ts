@@ -119,9 +119,9 @@ describe("hosted-migrate: production migration gate", () => {
 
   it("reads the committed PostgreSQL history the way Prisma counts it", () => {
     const names = shippedMigrations(historyDirFor(process.cwd()));
-    expect(names.length).toBe(41);
+    expect(names.length).toBe(42);
     expect(names).toEqual([...names].sort());
-    expect(latest).toBe("20261116100000_auth06_password_scheme_marker");
+    expect(latest).toBe("20261119100000_print_owner_defaults");
   });
 
   it("environment guard: NODE_ENV missing does not switch it off (hosted scripts always check)", () => {

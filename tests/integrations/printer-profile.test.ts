@@ -59,9 +59,9 @@ describe("every document fits its printer (§8.2)", () => {
   for (const p of PROFILES) {
     const w = p.width;
     it(`${p.paperWidthMm} mm / ${w} characters: receipt, bill, reprint, payment acknowledgment, KOT (double size and normal), VOID slip and test page`, () => {
-      expectFits(receiptDoc(fixtureBill("RECEIPT"), w, { timeLabel: FIXTURE_TIME }), w, "receipt");
-      expectFits(receiptDoc(fixtureBill("RECEIPT"), w, { reprint: true, timeLabel: FIXTURE_TIME }), w, "reprinted receipt");
-      expectFits(receiptDoc(fixtureBill("BILL"), w, { timeLabel: FIXTURE_TIME }), w, "bill");
+      expectFits(receiptDoc(fixtureBill("RECEIPT"), w, { at: { date: "19/11/2026", time: "08:40 PM" } }), w, "receipt");
+      expectFits(receiptDoc(fixtureBill("RECEIPT"), w, { reprint: true, at: { date: "19/11/2026", time: "08:40 PM" } }), w, "reprinted receipt");
+      expectFits(receiptDoc(fixtureBill("BILL"), w, { at: { date: "19/11/2026", time: "08:40 PM" } }), w, "bill");
       expectFits(paymentAckDoc(fixtureAck(), w, { timeLabel: FIXTURE_TIME }), w, "payment acknowledgment");
       expectFits(kotDoc(ticket(), w, {}), w, "KOT");
       expectFits(kotDoc(ticket(), w, { reprint: true, reprintedAt: "13/11/26, 8:01 pm" }), w, "KOT reprint");
@@ -82,19 +82,20 @@ describe("every document fits its printer (§8.2)", () => {
 });
 
 describe("kitchen ticket double size is per printer (§8.1)", () => {
-  it("off: the same lines in normal size and bold, laid out to the full width; quantities and identifiers unchanged", () => {
-    const big = kotDoc(ticket(), 32, {});
-    const normal = kotDoc(ticket(), 32, { doubleSize: false });
+  it("off by default (Owner format): normal size and bold over the full width; Large print doubles item lines only; quantities and identifiers unchanged", () => {
+    const big = kotDoc(ticket(), 42, { doubleSize: true });
+    const normal = kotDoc(ticket(), 42, {});
+    expect(kotDoc(ticket(), 42, { doubleSize: false })).toEqual(normal);
     expect(big.some((l) => l.big)).toBe(true);
     expect(normal.some((l) => l.big)).toBe(false);
-    const item = normal.find((l) => /^12\(X\) /.test(l.text ?? ""))!;
+    const item = normal.find((l) => / x12$/.test(l.text ?? ""))!;
     expect(item).toMatchObject({ bold: true });
-    // Full width: the first item line carries more of the name than a 16-column double-size line can.
-    expect(item.text!.length).toBeGreaterThan(16);
+    // Full width: the first item line carries more of the name than a 21-column double-size line can.
+    expect(item.text!.length).toBeGreaterThan(21);
     const flat = (d: Doc) => plain(d).replace(/\s+/g, " ");
-    // Both quantities bracket each item's first line; the name reads whole across its lines.
+    // The quantity ends each item's first line; the name reads whole across its lines.
     for (const d of [normal, big]) expect(kotItemList(plain(d))).toEqual(["12 Hyderabadi Dum Biryani Special Family Pack With Extra Raita", "2.5 Butter Naan"]);
-    for (const s of ["TOKEN T117", "Table Terrace 12", "KOT 1245", "#K3F9QZ", "ADD-ON: ROUND 2", "Earlier KOT: 1201, 1222", "Items: 2"]) {
+    for (const s of ["Token: T117", "Table: Terrace 12", "KOT No: 1245", "ADD-ON (round 2) - earlier KOT 1201, 1222"]) {
       expect(flat(normal)).toContain(s);
       expect(flat(big)).toContain(s);
     }
@@ -123,14 +124,15 @@ describe("the Windows page is sized from the profile (§8.2)", () => {
   }
 
   it("the same ticket is laid out separately for a 58 mm and an 80 mm printer", () => {
-    const narrow = kotDoc(ticket(), 32, {});
-    const wide = kotDoc(ticket(), 48, {});
+    const narrow = kotDoc(ticket(), 32, { doubleSize: true });
+    const wide = kotDoc(ticket(), 48, { doubleSize: true });
     expectFits(narrow, 32, "58 mm");
     expectFits(wide, 48, "80 mm");
-    // Laid out per printer: 58 mm item lines are normal size over 32 columns, 80 mm ones double size over 24.
+    // Laid out per printer: with Large print on, 58 mm item lines stay normal size over 32 columns, 80 mm ones are
+    // double size over 24.
     expect(plain(narrow)).not.toBe(plain(wide));
-    expect(narrow.some((l) => /\(X\)$/.test(l.text ?? "") && l.big)).toBe(false);
-    expect(wide.some((l) => /\(X\)$/.test(l.text ?? "") && l.big)).toBe(true);
+    expect(narrow.some((l) => / x\d+(\.\d+)?$/.test(l.text ?? "") && l.big)).toBe(false);
+    expect(wide.some((l) => / x\d+(\.\d+)?$/.test(l.text ?? "") && l.big)).toBe(true);
     for (const d of [narrow, wide]) expect(kotItemList(plain(d))[0]).toBe("12 Hyderabadi Dum Biryani Special Family Pack With Extra Raita");
   });
 });
@@ -160,7 +162,7 @@ describe("kitchen tickets on the Windows driver (Coders' Cafe TM-T88V, 2026-11-1
   }
 
   it("receipts, bills and test pages keep their page exactly: no inset, no centred block", () => {
-    const doc = receiptDoc(fixtureBill("RECEIPT"), 48, { timeLabel: FIXTURE_TIME });
+    const doc = receiptDoc(fixtureBill("RECEIPT"), 48, { at: { date: "19/11/2026", time: "08:40 PM" } });
     const html = docToHtml(doc, { paperWidthMm: 80, chars: 48, title: "RESTORA receipt" });
     expect(html).toContain("body{width:72mm}");
     expect(html).not.toContain('class="t"');

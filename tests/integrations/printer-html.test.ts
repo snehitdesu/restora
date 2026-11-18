@@ -29,7 +29,7 @@ describe("ticket page for a Windows printer", () => {
     // word-wrapped at half the columns, never cut off. The page still wraps anything longer.
     for (const l of doc.filter((l) => !l.raw)) expect((l.text ?? "").length * (l.big ? 2 : 1)).toBeLessThanOrEqual(32);
     expect(html).toMatch(/\.l\{white-space:pre-wrap;overflow-wrap:anywhere\}/);
-    expect(plain(doc)).toContain("NOTE: allergy: peanuts");
+    expect(plain(doc)).toContain("Note: allergy: peanuts");
   });
 
   it("escapes item names and notes; carries the same text as the ESC/POS ticket", () => {
@@ -66,11 +66,11 @@ describe("ticket page for a Windows printer", () => {
       payments: [{ method: "CASH", status: "SUCCESS", amount: "42", at: "2026-10-25T07:30:00Z" }], refunds: [], paid: "42", refunded: "0", balanceDue: "0",
       paymentStatus: "PAID" as Bill["paymentStatus"], invoice: null, creditNotes: [],
     };
-    const doc = receiptDoc(bill, 32, { timeLabel: "25/10/26, 1:00 pm" });
+    const doc = receiptDoc(bill, 32, { at: { date: "19/11/2026", time: "08:40 PM" } });
     for (const l of doc.filter((l) => !l.raw && !l.big)) expect((l.text ?? "").length).toBeLessThanOrEqual(32);
     const html = docToHtml([...doc, { raw: [0x1b, 0x70, 0, 25, 250] }], { paperWidthMm: 58, chars: 32, title: "Receipt" });
     expect(html).toContain("TOTAL");
-    expect(html).toContain("Paid CASH");
+    expect(html).toContain("Paid Cash");
     expect(html).not.toContain("\u001b");
   });
 });

@@ -339,7 +339,7 @@ async function main() {
     retryFacts.sameOrder && retryFacts.samePayment && retryFacts.kots === 1 && retryFacts.payments === 1 && sale2.length === sale.length, retryFacts);
   // Bill and printed receipt.
   const bill = (await api(Orders, "GET", `${order!.id}/bill`, S)).data as Parameters<typeof receiptDoc>[0];
-  const receipt = plain(receiptDoc(bill, 48, { timeLabel: "acceptance" }));
+  const receipt = plain(receiptDoc(bill, 48, { at: { date: "19/11/2026", time: "08:40 PM" } }));
   out.bill = { subtotal: bill?.subtotal, taxes: bill?.taxes, total: bill?.total, invoice: bill?.invoice ? { number: bill.invoice.number, supplyType: bill.invoice.supplyType, sellerGstin: bill.invoice.sellerGstin } : null, receiptTaxLines: receipt.split("\n").filter((x) => /^(CGST|SGST|IGST|Tax)\b/.test(x)).map((x) => x.replace(/ +/g, " ")) };
   check("bill: subtotal + 5 % = total; no GSTIN configured, so the tax prints as \"Tax 5%\"", Number(bill?.total) === expTotal && (out.bill as { receiptTaxLines: string[] }).receiptTaxLines.join() === `Tax 5% Rs.${(pick.price * QTY * 0.05).toFixed(2)}`, out.bill);
   // Reports for today.

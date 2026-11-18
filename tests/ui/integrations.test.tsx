@@ -128,10 +128,12 @@ describe("printers screen + receipt actions", () => {
       expect(screen.getByLabelText(/^Characters/)).toHaveValue(32);
       await userEvent.type(screen.getByLabelText(/^Kitchen station/), "KITCHEN");
       expect(screen.queryByLabelText("Cash drawer connected")).toBeNull();
-      await userEvent.click(screen.getByLabelText("Print the receipt automatically when the bill is paid"));
+      // Owner, 2026-11-19: a new bill printer prints the bill by itself when it is paid; large KOT print starts off.
+      expect(screen.getByLabelText("Print the receipt automatically when the bill is paid")).toBeChecked();
+      expect(screen.getByLabelText("Large print on kitchen tickets (double size)")).not.toBeChecked();
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(posts().find((p) => p.path === "/api/print/printers")?.body).toMatchObject({
-        name: "Kitchen Epson", role: "BOTH", station: "KITCHEN", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T82III Receipt", paperWidthMm: 58, width: 32, cashDrawer: false, autoPrint: true, autoReceipt: true, host: null,
+        name: "Kitchen Epson", role: "BOTH", station: "KITCHEN", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T82III Receipt", paperWidthMm: 58, width: 32, cashDrawer: false, autoPrint: true, autoReceipt: true, kotDoubleSize: false, host: null,
       }));
     } finally {
       delete (globalThis as { aharosDesktop?: unknown }).aharosDesktop;

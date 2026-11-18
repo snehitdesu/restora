@@ -30,6 +30,11 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
  * faint. Receipts and bills do not set it: their pages are unchanged.
  */
 const DARK_CSS = `body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}`;
+/**
+ * `solid` (bills on a thermal driver): the same black, thickened strokes as the kitchen ticket but normal weight, so the
+ * bold lines (name, bill number, TOTAL) still stand out.
+ */
+const SOLID_CSS = `body{-webkit-text-stroke:0.2px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}`;
 
 /**
  * Safety gap (mm) on each side of a kitchen ticket's text block. On the Coders' Cafe TM-T88V (2026-11-18) a page laid
@@ -39,8 +44,10 @@ const DARK_CSS = `body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-co
  * 6–74 mm, printable 4–76 mm) or at the printable edge (72 mm page: the same 6–74 mm on paper).
  */
 export const KITCHEN_INSET_MM = 2;
+/** The same safety gap for bills on a Windows-driver thermal printer (Owner, 2026-11-19: bills placed like the KOT). */
+export const THERMAL_INSET_MM = KITCHEN_INSET_MM;
 
-export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number; title: string; dark?: boolean; insetMm?: number }): string {
+export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number; title: string; dark?: boolean; solid?: boolean; insetMm?: number }): string {
   const paper: PaperWidthMm = opts.paperWidthMm === 58 ? 58 : 80;
   const printable = PRINTABLE_MM[paper];
   const chars = Math.max(16, Math.min(64, Math.round(opts.chars) || DEFAULT_CHARS[paper]));
@@ -66,7 +73,7 @@ export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number;
     `@page{margin:0}html,body{margin:0;padding:0;background:#fff;color:#000}` +
     `body{font-family:"Courier New",Courier,monospace;font-size:${fontMm}mm;line-height:1.25}${bodyCss}` +
     `.l{white-space:pre-wrap;overflow-wrap:anywhere}.c{text-align:center}.b{font-weight:bold}.x{font-size:2em;line-height:1.15}` +
-    `.end{height:5mm}${opts.dark ? DARK_CSS : ""}</style></head>` +
+    `.end{height:5mm}${opts.dark ? DARK_CSS : opts.solid ? SOLID_CSS : ""}</style></head>` +
     (inset
       ? `<body data-paper="${paper}" data-chars="${chars}" data-block-mm="${blockMm}"><div class="t">${lines}</div><div class="end"></div></body></html>`
       : `<body data-paper="${paper}" data-chars="${chars}">${lines}<div class="end"></div></body></html>`)

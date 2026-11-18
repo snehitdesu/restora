@@ -6,15 +6,25 @@ import { ForbiddenPage } from "@/components/ui/States";
 import { BillView } from "@/features/billing/BillView";
 import { PrintButton } from "@/features/billing/PrintButton";
 import { PrinterActions } from "@/features/billing/PrinterActions";
+import { ThermalBill } from "@/features/billing/ThermalBill";
+import { AutoPrint } from "@/features/billing/AutoPrint";
+import { thermalBillDoc } from "@/server/services/printing";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bill — RESTORA" };
 
-const RECEIPT_PAGE_CSS = "@page { margin: 2mm 3mm; }";
-
-/** Printable bill / receipt for one order (view, print, reprint). Same authorization as GET /api/orders/:id/bill. */
-export default async function PosBillPage({ params }: { params: Promise<{ orderId: string }> }) {
+/**
+ * Printable bill / receipt for one order (view, print, reprint). Same authorization as GET /api/orders/:id/bill.
+ *
+ * What prints is the bill in the bill printer's own format (ThermalBill: the same lines, columns and placement as the
+ * automatic print); the detailed bill below it is for the screen only. `?print=1` opens the print dialog at once
+ * (the POS payment dialog's one-click "Print bill"); `&back=pos` returns to the POS when the dialog closes.
+ */
+export default async function PosBillPage({ params, searchParams }: { params: Promise<{ orderId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { orderId } = await params;
+  const sp = await searchParams;
+  const autoPrint = sp.print === "1";
+  const back = typeof sp.back === "string" ? sp.back : null;
   const { ctx } = await requireShell(`/pos/bill/${orderId}`);
   let bill;
   try {
@@ -25,11 +35,11 @@ export default async function PosBillPage({ params }: { params: Promise<{ orderI
   }
   const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { outletId: true } });
   const hasPrinter = (await prisma.printer.count({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: ["RECEIPT", "BOTH"] }, active: true } })) > 0;
+  const thermal = await thermalBillDoc(prisma, ctx, bill, order.outletId);
+  const label = bill.kind === "RECEIPT" ? "Printed receipt" : "Printed bill";
   return (
-    <main className="min-h-screen bg-ink-100 py-6 print:bg-paper print:py-0">
-      {/* Thermal rolls (58 / 80 mm, e.g. an Epson TM on its Windows driver): Chromium's default page margins (~10 mm a
-          side) would leave a 58 mm receipt about 28 mm of text. This page only; A4 reports keep the default. */}
-      <style>{RECEIPT_PAGE_CSS}</style>
+    <main className="min-h-screen bg-ink-100 py-6 print:bg-white print:py-0">
+      {autoPrint && <AutoPrint back={back} />}
       <div className="mx-auto mb-4 flex max-w-md items-center justify-between gap-2 px-4 print:hidden">
         <a href="/pos" className="text-sm font-medium text-brand-700 hover:underline">← Back to POS</a>
         <div className="flex items-start gap-2">
@@ -37,7 +47,11 @@ export default async function PosBillPage({ params }: { params: Promise<{ orderI
           <PrintButton label={bill.kind === "RECEIPT" ? "Print receipt" : "Print bill"} />
         </div>
       </div>
-      <div className="mx-auto max-w-md rounded-lg shadow-sm print:shadow-none">
+      {/* The paper copy: exactly what the bill printer prints. */}
+      <ThermalBill lines={thermal.lines} chars={thermal.chars} paperWidthMm={thermal.paperWidthMm} label={label} />
+      {/* Full details for the screen (payments, fulfilment, invoice data); not printed. */}
+      <div className="mx-auto mt-6 max-w-md rounded-lg shadow-sm print:hidden">
+        <h2 className="mb-2 px-1 text-sm font-semibold text-ink-700">Bill details</h2>
         <BillView bill={bill} />
       </div>
     </main>

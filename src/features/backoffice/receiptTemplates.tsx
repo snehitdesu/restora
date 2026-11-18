@@ -18,7 +18,7 @@ import { DataTable } from "@/components/ui/Table";
 import { Checkbox, Field, FormAlert, Textarea, formError } from "@/components/ui/Form";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
-import { receiptDoc } from "@/integrations/printer/escpos";
+import { receiptDoc, stamp } from "@/integrations/printer/escpos";
 import { docToHtml } from "@/integrations/printer/html";
 import { a4ReceiptHtml } from "@/integrations/printer/a4";
 import { DEFAULT_RECEIPT_TEMPLATE, type ReceiptFormat, type ReceiptTemplateConfig } from "@/domain/receiptTemplate";
@@ -87,10 +87,10 @@ export function ReceiptTemplatesScreen() {
   const spec = FORMATS.find((f) => f.value === format)!;
   const preview = useMemo(() => {
     const bill = sampleBill(outlet?.name ?? "Your restaurant", outlet?.name ?? "Outlet");
-    const timeLabel = new Intl.DateTimeFormat("en-IN", { dateStyle: "short", timeStyle: "short" }).format(new Date());
+    const at = stamp(new Date(), outlet?.timezone ?? "Asia/Kolkata");
     try {
-      if (format === "A4") return a4ReceiptHtml(bill, { timeLabel, template: draft });
-      return docToHtml(receiptDoc(bill, spec.chars, { timeLabel, template: draft }), { paperWidthMm: spec.paper, chars: spec.chars, title: "Preview" });
+      if (format === "A4") return a4ReceiptHtml(bill, { at, template: draft });
+      return docToHtml(receiptDoc(bill, spec.chars, { at, template: draft }), { paperWidthMm: spec.paper, chars: spec.chars, title: "Preview", solid: true });
     } catch {
       return "";
     }

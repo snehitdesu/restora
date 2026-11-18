@@ -38,8 +38,13 @@ test("BILL-001 unpaid bill then paid receipt: right document, print styles hide 
   await expect(bill).toContainText("₹126.00"); // 3 × 40 × 1.05
   await expect(bill).not.toContainText(/\bPaid\b/);
   await expect(page.getByTestId("invoice-number")).toHaveCount(0);
-  // Thermal rolls: the bill page sets small print margins (not Chromium's ~10 mm), so 58 / 80 mm paper keeps its width.
-  expect(await page.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).some((r) => r instanceof CSSPageRule && /2mm 3mm/.test(r.cssText)))).toBe(true);
+  // Thermal rolls: the printed copy is the bill printer's own format, placed like the automatic print (no page margin
+  // of its own: the printer driver's paper decides the page; the text block is centred inside the printable width).
+  expect(await page.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).some((r) => r instanceof CSSPageRule && /margin: 0(px)?;/.test(r.cssText)))).toBe(true);
+  const sheet = page.getByTestId("thermal-bill");
+  await expect(sheet).toContainText("Masala Chai");
+  await expect(sheet).toContainText(/TOTAL\s+126\.00/);
+  await expect(sheet).toHaveAttribute("data-chars", "42");
   await page.getByRole("button", { name: "Print bill" }).click();
   expect(await page.evaluate(() => (window as unknown as { __prints: number }).__prints)).toBe(1);
   // The browser never says whether paper came out: the page does not claim it did.
@@ -57,11 +62,14 @@ test("BILL-001 unpaid bill then paid receipt: right document, print styles hide 
   expect(invoice).toMatch(/^HYDC\/\d{4}\/\d{5}$/);
   const text = await receipt.innerText();
 
-  // Print media: the toolbar (back link, print buttons) is hidden; the receipt is not.
+  // Print media: the toolbar (back link, print buttons) and the on-screen details are hidden; the printed receipt
+  // (the bill printer's format) is what goes on paper.
   await page.emulateMedia({ media: "print" });
   await expect(page.getByRole("link", { name: "← Back to POS" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Print receipt" })).toBeHidden();
-  await expect(receipt).toBeVisible();
+  await expect(page.getByTestId("thermal-bill")).toBeVisible();
+  await expect(page.getByTestId("thermal-bill")).toContainText(invoice);
+  await expect(receipt).toBeHidden();
   await page.emulateMedia({ media: "screen" });
 
   // Printing and reprinting: same document, no new payment / invoice / KOT.

@@ -118,8 +118,10 @@ describe("configuring a Windows printer", () => {
     // Characters per line imply the paper when none is given.
     expect((await windowsPrinter({ paperWidthMm: undefined, width: 32 })).paperWidthMm).toBe(58);
     expect((await windowsPrinter({ paperWidthMm: undefined, width: 42 })).paperWidthMm).toBe(80);
-    // Receipt printers made the old way do not start printing receipts by themselves.
-    expect((await createPrinter(manager, { outletId, name: `Old style ${RUN}`, role: "RECEIPT", transport: "SIMULATED" })).autoReceipt).toBe(false);
+    // Owner, 2026-11-19: a new bill printer prints the bill by itself when it is paid; the owner can turn that off.
+    const plain = await createPrinter(manager, { outletId, name: `Default ${RUN}`, role: "RECEIPT", transport: "SIMULATED" });
+    expect(plain.autoReceipt).toBe(true);
+    expect((await updatePrinter(manager, plain.id, { autoReceipt: false })).autoReceipt).toBe(false);
   });
 
   it("a Windows printer has no server-side status probe and no drawer: the kick reports that no drawer is connected", async () => {

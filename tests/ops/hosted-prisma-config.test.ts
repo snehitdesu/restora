@@ -267,7 +267,7 @@ describe("hosted Prisma policy through the real Prisma CLI", () => {
 describe("hosted Prisma policy: environment guard and production migration gate (INF-01 / INF-02)", () => {
   const PROD_HOST = DIRECT_HOST; // POOLED's direct endpoint
   const PROD: Env = { DATABASE_URL: POOLED, RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: PROD_HOST };
-  const LATEST = "20261116100000_auth06_password_scheme_marker";
+  const LATEST = "20261119100000_print_owner_defaults";
   let root: string;
 
   beforeAll(() => {
@@ -335,7 +335,7 @@ describe("hosted Prisma policy: environment guard and production migration gate 
 
   it("production migrate deploy needs the approved target to equal this release's newest migration", () => {
     const backup = `${LATEST}:neon-backup-ref`;
-    refusedWith(["migrate", "deploy"], { ...PROD, RESTORA_PRE_MIGRATION_BACKUP: backup }, /RESTORA_MIGRATION_TARGET is required.*20261116100000_auth06_password_scheme_marker/);
+    refusedWith(["migrate", "deploy"], { ...PROD, RESTORA_PRE_MIGRATION_BACKUP: backup }, /RESTORA_MIGRATION_TARGET is required.*20261119100000_print_owner_defaults/);
     refusedWith(["migrate", "deploy"], { ...PROD, RESTORA_MIGRATION_TARGET: "20261115100000_cyclic_tokens", RESTORA_PRE_MIGRATION_BACKUP: backup }, /RESTORA_MIGRATION_TARGET does not match/);
   });
 

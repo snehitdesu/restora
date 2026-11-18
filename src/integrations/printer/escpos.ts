@@ -7,6 +7,9 @@
  */
 import type { Bill, PaymentAck } from "@/server/services/bill";
 import { DEFAULT_RECEIPT_TEMPLATE, stripControl, type ReceiptTemplateConfig } from "@/domain/receiptTemplate";
+import type { Stamp } from "./stamp";
+
+export { stamp, type Stamp } from "./stamp";
 
 export const ESC = {
   init: [0x1b, 0x40],
@@ -101,55 +104,167 @@ export function plain(doc: Doc): string {
 
 const rs = (v: string | number) => `Rs.${Number(v).toFixed(2)}`;
 
+/** Money as printed on the bill: plain figures with two decimals, like the Owner's sample ("220.00"). */
+const amt = (v: string | number) => Number(v).toFixed(2);
+/** A quantity as entered: "1", "3", "0.5" (never "1.000"). */
+const qtyText = (q: string | number) => String(Number(Number(q).toFixed(3)));
+
 /**
- * The customer receipt / bill. `template` (V6 increment 8; docs/v6/RECEIPT_TEMPLATE_SPECIFICATION.md) chooses the
- * optional lines and adds the restaurant's own header / footer text; without one (or with the default) the output is
- * byte-identical to the receipt before templates existed. A template never changes an amount, and on a tax invoice the
- * seller, address, GSTIN, invoice number, lines, tax lines and total are printed whatever it says.
+ * Two labels on one line ("KOT No: 118" ... "Table: 6"), the second right-aligned. When both do not fit with a space
+ * between them, the second goes on its own line, right-aligned: never truncated, never overlapping.
  */
-export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean; timeLabel: string; template?: ReceiptTemplateConfig }): Doc {
-  const t = opts.template ?? DEFAULT_RECEIPT_TEMPLATE;
-  const rule = "-".repeat(width);
-  const userLines = (lines: string[]) => lines.map(stripControl).filter(Boolean).flatMap((l) => centered(l, width));
-  const doc: Doc = [
-    ...bigLines(bill.restaurant.name, width, { bold: true, center: true }),
-    ...centered(bill.restaurant.outletName, width),
-    ...userLines(t.headerLines),
-    ...(bill.restaurant.address && (t.showAddress || bill.invoice) ? wrap(bill.restaurant.address, width).map((t) => ({ text: t, center: true })) : []),
-    ...(bill.restaurant.phone && t.showPhone ? [{ text: `Ph ${bill.restaurant.phone}`, center: true }] : []),
-    ...(bill.invoice?.sellerGstin ? [{ text: `GSTIN ${bill.invoice.sellerGstin}`, center: true }] : []),
-    { text: rule },
-    ...(bill.token && t.showToken ? bigLines(`TOKEN ${bill.token}`, width, { bold: true, center: true }) : []),
-    { text: pad(bill.kind === "RECEIPT" ? "RECEIPT" : "BILL", bill.billNo, width), bold: true },
-    ...(bill.invoice ? [{ text: pad("Invoice", bill.invoice.number, width) }] : []),
-    { text: t.showTable ? pad(bill.table ? `Table ${bill.table}` : bill.channel, opts.timeLabel, width) : pad("", opts.timeLabel, width) },
-    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
-    { text: rule },
-  ];
-  for (const l of bill.lines) {
-    doc.push(...amountLines(`${Number(l.qty)} x ${l.name}`, rs(l.lineTotal), width));
-    if (t.showModifiers) for (const m of l.modifiers) for (const x of wrap(`   + ${m.name}`, width)) doc.push({ text: x });
-    if (l.notes && t.showNotes) for (const x of wrap(`   "${l.notes}"`, width)) doc.push({ text: x });
+function pair(left: string, right: string, width: number): string[] {
+  const l = ascii(left);
+  const r = ascii(right);
+  if (!r) return wrap(l, width);
+  if (!l) return [r.length >= width ? r.slice(0, width) : " ".repeat(width - r.length) + r];
+  if (l.length + 1 + r.length <= width) return [l + " ".repeat(width - l.length - r.length) + r];
+  return [...wrap(l, width), ...pair("", r, width)];
+}
+
+/** Word-wrap that never drops text: a word longer than the line is split across lines. */
+function wrapAll(s: string, width: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (let w of ascii(s).trim().split(/\s+/).filter(Boolean)) {
+    const candidate = line ? `${line} ${w}` : w;
+    if (candidate.length <= width) {
+      line = candidate;
+      continue;
+    }
+    if (line) out.push(line);
+    while (w.length > width) {
+      out.push(w.slice(0, width));
+      w = w.slice(width);
+    }
+    line = w;
   }
-  doc.push({ text: rule }, { text: pad("Subtotal", rs(bill.subtotal), width) });
-  if (Number(bill.discount) > 0) doc.push({ text: pad("Discount", `-${rs(bill.discount)}`, width) });
+  if (line) out.push(line);
+  return out.length ? out : [""];
+}
+
+/**
+ * Bill item columns (Owner sample: ITEM / QTY / PRICE). PRICE is the price of one unit with its add-ons; AMOUNT is
+ * the line's value, so the lines add up to the Subtotal the customer checks (and a GST bill shows each line's value).
+ * Narrow rolls (under 40 columns) drop PRICE so the item name keeps a readable width.
+ */
+type ItemCols = { name: number; qty: number; price: number; amount: number; gap: number };
+function itemCols(width: number, rows: Array<{ qty: string; price: string; amount: string }>): ItemCols {
+  const qty = Math.max(3, ...rows.map((r) => r.qty.length));
+  const amount = Math.max(6, ...rows.map((r) => r.amount.length));
+  const price = Math.max(5, ...rows.map((r) => r.price.length));
+  if (width >= 40) {
+    // Two spaces between columns (as in the sample) while the name keeps 18 columns; else one.
+    for (const gap of [2, 1]) {
+      const name = width - (qty + price + amount + 3 * gap);
+      if (name >= (gap === 2 ? 18 : 12)) return { name, qty, price, amount, gap };
+    }
+  }
+  const gap = width - (qty + amount + 4) >= 14 ? 2 : 1;
+  return { name: Math.max(8, width - (qty + amount + 2 * gap)), qty, price: 0, amount, gap };
+}
+function itemRow(c: ItemCols, name: string, qty: string, price: string, amount: string): string {
+  const cells = [name.padEnd(c.name), qty.padStart(c.qty), ...(c.price ? [price.padStart(c.price)] : []), amount.padStart(c.amount)];
+  return cells.join(" ".repeat(c.gap));
+}
+
+const CHANNEL_LABEL: Record<string, string> = { DINE_IN: "Dine-in", TAKEAWAY: "Takeaway", DELIVERY: "Delivery" };
+const METHOD_LABEL: Record<string, string> = { CASH: "Cash", CARD: "Card", UPI: "UPI", WALLET: "Wallet", OTHER: "Other" };
+const methodText = (m: string) => METHOD_LABEL[m] ?? m;
+const channelText = (c: string) => CHANNEL_LABEL[c] ?? c.replace(/_/g, " ").toLowerCase().replace(/^\w/, (x) => x.toUpperCase());
+
+/**
+ * The customer bill / receipt in the Owner's format (2026-11-19):
+ *
+ *         SPICE GARDEN RESTAURANT
+ *       12 MG Road, Chennai - 600002
+ *            Ph: 98765 43210
+ *   ----------------------------------------
+ *   Bill No: 1042                  Table: 6
+ *   Date: 11/08/2026         Time: 08:40 PM
+ *   ----------------------------------------
+ *   ITEM                QTY   PRICE  AMOUNT
+ *   ----------------------------------------
+ *   Paneer Butter Masala  1  220.00  220.00
+ *   ...
+ *   ----------------------------------------
+ *   Subtotal                         505.00
+ *   CGST (2.5%)                       12.63
+ *   SGST (2.5%)                       12.63
+ *   ----------------------------------------
+ *   TOTAL                            530.26
+ *   ----------------------------------------
+ *         Thank you! Visit again.
+ *
+ * `template` (V6 increment 8) still chooses the optional lines and adds the restaurant's own header / footer text. On a
+ * tax invoice the seller, address, GSTIN, invoice number, lines, tax lines and total are printed whatever it says.
+ * Every line fits `width` columns; nothing is cut off.
+ */
+export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean; at: Stamp; template?: ReceiptTemplateConfig }): Doc {
+  const t = opts.template ?? DEFAULT_RECEIPT_TEMPLATE;
+  const rule = { text: "-".repeat(width) };
+  const userLines = (lines: string[]) => lines.map(stripControl).filter(Boolean).flatMap((l) => centered(l, width));
+  const text = (lines: string[], style: { bold?: boolean; center?: boolean } = {}) => lines.map((l) => ({ text: l, ...style }));
+  const registered = Boolean(bill.invoice && bill.invoice.supplyType !== "UNREGISTERED");
+  // The name exactly as registered (a GST bill carries the legal name as recorded); type it in capitals to print capitals.
+  const name = ascii(bill.restaurant.name);
+  const outlet = bill.restaurant.outletName && bill.restaurant.outletName.trim().toLowerCase() !== bill.restaurant.name.trim().toLowerCase() ? bill.restaurant.outletName : null;
+  const place = t.showTable ? (bill.table ? `Table: ${bill.table}` : channelText(bill.channel)) : "";
+
+  const doc: Doc = [
+    ...centered(name, width).map((l) => ({ ...l, bold: true })),
+    ...(outlet ? centered(outlet, width) : []),
+    ...userLines(t.headerLines),
+    ...(bill.restaurant.address && (t.showAddress || bill.invoice) ? centered(bill.restaurant.address, width) : []),
+    ...(bill.restaurant.phone && t.showPhone ? centered(`Ph: ${bill.restaurant.phone}`, width) : []),
+    ...(bill.invoice?.sellerGstin ? centered(`GSTIN: ${bill.invoice.sellerGstin}`, width) : []),
+    rule,
+    ...(registered ? [{ text: "TAX INVOICE", bold: true, center: true }] : []),
+    ...(bill.token && t.showToken ? [{ text: `TOKEN ${ascii(bill.token)}`, bold: true, center: true }] : []),
+    ...text(pair(`Bill No: ${bill.billNo}`, place, width), { bold: true }),
+    ...(bill.invoice ? text(pair(`Invoice No: ${bill.invoice.number}`, "", width)) : []),
+    ...text(pair(`Date: ${opts.at.date}`, `Time: ${opts.at.time}`, width)),
+    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
+    rule,
+  ];
+
+  // Item table.
+  const rows = bill.lines.map((l) => {
+    const perUnit = Number(l.unitPrice) + l.modifiers.reduce((a, m) => a + Number(m.priceDelta), 0);
+    return { line: l, qty: qtyText(l.qty), price: amt(perUnit), amount: amt(l.lineTotal) };
+  });
+  const c = itemCols(width, rows);
+  doc.push({ text: itemRow(c, "ITEM", "QTY", "PRICE", "AMOUNT"), bold: true }, rule);
+  for (const r of rows) {
+    // A name in a script the printer's font cannot print (e.g. Devanagari) would leave a price with no item: say so.
+    const names = wrapAll(ascii(r.line.name).trim() ? r.line.name : "(name not printable)", c.name);
+    doc.push({ text: itemRow(c, names[0], r.qty, r.price, r.amount) });
+    for (const more of names.slice(1)) doc.push({ text: more });
+    if (t.showModifiers) for (const m of r.line.modifiers) for (const x of wrap(`  + ${m.name}`, width)) doc.push({ text: x });
+    if (Number(r.line.discount) > 0) doc.push(...text(pair("  Item discount", `-${amt(r.line.discount)}`, width)));
+    if (r.line.notes && t.showNotes) for (const x of wrap(`  Note: ${r.line.notes}`, width)) doc.push({ text: x });
+  }
+  doc.push(rule, ...amountLines("Subtotal", amt(bill.subtotal), width));
+  if (Number(bill.discount) > 0) doc.push(...amountLines("Discount", `-${amt(bill.discount)}`, width));
   // As on the screen bill (BillView): a GST-registered outlet's invoice prints its own frozen split (CGST + SGST, the
   // odd paisa on SGST, or IGST); an unpaid bill or an outlet without a GSTIN prints the tax per rate, not as GST.
-  if (bill.invoice && bill.invoice.supplyType !== "UNREGISTERED") {
-    for (const l of bill.invoice.lines) {
+  if (registered) {
+    for (const l of bill.invoice!.lines) {
       if (Number(l.ratePct) === 0) continue;
-      if (Number(l.igst) > 0) doc.push({ text: pad(`IGST ${Number(l.ratePct)}%`, rs(l.igst), width) });
-      else doc.push({ text: pad(`CGST ${Number(l.ratePct) / 2}%`, rs(l.cgst), width) }, { text: pad(`SGST ${Number(l.ratePct) / 2}%`, rs(l.sgst), width) });
+      if (Number(l.igst) > 0) doc.push(...amountLines(`IGST (${Number(l.ratePct)}%)`, amt(l.igst), width));
+      else doc.push(...amountLines(`CGST (${Number(l.ratePct) / 2}%)`, amt(l.cgst), width), ...amountLines(`SGST (${Number(l.ratePct) / 2}%)`, amt(l.sgst), width));
     }
   } else {
-    for (const t of bill.taxes) doc.push({ text: pad(`Tax ${Number(t.ratePct)}%`, rs(t.amount), width) });
+    for (const x of bill.taxes) doc.push(...amountLines(`Tax (${Number(x.ratePct)}%)`, amt(x.amount), width));
   }
-  doc.push({ text: pad("TOTAL", rs(bill.total), width), bold: true, big: false }, { text: rule });
-  if (t.paymentLines) for (const p of bill.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL" || p.status === "REFUNDED")) doc.push({ text: pad(`Paid ${p.method}${p.share ? ` ${p.share}` : ""}`, rs(p.amount), width) });
-  if (Number(bill.refunded) > 0) doc.push({ text: pad("Refunded", `-${rs(bill.refunded)}`, width) });
-  if (Number(bill.balanceDue) > 0) doc.push({ text: pad("Balance due", rs(bill.balanceDue), width), bold: true });
+  doc.push(rule, ...amountLines("TOTAL", amt(bill.total), width).map((l) => ({ ...l, bold: true })), rule);
+  const paid = t.paymentLines ? bill.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL" || p.status === "REFUNDED") : [];
+  for (const p of paid) doc.push(...amountLines(`Paid ${methodText(p.method)}${p.share ? ` (${p.share})` : ""}`, amt(p.amount), width));
+  if (Number(bill.refunded) > 0) doc.push(...amountLines("Refunded", `-${amt(bill.refunded)}`, width));
+  if (Number(bill.balanceDue) > 0) doc.push(...amountLines("Balance due", amt(bill.balanceDue), width).map((l) => ({ ...l, bold: true })));
+  if (paid.length || Number(bill.refunded) > 0 || Number(bill.balanceDue) > 0) doc.push(rule);
   const footer = userLines(t.footerLines);
-  if (footer.length) doc.push({ text: "" }, ...footer);
+  if (footer.length) doc.push(...footer);
   return doc;
 }
 
@@ -287,9 +402,6 @@ export function qtyLines(lead: string, tag: string, name: string, cols: number):
   return out;
 }
 
-/** The quantity as printed on a kitchen ticket: "3(X)" (decimals as they are: "0.5(X)"). */
-const qtyTag = (qty: string | number) => `${String(qty)}(X)`;
-
 /** One printed line of a kitchen ticket: identical preparations already grouped (domain/kotPrint.ts groupKotLines). */
 export type KotLine = { name: string; qty: string | number; modifiers: string[]; notes: string | null };
 
@@ -300,7 +412,12 @@ export type KotData = {
   table: string | null;
   channel: string;
   orderRef: string;
+  /** When the ticket was sent, as printed: "08:22 PM" (outlet time). */
   createdAt: string;
+  /** Who entered the order (the waiter / cashier), or null (guest QR, aggregator). */
+  waiter?: string | null;
+  /** A note for the whole order ("No onion in Paneer dish"), printed at the foot of the ticket. */
+  orderNote?: string | null;
   /** The send this ticket belongs to (1 = new order); null / missing = not known. */
   round?: number | null;
   /** The order's earlier tickets at this station (an add-on ticket names them). */
@@ -308,58 +425,79 @@ export type KotData = {
   items: KotLine[];
 };
 
-const channelLabel = (c: string) => c.replace(/_/g, " ").toUpperCase();
+/** "x3" at the end of an item's first line (Owner format); decimals as entered ("x0.5"). */
+const qtyTag = (qty: string | number) => `x${qtyText(qty)}`;
 
-/** Emphasised lines: double size (half the columns) when the printer prints double size, else normal size, bold. */
-const emphasis = (s: string, width: number, big: boolean, style: { bold?: boolean; center?: boolean } = {}) =>
-  big ? bigLines(s, width, style) : wrap(s, width).map((text) => ({ text, ...style }));
+/** "KITCHEN ORDER", "BAR ORDER", ... from the station the ticket was sent to. */
+const ticketTitle = (station: string | null) => `${kotText(station?.trim() || "KITCHEN").toUpperCase()} ORDER`;
 
-/** Header shared by the ticket and its VOID slip: token, table / channel (emphasised), ticket and order reference. */
-function kotHeader(kot: KotData, width: number, big = true): Doc {
+/**
+ * Where the order goes: "Table: 6" (with its token, if any); without a table, the token AND the channel
+ * ("Token: 12  Takeaway"), so the kitchen always knows a parcel from a plate.
+ */
+const kotPlace = (kot: KotData) =>
+  [kot.table ? `Table: ${kotText(kot.table)}` : "", kot.token ? `Token: ${kotText(kot.token)}` : "", kot.table ? "" : channelText(kot.channel)].filter(Boolean).join("  ");
+
+/** The waiter as the kitchen calls them: the first name ("Raj"), at most 16 characters. */
+const waiterName = (name: string) => kotText(name).trim().split(/\s+/)[0].slice(0, 16);
+
+/** Header shared by the ticket and its VOID slip (Owner format): title, rule, KOT No / Table, Time / Waiter. */
+function kotHeader(kot: KotData, width: number, timeLabel = "Time"): Doc {
+  const bold = (lines: string[]) => lines.map((text) => ({ text, bold: true }));
   return [
-    ...(kot.token ? emphasis(`TOKEN ${kotText(kot.token)}`, width, big, { bold: true, center: true }) : []),
-    ...emphasis(kot.table ? `Table ${kotText(kot.table)}` : channelLabel(kot.channel), width, big, { bold: true, center: true }),
-    { text: pad(`KOT ${kot.number}`, `#${kot.orderRef}`, width), bold: true },
-    ...wrap(kotText(kot.station ?? "KITCHEN"), width).map((text) => ({ text, bold: true, center: true })),
+    ...centered(ticketTitle(kot.station), width).map((l) => ({ ...l, bold: true })),
+    { text: "-".repeat(width), bold: true },
+    ...bold(pair(`KOT No: ${kot.number}`, kotPlace(kot), width)),
+    ...bold(pair(`${timeLabel}: ${kot.createdAt}`, kot.waiter ? `Waiter: ${waiterName(kot.waiter)}` : "", width)),
   ];
 }
 
+/** An item's lines: the name (wrapped, never cut off) with its quantity ending the first line, then add-ons and notes. */
+function kotItemLines(it: KotLine, width: number, itemCols: number, big: boolean, lead = ""): Doc {
+  const out: Doc = qtyLines(lead, qtyTag(it.qty), it.name, itemCols).map((text) => ({ text, bold: true, ...(big ? { big: true } : {}) }));
+  for (const m of it.modifiers) for (const text of wrap(`  + ${kotText(m)}`, width)) out.push({ text, bold: true });
+  if (it.notes) for (const text of wrap(`  Note: ${kotText(it.notes)}`, width)) out.push({ text, bold: true });
+  return out;
+}
+
 /**
- * The kitchen ticket (V6 3b; docs/v6/KOT_PRINTING_INTELLIGENCE_SPECIFICATION.md §6). Every line fits `width` columns,
- * double-size lines fit `width / 2`; nothing is cut off. Item lines are double size and bold with the quantity first
- * ("5 x Paneer Butter Masala", wrapped under the name); modifiers and notes are indented under their item; a rule
- * separates items; the footer counts lines and quantity so the pass can cross-check.
+ * The kitchen ticket in the Owner's format (2026-11-19):
+ *
+ *               KITCHEN ORDER
+ *   ----------------------------------------
+ *   KOT No: 118                    Table: 6
+ *   Time: 08:22 PM              Waiter: Raj
+ *   ----------------------------------------
+ *   Paneer Butter Masala                 x1
+ *   Butter Naan                          x3
+ *   ----------------------------------------
+ *   Note: No onion in Paneer dish
+ *   ----------------------------------------
+ *
+ * Every line is bold (a normal-weight line prints grey on a worn kitchen printer). The quantity ends the item's first
+ * line, so it survives even if the left edge of the paper is lost; long names wrap under themselves and never run into
+ * it. An add-on round says so and names the earlier tickets. `doubleSize` (the printer's "Large print" option, off by
+ * default) prints the item lines double size when the roll leaves a readable width (80 mm: 21 columns).
  */
 export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string; doubleSize?: boolean }): Doc {
-  const rule = "=".repeat(width);
-  const thin = "-".repeat(width);
-  // V6 3c: the printer's profile decides double size (Printer.kotDoubleSize, default on); off, item lines use the full width.
-  const big = opts.doubleSize !== false;
-  // Item lines are double size only when that leaves room for both quantities and a readable name (an 80 mm roll:
-  // 21 columns); on a 58 mm roll (16 double-size columns) they print at normal size, bold.
-  const itemsBig = big && Math.floor(width / 2) >= 20;
+  const rule = { text: "-".repeat(width), bold: true };
+  const itemsBig = opts.doubleSize === true && Math.floor(width / 2) >= 20;
   const itemCols = itemsBig ? Math.floor(width / 2) : width;
   const round = kot.round && kot.round > 0 ? kot.round : null;
   const doc: Doc = [
-    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true, big: big && width >= 30 }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true, bold: true }] : [])] : []),
-    ...kotHeader(kot, width, big),
-    ...(round ? [{ text: round === 1 ? "NEW ORDER" : `ADD-ON: ROUND ${round}`, bold: true, center: true }] : []),
-    ...(round && round > 1 && kot.earlierKots?.length ? wrap(`Earlier KOT: ${kot.earlierKots.join(", ")}`, width).map((text) => ({ text, center: true, bold: true })) : []),
-    // Every kitchen-ticket line is bold: a normal-weight line prints grey on a worn or low-density kitchen printer.
-    { text: `Sent ${kot.createdAt}`, bold: true },
-    { text: rule, bold: true },
+    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }, ...(opts.reprintedAt ? [{ text: `Reprinted ${opts.reprintedAt}`, center: true, bold: true }] : [])] : []),
+    ...kotHeader(kot, width),
+    ...(round && round > 1
+      ? wrap(`ADD-ON (round ${round})${kot.earlierKots?.length ? ` - earlier KOT ${kot.earlierKots.join(", ")}` : ""}`, width).map((text) => ({ text, bold: true }))
+      : []),
+    rule,
   ];
-  let qtyTotal = 0;
-  kot.items.forEach((it, i) => {
-    if (i > 0) doc.push({ text: thin, bold: true });
-    const q = String(it.qty);
-    qtyTotal += Number(q);
-    for (const text of qtyLines(`${qtyTag(q)} `, qtyTag(q), it.name, itemCols)) doc.push({ text, bold: true, ...(itemsBig ? { big: true } : {}) });
-    for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
-    if (it.notes) for (const text of wrap(`    NOTE: ${kotText(it.notes)}`, width)) doc.push({ text, bold: true });
-  });
-  doc.push({ text: rule, bold: true });
-  doc.push({ text: pad(`Items: ${kot.items.length}`, `Qty: ${Number(qtyTotal.toFixed(4))}`, width), bold: true });
+  for (const it of kot.items) doc.push(...kotItemLines(it, width, itemCols, itemsBig));
+  doc.push(rule);
+  if (kot.orderNote?.trim()) {
+    for (const text of wrap(`Note: ${kotText(kot.orderNote)}`, width)) doc.push({ text, bold: true });
+    doc.push(rule);
+  }
   return doc;
 }
 
@@ -368,23 +506,17 @@ export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; r
  * the voided lines with their quantities, and "DO NOT PREPARE". Printed once per printer (printing.ts printKotVoids).
  */
 export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: string; doubleSize?: boolean }): Doc {
-  const rule = "=".repeat(width);
-  const big = opts.doubleSize !== false;
-  const itemsBig = big && Math.floor(width / 2) >= 20;
+  const rule = { text: "-".repeat(width), bold: true };
+  const itemsBig = opts.doubleSize === true && Math.floor(width / 2) >= 20;
   const itemCols = itemsBig ? Math.floor(width / 2) : width;
   const doc: Doc = [
-    ...emphasis("*** VOID ***", width, big, { bold: true, center: true }),
-    ...kotHeader(kot, width, big),
-    { text: `Cancelled ${opts.cancelledAt}`, bold: true },
-    { text: `Ticket sent ${kot.createdAt}`, bold: true },
-    { text: rule, bold: true },
+    { text: "*** VOID ***", bold: true, center: true },
+    ...kotHeader(kot, width, "Sent"),
+    { text: `Cancelled: ${opts.cancelledAt}`, bold: true },
+    rule,
   ];
-  for (const it of kot.items) {
-    for (const text of qtyLines(`VOID ${qtyTag(it.qty)} `, qtyTag(it.qty), it.name, itemCols)) doc.push({ text, bold: true, ...(itemsBig ? { big: true } : {}) });
-    for (const m of it.modifiers) for (const text of wrap(`    + ${kotText(m)}`, width)) doc.push({ text, bold: true });
-  }
-  doc.push({ text: rule, bold: true });
-  doc.push(...emphasis("DO NOT PREPARE", width, big, { bold: true, center: true }));
+  for (const it of kot.items) doc.push(...kotItemLines({ ...it, notes: null }, width, itemCols, itemsBig, "VOID "));
+  doc.push(rule, { text: "DO NOT PREPARE", bold: true, center: true }, rule);
   return doc;
 }
 

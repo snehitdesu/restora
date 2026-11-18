@@ -300,8 +300,8 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   const [width, setWidth] = useState(String(initial?.width ?? 48));
   const [cashDrawer, setCashDrawer] = useState(initial?.cashDrawer ?? false);
   const [autoPrint, setAutoPrint] = useState(initial?.autoPrint ?? true);
-  const [autoReceipt, setAutoReceipt] = useState(initial?.autoReceipt ?? false);
-  const [kotDoubleSize, setKotDoubleSize] = useState(initial?.kotDoubleSize ?? true);
+  const [autoReceipt, setAutoReceipt] = useState(initial?.autoReceipt ?? true);
+  const [kotDoubleSize, setKotDoubleSize] = useState(initial?.kotDoubleSize ?? false);
   const [active, setActive] = useState(initial?.active ?? true);
   const windows = transport === "WINDOWS";
   const kitchen = role === "KOT" || role === "BOTH";

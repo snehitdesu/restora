@@ -1,29 +1,33 @@
 /**
- * Kitchen-ticket items as printed (src/integrations/printer/escpos.ts qtyLines): the quantity on both ends of the
- * item's first line, the name continuing on lines indented under it:
- *   "5(X) Paneer      5(X)"
- *   "     Butter Masala"
- * A first line whose two quantities differ is not an item line. Modifier ("    + ...") and note ("    NOTE: ...")
- * lines are indented less than the name and end the item.
+ * Kitchen-ticket items as printed (src/integrations/printer/escpos.ts kotDoc, Owner format 2026-11-19): the name,
+ * with the quantity ending the item's first line, the rest of a long name on the lines under it:
+ *   "Paneer Butter Masala                  x5"
+ *   "Hyderabadi Dum Biryani Special       x12"
+ *   "Family Pack"
+ * A VOID slip prefixes the first line with "VOID " and indents the rest of the name under the name. Add-on
+ * ("  + ...") and note ("  Note: ...") lines, rules and blank lines end the item.
  */
 export type PrintedKotItem = { qty: string; name: string; void: boolean; lines: string[] };
+
+const ITEM = /^(VOID )?(.*?)\s*\bx(\d+(?:\.\d+)?)$/;
+const ENDS_ITEM = (l: string) => !l.trim() || /^-+$/.test(l.trim()) || /^\s*\+ /.test(l) || /^\s*Note:/i.test(l) || /^DO NOT PREPARE$/.test(l.trim());
 
 export function kotItems(text: string): PrintedKotItem[] {
   const lines = text.split("\n");
   const out: PrintedKotItem[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const m = /^(VOID )?(\S+)\(X\)(?: (.*?))?\s+(\S+)\(X\)$/.exec(lines[i].trimEnd());
-    if (!m || m[2] !== m[4]) continue;
-    const lead = `${m[1] ?? ""}${m[2]}(X) `;
-    const parts = [(m[3] ?? "").trim()].filter(Boolean);
+    const m = ITEM.exec(lines[i].trimEnd());
+    if (!m || /^(KOT No|Time|Sent|Cancelled|Bill No|Date):/.test(lines[i])) continue;
+    const parts = [(m[2] ?? "").trim()].filter(Boolean);
     const own = [lines[i]];
     let j = i + 1;
-    while (j < lines.length && lines[j].startsWith(" ".repeat(lead.length)) && lines[j].trim()) {
+    while (j < lines.length && !ENDS_ITEM(lines[j]) && !ITEM.test(lines[j].trimEnd())) {
       parts.push(lines[j].trim());
       own.push(lines[j]);
       j++;
     }
-    out.push({ qty: m[2], name: parts.join(" "), void: Boolean(m[1]), lines: own });
+    out.push({ qty: m[3], name: parts.join(" "), void: Boolean(m[1]), lines: own });
+    i = j - 1;
   }
   return out;
 }

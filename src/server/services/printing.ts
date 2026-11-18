@@ -31,11 +31,11 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan, can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { getOrderBill, getPaymentAck, orderRef } from "@/server/services/bill";
-import { bytes, kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
+import { bytes, kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, stamp, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
 import { groupKotLines } from "@/domain/kotPrint";
-import { docToHtml, KITCHEN_INSET_MM } from "@/integrations/printer/html";
+import { docToHtml, KITCHEN_INSET_MM, THERMAL_INSET_MM } from "@/integrations/printer/html";
 import { a4ReceiptHtml } from "@/integrations/printer/a4";
-import { kotColumns, paperForChars, printerProfile, widthProblem } from "@/integrations/printer/profile";
+import { kotColumns, paperForChars, printerProfile, receiptColumns, widthProblem } from "@/integrations/printer/profile";
 import { activeTemplate, formatForPaper, templateVersionConfig } from "@/server/services/receiptTemplates";
 import type { ReceiptTemplateConfig } from "@/domain/receiptTemplate";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
@@ -77,9 +77,10 @@ const printerSchema = z
     paperWidthMm: z.union([z.literal(58), z.literal(80)]).optional(),
     cashDrawer: z.boolean().default(false),
     autoPrint: z.boolean().default(true),
-    autoReceipt: z.boolean().default(false),
-    /** KOT / BOTH: double-size kitchen tickets (V6 3c; customer documents ignore it). */
-    kotDoubleSize: z.boolean().default(true),
+    // Owner, 2026-11-19: the bill prints by itself when it is paid, like the KOT when it is sent.
+    autoReceipt: z.boolean().default(true),
+    /** KOT / BOTH: "Large print" item lines on kitchen tickets. Off by default: the Owner's KOT format is normal size. */
+    kotDoubleSize: z.boolean().default(false),
     active: z.boolean().default(true),
   })
   .strict();
@@ -219,11 +220,14 @@ async function runJob(db: PrismaClient, ctx: AccessContext, j: JobInput) {
 }
 
 /** The page a Windows printer receives: the same lines as the ESC/POS ticket, sized for the printer's roll. */
-function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width" | "kotDoubleSize">, doc: Doc, kind: string) {
+function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width" | "kotDoubleSize" | "transport">, doc: Doc, kind: string) {
   const profile = printerProfile(printer);
   // Kitchen tickets (and their VOID slips, also kind KOT) print dark, at kitchen columns, in a centred block with a
-  // safety gap on both sides (html.ts KITCHEN_INSET_MM); receipts and bills keep their page.
+  // safety gap on both sides (html.ts KITCHEN_INSET_MM).
   if (kind === "KOT") return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: kotColumns(printer), title: "RESTORA kot", dark: true, insetMm: KITCHEN_INSET_MM });
+  // Bills and receipts (Owner, 2026-11-19): the same placement as the kitchen ticket (same columns, same centred
+  // block), solid black at normal weight. Test pages and payment slips are laid out at the same width.
+  if (kind === "RECEIPT" || kind === "TEST") return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: receiptColumns(printer), title: `RESTORA ${kind.toLowerCase()}`, solid: true, insetMm: THERMAL_INSET_MM });
   return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: profile.chars, title: `RESTORA ${kind.toLowerCase()}` });
 }
 
@@ -246,6 +250,9 @@ const jobView = (j: { id: string; kind: string; status: string; attempts: number
   /** Windows jobs: when RESTORA Desktop took it / when it retries on its own (FAILED). */
   claimedAt: j.claimedAt ?? null, nextAttemptAt: j.status === "FAILED" ? j.nextAttemptAt ?? null : null,
 });
+
+/** The bill's date and time (Owner format): when it was paid, else when the order was opened; outlet time. */
+const billStamp = (bill: { paidAt: string | null; createdAt: string; restaurant: { timezone: string } }) => stamp(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone);
 
 const timeLabel = (d: Date | string, tz: string) => new Intl.DateTimeFormat("en-IN", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(new Date(d));
 
@@ -273,6 +280,20 @@ async function receiptTemplateFor(db: PrismaClient, ctx: AccessContext, orderId:
 }
 
 /** The order's bill / receipt on an A4 page (HTML for the browser's print dialog), with the A4 template (V6 increment 8). */
+/**
+ * The bill exactly as the outlet's bill printer prints it (same lines, same columns, same template), for the POS bill
+ * page's browser print. Without a bill printer: an 80 mm roll at the standard 42 columns. The caller has already
+ * authorised the order (getOrderBill).
+ */
+export async function thermalBillDoc(db: PrismaClient, ctx: AccessContext, bill: Awaited<ReturnType<typeof getOrderBill>>, outletId: string): Promise<{ lines: Doc; chars: number; paperWidthMm: 58 | 80 }> {
+  const printer = await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId, role: { in: RECEIPT_ROLES }, active: true }, orderBy: { createdAt: "asc" } });
+  const layout = printer ?? { outletId, paperWidthMm: 80, width: 42, transport: "WINDOWS" };
+  const paperWidthMm = printerProfile({ paperWidthMm: layout.paperWidthMm, width: layout.width }).paperWidthMm;
+  const chars = receiptColumns(layout);
+  const lines = receiptDoc(bill, chars, { at: billStamp(bill), template: await receiptTemplateFor(db, ctx, bill.orderId, { outletId, paperWidthMm: layout.paperWidthMm }) });
+  return { lines: lines.filter((l) => !l.raw), chars, paperWidthMm };
+}
+
 export async function printA4Receipt(ctx: AccessContext, orderId: string, db: PrismaClient = prisma) {
   const bill = await getOrderBill(db, ctx, orderId); // org / outlet / order.view checks
   const order = await db.order.findFirstOrThrow({ where: { id: orderId, organizationId: ctx.organizationId }, select: { outletId: true } });
@@ -283,7 +304,7 @@ export async function printA4Receipt(ctx: AccessContext, orderId: string, db: Pr
     try { snap = invoice.templateSnapshot ? JSON.parse(invoice.templateSnapshot) : {}; } catch { snap = {}; }
     template = await templateVersionConfig(db, ctx.organizationId, snap.A4 ?? null);
   } else template = (await activeTemplate(db, ctx.organizationId, order.outletId, "A4")).config;
-  return { html: a4ReceiptHtml(bill, { timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template }) };
+  return { html: a4ReceiptHtml(bill, { at: billStamp(bill), template }) };
 }
 
 /** Print the order's bill / receipt on the outlet's receipt printer (or a chosen one). */
@@ -301,7 +322,7 @@ export async function printReceipt(ctx: AccessContext, orderId: string, input: z
   const first = bill.kind === "RECEIPT" ? `receipt:${orderId}:${printer.id}` : `bill:${orderId}:${printer.id}:${bill.paid}:${bill.total}`;
   const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
   const reprint = d.reprint && Boolean(original);
-  const doc = receiptDoc(bill, printer.width, { reprint, timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template: await receiptTemplateFor(db, ctx, orderId, printer) });
+  const doc = receiptDoc(bill, receiptColumns(printer), { reprint, at: billStamp(bill), template: await receiptTemplateFor(db, ctx, orderId, printer) });
   const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc, sourceType: "Order", sourceId: orderId, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
   return { ...jobView(r.job), duplicate: r.duplicate };
 }
@@ -321,7 +342,7 @@ export async function printPaymentAck(ctx: AccessContext, paymentId: string, inp
   const first = `payack:${paymentId}:${printer.id}`;
   const original = await db.printJob.findUnique({ where: { organizationId_dedupeKey: { organizationId: ctx.organizationId, dedupeKey: first } } });
   const reprint = d.reprint && Boolean(original);
-  const doc = paymentAckDoc(ack, printer.width, { reprint, timeLabel: timeLabel(ack.payment.at, ack.restaurant.timezone) });
+  const doc = paymentAckDoc(ack, receiptColumns(printer), { reprint, timeLabel: timeLabel(ack.payment.at, ack.restaurant.timezone) });
   const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: reprint ? `reprint:${randomUUID()}` : first, doc, sourceType: "Payment", sourceId: paymentId, reprintOfId: reprint ? original!.id : undefined, reason: reprint ? d.reason : undefined });
   return { ...jobView(r.job), duplicate: r.duplicate };
 }
@@ -338,7 +359,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
     include: {
       items: { include: { orderItem: { select: { menuItemId: true, variantId: true, notes: true, station: true, createdAt: true, modifiers: { select: { name: true } } } } } },
       station: { select: { name: true } },
-      order: { select: { id: true, channel: true, token: true, table: { select: { code: true } } } },
+      order: { select: { id: true, channel: true, token: true, notes: true, createdById: true, table: { select: { code: true } } } },
     },
   });
   if (!kot || kot.organizationId !== ctx.organizationId) throw new NotFoundError("KOT not found");
@@ -357,10 +378,12 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   const lines = kot.items
     .filter((i) => opts.voided || i.status !== "CANCELLED")
     .sort((a, b) => (a.orderItem?.createdAt?.getTime() ?? 0) - (b.orderItem?.createdAt?.getTime() ?? 0));
+  // "Waiter": whoever entered the order (Owner format); none for guest QR / platform orders.
+  const waiter = kot.order.createdById ? (await db.user.findFirst({ where: { id: kot.order.createdById, organizationId: ctx.organizationId }, select: { name: true } }))?.name ?? null : null;
   const data: KotData = {
     // KOT-D6 (V6 3c): the station the send used, also without KitchenStation records, so a BAR ticket says BAR and
     // reaches the BAR printer (kotPrinters) instead of printing as KITCHEN on the station-less printers only.
-    number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: timeLabel(kot.createdAt, tz),
+    number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: stamp(kot.createdAt, tz).time, waiter, orderNote: kot.order.notes ?? null,
     round: kot.round ?? before.length + 1,
     earlierKots: before.map((k) => k.number).sort((a, b) => a - b),
     items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null }))),
@@ -478,8 +501,11 @@ export async function autoPrintReceipt(ctx: AccessContext, orderId: string, db: 
     const bill = await getOrderBill(db, ctx, orderId);
     let printed = 0;
     for (const printer of printers) {
-      const doc = receiptDoc(bill, printer.width, { timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template: await receiptTemplateFor(db, ctx, orderId, printer) });
-      const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: `autoreceipt:${orderId}:${printer.id}`, doc, sourceType: "Order", sourceId: orderId });
+      const doc = receiptDoc(bill, receiptColumns(printer), { at: billStamp(bill), template: await receiptTemplateFor(db, ctx, orderId, printer) });
+      // The same first-print key as "Send to printer" (printReceipt): the automatic bill IS the first print, so a
+      // cashier who also presses Send to printer is told it was already sent (Reprint, with a reason, for a copy)
+      // instead of getting a second paper bill; and a bill printed by hand first is not printed again by the hook.
+      const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: `receipt:${orderId}:${printer.id}`, doc, sourceType: "Order", sourceId: orderId });
       if (!r.duplicate) printed++;
     }
     return printed;
@@ -493,11 +519,11 @@ export async function autoPrintReceipt(ctx: AccessContext, orderId: string, db: 
 async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null; printer: PrinterRow }): Promise<Doc> {
   if (job.kind === "RECEIPT" && job.sourceType === "Payment" && job.sourceId) {
     const ack = await getPaymentAck(db, ctx, job.sourceId);
-    return paymentAckDoc(ack, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(ack.payment.at, ack.restaurant.timezone) });
+    return paymentAckDoc(ack, receiptColumns(job.printer), { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(ack.payment.at, ack.restaurant.timezone) });
   }
   if (job.kind === "RECEIPT" && job.sourceId) {
     const bill = await getOrderBill(db, ctx, job.sourceId);
-    return receiptDoc(bill, job.printer.width, { reprint: Boolean(job.reprintOfId), timeLabel: timeLabel(bill.paidAt ?? bill.createdAt, bill.restaurant.timezone), template: await receiptTemplateFor(db, ctx, job.sourceId, job.printer) });
+    return receiptDoc(bill, receiptColumns(job.printer), { reprint: Boolean(job.reprintOfId), at: billStamp(bill), template: await receiptTemplateFor(db, ctx, job.sourceId, job.printer) });
   }
   if (job.kind === "KOT" && job.sourceType === "KotVoid" && job.sourceId) {
     const v = await kotData(db, ctx, job.sourceId, { voided: true });
@@ -505,7 +531,7 @@ async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: st
   }
   // A cancelled ticket refuses (kotData): a retry never sends a cancelled dish to the kitchen.
   if (job.kind === "KOT" && job.sourceId) return kotDoc((await kotData(db, ctx, job.sourceId)).data, kotColumns(job.printer), { reprint: Boolean(job.reprintOfId), doubleSize: job.printer.kotDoubleSize });
-  if (job.kind === "TEST") return testDoc(job.printer.name, job.printer.width, new Date().toISOString());
+  if (job.kind === "TEST") return testDoc(job.printer.name, receiptColumns(job.printer), new Date().toISOString());
   return [];
 }
 
@@ -533,15 +559,16 @@ export async function retryPrintJob(ctx: AccessContext, jobId: string, db: Prism
 export async function testPrint(ctx: AccessContext, printerId: string, db: PrismaClient = prisma) {
   const printer = await loadPrinter(db, ctx, printerId);
   assertCan(ctx, "outlet.manage", printer.outletId);
-  const r = await runJob(db, ctx, { printer, kind: "TEST", dedupeKey: `test:${randomUUID()}`, doc: testDoc(printer.name, printer.width, new Date().toISOString()) });
+  const r = await runJob(db, ctx, { printer, kind: "TEST", dedupeKey: `test:${randomUUID()}`, doc: testDoc(printer.name, receiptColumns(printer), new Date().toISOString()) });
   return jobView(r.job);
 }
 
-export async function listPrintJobs(db: PrismaClient, ctx: AccessContext, input: { outletId: string; status?: string; take?: number }) {
-  const f = z.object({ outletId: z.string().min(1), status: z.enum(["QUEUED", "PRINTING", "PRINTED", "SPOOLED", "SIMULATED", "FAILED"]).optional(), take: z.coerce.number().int().min(1).max(200).default(50) }).parse(input);
+export async function listPrintJobs(db: PrismaClient, ctx: AccessContext, input: { outletId: string; status?: string; orderId?: string; take?: number }) {
+  const f = z.object({ outletId: z.string().min(1), status: z.enum(["QUEUED", "PRINTING", "PRINTED", "SPOOLED", "SIMULATED", "FAILED"]).optional(), orderId: z.string().min(1).max(64).optional(), take: z.coerce.number().int().min(1).max(200).default(50) }).parse(input);
   await assertOutletInOrg(db, ctx, f.outletId);
   if (!can(ctx, "outlet.manage", f.outletId) && !can(ctx, "order.view", f.outletId)) throw new ForbiddenError("Missing permission to view print jobs");
-  const rows = await db.printJob.findMany({ where: { organizationId: ctx.organizationId, outletId: f.outletId, ...(f.status ? { status: f.status } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: f.take });
+  // `orderId`: the jobs of one order's bill (the POS payment dialog follows its automatic bill print).
+  const rows = await db.printJob.findMany({ where: { organizationId: ctx.organizationId, outletId: f.outletId, ...(f.status ? { status: f.status } : {}), ...(f.orderId ? { sourceType: "Order", sourceId: f.orderId } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: f.take });
   return rows.map(jobView);
 }
 

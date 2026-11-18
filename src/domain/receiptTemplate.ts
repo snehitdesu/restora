@@ -32,7 +32,7 @@ export const receiptTemplateSchema = z
     showModifiers: z.boolean().default(true),
     showNotes: z.boolean().default(true),
     paymentLines: z.boolean().default(true),
-    footerLines: z.array(line(64)).max(4).default(["Thank you!"]),
+    footerLines: z.array(line(64)).max(4).default(["Thank you! Visit again."]),
   })
   .strict();
 
