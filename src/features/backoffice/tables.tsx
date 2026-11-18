@@ -374,7 +374,8 @@ export function TablesScreen() {
                     const running = orderByTable.get(t.id) ?? [];
                     const { bill, since } = tableActivity(running);
                     const elapsed = since ? formatElapsed(since, now) : null;
-                    const detail = humanize(t.status);
+                    // The stage under the colour word ("Preparing", "Bill requested"); never a repeat of it ("Bill printed" / "Billed").
+                    const detail = t.status === "BILLED" ? TABLE_BAND_LABEL[band] : humanize(t.status);
                     return (
                       <li key={t.id}>
                         <button

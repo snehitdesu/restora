@@ -6,6 +6,9 @@ import type { ReactNode } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { humanize } from "@/lib/format";
+import type { Trend } from "@/lib/trend";
+
+export type { Trend };
 
 /** Screen title row: optional back link, title, subtitle, actions. */
 export function PageHeader({ title, subtitle, back, actions, badge }: { title: ReactNode; subtitle?: ReactNode; back?: { href: string; label: string }; actions?: ReactNode; badge?: ReactNode }) {
@@ -142,15 +145,6 @@ const METRIC_ICON: Record<MetricTone, string> = {
  * Dashboard KPI card with a left accent rail, optional icon and emphasis.
  * `emphasis` lifts a primary metric above supporting ones.
  */
-export type Trend = {
-  /** Short change text, e.g. "+12%". */
-  label: string;
-  direction: "up" | "down" | "flat";
-  /** Is this direction good news? (Sales up = good, voids up = bad.) */
-  good: boolean;
-  /** Read out to screen readers, e.g. "12% more than yesterday". */
-  srLabel: string;
-};
 
 /** Small pill beside a KPI: arrow + change; green when the change is good news, red when bad, grey when flat. */
 export function TrendBadge({ trend }: { trend: Trend }) {
@@ -170,14 +164,14 @@ export function MetricCard({ label, value, hint, icon, tone = "neutral", emphasi
     <div
       className={`relative h-full overflow-hidden rounded-xl border bg-paper p-4 transition-[box-shadow,transform] before:absolute before:inset-y-0 before:left-0 before:w-1 before:content-[''] ${METRIC_ACCENT[tone]} ${emphasis ? "border-brand-200 shadow-raised sm:p-5" : "border-ink-200/70 shadow-card"} ${href ? "hover:-translate-y-px hover:shadow-raised" : ""}`}
     >
-      <div className="flex items-start justify-between gap-3 pl-1.5">
+      <header className="flex items-start justify-between gap-3 pl-1.5">
         <p className="eyebrow">{label}</p>
         {icon && (
           <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${METRIC_ICON[tone]}`}>
             <Icon name={icon} className="h-4 w-4" />
           </span>
         )}
-      </div>
+      </header>
       <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1 pl-1.5">
         <p className={`font-display font-semibold tabular-nums text-ink-900 ${emphasis ? "text-[2.1rem] leading-[2.4rem]" : "text-[1.65rem] leading-8"}`}>{value}</p>
         {trend && <TrendBadge trend={trend} />}

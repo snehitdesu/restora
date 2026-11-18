@@ -16,6 +16,8 @@ import { Badge } from "@/components/ui/Badge";
 import { Card, MetricCard, PageHeader, StatusBadge, Tabs } from "@/components/ui/Page";
 import { DataTable } from "@/components/ui/Table";
 import { DateRangeFilter, FilterBar, SelectFilter, type DateRange } from "@/components/ui/Filters";
+import { BreakdownChart, HourlySalesChart, SalesTrendChart } from "@/components/charts/Charts";
+import { fillHours, topWithOther, type HourRow } from "@/components/charts/series";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
 
 type Tab = "insights" | "sales" | "menu" | "inventory" | "finance";
@@ -141,6 +143,7 @@ function SalesPanel({ q, multiOutlet }: { q: Q; multiOutlet: boolean }) {
   const trend = useQuery<TrendRow[]>("/api/analytics/sales-trend", { ...q, granularity });
   const pays = useQuery<MethodRow[]>("/api/analytics/payments", q);
   const outlets = useQuery<OutletRow[]>(multiOutlet ? "/api/analytics/outlet-comparison" : null, { from: q.from, to: q.to });
+  const hours = useQuery<HourRow[]>("/api/analytics/day-parts", q);
   const maxNet = Math.max(0, ...(trend.data ?? []).map((t) => t.netSales));
   if (s.error) return <ErrorState error={s.error} onRetry={s.reload} />;
   const v = s.data;
@@ -153,6 +156,11 @@ function SalesPanel({ q, multiOutlet }: { q: Q; multiOutlet: boolean }) {
         <MetricCard tone={v && v.refunds > 0 ? "warn" : "ok"} label="Refunds" value={v ? formatMoney(v.refunds) : "…"} hint={v ? `${formatMoney(v.refundsExTax)} ex tax · tax billed ${formatMoney(v.taxes)}` : undefined} />
       </section>
       <Card title="Sales trend" actions={<SelectFilter label="Group by" value={granularity} onChange={(g) => setGranularity((g || "day") as Granularity)} options={[{ value: "day", label: "Day" }, { value: "week", label: "Week (Mon–Sun)" }, { value: "month", label: "Month" }]} anyLabel="Day" />} bodyClassName="">
+        {trend.data && trend.data.length > 0 && (
+          <div className="mb-4">
+            <SalesTrendChart points={trend.data.map((t) => ({ label: t.period, value: t.netSales, orders: t.orders }))} />
+          </div>
+        )}
         <DataTable label="Sales trend" rows={trend.data ?? []} rowKey={(r) => r.period} loading={trend.loading} error={trend.error} onRetry={trend.reload} empty="No settled orders in this period"
           columns={[
             { key: "p", header: granularity === "week" ? "Week of" : granularity === "month" ? "Month" : "Day", cell: (r) => r.period },
@@ -164,7 +172,21 @@ function SalesPanel({ q, multiOutlet }: { q: Q; multiOutlet: boolean }) {
             { key: "a", header: "AOV", numeric: true, cell: (r) => formatMoney(r.aov) },
           ]} />
       </Card>
+      <Card title="Sales by hour">
+        {hours.error ? (
+          <ErrorState error={hours.error} onRetry={hours.reload} compact />
+        ) : !hours.data ? (
+          <LoadingState />
+        ) : (
+          <HourlySalesChart hours={fillHours(hours.data)} period="in this period" emptyTitle="No settled orders in this period" emptyHint="Pick a wider date range." />
+        )}
+      </Card>
       <Card title="Payment methods" bodyClassName="">
+        {pays.data && pays.data.some((p) => p.net > 0) && (
+          <div className="border-b border-ink-200/70 px-4 py-3">
+            <BreakdownChart rows={pays.data.map((p) => ({ label: humanize(p.method), value: p.net }))} valueLabel="Net collected" emptyTitle="No payments in this period" />
+          </div>
+        )}
         <DataTable label="Payment methods" rows={pays.data ?? []} rowKey={(r) => r.method} loading={pays.loading} error={pays.error} onRetry={pays.reload} empty="No payments in this period"
           columns={[
             { key: "m", header: "Method", cell: (r) => humanize(r.method) },
@@ -223,6 +245,11 @@ function MenuPanel({ q }: { q: Q }) {
         </Card>
       </div>
       <Card title="Categories" bodyClassName="">
+        {cats.data && cats.data.some((c) => c.netRevenue > 0) && (
+          <div className="border-b border-ink-200/70 px-4 py-3">
+            <BreakdownChart rows={topWithOther(cats.data.map((c) => ({ label: c.category, value: c.netRevenue })), 8)} valueLabel="Net revenue" emptyTitle="No sales in this period" />
+          </div>
+        )}
         <DataTable label="Category performance" rows={cats.data ?? []} rowKey={(r) => r.category} loading={cats.loading} error={cats.error} onRetry={cats.reload} empty="No sales in this period"
           columns={[{ key: "k", header: "Category", cell: (r) => r.category }, { key: "i", header: "Items", numeric: true, cell: (r) => r.items }, ...itemColumns(Math.max(0, ...(cats.data ?? []).map((c) => c.netRevenue))).map((c) => ({ ...c, cell: (r: CategoryRow) => c.cell(r as unknown as ItemRow) }))]} />
       </Card>
