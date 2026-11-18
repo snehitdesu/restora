@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Fraunces, Inter } from "next/font/google";
 import "./globals.css";
+import { THEME_BOOTSTRAP } from "@/theme/theme";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -24,7 +25,12 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const demo = process.env.DEMO_DEPLOYMENT === "true";
   return (
-    <html lang="en" className={`${inter.variable} ${display.variable}`}>
+    // data-theme is set before paint by THEME_BOOTSTRAP (the stored daylight / evening choice); React must not
+    // "correct" it during hydration, hence suppressHydrationWarning on <html> only.
+    <html lang="en" data-theme="light" suppressHydrationWarning className={`${inter.variable} ${display.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
+      </head>
       <body className="bg-ink-50 text-ink-900 font-sans antialiased">
         {demo ? (
           <p role="status" className="bg-ink-900 text-white text-center text-sm py-2 px-3">

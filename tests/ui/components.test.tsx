@@ -110,6 +110,43 @@ describe("POS", () => {
     expect(posts[0].body).toMatchObject({ outletId: "out1", channel: "TAKEAWAY", submit: true, items: [{ menuItemId: "i-dosa", qty: 2 }] });
   });
 
+  it("keyboard shortcuts: badges on the empty cart; F1 searches; F2 and F4 obey their buttons' rules", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    renderPos();
+    const dosa = await screen.findByRole("button", { name: /Masala Dosa/ });
+
+    // The empty cart lists exactly the keys the screen implements.
+    const keys = within(screen.getByTestId("cart-empty")).getByRole("list", { name: "Keyboard shortcuts" });
+    expect(within(keys).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Search menuF1", "Send to kitchenF2", "Send & payF4"]);
+    // The key badges inside the buttons are not part of their accessible names.
+    expect(screen.getByRole("button", { name: "Send to kitchen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send & pay" })).toBeInTheDocument();
+
+    await user.keyboard("{F1}");
+    expect(screen.getByRole("searchbox", { name: "Search menu" })).toHaveFocus();
+
+    // Nothing to send yet: F2 does what the disabled button would do, nothing.
+    await user.keyboard("{F2}");
+    expect(calls.filter((c) => c.method === "POST" && c.url === "/api/orders")).toHaveLength(0);
+
+    await user.click(dosa);
+    await user.click(screen.getByRole("radio", { name: "Takeaway" }));
+    await user.keyboard("{F2}");
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url === "/api/orders")).toHaveLength(1));
+    expect(calls.find((c) => c.method === "POST" && c.url === "/api/orders")!.body).toMatchObject({ submit: true, items: [{ menuItemId: "i-dosa", qty: 1 }] });
+  });
+
+  it("without payment permission there is no F4 badge and F4 does nothing", async () => {
+    handler = posBackend();
+    render(<ToastProvider><PosScreen outletId="out1" perms={{ ...perms, pay: false }} /></ToastProvider>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+    expect(screen.queryByRole("button", { name: "Send & pay" })).toBeNull();
+    await user.keyboard("{F4}");
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
   it("keeps the cart on a network failure and retries with the same idempotency key", async () => {
     const user = userEvent.setup();
     let attempt = 0;

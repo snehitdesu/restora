@@ -5,7 +5,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 
 /** Shared control styles for the authentication forms (48 px tall, 16 px text so phones never zoom, terracotta focus ring). */
 export const authInput =
-  "mt-1.5 block h-12 w-full rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 placeholder:text-ink-400 transition-[border-color,box-shadow] duration-150 hover:border-ink-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15 focus-visible:outline-none aria-[invalid=true]:border-bad-500 aria-[invalid=true]:focus:ring-bad-500/15";
+  "mt-1.5 block h-12 w-full rounded-xl border border-ink-200 bg-ink-100 px-4 text-base text-ink-900 placeholder:text-ink-500 focus:bg-paper transition-[border-color,box-shadow] duration-150 hover:border-ink-400 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15 focus-visible:outline-none aria-[invalid=true]:border-bad-500 aria-[invalid=true]:focus:ring-bad-500/15";
 export const authLabel = "block text-sm font-medium text-ink-700";
 
 const HIGHLIGHTS: Array<{ icon: IconName; text: string }> = [
@@ -68,7 +68,7 @@ export function AuthShell({ title, subtitle, children, footer, help }: { title: 
       <div className="flex flex-1 flex-col lg:min-h-screen">
         <main className="flex flex-1 items-start justify-center px-4 py-8 sm:items-center sm:px-8 lg:py-10 [@media(max-height:760px)]:py-5">
           <div className="w-full max-w-[440px]">
-            <div className="rounded-2xl border border-ink-200 bg-white px-6 py-8 shadow-[0_1px_2px_rgb(36_24_15/0.04),0_24px_48px_-24px_rgb(36_24_15/0.22)] sm:px-10 sm:py-10 [@media(max-height:760px)]:py-7">
+            <div className="rounded-2xl border border-ink-200 bg-paper px-6 py-8 shadow-[0_2px_6px_rgba(28,22,18,0.05),0_24px_48px_-24px_rgba(28,22,18,0.22)] sm:px-10 sm:py-10 [@media(max-height:760px)]:py-7">
               <h1 className="text-[1.75rem] font-semibold leading-tight tracking-[-0.02em] text-ink-900 sm:text-[2rem]">{title}</h1>
               {subtitle && <p className="mt-1.5 text-base leading-relaxed text-ink-500">{subtitle}</p>}
               <div className="mt-7 [@media(max-height:760px)]:mt-5">{children}</div>

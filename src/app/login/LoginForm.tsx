@@ -274,7 +274,7 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
           </p>
         )}
 
-        <Button type="submit" variant="primary" size="lg" className="!h-12 w-full rounded-xl text-base aria-busy:!cursor-wait aria-busy:!bg-brand-700 aria-busy:!text-white" loading={busy}>
+        <Button type="submit" variant="primary" size="lg" className="!h-12 w-full rounded-xl text-base aria-busy:!cursor-wait aria-busy:!bg-action-brand-hover aria-busy:!text-white" loading={busy}>
           {step === "identify" ? "Continue" : busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
@@ -292,7 +292,7 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
               onClick={signInWithGoogleInApp}
               disabled={googleBusy}
               aria-busy={googleBusy || undefined}
-              className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-white text-base font-medium text-ink-800 transition-colors duration-150 hover:border-ink-400 hover:bg-ink-50 disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+              className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-paper text-base font-medium text-ink-800 transition-colors duration-150 hover:border-ink-400 hover:bg-ink-50 disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
             >
               <GoogleMark />
               {googleBusy ? "Finish in your browser…" : "Sign in with Google"}
@@ -300,7 +300,7 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
           ) : (
             <a
               href={googleHref}
-              className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-white text-base font-medium text-ink-800 transition-colors duration-150 hover:border-ink-400 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+              className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-paper text-base font-medium text-ink-800 transition-colors duration-150 hover:border-ink-400 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
             >
               <GoogleMark />
               Sign in with Google

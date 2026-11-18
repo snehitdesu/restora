@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 
 const control =
-  "h-9 w-full rounded-md border border-ink-300 bg-paper px-2.5 text-sm text-ink-900 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:bg-ink-100 disabled:text-ink-500 aria-[invalid=true]:border-bad-500";
+  "h-9 w-full rounded-md border border-ink-200 bg-ink-100 px-2.5 text-sm text-ink-900 placeholder:text-ink-500 shadow-[inset_0_1px_2px_rgba(28,22,18,0.06)] transition-colors hover:border-ink-300 focus:bg-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-bad-500";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className = "", ...rest }, ref) {
   return <input ref={ref} className={`${control} ${className}`} {...rest} />;

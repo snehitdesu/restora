@@ -90,7 +90,7 @@ export default async function DashboardPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {has.has("order.create") && (
-            <Link href="/pos" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg bg-brand-600 px-4 lg:h-10 text-sm font-medium text-white shadow-xs hover:bg-brand-700">
+            <Link href="/pos" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg bg-action-brand px-4 lg:h-10 text-sm font-medium text-white shadow-xs hover:bg-action-brand-hover">
               Open POS
             </Link>
           )}

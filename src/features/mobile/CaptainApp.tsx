@@ -114,7 +114,7 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
           <div role="group" aria-label="Filter tables" className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
             {FILTERS.map((f) => (
               <button key={f.value} type="button" onClick={() => setFilter(f.value)} aria-pressed={filter === f.value}
-                className={`shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium ${filter === f.value ? "border-brand-600 bg-brand-600 text-white" : "border-ink-300 bg-paper text-ink-700"}`}>
+                className={`shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium ${filter === f.value ? "border-brand-600 bg-action-brand text-white" : "border-ink-300 bg-paper text-ink-700"}`}>
                 {f.label}{board ? ` · ${board.counts[f.value]}` : ""}
               </button>
             ))}
@@ -279,7 +279,7 @@ function TablePanel({ outletId, table, tables, perms, online, onChanged, onMoved
         <div role="group" aria-label="Bills at this table" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
           {bills.map((b, n) => (
             <button key={b.id} type="button" aria-pressed={b.id === orderId} onClick={() => { setOrderId(b.id); setOrder(null); setLoading(true); }}
-              className={`shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium ${b.id === orderId ? "border-brand-600 bg-brand-600 text-white" : "border-ink-300 bg-paper text-ink-700"}`}>
+              className={`shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium ${b.id === orderId ? "border-brand-600 bg-action-brand text-white" : "border-ink-300 bg-paper text-ink-700"}`}>
               Bill {n + 1} · {formatMoney(b.total)}
             </button>
           ))}
@@ -418,8 +418,8 @@ function MenuSheet({ menu, onPick, onClose, count }: { menu: MenuItemDTO[]; onPi
     <Dialog open onClose={onClose} title="Add items" description={count ? `${count} item(s) in the draft` : "Tap an item to add it"} footer={<Button size="lg" variant="primary" onClick={onClose}>Done</Button>}>
       <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search menu" aria-label="Search menu" className="mb-2 h-11 w-full rounded-md border border-ink-300 px-3 text-base" />
       <div className="-mx-1 mb-2 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Categories">
-        <button type="button" onClick={() => setCat("")} aria-pressed={!cat} className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${!cat ? "border-brand-600 bg-brand-600 text-white" : "border-ink-300"}`}>All</button>
-        {cats.map((c) => <button key={c.id} type="button" onClick={() => setCat(c.id)} aria-pressed={cat === c.id} className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${cat === c.id ? "border-brand-600 bg-brand-600 text-white" : "border-ink-300"}`}>{c.name}</button>)}
+        <button type="button" onClick={() => setCat("")} aria-pressed={!cat} className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${!cat ? "border-brand-600 bg-action-brand text-white" : "border-ink-300"}`}>All</button>
+        {cats.map((c) => <button key={c.id} type="button" onClick={() => setCat(c.id)} aria-pressed={cat === c.id} className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${cat === c.id ? "border-brand-600 bg-action-brand text-white" : "border-ink-300"}`}>{c.name}</button>)}
       </div>
       <ul className="max-h-[55vh] divide-y divide-ink-100 overflow-y-auto" aria-label="Menu items">
         {shown.map((m) => (

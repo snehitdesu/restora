@@ -24,6 +24,8 @@ type Props = {
   canUseCustomers: boolean;
   /** Managers (order.cancel) may take a kitchen-voided item off the bill; everyone else only sees it flagged. */
   canRemoveVoided?: boolean;
+  /** Keyboard shortcuts shown on the empty cart (the POS screen implements them). */
+  shortcuts?: Array<{ key: string; label: string }>;
   onRemoveVoided?: (item: OrderDTO["items"][number]) => void;
 };
 
@@ -48,7 +50,7 @@ function Row({ label, value, strong = false }: { label: string; value: string; s
   );
 }
 
-export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided }: Props) {
+export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided, shortcuts = [] }: Props) {
   const table = tables.find((t) => t.id === state.tableId);
   const voided = voidedLineIds(running);
   const estimate = estimateTotals(state.lines);
@@ -156,7 +158,22 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
         )}
 
         {state.lines.length === 0 ? (
-          <p className="p-6 text-center text-sm text-ink-500">{running ? "Add items to send another round." : "Tap menu items to start an order."}</p>
+          <div className="flex flex-col items-center px-6 py-8 text-center" data-testid="cart-empty">
+            <span aria-hidden className="mb-3 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-ink-100 text-ink-400">
+              <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="M6 6h15l-1.5 9h-12z" /><path d="M6 6L5 3H2" /><circle cx="9" cy="20" r="1.4" /><circle cx="18" cy="20" r="1.4" /></svg>
+            </span>
+            <p className="text-sm font-semibold text-ink-700">{running ? "Add items to send another round." : "Tap menu items to start an order."}</p>
+            {shortcuts.length > 0 && (
+              <ul aria-label="Keyboard shortcuts" className="mt-4 w-full max-w-[15rem] space-y-1.5">
+                {shortcuts.map((k) => (
+                  <li key={k.key} className="flex items-center justify-between gap-3 text-sm text-ink-600">
+                    <span>{k.label}</span>
+                    <kbd className="min-w-9 rounded-md border border-ink-300 bg-paper px-1.5 py-0.5 text-center font-mono text-xs font-bold text-ink-900 shadow-[0_1px_0_rgba(28,22,18,0.12)]">{k.key}</kbd>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ) : (
           <ul aria-label="New items" className="divide-y divide-ink-100">
             {state.lines.map((l) => {

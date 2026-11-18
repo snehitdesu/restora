@@ -6,6 +6,7 @@ import { SideNav } from "@/components/layout/SideNav";
 import { OutletSwitcher } from "@/components/layout/OutletSwitcher";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { SearchPalette } from "@/components/layout/SearchPalette";
+import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { Icon } from "@/components/ui/Icon";
 import { BrandMark, Wordmark, TAGLINE } from "@/components/layout/BrandMark";
 import type { NavItem } from "@/lib/nav";
@@ -41,13 +42,13 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
         id="app-navigation"
         aria-label="Navigation"
         {...(open ? { role: "dialog", "aria-modal": true } : {})}
-        className={`print:hidden fixed inset-y-0 left-0 z-40 flex w-[min(17rem,85vw)] flex-col lg:w-60 border-r border-espresso-700 bg-espresso text-paper transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
+        className={`print:hidden fixed inset-y-0 left-0 z-40 flex w-[min(17rem,85vw)] flex-col lg:w-60 border-r border-espresso-700 bg-espresso text-chrome transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-espresso-700 px-4">
           <Link href="/dashboard" onClick={() => setOpen(false)} className="flex items-center gap-2.5 rounded-md outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400">
             <BrandMark className="h-8 w-8" decorative />
             <Wordmark tone="ivory" className="text-[1.15rem]" />
           </Link>
-          <button type="button" className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-300 hover:bg-espresso-700 hover:text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-400 lg:hidden" onClick={() => setOpen(false)} aria-label="Close navigation">
+          <button type="button" className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-chrome-muted hover:bg-espresso-700 hover:text-chrome focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-400 lg:hidden" onClick={() => setOpen(false)} aria-label="Close navigation">
             <Icon name="x" />
           </button>
         </div>
@@ -55,7 +56,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
           <SideNav items={nav} onNavigate={() => setOpen(false)} />
         </div>
         <div className="shrink-0 border-t border-espresso-700 px-4 py-3">
-          <p className="font-display text-[12.5px] italic leading-snug text-ink-300">{TAGLINE}</p>
+          <p className="font-display text-[12.5px] italic leading-snug text-chrome-muted">{TAGLINE}</p>
         </div>
       </aside>
       {open && <div className="fixed inset-0 z-30 bg-espresso/50 backdrop-blur-sm lg:hidden" onClick={() => setOpen(false)} aria-hidden />}
@@ -70,6 +71,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2.5">
             <SearchPalette />
+            <ThemeToggle />
             {unread !== null && (
               <Link href="/notifications" className="relative inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-600 lg:h-9 lg:w-9 transition-colors hover:bg-ink-100 hover:text-ink-900" aria-label={`${unread} unread notifications`}>
                 <Icon name="bell" className="h-5 w-5" />

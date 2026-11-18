@@ -94,8 +94,11 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     return o;
   }, []);
 
-  // Keyboard: "/" focuses search (when not typing); Ctrl/Cmd+Enter sends to kitchen.
+  // Keyboard: "/" or F1 focuses search; Ctrl/Cmd+Enter or F2 sends to the kitchen; F4 sends and pays.
+  // F2 / F4 obey exactly the rules of their buttons (shortcutRef is refreshed every render): no permission, nothing
+  // to send or an action already running → the key does nothing. Nothing fires while a dialog is open.
   const sendRef = useRef<() => void>(() => undefined);
+  const shortcutRef = useRef<{ send: (() => void) | null; pay: (() => void) | null }>({ send: null, pay: null });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest("input, textarea, select, [role=dialog]");
@@ -105,6 +108,11 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
       } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         sendRef.current();
+      } else if (e.key === "F1" || e.key === "F2" || e.key === "F4") {
+        e.preventDefault(); // F1 would otherwise open the browser's help page
+        if (document.querySelector('[role="dialog"]')) return;
+        if (e.key === "F1") searchRef.current?.focus();
+        else (e.key === "F2" ? shortcutRef.current.send : shortcutRef.current.pay)?.();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -261,6 +269,10 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
 
   const tableCode = (id: string | null) => tables.find((t) => t.id === id)?.code ?? null;
   const hasLines = cart.lines.length > 0;
+  shortcutRef.current = {
+    send: (hasLines || running?.status === "OPEN") && busy === null ? () => void send() : null,
+    pay: perms.pay && (hasLines || running) && busy === null ? () => { setPayMode("amount"); void pay(); } : null,
+  };
   const waiting = [incoming ? `${incoming} new QR ${incoming === 1 ? "order" : "orders"}` : "", held ? `${held} held` : ""].filter(Boolean);
   const openOrdersLabel = waiting.length ? `Open orders, ${waiting.join(", ")}` : "Open orders";
 
@@ -279,6 +291,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           canUseCustomers={perms.customerView}
           canRemoveVoided={perms.cancel}
           onRemoveVoided={setVoidedItem}
+          shortcuts={[{ key: "F1", label: "Search menu" }, { key: "F2", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : [])]}
         />
         <UpsellStrip
           outletId={outletId}
@@ -319,12 +332,15 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           {running && perms.discount && (
             <Button size="xl" onClick={() => setDialog("discount")}>Discount</Button>
           )}
-          <Button size="xl" variant="primary" className={running && perms.discount ? "col-span-2" : "col-span-3"} onClick={() => void send()} loading={busy === "send"} disabled={(!hasLines && running?.status !== "OPEN") || busy !== null}>
+          <Button size="xl" variant="primary" className={`${running && perms.discount ? "col-span-2" : "col-span-3"} text-lg font-bold`} onClick={() => void send()} loading={busy === "send"} disabled={(!hasLines && running?.status !== "OPEN") || busy !== null}>
             Send to kitchen
+            <kbd aria-hidden className="rounded border border-white/40 px-1.5 text-xs font-semibold">F2</kbd>
           </Button>
           {perms.pay && (
-            <Button size="xl" variant="success" className="col-span-3" onClick={() => { setPayMode("amount"); void pay(); }} loading={busy === "pay"} disabled={(!hasLines && !running) || busy !== null}>
+            // Owner spec: rich emerald #16A34A. White on it is 3.3:1, so the label is LARGE BOLD (≥ 18.66 px bold: WCAG large text, 3:1).
+            <Button size="xl" variant="success" className="col-span-3 !bg-pay text-[1.2rem] font-extrabold hover:!bg-pay-hover active:!bg-pay-hover disabled:!bg-pay/40" onClick={() => { setPayMode("amount"); void pay(); }} loading={busy === "pay"} disabled={(!hasLines && !running) || busy !== null}>
               {running ? "Pay" : "Send & pay"}
+              <kbd aria-hidden className="rounded border border-white/40 px-1.5 text-xs font-semibold">F4</kbd>
             </Button>
           )}
         </div>
