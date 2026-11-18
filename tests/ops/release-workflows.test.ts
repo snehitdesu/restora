@@ -67,6 +67,11 @@ describe("workflows: CI triggers, signing and the DEF-01 guard (C-1, C-5, C-8)",
     expect(signing).toMatch(/secrets\.WIN_CSC_LINK/);
   });
 
+  it("macOS jobs are outside the Windows-only release gate: manual scope=full runs only", () => {
+    expect(job(ci, "desktop-macos")).toMatch(/if: github\.event_name == 'workflow_dispatch' && inputs\.scope == 'full'/);
+    expect(ci).toMatch(/options: \[qualification, full\]\n\s+default: qualification/);
+  });
+
   it("the DEF-01 guard runs before anything is packaged, and the sums and provenance are uploaded", () => {
     const desktop = job(ci, "desktop");
     const guard = desktop.indexOf("tests/desktop/portable-unpack.test.ts");

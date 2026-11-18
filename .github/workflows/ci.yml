@@ -42,10 +42,10 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "full = every job (release gate). qualification = every job except the two macOS jobs (billed at 10x Linux minutes on a private repository, most of a run's cost). Pushes to main and pull requests always run full."
+        description: "qualification = every job except the two macOS jobs (the V6 release gate: Windows only). full = also the macOS jobs (billed at 10x Linux minutes on a private repository). Pushes, pull requests and release tags never run macOS."
         type: choice
-        options: [full, qualification]
-        default: full
+        options: [qualification, full]
+        default: qualification
 
 permissions:
   contents: read
@@ -385,8 +385,10 @@ jobs:
 
   desktop-macos:
     name: Desktop (macOS ${{ matrix.arch }}) build, E2E, packaged-app verification and DMG
-    # Skipped only on a manual run that asks for scope=qualification (see workflow_dispatch); never on main or a pull request.
-    if: github.event_name != 'workflow_dispatch' || inputs.scope != 'qualification'
+    # V6 release scope is Windows only (installer + portable). macOS runners bill at 10x Linux minutes on a private
+    # repository, so the macOS jobs run ONLY on a manual run with scope=full: never on a push, a pull request or a
+    # release tag (release.yml), and never as a release gate.
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'full'
     # One runner per arch: the server payload's native modules (Prisma engine, sharp)
     # are the build machine's, so each DMG is built on a Mac of its own arch.
     strategy:
