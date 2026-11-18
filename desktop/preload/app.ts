@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld("aharosDesktop", {
   info: () => ipcRenderer.invoke("aharos:info"),
   printers: () => ipcRenderer.invoke("aharos:printers"),
   testPrint: (printerName?: string) => ipcRenderer.invoke("aharos:testPrint", typeof printerName === "string" ? printerName : undefined),
+  // Sign in with Google: opens ONLY Google's sign-in page, in the system browser (the main process checks the address).
+  openGoogleSignIn: (url: string) => ipcRenderer.invoke("aharos:openGoogleSignIn", typeof url === "string" ? url : ""),
   onReauthRequest: (handler: (scope: string) => Promise<ReauthOutcome>) => {
     if (typeof handler !== "function") return () => undefined;
     reauthHandler = handler;

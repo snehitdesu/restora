@@ -15,6 +15,8 @@ export function safeNext(next: string | null | undefined): string {
 }
 
 /** An email address, or a mobile number (10–15 digits, optional +, spaces or dashes). Mirrors the server's rule. */
+const GOOGLE_NOT_SET_UP = "Sign in with Google is not set up for this restaurant workspace. Use your email and password.";
+
 export function looksLikeIdentifier(v: string): boolean {
   const s = v.trim();
   if (s.includes("@")) return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
@@ -41,7 +43,12 @@ function GoogleMark() {
  * Below step 1: "or" → Sign in with Google (only when this workspace has it set up).
  * Password managers still see one username field and one password field in the same form.
  */
-export function LoginForm({ next, google = false, notice }: { next?: string; google?: boolean; notice?: string | null }) {
+/** The exe's bridge to the system browser (preload/app.ts), present only inside the desktop app. */
+type DesktopBridge = { openGoogleSignIn?: (url: string) => Promise<unknown> };
+const desktopBridge = (): DesktopBridge | undefined => (typeof window === "undefined" ? undefined : (window as unknown as { aharosDesktop?: DesktopBridge }).aharosDesktop);
+
+export function LoginForm({ next, google = false, notice, desktop = false }: { next?: string; google?: boolean; notice?: string | null; desktop?: boolean }) {
+  const [googleBusy, setGoogleBusy] = useState(false);
   const router = useRouter();
   const [step, setStep] = useState<"identify" | "password">("identify");
   const [identifier, setIdentifier] = useState("");
@@ -125,6 +132,40 @@ export function LoginForm({ next, google = false, notice }: { next?: string; goo
   }
 
   const googleHref = `/api/auth/google/start${next ? `?next=${encodeURIComponent(safeNext(next))}` : ""}`;
+
+  /**
+   * Inside the exe: Google opens in the system browser; this window waits (up to 3 minutes) for the browser to finish,
+   * then the server hands the session to THIS window. Nothing is sent to Google from the window itself.
+   */
+  async function signInWithGoogleInApp() {
+    setError(null);
+    setGoogleBusy(true);
+    try {
+      const bridge = desktopBridge();
+      if (!bridge?.openGoogleSignIn) throw new Error("Sign in with Google needs the RESTORA desktop app");
+      const started = await fetch("/api/auth/google/desktop/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ next: safeNext(next) }), credentials: "same-origin" });
+      const body = (await started.json().catch(() => ({}))) as { ok?: boolean; url?: string; state?: string; error?: string };
+      if (!started.ok || !body.ok || !body.url || !body.state) throw new Error(body.error === "not_configured" ? GOOGLE_NOT_SET_UP : "Google sign-in could not start. Use your email and password.");
+      await bridge.openGoogleSignIn(body.url);
+      const deadline = Date.now() + 3 * 60_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1500));
+        const polled = await fetch("/api/auth/google/desktop/status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: body.state }), credentials: "same-origin" });
+        const s = (await polled.json().catch(() => ({}))) as { status?: string; next?: string };
+        if (s.status === "ready") {
+          router.replace(safeNext(s.next ?? next));
+          router.refresh();
+          return;
+        }
+        if (s.status === "expired") break;
+      }
+      setError("Google sign-in did not finish in time. Try again, or use your email and password.");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "Google sign-in did not work. Use your email and password.");
+    } finally {
+      setGoogleBusy(false);
+    }
+  }
 
   return (
     // method="post": if the form is submitted before hydration (slow device), the browser must not put the
@@ -245,13 +286,26 @@ export function LoginForm({ next, google = false, notice }: { next?: string; goo
             or
             <span className="h-px flex-1 bg-ink-200" />
           </div>
-          <a
-            href={googleHref}
-            className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-white text-base font-medium text-ink-800 transition-colors duration-150 hover:border-ink-400 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
-          >
-            <GoogleMark />
-            Sign in with Google
-          </a>
+          {desktop ? (
+            <button
+              type="button"
+              onClick={signInWithGoogleInApp}
+              disabled={googleBusy}
+              aria-busy={googleBusy || undefined}
+              className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-white text-base font-medium text-ink-800 transition-colors duration-150 hover:border-ink-400 hover:bg-ink-50 disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+            >
+              <GoogleMark />
+              {googleBusy ? "Finish in your browser…" : "Sign in with Google"}
+            </button>
+          ) : (
+            <a
+              href={googleHref}
+              className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-white text-base font-medium text-ink-800 transition-colors duration-150 hover:border-ink-400 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+            >
+              <GoogleMark />
+              Sign in with Google
+            </a>
+          )}
         </>
       )}
     </div>

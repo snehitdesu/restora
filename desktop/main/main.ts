@@ -52,6 +52,18 @@ app.enableSandbox(); // every renderer is sandboxed, whatever its webPreferences
 // "localhost", where another local process could listen and receive the app's traffic.
 app.commandLine.appendSwitch("host-resolver-rules", "MAP localhost 127.0.0.1");
 
+/** Reads the desktop Google client written at build time (server/google-desktop.json). Anything else = not configured. */
+export function readGoogleDesktopConfig(dir: string): Record<string, string> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, "google-desktop.json"), "utf8")) as { id?: unknown; secret?: unknown };
+    if (typeof raw.id === "string" && typeof raw.secret === "string" && raw.id && raw.secret) {
+      return { GOOGLE_DESKTOP_CLIENT_ID: raw.id, GOOGLE_DESKTOP_CLIENT_SECRET: raw.secret };
+    }
+  } catch {
+    /* no file: Google sign-in stays off */
+  }
+  return {};
+}
 const serverDir = app.isPackaged ? path.join(process.resourcesPath, "server") : path.join(__dirname, "..", "server");
 const staticDir = path.join(__dirname, "static");
 const iconPath = path.join(staticDir, "icon.png");
@@ -499,7 +511,10 @@ ${DATA_OWNERSHIP_TEXT.switching}`,
   }
   origin = appOrigin(config.port);
 
+  // Sign in with Google (desktop client): written by desktop/scripts/build.mjs from .env.desktop.local; absent = off.
+  const googleDesktop = readGoogleDesktopConfig(serverDir);
   const serverEnv = childEnv(process.env, {
+    ...googleDesktop,
     NODE_ENV: "production",
     NEXT_TELEMETRY_DISABLED: "1",
     DATABASE_URL: sqliteUrl(paths.dbFile),
@@ -918,6 +933,21 @@ function printerDriver(name: string | null): PrinterDriver {
 ipcMain.handle("aharos:info", (e) => {
   fromApp(e);
   return { desktop: true, version: app.getVersion(), platform: process.platform };
+});
+/** Sign in with Google: the ONLY external address the app window may open is Google's own sign-in page (https). */
+export function isGoogleSignInUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "accounts.google.com" && u.username === "" && u.password === "";
+  } catch {
+    return false;
+  }
+}
+ipcMain.handle("aharos:openGoogleSignIn", async (e, url: unknown) => {
+  fromApp(e);
+  if (typeof url !== "string" || !isGoogleSignInUrl(url)) throw new Error("Only Google's sign-in address can be opened from RESTORA");
+  await shell.openExternal(url);
+  return { opened: true };
 });
 ipcMain.handle("aharos:printers", async (e) => {
   fromApp(e);

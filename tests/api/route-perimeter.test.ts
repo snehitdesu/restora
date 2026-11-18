@@ -57,6 +57,9 @@ type HandwrittenAccess = "public" | "signed-in" | "machine";
 const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = {
   "auth/login/route.ts": { access: "public", how: "email or mobile number + password (rate limited); creates the session" },
   "auth/google/start/route.ts": { access: "public", how: "Sign in with Google step 1: redirects to Google with state / nonce / PKCE (rate limited; off unless configured, never on desktop)" },
+  "auth/google/desktop/start/route.ts": { access: "public", how: "desktop exe only: creates a Google sign-in flow on the loopback origin (rate limited; off unless the desktop client is configured)" },
+  "auth/google/desktop/callback/route.ts": { access: "public", how: "desktop exe only: the system browser returns the Google code; the session is held for the app window to collect (state single use, 10 min)" },
+  "auth/google/desktop/status/route.ts": { access: "public", how: "desktop exe only: the app window collects its session with the state it started with (once)" },
   "auth/google/callback/route.ts": { access: "public", how: "Sign in with Google step 2: state check, code exchange, ID-token verification; opens a session for an existing active user only (rate limited)" },
   "auth/logout/route.ts": { access: "public", how: "revokes whatever session the cookie names; same-origin" },
   "auth/me/route.ts": { access: "signed-in", how: "requireContext(): the caller's own profile and effective permissions" },

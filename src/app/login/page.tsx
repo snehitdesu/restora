@@ -4,6 +4,7 @@ import { getCurrentContext } from "@/server/auth/current-user";
 import { safeReturnPath } from "@/constants/auth";
 import { AuthShell } from "@/components/layout/AuthShell";
 import { GOOGLE_ERROR_MESSAGES, googleSignInAvailable, type GoogleSignInError } from "@/server/auth/google";
+import { googleDesktopAvailable } from "@/server/auth/googleDesktop";
 import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </>
       }
     >
-      <LoginForm next={next} google={googleSignInAvailable()} notice={googleNotice(error)} />
+      <LoginForm next={next} google={googleSignInAvailable() || googleDesktopAvailable()} desktop={googleDesktopAvailable()} notice={googleNotice(error)} />
     </AuthShell>
   );
 }
