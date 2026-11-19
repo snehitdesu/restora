@@ -9,6 +9,9 @@ import { PrinterActions } from "@/features/billing/PrinterActions";
 import { ThermalBill } from "@/features/billing/ThermalBill";
 import { AutoPrint } from "@/features/billing/AutoPrint";
 import { thermalBillDoc } from "@/server/services/printing";
+import { EmailBillButton } from "@/features/billing/EmailBillButton";
+import { messagingFor } from "@/server/services/integrations";
+import { maskEmail, normalizeEmail } from "@/integrations/messaging";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Bill — RESTORA" };
@@ -33,7 +36,10 @@ export default async function PosBillPage({ params, searchParams }: { params: Pr
     if (e instanceof NotFoundError || e instanceof ForbiddenError) return <ForbiddenPage title="Bill not available" reason="This order doesn't exist or isn't at an outlet you can access." />;
     throw e;
   }
-  const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { outletId: true } });
+  const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { outletId: true, customer: { select: { email: true } } } });
+  // E-mail the bill (Owner, 2026-11-19): offered only when the restaurant connected an e-mail provider.
+  const emailConnected = Boolean(await messagingFor(prisma, ctx.organizationId, "EMAIL").catch(() => null));
+  const guestEmail = normalizeEmail(order.customer?.email);
   const hasPrinter = (await prisma.printer.count({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: ["RECEIPT", "BOTH"] }, active: true } })) > 0;
   const thermal = await thermalBillDoc(prisma, ctx, bill, order.outletId);
   const label = bill.kind === "RECEIPT" ? "Printed receipt" : "Printed bill";
@@ -43,6 +49,7 @@ export default async function PosBillPage({ params, searchParams }: { params: Pr
       <div className="mx-auto mb-4 flex max-w-md items-center justify-between gap-2 px-4 print:hidden">
         <a href="/pos" className="text-sm font-medium text-brand-700 hover:underline">← Back to POS</a>
         <div className="flex items-start gap-2">
+          {emailConnected && <EmailBillButton orderId={orderId} guestEmail={guestEmail ? maskEmail(guestEmail) : null} />}
           {hasPrinter && <PrinterActions orderId={orderId} />}
           <PrintButton label={bill.kind === "RECEIPT" ? "Print receipt" : "Print bill"} />
         </div>

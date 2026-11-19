@@ -8,6 +8,7 @@
  * the forms send them, nothing ever displays them (the API never returns them).
  */
 import { useEffect, useState } from "react";
+import { Dialog } from "@/components/ui/Dialog";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
@@ -37,15 +38,64 @@ export function ModeBadge({ mode }: { mode: Mode | string }) {
 
 // PAYMENT: sbi_upi is the direct-bank UPI collection (adapter not implemented yet); razorpay is kept only to bind the
 // account of older (legacy) Razorpay payments for their webhooks and refunds; upi_emulator / mock are test adapters.
-const PROVIDERS: Record<string, string[]> = { PAYMENT: ["sbi_upi", "razorpay", "upi_emulator", "mock"], AGGREGATOR: ["zomato", "swiggy", "mock"], POS: ["petpooja", "mock"], MESSAGING: ["twilio", "mock"], ACCOUNTING: ["generic", "tally", "zoho", "tally_gateway", "zoho_books"], SHEETS: ["google_sheets", "mock"] };
+const PROVIDERS: Record<string, string[]> = { PAYMENT: ["sbi_upi", "razorpay", "upi_emulator", "mock"], AGGREGATOR: ["zomato", "swiggy", "mock"], POS: ["petpooja", "mock"], MESSAGING: ["smtp", "resend", "twilio", "mock"], ACCOUNTING: ["generic", "tally", "zoho", "tally_gateway", "zoho_books"], SHEETS: ["google_sheets", "mock"] };
+/** How a provider is named in the form and the list (the stored value stays the provider id). */
+const PROVIDER_LABEL: Record<string, string> = { smtp: "E-mail: Gmail / SMTP", resend: "E-mail: Resend", twilio: "SMS / WhatsApp: Twilio" };
+const providerLabel = (p: string) => PROVIDER_LABEL[p] ?? p;
+const EMAIL_PROVIDERS = new Set(["smtp", "resend"]);
+/** Mailbox presets (server, port); the owner can still edit them. */
+const SMTP_PRESET: Record<string, { host: string; port: number; help: string }> = {
+  gmail: { host: "smtp.gmail.com", port: 465, help: "Use a Google App password (Google Account > Security > 2-Step Verification > App passwords), not your normal password." },
+  outlook: { host: "smtp.office365.com", port: 587, help: "Use your Microsoft 365 mailbox password, or an app password if your organisation requires one." },
+  zoho: { host: "smtp.zoho.in", port: 465, help: "Use a Zoho app-specific password if two-factor sign-in is on." },
+  other: { host: "", port: 587, help: "Your mail provider's SMTP server, port and login." },
+};
 /** Connection types that belong to a deferred feature (lib/edition.ts): not offered where the edition does not serve it. */
 const KIND_FEATURE: Partial<Record<string, Feature>> = { PAYMENT: "onlinePayments", AGGREGATOR: "aggregators", POS: "aggregators" };
+
+/**
+ * Send a real test e-mail (the only proof mail actually leaves). Says what happened, including the mail server's
+ * reason when it refuses (e.g. a Gmail login without an App password).
+ */
+function TestEmailButton({ connectionId, onDone }: { connectionId: string; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const send = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      const r = await api<{ ok: boolean; error: string | null; target: string }>(`/api/integrations/${connectionId}/test-email`, { method: "POST", body: { to: to.trim() } });
+      setResult(r.ok ? { ok: true, text: `Sent to ${r.target}. Check that inbox (and its spam folder).` } : { ok: false, text: `Not sent: ${r.error ?? "the mail server refused it"}` });
+      onDone();
+    } catch (e) {
+      setResult({ ok: false, text: e instanceof Error ? e.message : "Not sent" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button size="sm" onClick={() => { setOpen(true); setResult(null); }}>Send test e-mail</Button>
+      {open && (
+        <Dialog open onClose={() => setOpen(false)} title="Send a test e-mail" description="A short test message is sent through this connection right now."
+          footer={<><Button onClick={() => setOpen(false)}>Close</Button><Button variant="primary" onClick={() => void send()} loading={busy} disabled={!to.trim()}>Send</Button></>}>
+          <Field label="Send to" name="to" required><Input type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="you@example.com" /></Field>
+          {result && (
+            <p role="status" data-testid="test-email-result" className={`mt-3 rounded-md border px-3 py-2 text-sm ${result.ok ? "border-ok-500 bg-ok-50 text-ok-700" : "border-bad-500 bg-bad-50 text-bad-700"}`}>{result.text}</p>
+          )}
+        </Dialog>
+      )}
+    </>
+  );
+}
 
 function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; onClose: () => void; onDone: () => void; initial?: Connection }) {
   const { outlets, feature } = useShell();
   const kinds = Object.keys(PROVIDERS).filter((k) => k === initial?.kind || !KIND_FEATURE[k] || feature(KIND_FEATURE[k]!));
   const [kind, setKind] = useState(initial?.kind ?? "MESSAGING");
-  const [provider, setProvider] = useState(initial?.provider ?? "twilio");
+  const [provider, setProvider] = useState(initial?.provider ?? "smtp");
   const [outletId, setOutletId] = useState(initial?.outletId ?? "");
   const [externalRef, setExternalRef] = useState(initial?.externalRef ?? "");
   const [mode, setMode] = useState(initial?.declaredMode ?? "SANDBOX");
@@ -67,10 +117,31 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
   const [zohoClientSecret, setZohoClientSecret] = useState("");
   const [zohoRefresh, setZohoRefresh] = useState("");
   const [sheetId, setSheetId] = useState(cfg.spreadsheetId ?? "");
+  // E-mail (Owner, 2026-11-19): Gmail / any SMTP mailbox, or Resend.
+  const [emailBill, setEmailBill] = useState(Boolean((initial?.config as Record<string, unknown> | undefined)?.emailBill));
+  const [smtpPreset, setSmtpPreset] = useState("gmail");
+  const [smtpHost, setSmtpHost] = useState(SMTP_PRESET.gmail.host);
+  const [smtpPort, setSmtpPort] = useState(String(SMTP_PRESET.gmail.port));
+  const [smtpUser, setSmtpUser] = useState("");
+  const [smtpPass, setSmtpPass] = useState("");
+  const [mailFrom, setMailFrom] = useState("");
+  const [mailReplyTo, setMailReplyTo] = useState("");
+  const [resendKey, setResendKey] = useState("");
+  const [resendWebhook, setResendWebhook] = useState("");
   const [gEmail, setGEmail] = useState("");
   const [gKey, setGKey] = useState("");
   const webhookKind = ["PAYMENT", "AGGREGATOR", "POS"].includes(kind);
   const twilio = kind === "MESSAGING" && provider === "twilio";
+  const smtp = kind === "MESSAGING" && provider === "smtp";
+  const resend = kind === "MESSAGING" && provider === "resend";
+  const emailProvider = kind === "MESSAGING" && EMAIL_PROVIDERS.has(provider);
+  const pickPreset = (p: string) => {
+    setSmtpPreset(p);
+    if (p !== "other") {
+      setSmtpHost(SMTP_PRESET[p].host);
+      setSmtpPort(String(SMTP_PRESET[p].port));
+    }
+  };
   return (
     <FormDialog open={open} onClose={onClose} title={initial ? `Edit ${humanize(initial.kind)} · ${initial.provider}` : "Connect an integration"} size="lg" submitLabel="Save"
       description="Credentials and signing secrets are encrypted and write-only: leave them empty to keep the current ones. Saving asks for your password."
@@ -80,7 +151,11 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
           kind, provider, outletId: webhookKind && kind !== "PAYMENT" ? opt(outletId) : null, externalRef: webhookKind ? opt(externalRef) : null, mode, status,
           ...(webhookSecret ? { webhookSecret } : {}),
           ...(twilio && accountSid && authToken ? { credentials: { accountSid: accountSid.trim(), authToken: authToken.trim(), ...(opt(smsFrom) ? { smsFrom: opt(smsFrom) } : {}), ...(opt(whatsappFrom) ? { whatsappFrom: opt(whatsappFrom) } : {}) } } : {}),
-          ...(kind === "MESSAGING" ? { config: { channel, templates } } : {}),
+          ...(smtp && smtpHost && smtpUser && smtpPass
+            ? { credentials: { host: smtpHost.trim(), port: String(Number(smtpPort)), secure: String(Number(smtpPort) === 465), user: smtpUser.trim(), pass: smtpPass, from: (mailFrom.trim() || smtpUser.trim()), ...(opt(mailReplyTo) ? { replyTo: opt(mailReplyTo) } : {}) } }
+            : {}),
+          ...(resend && resendKey && mailFrom ? { credentials: { apiKey: resendKey.trim(), from: mailFrom.trim(), ...(opt(mailReplyTo) ? { replyTo: opt(mailReplyTo) } : {}), ...(opt(resendWebhook) ? { webhookSecret: opt(resendWebhook) } : {}) } } : {}),
+          ...(kind === "MESSAGING" ? { config: emailProvider ? { emailBill } : { channel, templates } } : {}),
           ...(provider === "tally_gateway" ? { config: { gatewayUrl: tallyUrl.trim(), company: tallyCompany.trim() } } : {}),
           ...(provider === "zoho_books" ? { config: { organizationId: zohoOrg.trim(), dataCenter: zohoDc }, ...(zohoClientId && zohoClientSecret && zohoRefresh ? { credentials: { clientId: zohoClientId.trim(), clientSecret: zohoClientSecret.trim(), refreshToken: zohoRefresh.trim() } } : {}) } : {}),
           ...(kind === "SHEETS" && provider === "google_sheets" ? { config: { spreadsheetId: sheetId.trim() }, ...(gEmail && gKey ? { credentials: { clientEmail: gEmail.trim(), privateKey: gKey.trim() } } : {}) } : {}),
@@ -89,7 +164,7 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
       onDone={onDone}>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Type" name="kind" required><Select value={kind} disabled={Boolean(initial)} onChange={(e) => { setKind(e.target.value); setProvider(PROVIDERS[e.target.value][0]); }}>{kinds.map((k) => <option key={k} value={k}>{humanize(k)}</option>)}</Select></Field>
-        <Field label="Provider" name="provider" required><Select value={provider} disabled={Boolean(initial)} onChange={(e) => setProvider(e.target.value)}>{PROVIDERS[kind].map((p) => <option key={p} value={p}>{p}</option>)}</Select></Field>
+        <Field label="Provider" name="provider" required><Select value={provider} disabled={Boolean(initial)} onChange={(e) => setProvider(e.target.value)}>{PROVIDERS[kind].map((p) => <option key={p} value={p}>{providerLabel(p)}</option>)}</Select></Field>
         <Field label="Mode" name="mode" hint={provider === "mock" ? "Mock providers are always MOCK" : "Declare LIVE only for real production credentials"}><Select value={mode} onChange={(e) => setMode(e.target.value)} disabled={provider === "mock"}><option value="SANDBOX">Sandbox</option><option value="LIVE">Live</option></Select></Field>
       </div>
       {webhookKind && (
@@ -129,7 +204,37 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
           <Field label="Service account private key" name="privateKey" className="sm:col-span-2"><Textarea rows={3} autoComplete="off" value={gKey} onChange={(e) => setGKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----…" className="font-mono text-xs" /></Field>
         </div>
       )}
-      {kind === "MESSAGING" && (
+      {smtp && (
+        <div className="space-y-3 rounded-md border border-ink-200 p-3" data-testid="smtp-settings">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Mailbox" name="smtpPreset"><Select value={smtpPreset} onChange={(e) => pickPreset(e.target.value)}><option value="gmail">Gmail / Google Workspace</option><option value="outlook">Outlook / Microsoft 365</option><option value="zoho">Zoho Mail (India)</option><option value="other">Other mail server</option></Select></Field>
+            <Field label="Mail server" name="smtpHost" required><Input value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.example.com" autoComplete="off" /></Field>
+            <Field label="Port" name="smtpPort" hint={Number(smtpPort) === 465 ? "Encrypted from the start (SSL/TLS)" : "Encrypted with STARTTLS"}><Select value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)}><option value="465">465</option><option value="587">587</option><option value="25">25</option><option value="2525">2525</option></Select></Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="E-mail address (login)" name="smtpUser" hint={initial?.hasCredentials ? "Settings are saved (hidden): fill login and password to replace them" : undefined}><Input type="email" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} placeholder="coderscafe@gmail.com" autoComplete="off" /></Field>
+            <Field label={smtpPreset === "gmail" ? "App password" : "Password"} name="smtpPass" hint={SMTP_PRESET[smtpPreset].help}><Input type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} autoComplete="new-password" /></Field>
+            <Field label="Send as (optional)" name="mailFrom" hint="Defaults to the login address. Gmail only sends as your own address or an alias you added in Gmail."><Input value={mailFrom} onChange={(e) => setMailFrom(e.target.value)} placeholder="Coders Cafe <coderscafe@gmail.com>" /></Field>
+            <Field label="Replies go to (optional)" name="mailReplyTo"><Input type="email" value={mailReplyTo} onChange={(e) => setMailReplyTo(e.target.value)} /></Field>
+          </div>
+        </div>
+      )}
+      {resend && (
+        <div className="grid gap-3 rounded-md border border-ink-200 p-3 sm:grid-cols-2" data-testid="resend-settings">
+          <Field label="Resend API key" name="resendKey" hint={initial?.hasCredentials ? "Settings are saved (hidden): fill the key and sender to replace them" : "Starts with re_. Your sending domain must be verified in Resend."}><Input type="password" value={resendKey} onChange={(e) => setResendKey(e.target.value)} autoComplete="off" placeholder="re_..." /></Field>
+          <Field label="Send as" name="mailFrom" hint="An address on your verified domain"><Input value={mailFrom} onChange={(e) => setMailFrom(e.target.value)} placeholder="Coders Cafe <bills@coderscafe.in>" /></Field>
+          <Field label="Replies go to (optional)" name="mailReplyTo"><Input type="email" value={mailReplyTo} onChange={(e) => setMailReplyTo(e.target.value)} /></Field>
+          <Field label="Webhook signing secret (optional)" name="resendWebhook" hint="Hosted RESTORA only (the desktop app cannot receive webhooks): in Resend add a webhook to <your address>/api/webhooks/messaging/resend and paste its whsec_ secret"><Input type="password" value={resendWebhook} onChange={(e) => setResendWebhook(e.target.value)} autoComplete="off" placeholder="whsec_..." /></Field>
+        </div>
+      )}
+      {emailProvider && (
+        <fieldset className="space-y-2 rounded-md border border-ink-200 p-3">
+          <legend className="px-1 text-sm font-semibold">What this e-mail sends</legend>
+          <p className="text-xs text-ink-600">Password resets, address confirmations and security notices always use it. Campaigns and guest messages use it when you send them by e-mail.</p>
+          <Checkbox label="E-mail the bill to the guest when it is paid (guests with an e-mail address who have not opted out)" checked={emailBill} onChange={setEmailBill} />
+        </fieldset>
+      )}
+      {kind === "MESSAGING" && !emailProvider && (
         <fieldset className="space-y-2 rounded-md border border-ink-200 p-3">
           <legend className="px-1 text-sm font-semibold">Automatic customer messages (off unless ticked)</legend>
           <Field label="Channel" name="channel"><Select value={channel} onChange={(e) => setChannel(e.target.value)}><option value="SMS">SMS</option><option value="WHATSAPP">WhatsApp</option></Select></Field>
@@ -215,7 +320,7 @@ export function IntegrationsScreen() {
           <DataTable label="Connections" rows={data.data.connections} rowKey={(c) => c.id} empty="No integrations connected"
             columns={[
               { key: "k", header: "Type", cell: (c) => humanize(c.kind) },
-              { key: "p", header: "Provider", cell: (c) => <span>{c.provider}{c.outletId ? <span className="block text-xs text-ink-500">{outlets.find((o) => o.id === c.outletId)?.name ?? "Other outlet"}</span> : null}</span> },
+              { key: "p", header: "Provider", cell: (c) => <span>{providerLabel(c.provider)}{c.outletId ? <span className="block text-xs text-ink-500">{outlets.find((o) => o.id === c.outletId)?.name ?? "Other outlet"}</span> : null}</span> },
               { key: "m", header: "Mode", cell: (c) => <ModeBadge mode={c.mode} /> },
               { key: "s", header: "Status", cell: (c) => <span className="flex flex-wrap gap-1"><Badge tone={c.status === "CONNECTED" ? "ok" : "neutral"}>{humanize(c.status)}</Badge>{!c.configured && <Badge tone="warn">Not configured</Badge>}</span> },
               { key: "h", header: "Last check", cell: (c) => <span className="text-xs">{c.lastSuccessAt ? `OK ${formatDateTime(c.lastSuccessAt)}` : "—"}{c.lastFailureAt && <span className="block text-bad-600">Failed {formatDateTime(c.lastFailureAt)}{c.lastError ? `: ${c.lastError}` : ""}</span>}</span> },
@@ -223,6 +328,7 @@ export function IntegrationsScreen() {
                 key: "a", header: "", cell: (c) => (
                   <span className="flex justify-end gap-1">
                     <ActionButton size="sm" action={() => api(`/api/integrations/${c.id}/test`, { method: "POST", body: {} })} success="Connection checked" onDone={data.reload}>Test</ActionButton>
+                    {c.kind === "MESSAGING" && EMAIL_PROVIDERS.has(c.provider) && <TestEmailButton connectionId={c.id} onDone={data.reload} />}
                     <Button size="sm" onClick={() => setEditing(c)}>Edit</Button>
                   </span>
                 ),

@@ -4,8 +4,8 @@ import { createRouter } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { can } from "@/server/auth/rbac";
-import { deploymentProviders, integrationAudit, listIntegrations, testConnection, upsertIntegration } from "@/server/services/integrations";
-import { deliverMessage, listDeliveries, MESSAGE_TEMPLATES, sendOrderMessage } from "@/server/services/messaging";
+import { deploymentProviders, integrationAudit, listIntegrations, sendTestEmail, testConnection, upsertIntegration } from "@/server/services/integrations";
+import { deliverMessage, listDeliveries, MESSAGE_TEMPLATES, sendBillEmail, sendOrderMessage } from "@/server/services/messaging";
 import { pushAggregatorStatus } from "@/server/services/aggregatorSync";
 import { deliverItemAvailability } from "@/server/services/aggregatorMenu";
 import { accountingBatch, exportAccounting } from "@/server/services/accounting";
@@ -19,6 +19,8 @@ export const { GET, POST } = createRouter([
   { method: "GET", path: "", permission: "integration.manage", handler: async ({ ctx }) => ({ connections: await listIntegrations(prisma, ctx), deployment: deploymentProviders() }) },
   { method: "POST", path: "", permission: "integration.manage", reauth: "settings.manage", handler: ({ ctx, body }) => upsertIntegration(ctx, body as never) },
   { method: "POST", path: ":id/test", permission: "integration.manage", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => testConnection(ctx, params.id) },
+  // A real test e-mail through an e-mail connection (the only proof that mail leaves).
+  { method: "POST", path: ":id/test-email", permission: "integration.manage", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params, body }) => sendTestEmail(ctx, params.id, z.object({ to: z.string().max(254) }).strict().parse(body).to) },
   { method: "GET", path: "audit", permission: "integration.manage", handler: ({ ctx }) => integrationAudit(prisma, ctx) },
   { method: "GET", path: "deliveries", permission: "integration.manage", handler: ({ ctx, query }) => listDeliveries(prisma, ctx, query as never) },
   {
@@ -35,6 +37,8 @@ export const { GET, POST } = createRouter([
       throw new ValidationError("This delivery cannot be retried");
     },
   },
+  // E-mail the bill to the guest (their address, or one they gave at the counter).
+  { method: "POST", path: "orders/:id/email-bill", permission: "order.view", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params, body }) => sendBillEmail(ctx, params.id, z.object({ to: z.string().max(254).optional() }).strict().parse(body ?? {}).to) },
   // Customer message for one order (staff action; the provider must be connected).
   { method: "POST", path: "orders/:id/message", permission: "customer.view", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params, body }) => sendOrderMessage(ctx, params.id, z.object({ template: z.enum(MESSAGE_TEMPLATES) }).parse(body).template) },
   // Accounting: export what is new for the period (deterministic file), re-download a batch.

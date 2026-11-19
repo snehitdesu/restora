@@ -44,6 +44,8 @@ describe("integrations screen", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /Connect/ }));
     const dlg = await screen.findByRole("dialog", { name: "Connect an integration" });
+    // E-mail (Gmail / SMTP) is the default messaging provider since 2026-11-19; pick Twilio for SMS.
+    await userEvent.selectOptions(within(dlg).getByLabelText(/^Provider/), "twilio");
     await userEvent.type(within(dlg).getByLabelText(/Account SID/), `AC${"d".repeat(32)}`);
     await userEvent.type(within(dlg).getByLabelText(/Auth token/), "secret-token-value-123456");
     expect(within(dlg).getByLabelText(/Auth token/)).toHaveAttribute("type", "password");
@@ -52,6 +54,43 @@ describe("integrations screen", () => {
     await waitFor(() => expect(posts().some((p) => p.path === "/api/integrations" && p.method === "POST")).toBe(true));
     const sent = posts().find((p) => p.path === "/api/integrations" && p.method === "POST")!;
     expect(sent.body).toMatchObject({ kind: "MESSAGING", provider: "twilio", mode: "SANDBOX", credentials: { authToken: "secret-token-value-123456" }, config: { templates: { PAYMENT_RECEIVED: true, ORDER_READY: false } } });
+  });
+
+  it("e-mail: connect the restaurant's Gmail (App password, write-only), e-mail the bill, and send a test e-mail", async () => {
+    const smtp = { ...connections[1], id: "c9", provider: "smtp", mode: "LIVE", declaredMode: "LIVE", hasCredentials: true, config: { emailBill: true }, lastFailureAt: null, lastError: null };
+    state.routes = {
+      "GET /api/integrations": () => ({ connections: [...connections, smtp], deployment: { payment: { provider: "mock", mode: "MOCK", configured: true }, mockProvidersAllowed: true } }),
+      "POST /api/integrations": () => ({ id: "c9" }),
+      "POST /api/integrations/c9/test-email": () => ({ ok: true, error: null, target: "o***@example.com" }),
+    };
+    renderAs(<IntegrationsScreen />, ["integration.manage"]);
+    const table = await screen.findByRole("table", { name: "Connections" });
+    expect(within(table).getByText("E-mail: Gmail / SMTP")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Connect/ }));
+    const dlg = await screen.findByRole("dialog", { name: "Connect an integration" });
+    expect(within(dlg).getByLabelText(/^Provider/)).toHaveValue("smtp");
+    expect(within(dlg).getByLabelText(/^Mail server/)).toHaveValue("smtp.gmail.com"); // the Gmail preset
+    await userEvent.type(within(dlg).getByLabelText(/^E-mail address \(login\)/), "coderscafe@gmail.com");
+    await userEvent.type(within(dlg).getByLabelText(/^App password/), "abcd efgh ijkl mnop");
+    expect(within(dlg).getByLabelText(/^App password/)).toHaveAttribute("type", "password");
+    expect(within(dlg).queryByRole("checkbox", { name: "Payment received" })).toBeNull(); // SMS order messages are not e-mail options
+    await userEvent.click(within(dlg).getByRole("checkbox", { name: /E-mail the bill to the guest when it is paid/ }));
+    await userEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/integrations" && p.method === "POST")).toBe(true));
+    expect(posts().find((p) => p.path === "/api/integrations" && p.method === "POST")!.body).toMatchObject({
+      kind: "MESSAGING", provider: "smtp",
+      credentials: { host: "smtp.gmail.com", port: "465", secure: "true", user: "coderscafe@gmail.com", pass: "abcd efgh ijkl mnop", from: "coderscafe@gmail.com" },
+      config: { emailBill: true },
+    });
+
+    const row = within(table).getByText("E-mail: Gmail / SMTP").closest("tr")!;
+    await userEvent.click(within(row).getByRole("button", { name: "Send test e-mail" }));
+    const t = await screen.findByRole("dialog", { name: "Send a test e-mail" });
+    await userEvent.type(within(t).getByLabelText(/Send to/), "owner@example.com");
+    await userEvent.click(within(t).getByRole("button", { name: "Send" }));
+    expect(await within(t).findByTestId("test-email-result")).toHaveTextContent("Sent to o***@example.com");
+    expect(posts().find((p) => p.path === "/api/integrations/c9/test-email")!.body).toEqual({ to: "owner@example.com" });
   });
 
   it("outbox lists deliveries with masked targets and retries failed ones", async () => {

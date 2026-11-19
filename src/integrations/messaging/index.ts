@@ -260,3 +260,5 @@ export function parseResendEvent(payload: unknown): StatusUpdate | null {
       return null;
   }
 }
+
+export { SmtpEmailProvider, smtpCredentialsSchema, SMTP_PRESETS, SMTP_PORTS, internalAddress, resolveSmtpTarget, smtpError, type SmtpCredentials } from "./smtp";
