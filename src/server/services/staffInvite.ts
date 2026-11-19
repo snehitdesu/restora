@@ -17,6 +17,8 @@ import { effectiveMode, messagingFor, recordHealth } from "@/server/services/int
 import { guestBaseUrl } from "@/server/services/masterData";
 import { issuePasswordLink } from "@/server/services/staff";
 import { currentEdition } from "@/server/config/edition";
+import { desktopOrigin } from "@/server/auth/accountMail";
+import { brandedEmail, mailTime } from "@/server/auth/mailTemplate";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
@@ -44,13 +46,22 @@ export function passwordLinkBase(env: NodeJS.ProcessEnv = process.env): string |
   }
 }
 
-/** Everything that can be checked before a link is issued, so a missing provider or address does not cost the user their old link. */
+/**
+ * Everything that can be checked before a link is issued, so a missing provider or address does not cost the user their old link.
+ *
+ * The link's address: the operator's public address; on the installed desktop app without one, the app's own address on
+ * the RESTORA computer (Owner, 2026-11-19). That link only opens on that computer, so the e-mail then also carries the
+ * one-time code to paste into RESTORA there (Forgot password > Enter a reset code), exactly like a desktop password-reset
+ * e-mail. A shared (hosted) deployment without a public address still refuses: no link it could build would work.
+ */
 async function inviteSetup(ctx: AccessContext, db: PrismaClient) {
-  const base = guestBaseUrl();
+  const pub = guestBaseUrl();
+  const local = pub ? null : desktopOrigin();
+  const base = pub ?? local;
   if (!base) throw new ValidationError(NO_PUBLIC_ADDRESS_MESSAGE);
   const m = await messagingFor(db, ctx.organizationId, "EMAIL");
   if (!m) throw new ValidationError(NO_EMAIL_PROVIDER_MESSAGE);
-  return { base, m };
+  return { base, m, localOnly: !pub };
 }
 
 export type InviteOptions = {
@@ -91,14 +102,26 @@ export async function emailPasswordLink(ctx: AccessContext, link: PasswordLinkSe
   } catch (e) {
     return { sent: false, to: masked, deliveryId: null, status: "NOT_SENT", reason: e instanceof ValidationError ? e.message : safeMessage(e) };
   }
-  const { base, m } = setup;
+  const { base, m, localOnly } = setup;
   const org = await db.organization.findUnique({ where: { id: ctx.organizationId }, select: { name: true } });
   const inviter = ctx.userId === "system" ? null : (await db.user.findUnique({ where: { id: ctx.userId }, select: { name: true } }))?.name ?? null;
   const url = `${base}/set-password#token=${encodeURIComponent(link.token)}`;
   const expires = new Date(link.expiresAt).toUTCString();
   const setupText = link.purpose === "SETUP" ? "set your password and sign in" : "choose a new password";
   const subject = link.purpose === "SETUP" ? `Your ${org?.name ?? "RESTORA"} account is ready` : `Choose a new password for ${org?.name ?? "RESTORA"}`;
-  const body = `Hello${link.name ? ` ${link.name}` : ""},\n\n${inviter ? `${inviter} has` : "You have been"} ${link.purpose === "SETUP" ? "invited you to" : "sent you a link for"} ${org?.name ?? "RESTORA"}. Use this one-time link to ${setupText}:\n\n${url}\n\nThe link works once and expires on ${expires}. If you were not expecting this, ignore this message.`;
+  const restaurant = org?.name ?? "RESTORA";
+  const intro = `Hello${link.name ? ` ${link.name}` : ""}, ${inviter ? `${inviter} has` : "you have been"} ${link.purpose === "SETUP" ? "invited you to" : "sent you a link for"} ${restaurant}.`;
+  const how = localOnly
+    ? `RESTORA runs on the restaurant's computer. Open this e-mail on that computer and use the button to ${setupText}. Or, on that computer, open RESTORA, choose "Forgot password", then "Enter a reset code", and paste the code below. Either works once and expires at ${mailTime(new Date(link.expiresAt))}.`
+    : `Use the button below to ${setupText}. The link works once and expires on ${expires}.`;
+  const { text, html } = brandedEmail({
+    title: link.purpose === "SETUP" ? `Welcome to ${restaurant}` : `Choose a new password for ${restaurant}`,
+    lines: [intro, how],
+    action: { label: link.purpose === "SETUP" ? "Set my password" : "Choose a new password", url },
+    ...(localOnly ? { code: { label: link.purpose === "SETUP" ? "Setup code" : "Reset code", value: link.token } } : {}),
+    footer: ["If you were not expecting this, ignore this message.", "RESTORA never asks for your password or this link by phone or chat."],
+  });
+  const body = text;
 
   const key = `staffinvite:${link.userId}:${new Date(link.expiresAt).getTime()}`;
   let delivery = await db.integrationDelivery.findUnique({ where: { organizationId_idempotencyKey: { organizationId: ctx.organizationId, idempotencyKey: key } } });
@@ -111,7 +134,7 @@ export async function emailPasswordLink(ctx: AccessContext, link: PasswordLinkSe
     },
   });
   try {
-    const sent = await m.provider.send({ channel: "EMAIL", to, subject, body }, { idempotencyKey: key });
+    const sent = await m.provider.send({ channel: "EMAIL", to, subject, body, html }, { idempotencyKey: key });
     await recordHealth(db, m.connection.id, true);
     await db.integrationDelivery.update({ where: { id: delivery.id }, data: { status: "SENT", attempts: 1, providerRef: sent.providerRef, sentAt: new Date(), lastError: null, nextAttemptAt: null } });
     await db.$transaction((tx) => writeAudit(tx, ctx, { action: "MESSAGE_SEND", entityType: "User", entityId: link.userId, after: { template: "STAFF_INVITE", target: masked, provider: m.connection.provider, status: "SENT" } }));

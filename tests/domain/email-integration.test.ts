@@ -157,7 +157,7 @@ describe("e-mailing the bill", () => {
 describe("account e-mail uses the same connection", () => {
   it("password reset and address confirmation e-mails go through the restaurant's Gmail", async () => {
     await connect({ emailBill: false });
-    const mailer = await accountMailerFor(prisma, orgId, { ...process.env, RESEND_API_KEY: "", RESEND_FROM: "", AHAROS_EDITION: "desktop", PORT: "37310" } as NodeJS.ProcessEnv);
+    const mailer = await accountMailerFor(prisma, orgId, { ...process.env, RESEND_API_KEY: "", RESEND_FROM: "", AHAROS_DESKTOP: "1", PORT: "37310" } as NodeJS.ProcessEnv);
     expect(mailer?.source).toBe("organization");
     outbox = [];
     await mailer!.send({ to: "owner@example.com", subject: "Reset your RESTORA password", text: "code 123456", html: "<p>code 123456</p>" } as never);
