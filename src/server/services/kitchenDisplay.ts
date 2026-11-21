@@ -24,8 +24,8 @@ type Tx = Prisma.TransactionClient;
 const OPEN_TICKET = { notIn: ["SERVED", "CANCELLED"] };
 
 /** Does this outlet use a kitchen display screen? Unknown outlet = true (the unchanged behaviour). */
-export async function outletUsesKdsTx(tx: Tx, outletId: string): Promise<boolean> {
-  const o = await tx.outlet.findUnique({ where: { id: outletId }, select: { kdsEnabled: true } });
+export async function outletUsesKdsTx(tx: Tx, organizationId: string, outletId: string): Promise<boolean> {
+  const o = await tx.outlet.findFirst({ where: { id: outletId, organizationId }, select: { kdsEnabled: true } });
   return o?.kdsEnabled ?? true;
 }
 
@@ -36,13 +36,13 @@ export async function outletUsesKdsTx(tx: Tx, outletId: string): Promise<boolean
  */
 export async function closeTicketsWithoutKdsTx(tx: Tx, ctx: AccessContext, orderId: string, via: "paid" | "kitchen display turned off" = "paid"): Promise<number[]> {
   const order = await tx.order.findUnique({ where: { id: orderId, organizationId: ctx.organizationId }, select: { outletId: true } });
-  if (!order || (await outletUsesKdsTx(tx, order.outletId))) return [];
+  if (!order || (await outletUsesKdsTx(tx, ctx.organizationId, order.outletId))) return [];
   const open = await tx.kot.findMany({ where: { organizationId: ctx.organizationId, orderId, status: OPEN_TICKET }, select: { id: true, number: true, servedAt: true } });
   if (open.length === 0) return [];
   const now = new Date();
   for (const k of open) {
     // Compare-and-set on "still open", like updateKOTStatus: a ticket someone closed meanwhile is left as it is.
-    await tx.kot.updateMany({ where: { id: k.id, status: OPEN_TICKET }, data: { status: "SERVED", ...(k.servedAt === null ? { servedAt: now } : {}) } });
+    await tx.kot.updateMany({ where: { id: k.id, organizationId: ctx.organizationId, status: OPEN_TICKET }, data: { status: "SERVED", ...(k.servedAt === null ? { servedAt: now } : {}) } });
     await tx.kotItem.updateMany({ where: { kotId: k.id, status: OPEN_TICKET }, data: { status: "SERVED" } });
   }
   const numbers = open.map((k) => k.number).sort((a, b) => a - b);

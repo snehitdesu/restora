@@ -301,7 +301,7 @@ describe("printing and cash drawer (raw ESC/POS over TCP)", () => {
     const kotJobs = await prisma.printJob.findMany({ where: { kind: "KOT", printerId: kotPrinter, status: "PRINTED" } });
     expect(kotJobs.length).toBeGreaterThanOrEqual(1);
     const kotBytes = received.slice(before).map((b) => b.toString("latin1")).find((t) => t.includes("KOT "))!;
-    expect(kotBytes).toContain("less sugar");
+    expect(kotBytes).toContain(">> LESS SUGAR"); // notes print as ">> NOTE" (Owner sample 2026-11-22)
     expect(received.slice(before).some((b) => b.includes(Buffer.from([0x1b, 0x70, 0x00, 0x19, 0xfa])))).toBe(true); // drawer kick
 
     const first = await printReceipt(cashier, orderId);

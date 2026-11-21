@@ -569,12 +569,12 @@ async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: st
   if (job.kind === "REPORT" && job.sourceType === "DaySummary" && job.sourceId) {
     const [outletId, businessDate] = job.sourceId.split(":");
     const s = await daySalesSummary(db, ctx, { outletId, businessDate });
-    return daySummaryDoc(s, receiptColumns(job.printer), { printedAt: stamp(new Date(), await outletTimeZoneOf(db, outletId)), reprint: true });
+    return daySummaryDoc(s, receiptColumns(job.printer), { printedAt: stamp(new Date(), await outletTimeZoneOf(db, ctx, outletId)), reprint: true });
   }
   return [];
 }
 
-const outletTimeZoneOf = async (db: PrismaClient, outletId: string) => (await db.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { timezone: true } })).timezone;
+const outletTimeZoneOf = async (db: PrismaClient, ctx: AccessContext, outletId: string) => (await db.outlet.findFirstOrThrow({ where: { id: outletId, organizationId: ctx.organizationId }, select: { timezone: true } })).timezone;
 
 /**
  * Print the day sales summary on the outlet's receipt printer (Owner request 2026-11-22), silently like a bill.
@@ -587,7 +587,7 @@ export async function printDaySummary(ctx: AccessContext, input: { outletId?: un
     ? await loadPrinter(db, ctx, d.printerId)
     : await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: d.outletId, role: { in: RECEIPT_ROLES }, active: true }, orderBy: { createdAt: "asc" } });
   if (!printer || printer.outletId !== d.outletId) throw new ValidationError("No receipt printer is set up at this outlet");
-  const doc = daySummaryDoc(s, receiptColumns(printer), { printedAt: stamp(new Date(), await outletTimeZoneOf(db, d.outletId)) });
+  const doc = daySummaryDoc(s, receiptColumns(printer), { printedAt: stamp(new Date(), await outletTimeZoneOf(db, ctx, d.outletId)) });
   const r = await runJob(db, ctx, { printer, kind: "REPORT", dedupeKey: `report:day:${d.outletId}:${s.businessDate}:${randomUUID()}`, doc, sourceType: "DaySummary", sourceId: `${d.outletId}:${s.businessDate}` });
   return { ...jobView(r.job), duplicate: r.duplicate, businessDate: s.businessDate };
 }

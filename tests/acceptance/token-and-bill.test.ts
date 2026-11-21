@@ -96,7 +96,7 @@ describe("token (KOT) numbers", () => {
     expect((await prisma.printJob.findUniqueOrThrow({ where: { id: first.id } })).content).not.toMatch(/REPRINT/);
     const [again] = await printKot(sys, kot.id, { reprint: true, reason: "Ticket fell in the sink" });
     const content = (await prisma.printJob.findUniqueOrThrow({ where: { id: again.id } })).content;
-    expect(content).toContain(`KOT No: ${kot.number}`);
+    expect(content).toContain(`KOT #: ${kot.number}`);
     expect(content).toMatch(/\*\*\* REPRINT \*\*\*/);
     expect(await prisma.kot.count({ where: { organizationId: orgId } })).toBe(kotsBefore);
   });
@@ -184,8 +184,9 @@ describe("bill / receipt", () => {
       for (const width of [32, 48]) {
         const text = plain(receiptDoc(bill, width, { at: { date: "19/11/2026", time: "08:40 PM" } }));
         for (const line of text.split("\n")) expect(line.length, `"${line}" on ${width}`).toBeLessThanOrEqual(width);
-        expect(text).toContain(`Paid ${({ CASH: "Cash", CARD: "Card", UPI: "UPI" } as Record<string, string>)[method] ?? method}`);
-        expect(text).toMatch(new RegExp(`^Discount\\s+-${bill.discount}$`, "m"));
+        // Owner sample 2026-11-22: the payment box ("Mode: Cash"); a round discount carries its percentage.
+        expect(text.replace(/\s+/g, " ")).toContain(`Mode: ${({ CASH: "Cash", CARD: "Card", UPI: "UPI" } as Record<string, string>)[method] ?? method}`);
+        expect(text).toMatch(new RegExp(`^Discount( \\(\\d+(\\.\\d)?%\\))?\\s+-${bill.discount}$`, "m"));
         expect(text).toMatch(/CGST \(2\.5%\)/);
         expect(text).toMatch(/SGST \(9%\)/);
         expect(text).toContain(bill.invoice!.number);

@@ -667,7 +667,7 @@ export type GuestReorderLine = {
 async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: PrismaClient): Promise<GuestOrderView> {
   const bill = buildBill(order, await loadBillVenue(db, order.organizationId, order.outletId), await getOrderInvoices(db, order.id));
   // Outlets without a kitchen display: the tracker stops at "received" (orderProgress.guestTracker).
-  const kitchenDisplay = (await db.outlet.findUnique({ where: { id: order.outletId }, select: { kdsEnabled: true } }))?.kdsEnabled ?? true;
+  const kitchenDisplay = (await db.outlet.findFirst({ where: { id: order.outletId, organizationId: order.organizationId }, select: { kdsEnabled: true } }))?.kdsEnabled ?? true;
   const payment = await guestPaymentOptions();
   const pending = order.payments.filter((p) => p.status === "PENDING" && p.method === "ONLINE" && !p.actorId).at(-1);
   // Not yet in the kitchen: a guest order waits for its online payment, not for the restaurant (kitchenGate.ts).
