@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
-import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printA4Receipt, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
+import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printA4Receipt, printDaySummary, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
 import { listTemplates, listTemplateVersions, saveTemplate } from "@/server/services/receiptTemplates";
 
 export const runtime = "nodejs";
@@ -17,6 +17,8 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "GET", path: "jobs", permission: ["outlet.manage", "order.view"], handler: ({ ctx, query }) => listPrintJobs(prisma, ctx, query as never) },
   { method: "POST", path: "jobs/:id/retry", permission: ["outlet.manage", "order.view", "payment.take"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => retryPrintJob(ctx, params.id) },
   { method: "POST", path: "orders/:id/receipt", permission: "order.view", handler: ({ ctx, params, body }) => printReceipt(ctx, params.id, body as never) },
+  // Day sales summary on the receipt printer (Owner 2026-11-22). reports.view at the outlet (daySalesSummary).
+  { method: "POST", path: "reports/day-summary", permission: "reports.view", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, body }) => printDaySummary(ctx, (body ?? {}) as never) },
   // The A4 bill / receipt as a self-contained page for the browser's print dialog (never a thermal printer).
   { method: "GET", path: "orders/:id/a4", permission: "order.view", handler: ({ ctx, params }) => printA4Receipt(ctx, params.id) },
   // Bill and receipt templates (V6 increment 8): Owner / Admin; saving a new version needs a fresh password confirmation.

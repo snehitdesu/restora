@@ -647,3 +647,98 @@ export function testDoc(printerName: string, width: number, at: string): Doc {
     ...centered("If you can read this, printing works.", width),
   ];
 }
+
+/** The day sales summary as printed (services/daySummary.ts). Structural type, so this file needs no server import. */
+export type DaySummaryPrint = {
+  outlet: { name: string; address: string | null };
+  businessDate: string;
+  sales: { orders: number; covers: number; grossSales: number; discounts: number; refunds: number; refundsExTax: number; netSales: number; taxes: number; revenue: number };
+  categories: Array<{ category: string; netSales: number }>;
+  taxes: Array<{ ratePct: number; cgst: number; sgst: number; igst: number; unclassified: number; total: number }>;
+  payments: Array<{ method: string; count: number; collected: number; refunded: number; net: number }>;
+  paymentsTotal: number;
+  metrics: { sales: number; averageSale: number | null; people: number; averagePerPerson: number | null };
+  open: { orders: number; total: number; paid: number; balance: number };
+  complimentary: { bills: number; value: number };
+  cancelled: { orders: number; value: number };
+  channels: Array<{ channel: string; orders: number; netAmount: number }>;
+};
+
+/**
+ * The day sales summary on the receipt printer (Owner request 2026-11-22, in the style of the Petpooja sales summary):
+ * outlet and business day, sales, net sales by category, tax by rate, payments by method, sale metrics, open orders,
+ * complimentary and cancelled bills, channels. Every line bold and within `width` columns; a section with no data says so.
+ */
+export function daySummaryDoc(s: DaySummaryPrint, width: number, opts: { printedAt: Stamp; reprint?: boolean }): Doc {
+  const rule = { text: "-".repeat(width), bold: true };
+  const B = (lines: string[], style: { center?: boolean } = {}) => lines.map((l) => ({ text: l, bold: true, ...style }));
+  const row = (label: string, value: string | number) => B(amountLines(label, typeof value === "number" ? String(value) : value, width).map((l) => l.text!));
+  const money = (label: string, v: number) => row(label, amt(v));
+  const heading = (t: string) => [{ text: "", bold: true }, { text: t, bold: true }, rule];
+  const [y, m, d] = s.businessDate.split("-");
+
+  const doc: Doc = [
+    ...B(wrap(ascii(s.outlet.name), width), { center: true }),
+    { text: "SALES SUMMARY", big: true, bold: true, center: true },
+    ...(s.outlet.address ? B(wrap(s.outlet.address, width), { center: true }) : []),
+    ...B(pair(`Business day: ${d}/${m}/${y}`, "", width)),
+    ...B(pair(`Printed: ${opts.printedAt.date}`, opts.printedAt.time, width)),
+    ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
+    rule,
+    ...money("Gross Sales", s.sales.grossSales),
+    ...money("Discounts", -s.sales.discounts),
+    ...money("Sales Return (ex-tax)", -s.sales.refundsExTax),
+    ...money("Net Sales", s.sales.netSales),
+    ...money("Taxes", s.sales.taxes),
+    ...money("Refunds (incl. tax)", -s.sales.refunds),
+    rule,
+    ...money("Total Revenue", s.sales.revenue),
+    ...money("Payments", s.paymentsTotal),
+    ...money("Balance Due (open orders)", s.open.balance),
+  ];
+
+  doc.push(...heading("Net Sale Summary (by category)"));
+  if (!s.categories.length) doc.push(...B(["No sales"]));
+  for (const c of s.categories) doc.push(...money(c.category, c.netSales));
+  doc.push(rule, ...money("Net Sales Total", s.categories.reduce((a, c) => a + c.netSales, 0)));
+
+  doc.push(...heading("Tax Summary"));
+  if (!s.taxes.length) doc.push(...B(["No tax charged"]));
+  for (const t of s.taxes) {
+    if (t.cgst || t.sgst) doc.push(...money(`CGST ${t.ratePct / 2}%`, t.cgst), ...money(`SGST ${t.ratePct / 2}%`, t.sgst));
+    if (t.igst) doc.push(...money(`IGST ${t.ratePct}%`, t.igst));
+    if (t.unclassified) doc.push(...money(`Tax ${t.ratePct}% (no GSTIN)`, t.unclassified));
+  }
+  doc.push(rule, ...money("Tax Total", s.taxes.reduce((a, t) => a + t.total, 0)));
+
+  doc.push(...heading("Payment Summary"));
+  if (!s.payments.length) doc.push(...B(["No payments"]));
+  for (const p of s.payments) {
+    doc.push(...money(`${methodText(p.method)} (${p.count})`, p.collected));
+    if (p.refunded) doc.push(...money(`  ${methodText(p.method)} refunded`, -p.refunded));
+  }
+  doc.push(rule, ...money("Payment Total", s.paymentsTotal));
+
+  doc.push(...heading("Sale Metrics"));
+  doc.push(
+    ...row("No. of Sales", s.metrics.sales),
+    ...row("Avg Sale (ex-tax)", s.metrics.averageSale === null ? "-" : amt(s.metrics.averageSale)),
+    ...row("No. of People", s.metrics.people),
+    ...row("Avg per Person (ex-tax)", s.metrics.averagePerPerson === null ? "-" : amt(s.metrics.averagePerPerson)),
+    { text: "", bold: true },
+    ...row("No. of Open Orders", s.open.orders),
+    ...money("Open Order Total", s.open.total),
+    ...money("Open Order Paid", s.open.paid),
+    ...money("Open Order Balance", s.open.balance),
+  );
+
+  doc.push(...heading("Complimentary and Cancelled"));
+  doc.push(...row("Complimentary Bills", s.complimentary.bills), ...money("Complimentary Value", s.complimentary.value), ...row("Cancelled Orders", s.cancelled.orders), ...money("Cancelled Value", s.cancelled.value));
+
+  doc.push(...heading("Channel Summary (net / orders)"));
+  if (!s.channels.length) doc.push(...B(["No sales"]));
+  for (const c of s.channels) doc.push(...row(`${channelText(c.channel)} (${c.orders})`, amt(c.netAmount)));
+
+  doc.push(rule, { text: "*** END OF SUMMARY ***", bold: true, center: true });
+  return doc;
+}

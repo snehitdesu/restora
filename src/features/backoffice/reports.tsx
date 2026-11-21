@@ -83,11 +83,17 @@ export function ReportsScreen() {
   return (
     <>
       <PageHeader title="Reports" subtitle={`${outlet?.name ?? ""} · business days in the outlet's timezone`}
-        actions={can("export.run") && selected && (
-          <>
-            <Button onClick={() => doExport("inline")} loading={exporting === "inline"} disabled={invalid}><Icon name="download" /> Download CSV</Button>
-            <Button onClick={() => doExport("background")} loading={exporting === "background"} disabled={invalid}>Export in background</Button>
-          </>
+        actions={(
+          <div className="flex flex-wrap items-center gap-2">
+            {/* The day's sales summary, printed on the receipt printer (Owner 2026-11-22). */}
+            {can("reports.view") && <a href="/reports/day-summary" className="inline-flex h-10 items-center gap-1.5 rounded-md border border-ink-300 bg-paper px-3 text-sm font-medium text-ink-800 hover:bg-ink-50"><Icon name="receipt" /> Day summary</a>}
+            {can("export.run") && selected && (
+              <>
+                <Button onClick={() => doExport("inline")} loading={exporting === "inline"} disabled={invalid}><Icon name="download" /> Download CSV</Button>
+                <Button onClick={() => doExport("background")} loading={exporting === "background"} disabled={invalid}>Export in background</Button>
+              </>
+            )}
+          </div>
         )} />
       <FormAlert message={exportError} />
       <FilterBar>

@@ -23,6 +23,7 @@
  *    unknown (the app stopped mid-print) is never retried automatically.
  */
 import { randomUUID } from "node:crypto";
+import { daySalesSummary } from "@/server/services/daySummary";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
@@ -31,7 +32,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { assertCan, can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { getOrderBill, getPaymentAck, orderRef } from "@/server/services/bill";
-import { bytes, kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, stamp, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
+import { bytes, daySummaryDoc, kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, stamp, testDoc, type Doc, type KotData } from "@/integrations/printer/escpos";
 import { groupKotLines } from "@/domain/kotPrint";
 import { docToHtml, KITCHEN_INSET_MM, THERMAL_INSET_MM } from "@/integrations/printer/html";
 import { a4ReceiptHtml } from "@/integrations/printer/a4";
@@ -188,7 +189,7 @@ export async function printerStatus(ctx: AccessContext, printerId: string, db: P
 
 // ---------------- jobs ----------------
 
-type JobInput = { printer: PrinterRow; kind: "RECEIPT" | "KOT" | "TEST" | "DRAWER"; dedupeKey: string; doc: Doc; sourceType?: string; sourceId?: string; reprintOfId?: string; reason?: string; cut?: boolean; kick?: boolean };
+type JobInput = { printer: PrinterRow; kind: "RECEIPT" | "KOT" | "TEST" | "DRAWER" | "REPORT"; dedupeKey: string; doc: Doc; sourceType?: string; sourceId?: string; reprintOfId?: string; reason?: string; cut?: boolean; kick?: boolean };
 
 /**
  * Create the job (unique dedupeKey — a repeat returns the existing job) and
@@ -229,7 +230,7 @@ function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width" | "kotDo
   if (kind === "KOT") return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: kotColumns(printer), title: "RESTORA kot", dark: true, insetMm: KITCHEN_INSET_MM });
   // Bills and receipts (Owner, 2026-11-19): the same placement as the kitchen ticket (same columns, same centred
   // block), solid black at normal weight. Test pages and payment slips are laid out at the same width.
-  if (kind === "RECEIPT" || kind === "TEST") return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: receiptColumns(printer), title: `RESTORA ${kind.toLowerCase()}`, solid: true, insetMm: THERMAL_INSET_MM });
+  if (kind === "RECEIPT" || kind === "TEST" || kind === "REPORT") return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: receiptColumns(printer), title: `RESTORA ${kind.toLowerCase()}`, solid: true, insetMm: THERMAL_INSET_MM });
   return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: profile.chars, title: `RESTORA ${kind.toLowerCase()}` });
 }
 
@@ -564,7 +565,31 @@ async function renderAgain(db: PrismaClient, ctx: AccessContext, job: { kind: st
   // A cancelled ticket refuses (kotData): a retry never sends a cancelled dish to the kitchen.
   if (job.kind === "KOT" && job.sourceId) return kotDoc((await kotData(db, ctx, job.sourceId)).data, kotColumns(job.printer), { reprint: Boolean(job.reprintOfId), doubleSize: job.printer.kotDoubleSize });
   if (job.kind === "TEST") return testDoc(job.printer.name, receiptColumns(job.printer), new Date().toISOString());
+  // The day summary: "<outletId>:<YYYY-MM-DD>", rendered again from the recorded data (figures as they are now).
+  if (job.kind === "REPORT" && job.sourceType === "DaySummary" && job.sourceId) {
+    const [outletId, businessDate] = job.sourceId.split(":");
+    const s = await daySalesSummary(db, ctx, { outletId, businessDate });
+    return daySummaryDoc(s, receiptColumns(job.printer), { printedAt: stamp(new Date(), await outletTimeZoneOf(db, outletId)), reprint: true });
+  }
   return [];
+}
+
+const outletTimeZoneOf = async (db: PrismaClient, outletId: string) => (await db.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { timezone: true } })).timezone;
+
+/**
+ * Print the day sales summary on the outlet's receipt printer (Owner request 2026-11-22), silently like a bill.
+ * Every press prints (a summary is often printed again at close); reports.view at the outlet (daySalesSummary).
+ */
+export async function printDaySummary(ctx: AccessContext, input: { outletId?: unknown; businessDate?: unknown; printerId?: unknown }, db: PrismaClient = prisma) {
+  const d = z.object({ outletId: z.string().min(1), businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), printerId: z.string().min(1).optional() }).strict().parse(input);
+  const s = await daySalesSummary(db, ctx, { outletId: d.outletId, businessDate: d.businessDate });
+  const printer = d.printerId
+    ? await loadPrinter(db, ctx, d.printerId)
+    : await db.printer.findFirst({ where: { organizationId: ctx.organizationId, outletId: d.outletId, role: { in: RECEIPT_ROLES }, active: true }, orderBy: { createdAt: "asc" } });
+  if (!printer || printer.outletId !== d.outletId) throw new ValidationError("No receipt printer is set up at this outlet");
+  const doc = daySummaryDoc(s, receiptColumns(printer), { printedAt: stamp(new Date(), await outletTimeZoneOf(db, d.outletId)) });
+  const r = await runJob(db, ctx, { printer, kind: "REPORT", dedupeKey: `report:day:${d.outletId}:${s.businessDate}:${randomUUID()}`, doc, sourceType: "DaySummary", sourceId: `${d.outletId}:${s.businessDate}` });
+  return { ...jobView(r.job), duplicate: r.duplicate, businessDate: s.businessDate };
 }
 
 /** Retry a FAILED job (bounded). Re-renders from the source so the paper shows current data. */
