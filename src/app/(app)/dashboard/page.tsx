@@ -69,7 +69,8 @@ export default async function DashboardPage() {
     tile(has.has("reports.view"), () => salesSummary(prisma, ctx, { outletId: outlet.id, from: new Date(today.start.getTime() - DAY_MS), to: new Date(now.getTime() - DAY_MS) })),
     tile(has.has("reports.view"), () => dayPartSales(prisma, ctx, { outletId: outlet.id, from: today.start, to: now })),
     tile(has.has("order.view"), () => countOrders(prisma, ctx, { outletId: outlet.id, active: true })),
-    tile(has.has("kot.view"), () => kitchenTicketCounts(prisma, ctx, outlet.id)),
+    // No kitchen display at this outlet: tickets only print and close at payment, so a count would mislead.
+    tile(has.has("kot.view") && outlet.kdsEnabled, () => kitchenTicketCounts(prisma, ctx, outlet.id)),
     tile(has.has("reservation.manage"), () => countOpenReservations(prisma, ctx, { outletId: outlet.id, from: today.start, to: today.end })),
     tile(has.has("anomaly.view"), () => listAnomalies(prisma, ctx, { outletId: outlet.id, status: "OPEN", take: 5 })),
     tile(has.has("order.view") || has.has("reservation.manage") || has.has("outlet.manage"), () => listTables(prisma, ctx, outlet.id)),
@@ -102,7 +103,7 @@ export default async function DashboardPage() {
               Captain app
             </Link>
           )}
-          {has.has("kot.view") && (
+          {has.has("kot.view") && outlet.kdsEnabled && (
             <Link href="/kitchen" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
               Kitchen display
             </Link>

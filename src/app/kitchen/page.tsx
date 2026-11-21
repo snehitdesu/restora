@@ -20,6 +20,8 @@ export default async function KitchenPage() {
           <ForbiddenPage title="No outlet" reason="You don't have access to any active outlet." />
         ) : !has.has("kot.view") ? (
           <ForbiddenPage title="Kitchen display not available" reason="Your role can't view kitchen tickets at this outlet." />
+        ) : shell.outlets.find((o) => o.id === shell.outletId)?.kdsEnabled === false ? (
+          <ForbiddenPage title="Kitchen display is turned off at this outlet" reason="Kitchen tickets print on the kitchen printer and close by themselves when the bill is paid. A manager can turn the kitchen display on under Settings → Outlets." />
         ) : (
           <KitchenScreen key={shell.outletId} outletId={shell.outletId} canUpdate={has.has("kot.update")} />
         )}

@@ -37,6 +37,7 @@ import { IntegrationError } from "@/integrations/http";
 import { ProviderUnavailableError } from "@/integrations/policy";
 import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, splitShare } from "@/domain/billSplit";
 import { assignOrderTokenTx, releaseIfCompleteTx, releaseOrderTokenTx } from "@/server/services/orderToken";
+import { closeTicketsWithoutKdsTx } from "@/server/services/kitchenDisplay";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -465,6 +466,7 @@ export async function declineCounterPayment(ctx: AccessContext, paymentId: strin
 export async function settleOrderTx(tx: Tx, ctx: AccessContext, order: { id: string; billedAt: Date | null; tableId: string | null }) {
   await tx.order.update({ where: { id: order.id }, data: { status: "PAID", paidAt: new Date(), billedAt: order.billedAt ?? new Date() } });
   await assignOrderTokenTx(tx, order.id); // no-op when the kitchen ticket already issued it; a counter-only sale gets it here
+  await closeTicketsWithoutKdsTx(tx, ctx, order.id); // no kitchen display at this outlet: paid = its printed tickets are done
   await releaseIfCompleteTx(tx, ctx, order.id); // cyclic tokens: paid with every kitchen ticket out = done
   await issueInvoiceTx(tx, ctx, order.id);
   await consumeInventoryForOrder(tx, ctx, order.id);

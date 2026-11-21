@@ -44,7 +44,7 @@ export function teardown() {
 import { OUT_A, OUT_B, ME, PERSONAS, ctxFor, type Persona } from "../support/personas";
 export { OUT_A, OUT_B, ME, PERSONAS, ctxFor, type Persona };
 
-const SHELL_OUTLETS = [{ id: OUT_A, code: "A1", name: "Andheri", timezone: "Asia/Kolkata" }, { id: OUT_B, code: "B1", name: "Bandra", timezone: "Asia/Kolkata" }];
+const SHELL_OUTLETS = [{ id: OUT_A, code: "A1", name: "Andheri", timezone: "Asia/Kolkata", kdsEnabled: true }, { id: OUT_B, code: "B1", name: "Bandra", timezone: "Asia/Kolkata", kdsEnabled: true }];
 
 /**
  * A shell from a hand-picked permission list, for tests about one permission's effect on a screen. `orgPermissions`

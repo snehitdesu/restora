@@ -28,7 +28,7 @@ import { SignInTimingCard } from "@/features/backoffice/signInTiming";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
-type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null };
+type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; kdsEnabled?: boolean; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null };
 type Department = { id: string; outletId: string; name: string; kind: string; active: boolean };
 
 // ============================================================
@@ -145,7 +145,9 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
   const structure = can("outlet.structure");
   const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "", tokenPrefix: outlet?.tokenPrefix ?? "", businessDayStartsAt: outlet?.businessDayChange?.startsAt ?? outlet?.businessDayStartsAt ?? "00:00" });
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: e.target.value });
-  const body = outletUpdateBody(d, outlet, structure);
+  // Kitchen display (services/kitchenDisplay.ts): sent only when changed, like the other fields.
+  const [kds, setKds] = useState(outlet?.kdsEnabled ?? true);
+  const body: Record<string, unknown> = { ...outletUpdateBody(d, outlet, structure), ...(kds !== (outlet?.kdsEnabled ?? true) ? { kdsEnabled: kds } : {}) };
   return (
     <FormDialog open onClose={onClose} title={outlet ? `Edit ${outlet.name}` : "New outlet"} size="lg" submitLabel={outlet ? "Save" : "Create outlet"}
       onSubmit={() => (outlet ? api(`/api/master/outlets/${outlet.id}`, { method: "PATCH", body }) : api("/api/master/outlets", { method: "POST", body }))} onDone={onDone}>
@@ -178,6 +180,20 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
         >
           <Input type="time" value={d.businessDayStartsAt} onChange={set("businessDayStartsAt")} required disabled={!structure} />
         </Field>
+      </fieldset>
+      <fieldset className="mt-1">
+        <legend className="mb-1 text-sm font-semibold text-ink-900">Kitchen</legend>
+        <label className="flex items-start gap-2 text-sm text-ink-700">
+          <input type="checkbox" name="kdsEnabled" checked={kds} onChange={(e) => setKds(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
+          <span>
+            <span className="font-medium text-ink-900">Kitchen display screen</span>
+            <span className="block text-xs text-ink-500">
+              {kds
+                ? "The kitchen marks tickets ready and served on a screen."
+                : "Printed kitchen tickets only: tickets still print, and close by themselves when the bill is paid. Paid orders that are still open close when you save."}
+            </span>
+          </span>
+        </label>
       </fieldset>
     </FormDialog>
   );

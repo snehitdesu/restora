@@ -56,7 +56,7 @@ import { ProviderUnavailableError } from "@/integrations/policy";
 import { enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
 import { D, money, num } from "@/domain/money";
 import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, splitShare } from "@/domain/billSplit";
-import { FULFILMENT_LABEL, GUEST_AWAITING_PAYMENT_LABEL, GUEST_HELD_FOR_REVIEW_LABEL } from "@/domain/orderProgress";
+import { GUEST_AWAITING_PAYMENT_LABEL, GUEST_HELD_FOR_REVIEW_LABEL, guestFulfilmentLabel } from "@/domain/orderProgress";
 
 // ---------------- access keys ----------------
 
@@ -666,6 +666,8 @@ export type GuestReorderLine = {
 
 async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: PrismaClient): Promise<GuestOrderView> {
   const bill = buildBill(order, await loadBillVenue(db, order.organizationId, order.outletId), await getOrderInvoices(db, order.id));
+  // Outlets without a kitchen display: the tracker stops at "received" (orderProgress.guestTracker).
+  const kitchenDisplay = (await db.outlet.findUnique({ where: { id: order.outletId }, select: { kdsEnabled: true } }))?.kdsEnabled ?? true;
   const payment = await guestPaymentOptions();
   const pending = order.payments.filter((p) => p.status === "PENDING" && p.method === "ONLINE" && !p.actorId).at(-1);
   // Not yet in the kitchen: a guest order waits for its online payment, not for the restaurant (kitchenGate.ts).
@@ -693,8 +695,8 @@ async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: Pri
     token: bill.token ?? null,
     status: order.status,
     fulfilment: bill.fulfilment,
-    fulfilmentLabel: heldForReview ? GUEST_HELD_FOR_REVIEW_LABEL : awaitingPayment ? GUEST_AWAITING_PAYMENT_LABEL : FULFILMENT_LABEL[bill.fulfilment],
-    tracker: guestTracker(order),
+    fulfilmentLabel: heldForReview ? GUEST_HELD_FOR_REVIEW_LABEL : awaitingPayment ? GUEST_AWAITING_PAYMENT_LABEL : guestFulfilmentLabel(bill.fulfilment, kitchenDisplay),
+    tracker: guestTracker(order, kitchenDisplay),
     bill,
     canPay: payment.online && !expired && !["PAID", "CANCELLED", "REFUNDED"].includes(order.status) && D(bill.balanceDue).gt(0),
     payment,

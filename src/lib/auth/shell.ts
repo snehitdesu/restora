@@ -15,7 +15,8 @@ import type { AccessContext } from "@/server/db/scope";
 import { servedFeatures } from "@/server/config/edition";
 import type { Feature } from "@/lib/edition";
 
-export type ShellOutlet = { id: string; code: string; name: string; timezone: string };
+/** kdsEnabled: the outlet uses a kitchen display screen (false = printed kitchen tickets only; services/kitchenDisplay.ts). */
+export type ShellOutlet = { id: string; code: string; name: string; timezone: string; kdsEnabled: boolean };
 
 export type ShellData = {
   user: { id: string; name: string; email: string };
@@ -50,7 +51,7 @@ const loadShell = cache(async (): Promise<{ shell: ShellData; ctx: AccessContext
   const outlets = await prisma.outlet.findMany({
     where: { organizationId: ctx.organizationId, active: true, ...(ctx.isOrgWide || ctx.isSuperAdmin ? {} : { id: { in: ctx.outletIds } }) },
     orderBy: { code: "asc" },
-    select: { id: true, code: true, name: true, timezone: true },
+    select: { id: true, code: true, name: true, timezone: true, kdsEnabled: true },
   });
   const preferred = (await cookies()).get(OUTLET_COOKIE)?.value;
   const outletId = outlets.find((o) => o.id === preferred)?.id ?? outlets[0]?.id ?? null;

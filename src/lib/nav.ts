@@ -134,6 +134,11 @@ export function visibleNav(permissions: ReadonlySet<string>, items: NavItem[] = 
 }
 
 /** Visible items grouped by section, in declaration order. */
+/** Outlets without a kitchen display screen (Outlet.kdsEnabled false) hide the Kitchen display link. */
+export function withKitchenDisplay(items: NavItem[], kdsEnabled: boolean): NavItem[] {
+  return kdsEnabled ? items : items.filter((i) => i.href !== "/kitchen");
+}
+
 export function groupNav(items: NavItem[]): Array<{ section: NavSection | null; items: NavItem[] }> {
   const groups: Array<{ section: NavSection | null; items: NavItem[] }> = [];
   for (const item of items) {

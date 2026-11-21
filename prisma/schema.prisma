@@ -94,6 +94,9 @@ model Outlet {
   // The restaurant's common QR (one code for every table): a random token like
   // RestaurantTable.qrToken, never derived from the outlet. Null = not issued.
   guestQrToken   String?      @unique
+  // Kitchen display screen in use (services/kitchenDisplay.ts). false = printed kitchen tickets only: tickets are
+  // still created and printed, and are closed (SERVED) by the system when the order is paid.
+  kdsEnabled     Boolean      @default(true)
   active         Boolean      @default(true)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
