@@ -26,6 +26,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { LoadingState, ErrorState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { withToken } from "@/domain/token";
+import { CounterAutoLock } from "@/features/pos/components/CounterAutoLock";
 
 /** `coupons`: the edition serves Growth (lib/edition.ts); RESTORA Desktop offers the manual discount only. */
 /** `modify`: split / merge running bills (order.modify). */
@@ -278,6 +279,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_22rem] lg:grid-cols-[1fr_26rem]">
+      {/* Enrolled counters lock after the Owner's auto-lock time, never mid-bill: unsent lines live only here. */}
+      <CounterAutoLock busy={cart.lines.length > 0 || payingOrderId !== null || dialog !== null || configuring !== null || busy !== null} />
       <MenuPanel ref={searchRef} items={menu} onPick={pick} />
 
       <div className="flex min-h-0 flex-col border-l border-ink-200">

@@ -50,6 +50,10 @@ model Organization {
   active    Boolean  @default(true)
   // Initial setup (menu import, staff config) complete?
   setupCompleted Boolean @default(false)
+  // Sign-in timing, chosen by the Owner (Settings -> Security; auth/signInTiming.ts). Null = the defaults: idle
+  // sign-out after the deployment's SESSION_IDLE_TIMEOUT_SECONDS (15 min), counters never lock by themselves.
+  sessionIdleMinutes Int?
+  autoLockMinutes    Int?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

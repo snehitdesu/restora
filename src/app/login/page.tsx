@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { prisma } from "@/server/db/client";
 import { getCurrentContext } from "@/server/auth/current-user";
-import { safeReturnPath } from "@/constants/auth";
+import { safeReturnPath, TERMINAL_COOKIE } from "@/constants/auth";
+import { counterLockPath, PASSWORD_SIGN_IN_PARAM } from "@/server/auth/staffPin";
 import { AuthShell } from "@/components/layout/AuthShell";
 import { GOOGLE_ERROR_MESSAGES, googleSignInAvailable, type GoogleSignInError } from "@/server/auth/google";
 import { googleDesktopAvailable } from "@/server/auth/googleDesktop";
@@ -17,9 +20,16 @@ function googleNotice(error: string | undefined): string | null {
   return Object.prototype.hasOwnProperty.call(GOOGLE_ERROR_MESSAGES, kind) ? GOOGLE_ERROR_MESSAGES[kind] : null;
 }
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
-  const { next, error } = await searchParams;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string; [PASSWORD_SIGN_IN_PARAM]?: string }> }) {
+  const params = await searchParams;
+  const { next, error } = params;
   if (await getCurrentContext()) redirect(safeReturnPath(next));
+  // An enrolled counter resumes with a staff PIN, not the password form (staffPin.counterLockPath), unless the person
+  // asked for the password form or a sign-in notice must be shown.
+  if (params[PASSWORD_SIGN_IN_PARAM] !== "1" && !error) {
+    const lock = await counterLockPath(prisma, (await cookies()).get(TERMINAL_COOKIE)?.value, next);
+    if (lock) redirect(lock);
+  }
   return (
     <AuthShell
       title="Sign in"

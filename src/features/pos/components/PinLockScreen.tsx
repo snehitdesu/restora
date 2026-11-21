@@ -105,7 +105,7 @@ export function PinLockScreen({ next }: { next?: string }) {
         <p role="alert" className="rounded-lg border border-info-100 bg-info-50 px-3.5 py-2.5 text-sm text-info-700">
           {loadError ?? "This device is not set up as a till. A PIN only works on a device the owner or manager has enrolled under Settings → Terminals."}
         </p>
-        <a href={`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`} className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-action-brand px-3 text-[15px] font-medium text-white hover:bg-action-brand-hover">Sign in with your password</a>
+        <a href={`/login?password=1${next ? `&next=${encodeURIComponent(next)}` : ""}`} className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-action-brand px-3 text-[15px] font-medium text-white hover:bg-action-brand-hover">Sign in with your password</a>
       </div>
     );
   }
@@ -131,7 +131,7 @@ export function PinLockScreen({ next }: { next?: string }) {
             ))}
           </ul>
         )}
-        <a href={`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`} className="block text-center text-[13.5px] font-medium text-brand-700 hover:underline">Sign in with a password instead</a>
+        <a href={`/login?password=1${next ? `&next=${encodeURIComponent(next)}` : ""}`} className="block text-center text-[13.5px] font-medium text-brand-700 hover:underline">Sign in with a password instead</a>
       </div>
     );
   }

@@ -24,6 +24,7 @@ import { ActionButton } from "@/components/ui/Confirm";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/Toast";
 import { tokenRangeProblem } from "@/domain/token";
+import { SignInTimingCard } from "@/features/backoffice/signInTiming";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
@@ -101,6 +102,7 @@ export function OrganizationScreen() {
         <Details cols={3} items={[["Name", o.name], ["Legal name", o.legalName], ["GSTIN", o.gstin], ["Currency", o.currency], ["Timezone", o.timezone], ["Since", formatDate(o.createdAt)]]} />
       </Card>
       {!o.canManage && <p className="mt-2 text-xs text-ink-500">Organization settings can be changed only from an org-wide role with organization rights.</p>}
+      {o.canManage && <SignInTimingCard />}
       <FormDialog open={editing} onClose={() => setEditing(false)} title="Edit organization" description="Currency is fixed once set."
         onSubmit={() => api<Org>("/api/master/organization", { method: "PATCH", body: { name: draft.name.trim(), legalName: draft.legalName.trim() || null, gstin: draft.gstin.trim() || null, timezone: draft.timezone } })} onDone={org.reload}>
         <Field label="Name" name="name" required><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required maxLength={120} /></Field>

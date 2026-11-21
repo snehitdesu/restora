@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getSignInTiming, updateSignInTiming } from "@/server/services/signInTimingSettings";
 import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
@@ -28,6 +29,9 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   // organization
   { method: "GET", path: "organization", access: "signed-in", /* organization name, timezone and currency for the caller's own organization; editing needs org.manage */ handler: ({ ctx }) => getOrganization(prisma, ctx) },
   { method: "PATCH", path: "organization", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => updateOrganization(ctx, body as never) },
+  // Owner's sign-in timing: idle sign-out and counter auto-lock (services/signInTimingSettings.ts).
+  { method: "GET", path: "organization/sign-in-timing", permission: "org.manage", handler: ({ ctx }) => getSignInTiming(prisma, ctx) },
+  { method: "PATCH", path: "organization/sign-in-timing", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => updateSignInTiming(ctx, body) },
   // departments (outlet-level)
   { method: "GET", path: "departments", permission: ["inventory.view", "master.view"], handler: ({ ctx, query }) => listDepartments(prisma, ctx, outletQuery.parse(query).outletId) },
   { method: "POST", path: "departments", permission: "outlet.manage", handler: ({ ctx, body }) => createDepartment(ctx, body as never) },
