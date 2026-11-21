@@ -70,18 +70,21 @@ describe("rendering (§5)", () => {
     expect(t({ showTable: false })).toContain("Time: 08:40 PM"); // the time stays
     expect(t({ showModifiers: false })).not.toContain("+ Spice: Medium");
     expect(t({ showNotes: false })).not.toContain("less oil");
-    expect(t({})).toContain("Paid Cash");
-    expect(t({ paymentLines: false })).not.toContain("Paid Cash");
+    expect(t({})).toContain("Mode: Cash"); // Owner sample 2026-11-22: the payment box
+    expect(t({ paymentLines: false })).not.toContain("Mode: Cash");
+    expect(t({ paymentLines: false })).not.toContain("PAYMENT DETAILS");
     expect(t({ footerLines: [] })).not.toContain("Thank you!");
     expect(t({ headerLines: ["Pure vegetarian", "FSSAI 13624010000123"], footerLines: ["Visit again", "Follow @coders.cafe"] })).toMatch(/Pure vegetarian[\s\S]*FSSAI 13624010000123[\s\S]*Visit again[\s\S]*Follow @coders\.cafe/);
     const want = amounts(base);
     for (const c of [{ showModifiers: false, showNotes: false }, { showToken: false, showTable: false, showPhone: false }, { headerLines: ["A"], footerLines: ["B"] }]) {
       expect(amounts(receiptDoc(fixtureBill("RECEIPT"), 42, { at: { date: "19/11/2026", time: "08:40 PM" }, template: parseReceiptTemplate(c) }))).toEqual(want);
     }
-    // Hiding payment lines removes only the "Paid" lines.
+    // Hiding payment lines removes only the payment box (Owner sample 2026-11-22: its dashed border, PAYMENT DETAILS,
+    // the Mode lines and the Status line), nothing else.
     const lines = (d: Doc) => plain(d).split("\n");
+    const payBox = (l: string) => /^(- )+-$/.test(l) || l === "PAYMENT DETAILS:" || l.startsWith("Mode: ") || l.startsWith("Status: ");
     const noPay = receiptDoc(fixtureBill("RECEIPT"), 42, { at: { date: "19/11/2026", time: "08:40 PM" }, template: parseReceiptTemplate({ paymentLines: false }) });
-    expect(collapseRules(lines(noPay))).toEqual(collapseRules(lines(base).filter((l) => !l.startsWith("Paid "))));
+    expect(collapseRules(lines(noPay))).toEqual(collapseRules(lines(base).filter((l) => !payBox(l))));
   });
 
   it("3. a tax invoice keeps its statutory content when the template hides everything it can", () => {

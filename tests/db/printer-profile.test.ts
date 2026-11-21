@@ -78,7 +78,7 @@ describe("one ticket, two roll widths (§8.2)", () => {
     expect(p.kotDoubleSize).toBe(false);
     await send(at, [{ menuItemId: biryani, qty: 1 }]);
     const [job] = await jobsOf(p.id);
-    const item = lines(job.content).find((l) => / x1$/.test(l))!;
+    const item = lines(job.content).find((l) => /^1x /.test(l))!;
     // Double size would allow 16 characters; normal size uses the 32 columns.
     expect(item.length).toBeGreaterThan(16);
     expect(item.length).toBeLessThanOrEqual(32);
@@ -104,10 +104,10 @@ describe("KOT-D6: tickets follow the station the send used", () => {
     expect(allJobs).toHaveLength(2);
     expect(kotItemList(barJobs[0].content)).toEqual(["2 Filter Coffee"]);
     expect(barJobs[0].content).not.toContain("Biryani");
-    expect(lines(barJobs[0].content).map((l) => l.trim())).toContain("BAR ORDER");
+    expect(lines(barJobs[0].content).map((l) => l.trim())).toContain("Station: BAR");
     expect(kitchenJobs[0].content).toContain("Biryani");
     expect(kitchenJobs[0].content).not.toContain("Filter Coffee");
-    expect(lines(kitchenJobs[0].content).map((l) => l.trim())).toContain("KITCHEN ORDER");
+    expect(lines(kitchenJobs[0].content).map((l) => l.trim())).toContain("Station: KITCHEN");
   });
 });
 

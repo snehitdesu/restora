@@ -115,15 +115,18 @@ describe("separate printers per station", () => {
     const kitchenTickets = texts(kitchen).slice(k0);
     const barTickets = texts(bar).slice(b0);
     expect(kitchenTickets).toHaveLength(1);
-    // 58 mm (32 columns): item lines are normal size, bold, "Dosa <RUN> ... x2" (Owner format).
-    expect(kitchenTickets[0]).toMatch(/Dosa \S+ +x2/); // the order has 2 Dosa
+    // 58 mm (32 columns): item lines are normal size, bold, "2x Dosa <RUN>" (Owner sample 2026-11-22).
+    expect(kitchenTickets[0]).toMatch(/2x Dosa \S+/); // the order has 2 Dosa
     expect(kitchenTickets[0]).toContain(RUN);
     expect(kitchenTickets[0]).not.toContain("Chai");
     expect(barTickets).toHaveLength(1);
-    expect(barTickets[0]).toContain("less sugar");
+    expect(barTickets[0]).toContain(">> LESS SUGAR");
     expect(barTickets[0]).not.toContain("Dosa");
     // 58 mm (32 columns): no printed line is wider than the paper.
-    for (const t of [...kitchenTickets, ...barTickets]) for (const line of t.replace(/[\x00-\x09\x0b-\x1f]/g, "").split("\n")) expect(line.length).toBeLessThanOrEqual(32 + 4);
+    // The printer's own commands are removed first (ESC @ / ESC E n / ESC G n / ESC a n / ESC d n / GS ! n / GS B n /
+    // GS V B n / ESC p m t1 t2): what is left is exactly what prints, and it must fit the 32 columns with no slack.
+    const printed = (raw: string) => raw.replace(/\x1b@|\x1b[EGad][\s\S]|\x1d[!B][\s\S]|\x1dVB[\s\S]|\x1bp[\s\S]{3}/g, "").replace(/[\x00-\x09\x0b-\x1f]/g, "");
+    for (const t of [...kitchenTickets, ...barTickets]) for (const line of printed(t).split("\n")) expect(line.length, `"${line}"`).toBeLessThanOrEqual(32);
     expect((await printReceipt(cashier, orderId)).status).toBe("PRINTED");
   });
 });

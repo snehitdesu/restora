@@ -27,7 +27,7 @@ import {
 import { afterKotsCreated, afterPaymentSettled } from "@/server/services/integrationHooks";
 import { recoverStuckWork } from "@/server/ops/worker";
 import { settleAfterCommit } from "@/server/services/afterCommit";
-import { num } from "@/domain/money";
+import { num } from "@/domain/money";
 import { kotItemList } from "../support/kotItems";
 
 const RUN = Date.now().toString(36);
@@ -132,7 +132,9 @@ describe("configuring a Windows printer", () => {
 
 describe("one Windows printer for receipts and kitchen tickets", () => {
   it("queues every station's KOT and the paid receipt; the agent spools each once; nothing is ever PRINTED", async () => {
-    const p = await windowsPrinter({ autoReceipt: true });
+    // "KOT & Print" off here: this test is about spooling the kitchen tickets and the paid receipt (bill-on-send.test.ts
+    // covers the bill printed with the KOT).
+    const p = await windowsPrinter({ autoReceipt: true, autoBill: false });
     const orderId = await paidOrder();
     const sale = await records(orderId);
     expect(sale).toMatchObject({ payments: 1, kots: 2, invoices: 1, ledgerRows: 1 });
@@ -145,7 +147,7 @@ describe("one Windows printer for receipts and kitchen tickets", () => {
     const kotJobs = queued.filter((j) => j.kind === "KOT");
     expect(kotJobs.some((j) => kotItemList(j.content).some((x) => x.endsWith(`Masala Dosa ${RUN}`)) && !j.html!.includes("Chai"))).toBe(true);
     expect(kotPages.some((h) => h.includes("Masala Dosa") && !h.includes("Chai"))).toBe(true);
-    expect(kotPages.some((h) => h.includes("less sugar") && !h.includes("Dosa"))).toBe(true);
+    expect(kotPages.some((h) => h.includes("LESS SUGAR") && !h.includes("Dosa"))).toBe(true); // notes print as ">> LESS SUGAR"
     expect(queued.find((j) => j.kind === "RECEIPT")!.html).toContain("TOTAL");
     // The page is inert: no script, nothing external, a CSP forbidding both.
     for (const h of queued.map((j) => j.html!)) {

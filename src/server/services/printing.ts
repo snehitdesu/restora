@@ -385,7 +385,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   const data: KotData = {
     // KOT-D6 (V6 3c): the station the send used, also without KitchenStation records, so a BAR ticket says BAR and
     // reaches the BAR printer (kotPrinters) instead of printing as KITCHEN on the station-less printers only.
-    number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: stamp(kot.createdAt, tz).time, waiter, orderNote: kot.order.notes ?? null,
+    number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: stamp(kot.createdAt, tz).time, date: stamp(kot.createdAt, tz).date, waiter, orderNote: kot.order.notes ?? null,
     round: kot.round ?? before.length + 1,
     earlierKots: before.map((k) => k.number).sort((a, b) => a - b),
     items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null }))),

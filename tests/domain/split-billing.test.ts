@@ -562,7 +562,7 @@ describe("R2. printing acknowledgments and bills", () => {
     expect(receipt.duplicate).toBe(false); // the paid receipt's own first print
     // The settled receipt: its payments, nothing still due (the part-paid bill above showed a balance).
     const settled = (await prisma.printJob.findUniqueOrThrow({ where: { id: receipt.id } })).content;
-    expect(settled).toMatch(/^Paid /m);
+    expect(settled).toMatch(/^Mode: /m); // Owner sample 2026-11-22: the payments in the payment box
     expect(settled).not.toContain("Balance due");
     expect((await printReceipt(cashier, o.id)).duplicate).toBe(true);
     // Printing never creates payments, invoices or stock movements.

@@ -79,7 +79,7 @@ describe("grouping (§3)", () => {
   });
 });
 
-describe("layout (§6, Owner format 2026-11-19)", () => {
+describe("layout (§6, Owner sample 2026-11-22)", () => {
   const items = groupKotLines([
     line("Paneer Butter Masala", 2, { modifiers: ["Spice: Medium", "Add-ons: Extra butter"], notes: "less oil" }),
     line("Butter Naan", 1),
@@ -91,51 +91,59 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     const doc = kotDoc(
       ticket(
         [
-          { name: "Paneer Butter Masala", qty: "1", modifiers: [], notes: null },
-          { name: "Butter Naan", qty: "3", modifiers: [], notes: null },
-          { name: "Jeera Rice", qty: "1", modifiers: [], notes: null },
-          { name: "Gulab Jamun", qty: "1", modifiers: [], notes: null },
+          { name: "Paneer Tikka Masala", qty: "2", modifiers: ["Less spicy", "No onion / no garlic"], notes: null },
+          { name: "Butter Naan Basket", qty: "1", modifiers: [], notes: null },
+          { name: "Masala Chaas", qty: "1", modifiers: [], notes: "extra ice" },
         ],
-        { number: 118, table: "6", token: null, createdAt: "08:22 PM", waiter: "Raj", orderNote: "No onion in Paneer dish" },
+        { number: 1042, table: "04", token: "108", createdAt: "08:14 PM", date: "21/11/2026", waiter: "Rahul Kumar", station: "MAIN KITCHEN" },
       ),
       42,
       {},
     );
     expect(plain(doc).split("\n")).toEqual([
-      "KITCHEN ORDER",
+      `${" ".repeat(12)}DINE-IN | TABLE 04${" ".repeat(12)}`,
+      "",
+      " TOKEN #108 ",
+      "",
+      "KOT #: 1042",
+      "Date: 21/11/2026 08:14 PM",
+      "Server: Rahul",
+      "Station: MAIN KITCHEN",
       "-".repeat(42),
-      "KOT No: 118                       Table: 6",
-      "Time: 08:22 PM                 Waiter: Raj",
+      "2x Paneer Tikka Masala",
+      "   >> LESS SPICY",
+      "   >> NO ONION / NO GARLIC",
+      "1x Butter Naan Basket",
+      "1x Masala Chaas",
+      "   >> EXTRA ICE",
       "-".repeat(42),
-      "Paneer Butter Masala                    x1",
-      "Butter Naan                             x3",
-      "Jeera Rice                              x1",
-      "Gulab Jamun                             x1",
-      "-".repeat(42),
-      "Note: No onion in Paneer dish",
-      "-".repeat(42),
+      "Total Items: 3                Total Qty: 4",
     ]);
-    expect(doc[0]).toMatchObject({ center: true, bold: true });
+    // The banner is a white-on-black band across the whole line; the token is a big white-on-black box.
+    expect(doc[0]).toMatchObject({ invert: true, bold: true });
+    expect(doc[0].text).toHaveLength(42);
+    expect(doc[2]).toMatchObject({ invert: true, big: true, center: true, bold: true });
     for (const l of doc) expect(l.bold, `"${l.text}"`).toBe(true);
   });
 
   for (const width of FIXTURE_WIDTHS) {
-    it(`${width === 32 ? "11. 58 mm" : "12. 80 mm"} (${width} columns): every line fits, bold, normal size by default, grouped quantity ends the item line`, () => {
+    it(`${width === 32 ? "11. 58 mm" : "12. 80 mm"} (${width} columns): every line fits, bold, normal size by default, grouped quantity starts the item line`, () => {
       const doc = kotDoc(ticket(items), width, {});
       expectFits(doc, width);
       const t = plain(doc);
       // Exactly the two grouped items: never the ungrouped 2 + 3 or 1 + 2.
       expect(kotItemList(t)).toEqual(["5 Paneer Butter Masala", "3 Butter Naan"]);
-      const itemLines = doc.filter((l) => / x\d+$/.test(l.text ?? ""));
+      const itemLines = doc.filter((l) => /^\d+x /.test(l.text ?? ""));
       expect(itemLines).toHaveLength(2);
       for (const l of itemLines) expect(l).toMatchObject({ bold: true });
-      for (const l of doc) expect(l.big).toBeFalsy();
-      expect(t).toContain("+ Spice: Medium");
-      expect(t).toContain("Note: less oil");
+      for (const l of doc.filter((x) => !x.invert)) expect(l.big).toBeFalsy(); // only the TOKEN box is large
+      expect(t).toContain(">> SPICE: MEDIUM");
+      expect(t).toContain(">> LESS OIL");
+      expect(t).toMatch(/^Total Items: 2\s+Total Qty: 8$/m);
       // The Windows page carries the same lines at the roll's width.
       const html = docToHtml(doc, { paperWidthMm: width === 32 ? 58 : 80, chars: width, title: "KOT" });
       expect(html).toContain("Paneer Butter Masala");
-      expect(html).toContain("x5");
+      expect(html).toContain("5x ");
     });
   }
 
@@ -146,9 +154,13 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
       expectFits(doc, width);
       const [item] = kotItems(plain(doc));
       expect(item).toMatchObject({ qty: "12", name });
-      expect(item.lines[0].endsWith(" x12")).toBe(true);
+      expect(item.lines[0].startsWith("12x ")).toBe(true);
       expect(item.lines.length).toBeGreaterThan(1);
-      for (const l of item.lines.slice(1)) expect(l).not.toMatch(/x12/); // the quantity is on the first line only
+      // Continuation lines sit under the name, past the quantity, and never repeat it.
+      for (const l of item.lines.slice(1)) {
+        expect(l.startsWith("    ")).toBe(true);
+        expect(l).not.toMatch(/12x/);
+      }
     }
   });
 
@@ -156,7 +168,7 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     const doc = kotDoc(ticket([{ name: "Supercalifragilisticexpialidocious", qty: 1, modifiers: [], notes: null }]), 32, {});
     expectFits(doc, 32);
     const [item] = kotItems(plain(doc));
-    expect(item.lines[0]).toMatch(/^Super.* x1$/);
+    expect(item.lines[0]).toMatch(/^1x Super/);
     expect(item.name.replace(/ /g, "")).toBe("Supercalifragilisticexpialidocious");
   });
 
@@ -170,7 +182,7 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     }
   });
 
-  it("13d. the Coders' Cafe ticket on the TM-T88V (80 mm, 42 columns): every item reads 'name ... xN'", () => {
+  it("13d. the Coders' Cafe ticket on the TM-T88V (80 mm, 42 columns): every item reads 'Nx name'", () => {
     const doc = kotDoc(
       ticket([
         { name: "Crunchy Chicken (3 Pc)", qty: "3", modifiers: [], notes: null },
@@ -183,13 +195,17 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     expectFits(doc, 42);
     const t = plain(doc);
     expect(kotItemList(t)).toEqual(["3 Crunchy Chicken (3 Pc)", "1 Spicy Grilled Chicken", "1 Chicken Strips (3 Pc)"]);
-    expect(t.split("\n")).toContain("Crunchy Chicken (3 Pc)                  x3");
-    expect(t).toMatch(/KOT No: 245\s+Token: 10/);
+    expect(t.split("\n")).toContain("3x Crunchy Chicken (3 Pc)");
+    expect(t).toContain("TAKEAWAY");
+    expect(t).toContain(" TOKEN #10 ");
+    expect(t).toMatch(/^KOT #: 245$/m);
   });
 
-  it("13e. a kitchen ticket carries no prices, rates or amounts: only quantities", () => {
+  it("13e. a kitchen ticket carries no prices, rates or amounts: only quantities and counts", () => {
     const t = plain(kotDoc(ticket(items), 42, {}));
-    expect(t).not.toMatch(/Rs\.?\s*\d|₹|\d+\.\d{2}\b|TOTAL|Subtotal|Tax/i);
+    expect(t).not.toMatch(/Rs\.?\s*\d|₹|\d+\.\d{2}\b|GRAND TOTAL|Subtotal|Tax|Amount|Rate/i);
+    // The footer counts dishes and portions; it is not money.
+    expect(t).toMatch(/^Total Items: 2\s+Total Qty: 8$/m);
   });
 
   it("14. long notes and modifiers wrap with an indent and lose nothing", () => {
@@ -197,14 +213,15 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     for (const width of FIXTURE_WIDTHS) {
       const doc = kotDoc(ticket([{ name: "Veg Pulao", qty: 1, modifiers: ["Add-ons: Extra raita on the side in a separate bowl"], notes }]), width, {});
       expectFits(doc, width);
-      const start = doc.findIndex((l) => (l.text ?? "").includes("Note:"));
-      const noteLines = doc.slice(start, doc.findIndex((l, i) => i > start && /^-+$/.test(l.text ?? "")));
-      expect(noteLines.map((l) => (l.text ?? "").trim()).join(" ")).toBe(`Note: ${notes}`);
+      const lines = doc.map((l) => l.text ?? "");
+      const start = lines.findIndex((l) => l.includes(">> ALLERGY"));
+      const noteLines = doc.slice(start, lines.findIndex((l, i) => i > start && /^-+$/.test(l)));
+      expect(noteLines.map((l) => (l.text ?? "").trim()).join(" ")).toBe(`>> ${notes.toUpperCase()}`);
       for (const l of noteLines) {
-        expect(l.text!.startsWith("  ")).toBe(true);
+        expect(l.text!.startsWith("   ")).toBe(true);
         expect(l.bold).toBe(true);
       }
-      expect(plain(doc).replace(/\s+/g, " ")).toContain("+ Add-ons: Extra raita on the side in a separate bowl");
+      expect(plain(doc).replace(/\s+/g, " ")).toContain(">> ADD-ONS: EXTRA RAITA ON THE SIDE IN A SEPARATE BOWL");
     }
   });
 
@@ -217,19 +234,19 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     expect([...b].every((x) => x < 0x80)).toBe(true);
     const t = plain(doc);
     expect(kotItemList(t)).toEqual(["1 ? ?"]);
-    expect(t).toContain("+ Spice: ?");
+    expect(t).toContain(">> SPICE: ?");
     const html = docToHtml(doc, { paperWidthMm: 58, chars: 32, title: "KOT" });
-    expect(html).toContain("&lt;no onion&gt; &amp; &quot;ghee&quot;");
-    expect(html).not.toContain("<no onion>");
+    expect(html).toContain("&lt;NO ONION&gt; &amp; &quot;GHEE&quot;");
+    expect(html).not.toContain("<NO ONION>");
   });
 
-  it("16. the quantity ends the item's first line at every width (never wrapped away); Large print doubles item lines on 80 mm only", () => {
+  it("16. the quantity starts the item's first line at every width (never wrapped away); Large print doubles item lines on 80 mm only", () => {
     for (const width of FIXTURE_WIDTHS) {
       for (const q of ["1", "12", "1.5", "100"]) {
         for (const doubleSize of [false, true]) {
           const doc = kotDoc(ticket([{ name: "Masala Dosa Extra Crisp Family Size", qty: q, modifiers: [], notes: null }]), width, { doubleSize });
           expectFits(doc, width);
-          const first = doc.find((l) => (l.text ?? "").endsWith(` x${q}`));
+          const first = doc.find((l) => (l.text ?? "").startsWith(`${q}x `));
           expect(first, `qty ${q} on ${width}`).toBeTruthy();
           expect(Boolean(first!.big)).toBe(doubleSize && itemsBigAt(width));
         }
@@ -237,19 +254,21 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     }
   });
 
-  it("17. title, KOT number, table / token, time and waiter are on the ticket; the station names the title", () => {
-    const doc = kotDoc(ticket([{ name: "Chai", qty: 1, modifiers: [], notes: null }]), 32, {});
+  it("17. banner (channel and table), token, KOT number, date and time, server and station are on the ticket", () => {
+    const doc = kotDoc(ticket([{ name: "Chai", qty: 1, modifiers: [], notes: null }], { date: "13/11/2026" }), 32, {});
     const t = plain(doc);
-    for (const s of ["KITCHEN ORDER", "KOT No: 245", "Table: 12  Token: T17", "Time: 07:42 PM", "Waiter: Raj"]) expect(t).toContain(s);
-    expect(plain(kotDoc(ticket([{ name: "Mojito", qty: 1, modifiers: [], notes: null }], { station: "BAR" }), 32, {}))).toContain("BAR ORDER");
-    // No table and no token: the channel.
+    for (const s of ["DINE-IN | TABLE 12", " TOKEN T17 ", "KOT #: 245", "Date: 13/11/2026 07:42 PM", "Server: Raj", "Station: KITCHEN"]) expect(t).toContain(s);
+    expect(plain(kotDoc(ticket([{ name: "Mojito", qty: 1, modifiers: [], notes: null }], { station: "Bar" }), 32, {}))).toContain("Station: BAR");
+    // No table and no token: the channel alone in the banner, no TOKEN box.
     const takeaway = plain(kotDoc(ticket([{ name: "Chai", qty: 1, modifiers: [], notes: null }], { table: null, channel: "TAKEAWAY", token: null }), 32, {}));
-    expect(takeaway).toMatch(/KOT No: 245\s+Takeaway/);
-    expect(takeaway).not.toContain("Token");
-    // A long waiter name: the first name, on the time line.
-    expect(plain(kotDoc(ticket([{ name: "Chai", qty: 1, modifiers: [], notes: null }], { waiter: "Prashanth Kumar Reddy" }), 42, {}))).toMatch(/Time: 07:42 PM\s+Waiter: Prashanth$/m);
-    // No waiter (guest QR): no "Waiter" label.
-    expect(plain(kotDoc(ticket([{ name: "Chai", qty: 1, modifiers: [], notes: null }], { waiter: null }), 42, {}))).not.toContain("Waiter");
+    expect(takeaway.split("\n")[0].trim()).toBe("TAKEAWAY");
+    expect(takeaway).not.toContain("TOKEN");
+    // A long waiter name: the first name.
+    expect(plain(kotDoc(ticket([{ name: "Chai", qty: 1, modifiers: [], notes: null }], { waiter: "Prashanth Kumar Reddy" }), 42, {}))).toMatch(/^Server: Prashanth$/m);
+    // No waiter (guest QR): no "Server" line. No date (older callers): the time alone, labelled Time.
+    const guest = plain(kotDoc(ticket([{ name: "Chai", qty: 1, modifiers: [], notes: null }], { waiter: null }), 42, {}));
+    expect(guest).not.toContain("Server");
+    expect(guest).toMatch(/^Time: 07:42 PM$/m);
   });
 
   it("5. an add-on round is marked and names the earlier tickets; a first round carries no marker", () => {
@@ -266,7 +285,7 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
     expect(again[0]).toMatchObject({ text: "*** REPRINT ***", bold: true });
     expect(plain(again)).toContain("Reprinted 13/11/26, 8:05 pm");
     expect(plain(again)).toContain("Time: 07:42 PM");
-    const body = (d: Doc) => plain(d).slice(plain(d).indexOf("KITCHEN ORDER"));
+    const body = (d: Doc) => plain(d).slice(plain(d).indexOf("DINE-IN"));
     expect(body(again)).toBe(body(first));
   });
 
@@ -276,13 +295,13 @@ describe("layout (§6, Owner format 2026-11-19)", () => {
       expectFits(doc, width);
       const t = plain(doc);
       expect(doc[0]).toMatchObject({ text: "*** VOID ***", bold: true });
-      for (const s of ["KITCHEN ORDER", "KOT No: 245", "Table: 12", "Sent: 07:42 PM", "Cancelled: 07:50 PM", "DO NOT PREPARE"]) expect(t).toContain(s);
+      for (const s of ["DINE-IN | TABLE 12", "KOT #: 245", "Sent: 07:42 PM", "Cancelled: 07:50 PM", "DO NOT PREPARE"]) expect(t).toContain(s);
       expect(kotVoidList(t)).toEqual(["5 Paneer Butter Masala", "3 Butter Naan"]);
     }
   });
 });
 
-describe("customer documents (Owner format 2026-11-19)", () => {
+describe("customer documents (Owner sample 2026-11-22)", () => {
   for (const w of FIXTURE_WIDTHS) {
     it(`receipt, reprint and bill at ${w} columns: every line fits; the totals and every order line are printed`, () => {
       for (const doc of [
@@ -294,8 +313,11 @@ describe("customer documents (Owner format 2026-11-19)", () => {
         const t = plain(doc);
         expect(t).toMatch(/^Date: 19\/11\/2026\s+Time: 08:40 PM$/m);
         expect(t).toMatch(/^Subtotal\s+\d+\.\d{2}$/m);
-        expect(t).toMatch(/^TOTAL\s+\d+\.\d{2}$/m);
+        // The total value is always printed: GRAND TOTAL (and, on a paid receipt, NET PAID).
+        expect(t).toMatch(/^GRAND TOTAL\s+\d+\.\d{2}$/m);
       }
+      expect(plain(receiptDoc(fixtureBill("RECEIPT"), w, { at: { date: "19/11/2026", time: "08:40 PM" } }))).toMatch(/^NET PAID\s+\d+\.\d{2}$/m);
+      expect(plain(receiptDoc(fixtureBill("BILL"), w, { at: { date: "19/11/2026", time: "08:40 PM" } }))).toContain("PROFORMA BILL");
       expectFits(paymentAckDoc(fixtureAck(), w, { timeLabel: FIXTURE_TIME }), w);
     });
   }
@@ -332,5 +354,13 @@ describe("darker kitchen tickets on ESC/POS printers", () => {
   it("the VOID slip is bold on every line too", () => {
     const doc = kotVoidDoc(ticket(groupKotLines([line("Paneer Butter Masala", 5, { modifiers: ["Less spicy"] })])), 48, { cancelledAt: "07:50 PM" });
     for (const l of doc.filter((x) => !x.raw)) expect(l.bold, `"${l.text}"`).toBe(true);
+  });
+
+  it("the banner and the TOKEN box are printed white on black (GS B) and reverse printing is off again before the cut", () => {
+    const b = bytes(kotDoc(ticket(groupKotLines([line("Chai", 1)])), 42, {}));
+    const on = b.indexOf(Buffer.from([0x1d, 0x42, 0x01]));
+    expect(on).toBeGreaterThan(0);
+    expect(b.indexOf(Buffer.from("DINE-IN | TABLE 12"))).toBeGreaterThan(on);
+    expect(b.lastIndexOf(Buffer.from([0x1d, 0x42, 0x00]))).toBeLessThan(b.indexOf(Buffer.from([0x1d, 0x56, 0x42, 0x00])));
   });
 });

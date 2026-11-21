@@ -89,7 +89,7 @@ describe("grouping is a print view (§3, §E)", () => {
     // Exactly the two grouped items ("5(X) Paneer ... 5(X)"), never the ungrouped 2 + 3 or 1 + 2.
     expect(kotItemList(raw)).toEqual(["5 Paneer Butter Masala", "3 Butter Naan"]);
     // A kitchen ticket shows quantities only: no price, rate or amount of the priced menu items.
-    expect(raw).not.toMatch(/Rs\.?\s*\d|₹|\d+\.\d{2}|TOTAL|Subtotal/i);
+    expect(raw).not.toMatch(/Rs\.?\s*\d|₹|\d+\.\d{2}|GRAND TOTAL|Subtotal/i); // "Total Items / Total Qty" are counts, not money
     // Nothing else changed: the rows, the bill (one line per order line) and the money.
     expect(await prisma.kotItem.count({ where: { kotId: kot.id } })).toBe(4);
     const bill = await getOrderBill(prisma, ctxAt(at), o.id);
@@ -115,10 +115,10 @@ describe("grouping is a print view (§3, §E)", () => {
     const raw = await firstPrint(kot.id);
     const t = flat(raw);
     expect(kotItemList(raw)).toEqual(expect.arrayContaining(["2 Biryani (Half)", "1 Biryani (Full)", "2 Masala Dosa", "1 Masala Dosa"]));
-    expect(t).toMatch(/Masala Dosa x2 \+ Extras: (Ghee|Extra hot) \+ Extras: (Ghee|Extra hot)/);
-    expect(t).toMatch(/Masala Dosa x1(?! \+)/); // the plain one: no add-ons under it
-    expect(t).toMatch(/Masala Chai x2 Note: less sugar/);
-    expect(t).toMatch(/Masala Chai x1 Note: no sugar/);
+    expect(t).toMatch(/2x Masala Dosa >> EXTRAS: (GHEE|EXTRA HOT) >> EXTRAS: (GHEE|EXTRA HOT)/);
+    expect(t).toMatch(/1x Masala Dosa(?! >>)/); // the plain one: no add-ons under it
+    expect(t).toMatch(/2x Masala Chai >> LESS SUGAR/);
+    expect(t).toMatch(/1x Masala Chai >> NO SUGAR/);
   });
 });
 
@@ -198,7 +198,7 @@ describe("cancellation, modification, reprint (§5: C)", () => {
     expect(voids).toHaveLength(1);
     const v = flat(voids[0].content);
     expect(v).toContain("*** VOID ***");
-    expect(v).toContain(`KOT No: ${kot.number}`);
+    expect(v).toContain(`KOT #: ${kot.number}`);
     expect(kotVoidList(voids[0].content)).toEqual(["3 Paneer Butter Masala"]);
     expect(v).toContain("DO NOT PREPARE");
     expect(await printKotVoids(ctx, o.id)).toBe(0);
@@ -317,7 +317,10 @@ describe("identifiers (17)", () => {
     const [kot] = await kotsOf(o.id);
     const token = (await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).token!;
     const t = flat(await firstPrint(kot.id));
-    expect(t).toContain(`KOT No: ${kot.number} Token: ${token} Takeaway`);
-    expect(t).toMatch(/Time: \d{2}:\d{2} [AP]M/);
+    // Owner sample 2026-11-22: the channel in the banner, the token in its box, then KOT #, date and time.
+    expect(t).toMatch(/^\s*TAKEAWAY /);
+    expect(t).toContain(/^\d+$/.test(token) ? `TOKEN #${token}` : `TOKEN ${token}`);
+    expect(t).toContain(`KOT #: ${kot.number}`);
+    expect(t).toMatch(/Date: \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} [AP]M/);
   });
 });

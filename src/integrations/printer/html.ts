@@ -10,9 +10,17 @@
  * The page is self-contained (no scripts, no external resources; a CSP forbids both) and is printed by the desktop
  * app in a sandboxed window with JavaScript disabled (desktop/main/hardware.ts).
  */
-import { ascii, type Doc } from "./escpos";
+import { ascii, type Doc, type DocLine } from "./escpos";
+import { qrSvgPath } from "@/lib/qrSvg";
 
 export const PAPER_WIDTHS_MM = [58, 80] as const;
+
+/**
+ * Lucida Console first (Owner, 2026-11-22: "bold and clearly visible"): installed on every Windows PC, heavier strokes
+ * than Courier New at ticket sizes, and the same 0.6 em character advance, so the column maths below and the measured
+ * TM-T88V placement are unchanged. Courier New remains the fallback elsewhere.
+ */
+export const THERMAL_FONT = `"Lucida Console","Courier New",Courier,monospace`;
 export type PaperWidthMm = (typeof PAPER_WIDTHS_MM)[number];
 
 /** Printable width of a thermal roll (mm). */
@@ -29,12 +37,12 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
  * ~7 pt is a thin-stroke face; on a thermal driver its anti-aliased grey edges are dithered and the ticket prints
  * faint. Receipts and bills do not set it: their pages are unchanged.
  */
-const DARK_CSS = `body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}`;
+const DARK_CSS = `body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}.i{-webkit-text-stroke:0}`;
 /**
  * `solid` (bills on a thermal driver): the same black, thickened strokes as the kitchen ticket but normal weight, so the
  * bold lines (name, bill number, TOTAL) still stand out.
  */
-const SOLID_CSS = `body{-webkit-text-stroke:0.2px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}`;
+const SOLID_CSS = `body{-webkit-text-stroke:0.2px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}.i{-webkit-text-stroke:0}`;
 
 /**
  * Safety gap (mm) on each side of a kitchen ticket's text block. On the Coders' Cafe TM-T88V (2026-11-18) a page laid
@@ -46,6 +54,17 @@ const SOLID_CSS = `body{-webkit-text-stroke:0.2px #000;print-color-adjust:exact;
 export const KITCHEN_INSET_MM = 2;
 /** The same safety gap for bills on a Windows-driver thermal printer (Owner, 2026-11-19: bills placed like the KOT). */
 export const THERMAL_INSET_MM = KITCHEN_INSET_MM;
+
+/** One document line: text (optionally white on black), or a QR code drawn as an SVG path. */
+function lineHtml(l: DocLine): string {
+  if (l.qr) {
+    const { size, d } = qrSvgPath(ascii(l.qr));
+    return `<div class="q"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg></div>`;
+  }
+  const cls = ["l", l.center && "c", l.bold && "b", l.big && "x"].filter(Boolean).join(" ");
+  const text = esc(ascii(l.text ?? "")) || "&nbsp;";
+  return `<div class="${cls}">${l.invert ? `<span class="i">${text}</span>` : text}</div>`;
+}
 
 export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number; title: string; dark?: boolean; solid?: boolean; insetMm?: number }): string {
   const paper: PaperWidthMm = opts.paperWidthMm === 58 ? 58 : 80;
@@ -61,18 +80,17 @@ export function docToHtml(doc: Doc, opts: { paperWidthMm: number; chars: number;
     : `body{width:${printable}mm}`;
   const lines = doc
     .filter((l) => !l.raw)
-    .map((l) => {
-      const cls = ["l", l.center && "c", l.bold && "b", l.big && "x"].filter(Boolean).join(" ");
-      return `<div class="${cls}">${esc(ascii(l.text ?? "")) || "&nbsp;"}</div>`;
-    })
+    .map(lineHtml)
     .join("");
   return (
     `<!doctype html><html><head><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">` +
     `<title>${esc(ascii(opts.title))}</title><style>` +
     `@page{margin:0}html,body{margin:0;padding:0;background:#fff;color:#000}` +
-    `body{font-family:"Courier New",Courier,monospace;font-size:${fontMm}mm;line-height:1.25}${bodyCss}` +
+    `body{font-family:${THERMAL_FONT};font-size:${fontMm}mm;line-height:1.25;print-color-adjust:exact;-webkit-print-color-adjust:exact}${bodyCss}` +
     `.l{white-space:pre-wrap;overflow-wrap:anywhere}.c{text-align:center}.b{font-weight:bold}.x{font-size:2em;line-height:1.15}` +
+    `.i{background:#000;color:#fff;padding:0.05em 0.3em;box-decoration-break:clone;-webkit-box-decoration-break:clone}` +
+    `.q svg{display:block;width:30mm;height:30mm;margin:1mm auto}` +
     `.end{height:5mm}${opts.dark ? DARK_CSS : opts.solid ? SOLID_CSS : ""}</style></head>` +
     (inset
       ? `<body data-paper="${paper}" data-chars="${chars}" data-block-mm="${blockMm}"><div class="t">${lines}</div><div class="end"></div></body></html>`

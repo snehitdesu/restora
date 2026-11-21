@@ -29,7 +29,7 @@ describe("ticket page for a Windows printer", () => {
     // word-wrapped at half the columns, never cut off. The page still wraps anything longer.
     for (const l of doc.filter((l) => !l.raw)) expect((l.text ?? "").length * (l.big ? 2 : 1)).toBeLessThanOrEqual(32);
     expect(html).toMatch(/\.l\{white-space:pre-wrap;overflow-wrap:anywhere\}/);
-    expect(plain(doc)).toContain("Note: allergy: peanuts");
+    expect(plain(doc)).toContain(">> ALLERGY: PEANUTS"); // Owner sample 2026-11-22: notes as ">> NOTE"
   });
 
   it("escapes item names and notes; carries the same text as the ESC/POS ticket", () => {
@@ -40,7 +40,7 @@ describe("ticket page for a Windows printer", () => {
     expect(html).toContain("&lt;extra");
     expect(html).toContain("crisp&gt;");
     expect(html).toContain("&amp;");
-    expect(html).toContain("allergy: peanuts");
+    expect(html).toContain("ALLERGY: PEANUTS");
     expect(html).toContain("<title>KOT &lt;7&gt;</title>");
     for (const line of plain(doc).split("\n").filter((l) => l.trim() && !/[&<>"']/.test(l))) expect(html).toContain(line.trim());
   });
@@ -70,7 +70,7 @@ describe("ticket page for a Windows printer", () => {
     for (const l of doc.filter((l) => !l.raw && !l.big)) expect((l.text ?? "").length).toBeLessThanOrEqual(32);
     const html = docToHtml([...doc, { raw: [0x1b, 0x70, 0, 25, 250] }], { paperWidthMm: 58, chars: 32, title: "Receipt" });
     expect(html).toContain("TOTAL");
-    expect(html).toContain("Paid Cash");
+    expect(html).toContain("Mode: Cash"); // Owner sample 2026-11-22: the payment box
     expect(html).not.toContain("\u001b");
   });
 });
@@ -81,7 +81,8 @@ describe("ticket page for a Windows printer", () => {
  * pure black; receipts and bills keep their page exactly.
  */
 describe("dark kitchen-ticket page", () => {
-  const darkCss = "body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}";
+  // .i: the white-on-black banner / TOKEN box keeps its letters unstroked (a black stroke would eat white glyphs).
+  const darkCss = "body{font-weight:bold;-webkit-text-stroke:0.25px #000;print-color-adjust:exact;-webkit-print-color-adjust:exact}.i{-webkit-text-stroke:0}";
 
   it("a KOT page with dark set carries the dark style and keeps the width maths (font size unchanged)", () => {
     const plainPage = docToHtml(kot(48), { paperWidthMm: 80, chars: 48, title: "kot" });

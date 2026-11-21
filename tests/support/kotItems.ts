@@ -1,24 +1,25 @@
 /**
- * Kitchen-ticket items as printed (src/integrations/printer/escpos.ts kotDoc, Owner format 2026-11-19): the name,
- * with the quantity ending the item's first line, the rest of a long name on the lines under it:
- *   "Paneer Butter Masala                  x5"
- *   "Hyderabadi Dum Biryani Special       x12"
- *   "Family Pack"
- * A VOID slip prefixes the first line with "VOID " and indents the rest of the name under the name. Add-on
- * ("  + ...") and note ("  Note: ...") lines, rules and blank lines end the item.
+ * Kitchen-ticket items as printed (src/integrations/printer/escpos.ts kotDoc, Owner sample 2026-11-22): the quantity
+ * then "x", then the name; the rest of a long name continues under the name, indented past the quantity:
+ *   "5x Paneer Butter Masala"
+ *   "12x Hyderabadi Dum Biryani Special"
+ *   "    Family Pack"
+ * A VOID slip prefixes the first line with "VOID ". Add-on and note lines ("   >> ..."), the order note ("Note: ..."),
+ * rules, blank lines and the "Total Items" footer end the item.
  */
 export type PrintedKotItem = { qty: string; name: string; void: boolean; lines: string[] };
 
-const ITEM = /^(VOID )?(.*?)\s*\bx(\d+(?:\.\d+)?)$/;
-const ENDS_ITEM = (l: string) => !l.trim() || /^-+$/.test(l.trim()) || /^\s*\+ /.test(l) || /^\s*Note:/i.test(l) || /^DO NOT PREPARE$/.test(l.trim());
+const ITEM = /^(VOID )?(\d+(?:\.\d+)?)x (.*)$/;
+const ENDS_ITEM = (l: string) =>
+  !l.trim() || /^-+$/.test(l.trim()) || /^\s*>> /.test(l) || /^\s*Note:/i.test(l) || /^DO NOT PREPARE$/.test(l.trim()) || /^Total Items:/.test(l.trim());
 
 export function kotItems(text: string): PrintedKotItem[] {
   const lines = text.split("\n");
   const out: PrintedKotItem[] = [];
   for (let i = 0; i < lines.length; i++) {
     const m = ITEM.exec(lines[i].trimEnd());
-    if (!m || /^(KOT No|Time|Sent|Cancelled|Bill No|Date):/.test(lines[i])) continue;
-    const parts = [(m[2] ?? "").trim()].filter(Boolean);
+    if (!m) continue;
+    const parts = [(m[3] ?? "").trim()].filter(Boolean);
     const own = [lines[i]];
     let j = i + 1;
     while (j < lines.length && !ENDS_ITEM(lines[j]) && !ITEM.test(lines[j].trimEnd())) {
@@ -26,7 +27,7 @@ export function kotItems(text: string): PrintedKotItem[] {
       own.push(lines[j]);
       j++;
     }
-    out.push({ qty: m[3], name: parts.join(" "), void: Boolean(m[1]), lines: own });
+    out.push({ qty: m[2], name: parts.join(" "), void: Boolean(m[1]), lines: own });
     i = j - 1;
   }
   return out;

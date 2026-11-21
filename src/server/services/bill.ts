@@ -28,7 +28,10 @@ export type Bill = {
   orderId: string;
   /** The customer token as issued (domain/token.ts), or null before the order is confirmed / for older orders. */
   token?: string | null;
-  restaurant: { name: string; outletName: string; address: string | null; phone: string | null; timezone: string; currency: string };
+  /** fssaiNo / upiVpa: the outlet's FSSAI licence and UPI id (Owner 2026-11-22), printed when set. */
+  restaurant: { name: string; outletName: string; address: string | null; phone: string | null; timezone: string; currency: string; fssaiNo?: string | null; upiVpa?: string | null };
+  /** Who entered the order (first name), for the "Server:" line of a staff print; absent on the guest's own bill. */
+  server?: string | null;
   table: string | null;
   channel: string;
   source: string;
@@ -44,7 +47,7 @@ export type Bill = {
   tax: string;
   total: string;
   /** `share`: "Share 2 of 4" for an equal-share payment (split bill). */
-  payments: Array<{ method: string; status: string; amount: string; at: string; share?: string | null }>;
+  payments: Array<{ method: string; status: string; amount: string; at: string; share?: string | null; /** Provider / UPI transaction reference. */ ref?: string | null }>;
   refunds: Array<{ amount: string; at: string }>;
   paid: string;
   refunded: string;
@@ -86,11 +89,11 @@ export type BillOrder = {
   total: Decimalish;
   table: { code: string } | null;
   items: Array<{ name: string; qty: Decimalish; unitPrice: Decimalish; discount: Decimalish; taxPct: Decimalish; lineTotal: Decimalish; notes: string | null; modifiers: Array<{ name: string; priceDelta: Decimalish }> }>;
-  payments: Array<{ method: string; status: string; amount: Decimalish; createdAt: Date; verifiedAt: Date | null; shareIndex?: number | null; shareCount?: number | null; tendered?: Decimalish | null; refunds: Array<{ amount: Decimalish; createdAt: Date }> }>;
+  payments: Array<{ method: string; status: string; amount: Decimalish; createdAt: Date; verifiedAt: Date | null; shareIndex?: number | null; shareCount?: number | null; tendered?: Decimalish | null; providerRef?: string | null; refunds: Array<{ amount: Decimalish; createdAt: Date }> }>;
   kots: Array<{ status: string }>;
 };
 
-export type BillVenue = { organization: { name: string; legalName: string | null }; outlet: { name: string; address: string | null; phone: string | null; timezone: string; currency: string } };
+export type BillVenue = { organization: { name: string; legalName: string | null }; outlet: { name: string; address: string | null; phone: string | null; timezone: string; currency: string; fssaiNo?: string | null; upiVpa?: string | null } };
 
 const m2 = (v: Decimalish) => money(v).toFixed(2);
 
@@ -153,6 +156,8 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
       phone: venue.outlet.phone,
       timezone: venue.outlet.timezone,
       currency: venue.outlet.currency,
+      fssaiNo: venue.outlet.fssaiNo ?? null,
+      upiVpa: venue.outlet.upiVpa ?? null,
     },
     table: order.table?.code ?? null,
     channel: order.channel,
@@ -177,7 +182,7 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
     taxes: taxBreakdown(order),
     tax: m2(order.tax),
     total: m2(order.total),
-    payments: settled.map((p) => ({ method: p.method, status: p.status, amount: m2(p.amount), at: (p.verifiedAt ?? p.createdAt).toISOString(), share: shareLabel(p) })),
+    payments: settled.map((p) => ({ method: p.method, status: p.status, amount: m2(p.amount), at: (p.verifiedAt ?? p.createdAt).toISOString(), share: shareLabel(p), ref: p.providerRef ?? null })),
     refunds: refunds.map((r) => ({ amount: m2(r.amount), at: r.createdAt.toISOString() })).sort((a, b) => a.at.localeCompare(b.at)),
     paid: m2(paid),
     refunded: m2(refunded),
@@ -207,7 +212,7 @@ export const billOrderInclude = {
 export async function loadBillVenue(db: PrismaClient, organizationId: string, outletId: string): Promise<BillVenue> {
   const [organization, outlet] = await Promise.all([
     db.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { name: true, legalName: true } }),
-    db.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { name: true, address: true, phone: true, timezone: true, currency: true } }),
+    db.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { name: true, address: true, phone: true, timezone: true, currency: true, fssaiNo: true, upiVpa: true } }),
   ]);
   return { organization, outlet };
 }
@@ -218,7 +223,11 @@ export async function getOrderBill(db: PrismaClient, ctx: AccessContext, orderId
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
   assertOutletAccess(ctx, order.outletId);
   assertCan(ctx, "order.view", order.outletId);
-  return buildBill(order, await loadBillVenue(db, order.organizationId, order.outletId), await getOrderInvoices(db, order.id));
+  const bill = buildBill(order, await loadBillVenue(db, order.organizationId, order.outletId), await getOrderInvoices(db, order.id));
+  // "Server: Rahul" on staff prints (Owner sample, 2026-11-22): whoever entered the order, first name, same organization.
+  const server = order.createdById ? (await db.user.findFirst({ where: { id: order.createdById, organizationId: ctx.organizationId }, select: { name: true } }))?.name : null;
+  // Attached only when known, so a guest's own order reads the same to staff as to the guest.
+  return server ? { ...bill, server: server.trim().split(/\s+/)[0].slice(0, 16) } : bill;
 }
 
 /**

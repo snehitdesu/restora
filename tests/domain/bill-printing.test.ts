@@ -169,7 +169,7 @@ describe("printing and reprinting", () => {
     const receipts = () => prisma.printJob.findMany({ where: { organizationId: orgId, sourceId: o.id, kind: "RECEIPT" } });
     const [auto] = await receipts();
     expect(await receipts()).toHaveLength(1);
-    expect(auto.content).toMatch(/^TOTAL\s+105\.00$/m);
+    expect(auto.content).toMatch(/^GRAND TOTAL\s+105\.00$/m);
     // The cashier also presses Send to printer: told it was already sent, no second bill.
     expect(await printReceipt(ctx, o.id)).toMatchObject({ id: auto.id, duplicate: true });
     expect(await receipts()).toHaveLength(1);
@@ -192,9 +192,9 @@ describe("printing and reprinting", () => {
     for (const width of [32, 42, 48]) {
       const text = plain(receiptDoc(bill, width, { at: { date: "19/11/2026", time: "08:40 PM" } }));
       for (const line of text.split("\n")) expect(line.length, `"${line}" on ${width} columns`).toBeLessThanOrEqual(width);
-      expect(text).toMatch(new RegExp(`^TOTAL\\s+${bill.total}$`, "m"));
-      expect(text).toMatch(new RegExp(`^Discount\\s+-${bill.discount}$`, "m"));
-      expect(text).toContain(`Paid Cash`);
+      expect(text).toMatch(new RegExp(`^GRAND TOTAL\\s+${bill.total}$`, "m"));
+      expect(text).toMatch(new RegExp(`^Discount( \\(\\d+(\\.\\d)?%\\))?\\s+-${bill.discount}$`, "m"));
+      expect(text).toContain(`Mode: Cash`);
       expect(text).toContain(bill.invoice!.number);
       expect(text).not.toMatch(/Balance due/);
     }
@@ -227,7 +227,7 @@ describe("printed receipt: tax lines", () => {
     const text = plain(receiptDoc(bill, 32, { at: { date: "19/11/2026", time: "08:40 PM" } }));
     expect(taxLines(text)).toEqual(["Tax (5%) 5.00"]);
     expect(text).not.toMatch(/GST/);
-    expect(text).toMatch(/^TOTAL\s+105\.00$/m);
+    expect(text).toMatch(/^GRAND TOTAL\s+105\.00$/m);
   });
 
   it("an unpaid bill (no invoice yet) prints the tax per rate without a GST split", async () => {

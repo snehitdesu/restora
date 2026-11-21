@@ -11,7 +11,8 @@ import { kotDoc, kotVoidDoc, paymentAckDoc, plain, receiptDoc, testDoc, type Doc
 import { docToHtml, KITCHEN_INSET_MM, PRINTABLE_MM } from "@/integrations/printer/html";
 import { CHARS_RANGE, kotColumns, paperForChars, printerProfile, widthProblem } from "@/integrations/printer/profile";
 import { groupKotLines } from "@/domain/kotPrint";
-import { fixtureAck, fixtureBill, FIXTURE_TIME } from "../support/printFixtures";
+import { fixtureAck, fixtureBill, FIXTURE_TIME } from "../support/printFixtures";
+
 import { kotItemList } from "../support/kotItems";
 
 /** The profiles RESTORA supports: 58 mm Font A, 80 mm at 42 and 48 characters. */
@@ -86,16 +87,18 @@ describe("kitchen ticket double size is per printer (§8.1)", () => {
     const big = kotDoc(ticket(), 42, { doubleSize: true });
     const normal = kotDoc(ticket(), 42, {});
     expect(kotDoc(ticket(), 42, { doubleSize: false })).toEqual(normal);
-    expect(big.some((l) => l.big)).toBe(true);
-    expect(normal.some((l) => l.big)).toBe(false);
-    const item = normal.find((l) => / x12$/.test(l.text ?? ""))!;
+    // Item lines: large only with Large print (the TOKEN box is always large, as in the Owner's sample).
+    const itemLine = (l: Doc[number]) => /^\d+(\.\d+)?x /.test(l.text ?? "");
+    expect(big.some((l) => itemLine(l) && l.big)).toBe(true);
+    expect(normal.some((l) => itemLine(l) && l.big)).toBe(false);
+    const item = normal.find((l) => (l.text ?? "").startsWith("12x "))!;
     expect(item).toMatchObject({ bold: true });
     // Full width: the first item line carries more of the name than a 21-column double-size line can.
     expect(item.text!.length).toBeGreaterThan(21);
     const flat = (d: Doc) => plain(d).replace(/\s+/g, " ");
-    // The quantity ends each item's first line; the name reads whole across its lines.
+    // The quantity starts each item's first line; the name reads whole across its lines.
     for (const d of [normal, big]) expect(kotItemList(plain(d))).toEqual(["12 Hyderabadi Dum Biryani Special Family Pack With Extra Raita", "2.5 Butter Naan"]);
-    for (const s of ["Token: T117", "Table: Terrace 12", "KOT No: 1245", "ADD-ON (round 2) - earlier KOT 1201, 1222"]) {
+    for (const s of ["TOKEN T117", "TABLE TERRACE 12", "KOT #: 1245", "ADD-ON (round 2) - earlier KOT 1201, 1222"]) {
       expect(flat(normal)).toContain(s);
       expect(flat(big)).toContain(s);
     }
@@ -103,7 +106,7 @@ describe("kitchen ticket double size is per printer (§8.1)", () => {
 
   it("the VOID slip follows the same setting and still says DO NOT PREPARE", () => {
     const v = kotVoidDoc(ticket(), 42, { cancelledAt: "7:50 pm", doubleSize: false });
-    expect(v.some((l) => l.big)).toBe(false);
+    expect(v.some((l) => /^VOID \d/.test(l.text ?? "") && l.big)).toBe(false);
     expect(plain(v)).toContain("*** VOID ***");
     expect(plain(v)).toContain("DO NOT PREPARE");
   });
@@ -131,8 +134,8 @@ describe("the Windows page is sized from the profile (§8.2)", () => {
     // Laid out per printer: with Large print on, 58 mm item lines stay normal size over 32 columns, 80 mm ones are
     // double size over 24.
     expect(plain(narrow)).not.toBe(plain(wide));
-    expect(narrow.some((l) => / x\d+(\.\d+)?$/.test(l.text ?? "") && l.big)).toBe(false);
-    expect(wide.some((l) => / x\d+(\.\d+)?$/.test(l.text ?? "") && l.big)).toBe(true);
+    expect(narrow.some((l) => /^\d+(\.\d+)?x /.test(l.text ?? "") && l.big)).toBe(false);
+    expect(wide.some((l) => /^\d+(\.\d+)?x /.test(l.text ?? "") && l.big)).toBe(true);
     for (const d of [narrow, wide]) expect(kotItemList(plain(d))[0]).toBe("12 Hyderabadi Dum Biryani Special Family Pack With Extra Raita");
   });
 });
