@@ -369,7 +369,7 @@ export function IntegrationsScreen() {
 // Printers & cash drawer
 // ============================================================
 
-type Printer = { id: string; name: string; role: string; station: string | null; transport: string; host: string | null; port: number; windowsPrinterName: string | null; width: number; paperWidthMm: number; kotDoubleSize?: boolean; cashDrawer: boolean; autoPrint: boolean; autoReceipt: boolean; active: boolean; lastStatus: string; lastError: string | null; lastSeenAt: string | null; mode: string };
+type Printer = { id: string; name: string; role: string; station: string | null; transport: string; host: string | null; port: number; windowsPrinterName: string | null; width: number; paperWidthMm: number; kotDoubleSize?: boolean; cashDrawer: boolean; autoPrint: boolean; autoReceipt: boolean; autoBill?: boolean; active: boolean; lastStatus: string; lastError: string | null; lastSeenAt: string | null; mode: string };
 type PrintJobRow = { id: string; kind: string; status: string; attempts: number; lastError: string | null; printerId: string; sourceType: string | null; sourceId: string | null; reason: string | null; createdAt: string; printedAt: string | null; claimedAt: string | null; nextAttemptAt: string | null };
 
 /** Characters per line for a roll (Font A): what a new printer starts with when the paper width is chosen. */
@@ -407,6 +407,7 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   const [cashDrawer, setCashDrawer] = useState(initial?.cashDrawer ?? false);
   const [autoPrint, setAutoPrint] = useState(initial?.autoPrint ?? true);
   const [autoReceipt, setAutoReceipt] = useState(initial?.autoReceipt ?? true);
+  const [autoBill, setAutoBill] = useState(initial?.autoBill ?? true);
   const [kotDoubleSize, setKotDoubleSize] = useState(initial?.kotDoubleSize ?? false);
   const [active, setActive] = useState(initial?.active ?? true);
   const windows = transport === "WINDOWS";
@@ -417,7 +418,7 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   const body = {
     name: name.trim(), role, station: kitchen ? opt(station) ?? null : null, transport, host: transport === "NETWORK_ESCPOS" ? opt(host) ?? null : null, port: Number(port),
     windowsPrinterName: windows ? opt(windowsPrinterName) ?? null : null, paperWidthMm: Number(paper), width: Number(width),
-    cashDrawer: windows ? false : cashDrawer, autoPrint, autoReceipt, kotDoubleSize, active,
+    cashDrawer: windows ? false : cashDrawer, autoPrint, autoReceipt, autoBill, kotDoubleSize, active,
   };
   return (
     <FormDialog open={open} onClose={onClose} title={initial ? `Edit ${initial.name}` : "Add printer"} size="lg" submitLabel="Save"
@@ -454,6 +455,7 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
         {!windows && <Checkbox label="Cash drawer connected" checked={cashDrawer} onChange={setCashDrawer} />}
         {kitchen && <Checkbox label="Print new tickets automatically" checked={autoPrint} onChange={setAutoPrint} />}
         {kitchen && <Checkbox label="Large print on kitchen tickets (double size)" checked={kotDoubleSize} onChange={setKotDoubleSize} />}
+        {receipts && <Checkbox label="Print the bill when the order is sent to the kitchen" checked={autoBill} onChange={setAutoBill} />}
         {receipts && <Checkbox label="Print the receipt automatically when the bill is paid" checked={autoReceipt} onChange={setAutoReceipt} />}
         <Checkbox label="Active" checked={active} onChange={setActive} />
       </div>
@@ -541,7 +543,7 @@ export function PrintersScreen() {
       <DataTable label="Printers" rows={printers.data ?? []} rowKey={(p) => p.id} loading={printers.loading} error={printers.error} onRetry={printers.reload} empty="No printers set up — receipts can still be printed from the browser"
         columns={[
           { key: "n", header: "Name", cell: (p) => <span><span className="font-medium">{p.name}</span>{!p.active && <Badge className="ml-2">Inactive</Badge>}</span> },
-          { key: "r", header: "Prints", cell: (p) => <span>{printsLabel(p)}{p.autoReceipt && (p.role === "RECEIPT" || p.role === "BOTH") && <span className="block text-xs text-ink-600">Receipt prints when paid</span>}</span> },
+          { key: "r", header: "Prints", cell: (p) => <span>{printsLabel(p)}{p.autoBill && (p.role === "RECEIPT" || p.role === "BOTH") && <span className="block text-xs text-ink-600">Bill prints with the KOT</span>}{p.autoReceipt && (p.role === "RECEIPT" || p.role === "BOTH") && <span className="block text-xs text-ink-600">Receipt prints when paid</span>}</span> },
           { key: "t", header: "Connection", cell: (p) => <span>{connectionLabel(p)} <ModeBadge mode={p.mode} /></span> },
           { key: "d", header: "Drawer", cell: (p) => (p.cashDrawer ? "Yes" : "—") },
           {

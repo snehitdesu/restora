@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * After "Paid in full" (Owner, 2026-11-19): the bill prints by itself on an automatic bill printer and the dialog says
- * what really happened to THAT print job; without one, a single "Print bill" opens the print dialog and returns to the
- * POS. The dialog never claims paper came out.
+ * what really happened to THAT print job; a bill printer without automatic printing prints on one tap, silently
+ * (2026-11-22); with no bill printer at all, a single "Print bill" opens the browser dialog and returns to the POS. The dialog never claims paper came out.
  */
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,8 +59,17 @@ describe("BillPrintStatus", () => {
     expect(calls.filter((c) => c.url === "/api/print/jobs/j1/retry" && c.method === "POST")).toHaveLength(1);
   });
 
-  it("no automatic bill printer: one 'Print bill' that opens the print dialog and comes back to the POS", async () => {
-    respond = () => [{ ...EPSON, autoReceipt: false }];
+  it("a bill printer without automatic printing: 'Print bill' prints silently on it, no browser dialog (Owner 2026-11-22)", async () => {
+    respond = (url) => (url.startsWith("/api/print/orders/") ? { status: "QUEUED", duplicate: false, lastError: null } : [{ ...EPSON, autoReceipt: false }]);
+    render(<BillPrintStatus orderId="o1" outletId="out1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Print bill" }));
+    expect(await screen.findByText("Sent to the printer.")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url === "/api/print/orders/o1/receipt" && c.method === "POST")).toHaveLength(1);
+    expect(screen.queryByRole("link", { name: "Print bill" })).not.toBeInTheDocument();
+  });
+
+  it("no bill printer at all: one 'Print bill' that opens the print dialog and comes back to the POS", async () => {
+    respond = () => [{ ...EPSON, role: "KOT", autoReceipt: false }];
     render(<BillPrintStatus orderId="o1" outletId="out1" />);
     expect(await screen.findByRole("link", { name: "Print bill" })).toHaveAttribute("href", "/pos/bill/o1?print=1&back=pos");
     expect(screen.getByText(/Settings → Printers/)).toBeInTheDocument();

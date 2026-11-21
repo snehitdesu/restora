@@ -5,7 +5,7 @@ import { ForbiddenError, NotFoundError } from "@/server/db/scope";
 import { ForbiddenPage } from "@/components/ui/States";
 import { BillView } from "@/features/billing/BillView";
 import { PrintButton } from "@/features/billing/PrintButton";
-import { PrinterActions } from "@/features/billing/PrinterActions";
+import { PrintBillNow } from "@/features/billing/PrintBillNow";
 import { ThermalBill } from "@/features/billing/ThermalBill";
 import { AutoPrint } from "@/features/billing/AutoPrint";
 import { thermalBillDoc } from "@/server/services/printing";
@@ -21,7 +21,7 @@ export const metadata = { title: "Bill — RESTORA" };
  *
  * What prints is the bill in the bill printer's own format (ThermalBill: the same lines, columns and placement as the
  * automatic print); the detailed bill below it is for the screen only. `?print=1` opens the print dialog at once
- * (the POS payment dialog's one-click "Print bill"); `&back=pos` returns to the POS when the dialog closes.
+ * where the outlet has no receipt printer; with one, every print goes to it silently (PrintBillNow, Owner 2026-11-22).
  */
 export default async function PosBillPage({ params, searchParams }: { params: Promise<{ orderId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { orderId } = await params;
@@ -45,15 +45,20 @@ export default async function PosBillPage({ params, searchParams }: { params: Pr
   const label = bill.kind === "RECEIPT" ? "Printed receipt" : "Printed bill";
   return (
     <main className="min-h-screen bg-ink-100 py-6 print:bg-white print:py-0">
-      {autoPrint && <AutoPrint back={back} />}
+      {/* ?print=1 opens the browser dialog only where there is no receipt printer; with one, printing is silent. */}
+      {autoPrint && !hasPrinter && <AutoPrint back={back} />}
       <div className="mx-auto mb-4 flex max-w-md items-center justify-between gap-2 px-4 print:hidden">
         <a href="/pos" className="text-sm font-medium text-brand-700 hover:underline">← Back to POS</a>
         <div className="flex items-start gap-2">
           {emailConnected && <EmailBillButton orderId={orderId} guestEmail={guestEmail ? maskEmail(guestEmail) : null} />}
-          {hasPrinter && <PrinterActions orderId={orderId} />}
-          <PrintButton label={bill.kind === "RECEIPT" ? "Print receipt" : "Print bill"} />
+          {hasPrinter ? (
+            <PrintBillNow orderId={orderId} label={bill.kind === "RECEIPT" ? "Print receipt" : "Print bill"} />
+          ) : (
+            <PrintButton label={bill.kind === "RECEIPT" ? "Print receipt" : "Print bill"} />
+          )}
         </div>
       </div>
+      {hasPrinter && <p className="mx-auto -mt-2 mb-3 max-w-md px-4 text-right text-xs text-ink-500 print:hidden">Prints on the receipt printer without a dialog. <PrintButton label="Print from this browser / save PDF" variant="link" /></p>}
       {/* The paper copy: exactly what the bill printer prints. */}
       <ThermalBill lines={thermal.lines} chars={thermal.chars} paperWidthMm={thermal.paperWidthMm} label={label} />
       {/* Full details for the screen (payments, fulfilment, invoice data); not printed. */}

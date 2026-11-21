@@ -28,7 +28,7 @@ import { SignInTimingCard } from "@/features/backoffice/signInTiming";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
-type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; kdsEnabled?: boolean; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null };
+type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; kdsEnabled?: boolean; upiVpa?: string | null; fssaiNo?: string | null; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null };
 type Department = { id: string; outletId: string; name: string; kind: string; active: boolean };
 
 // ============================================================
@@ -130,20 +130,21 @@ export function outletUpdateBody(d: OutletDraft, outlet: Outlet | undefined, may
   const ordinary = { name: d.name.trim(), address: opt(d.address), phone: opt(d.phone), openTime: opt(d.openTime), closeTime: opt(d.closeTime), tokenPrefix: (d.tokenPrefix ?? "").trim().toUpperCase() };
   // The business-day start moves day boundaries (tokens, day close, reports): structural, like the timezone. Compared
   // with the change already scheduled, if any, so re-saving the dialog never re-schedules it.
-  const structural = { code: d.code.trim(), timezone: d.timezone, gstin: opt(d.gstin), businessDayStartsAt: opt(d.businessDayStartsAt ?? "") };
+  // UPI id and FSSAI: an empty box clears them (sent as ""), like the token prefix.
+  const structural = { code: d.code.trim(), timezone: d.timezone, gstin: opt(d.gstin), businessDayStartsAt: opt(d.businessDayStartsAt ?? ""), upiVpa: (d.upiVpa ?? "").trim(), fssaiNo: (d.fssaiNo ?? "").trim() };
   const dayStart = outlet ? (outlet.businessDayChange?.startsAt ?? outlet.businessDayStartsAt ?? "00:00") : "00:00";
-  const before: Record<string, unknown> = outlet ? { name: outlet.name, address: outlet.address ?? undefined, phone: outlet.phone ?? undefined, openTime: outlet.openTime ?? undefined, closeTime: outlet.closeTime ?? undefined, tokenPrefix: outlet.tokenPrefix ?? "", businessDayStartsAt: dayStart, code: outlet.code, timezone: outlet.timezone, gstin: outlet.gstin ?? undefined } : {};
+  const before: Record<string, unknown> = outlet ? { name: outlet.name, address: outlet.address ?? undefined, phone: outlet.phone ?? undefined, openTime: outlet.openTime ?? undefined, closeTime: outlet.closeTime ?? undefined, tokenPrefix: outlet.tokenPrefix ?? "", businessDayStartsAt: dayStart, code: outlet.code, timezone: outlet.timezone, gstin: outlet.gstin ?? undefined, upiVpa: outlet.upiVpa ?? "", fssaiNo: outlet.fssaiNo ?? "" } : {};
   const body: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(ordinary)) if ((!outlet && v !== "") || (outlet && v !== before[k])) body[k] = v;
-  if (mayStructure || !outlet) for (const [k, v] of Object.entries(structural)) if ((!outlet && v !== undefined) || (outlet && v !== before[k])) body[k] = v;
+  if (mayStructure || !outlet) for (const [k, v] of Object.entries(structural)) if ((!outlet && v !== undefined && v !== "") || (outlet && v !== before[k])) body[k] = v;
   return body;
 }
-type OutletDraft = { code: string; name: string; address: string; phone: string; gstin: string; timezone: string; openTime: string; closeTime: string; tokenPrefix?: string; businessDayStartsAt?: string };
+type OutletDraft = { code: string; name: string; address: string; phone: string; gstin: string; timezone: string; openTime: string; closeTime: string; tokenPrefix?: string; businessDayStartsAt?: string; upiVpa?: string; fssaiNo?: string };
 
 function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: () => void; onDone: () => void }) {
   const { can } = useShell();
   const structure = can("outlet.structure");
-  const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "", tokenPrefix: outlet?.tokenPrefix ?? "", businessDayStartsAt: outlet?.businessDayChange?.startsAt ?? outlet?.businessDayStartsAt ?? "00:00" });
+  const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "", tokenPrefix: outlet?.tokenPrefix ?? "", businessDayStartsAt: outlet?.businessDayChange?.startsAt ?? outlet?.businessDayStartsAt ?? "00:00", upiVpa: outlet?.upiVpa ?? "", fssaiNo: outlet?.fssaiNo ?? "" });
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: e.target.value });
   // Kitchen display (services/kitchenDisplay.ts): sent only when changed, like the other fields.
   const [kds, setKds] = useState(outlet?.kdsEnabled ?? true);
@@ -179,6 +180,15 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
           ].filter(Boolean).join(" ")}
         >
           <Input type="time" value={d.businessDayStartsAt} onChange={set("businessDayStartsAt")} required disabled={!structure} />
+        </Field>
+      </fieldset>
+      <fieldset className="mt-1 grid gap-3 sm:grid-cols-2">
+        <legend className="mb-1 text-sm font-semibold text-ink-900">On the bill</legend>
+        <Field label="UPI ID for Scan to pay" name="upiVpa" hint={structure ? "e.g. cafe@okaxis. Prints a UPI QR with the amount on the bill. Payments by QR are still recorded by the cashier." : "Changed only by the Owner or an Admin: guests pay into it"}>
+          <Input value={d.upiVpa} onChange={set("upiVpa")} maxLength={100} disabled={!structure} autoComplete="off" />
+        </Field>
+        <Field label="FSSAI licence number" name="fssaiNo" hint={structure ? "14 digits, printed on every bill" : "Changed only by the Owner or an Admin"}>
+          <Input value={d.fssaiNo} onChange={set("fssaiNo")} maxLength={14} inputMode="numeric" pattern="[0-9]{14}" disabled={!structure} />
         </Field>
       </fieldset>
       <fieldset className="mt-1">

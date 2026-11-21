@@ -97,6 +97,10 @@ model Outlet {
   // Kitchen display screen in use (services/kitchenDisplay.ts). false = printed kitchen tickets only: tickets are
   // still created and printed, and are closed (SERVED) by the system when the order is paid.
   kdsEnabled     Boolean      @default(true)
+  // Printed on bills when set (Owner request 2026-11-22): the outlet's UPI id for the "Scan to pay" QR on a proforma
+  // bill (payee VPA, e.g. cafe@okaxis) and its FSSAI licence number (14 digits).
+  upiVpa         String?
+  fssaiNo        String?
   active         Boolean      @default(true)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -2689,6 +2693,9 @@ model Printer {
   /// RECEIPT / BOTH printers: print the receipt automatically once the order is fully paid (opt-in; `autoPrint`
   /// is the kitchen-ticket switch and was always on for receipt printers, where it did nothing).
   autoReceipt    Boolean   @default(false)
+  // Print the (proforma) bill with the kitchen ticket when the order is sent to the kitchen ("KOT & Print";
+  // printing.autoPrintBillOnSend). Owner request 2026-11-22.
+  autoBill       Boolean   @default(false)
 
   jobs PrintJob[]
 

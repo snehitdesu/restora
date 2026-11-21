@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { PrintBillNow } from "@/features/billing/PrintBillNow";
 import type { CartAction, CartState } from "@/features/pos/cart";
 import { POS_ORDER_TYPES } from "@/features/pos/cart";
 import { estimateTotals } from "@/features/pos/estimate";
@@ -111,7 +112,11 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
             {running.source === "QR" && <Badge tone={running.status === "OPEN" ? "warn" : "neutral"}>{running.status === "OPEN" ? "QR · awaiting acceptance" : "QR"}</Badge>}
             {running.sync?.state === "QUEUED" && <Badge tone="warn">Waiting for cloud</Badge>}
             {running.sync?.state === "CONFLICT" && <Badge tone="bad">Cloud conflict</Badge>}
-            <a href={`/pos/bill/${running.id}`} className="ml-auto font-medium text-brand-700 hover:underline">Bill</a>
+            <span className="ml-auto inline-flex items-center gap-2">
+              {/* Silent print on the receipt printer (Owner 2026-11-22: no preview page, no Windows dialog). */}
+              <PrintBillNow orderId={running.id} size="sm" />
+              <a href={`/pos/bill/${running.id}`} className="font-medium text-brand-700 hover:underline">View</a>
+            </span>
           </p>
         )}
         {running && running.kots && running.kots.length > 0 && (

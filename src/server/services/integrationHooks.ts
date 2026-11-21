@@ -5,14 +5,15 @@
  * swallows its own errors (they are recorded on PrintJob / IntegrationDelivery).
  */
 import type { AccessContext } from "@/server/db/scope";
-import { autoPrintKots, autoPrintReceipt, kickDrawerAfter, printKotVoids } from "@/server/services/printing";
+import { autoPrintBillOnSend, autoPrintKots, autoPrintReceipt, kickDrawerAfter, printKotVoids } from "@/server/services/printing";
 import { queueBillEmail, queueOrderMessage } from "@/server/services/messaging";
 import { log } from "@/server/observability/log";
 import { isFeatureEnabled } from "@/server/config/edition";
 
-/** New kitchen tickets: auto-print them; tell the guest the order is confirmed (if enabled). */
+/** New kitchen tickets: auto-print them, then the bill on printers set to "KOT & Print"; tell the guest (if enabled). */
 export async function afterKotsCreated(ctx: AccessContext, orderId: string) {
   await autoPrintKots(ctx, orderId);
+  await autoPrintBillOnSend(ctx, orderId);
   await queueOrderMessage(ctx, { template: "ORDER_CONFIRMED", orderId, auto: true });
 }
 

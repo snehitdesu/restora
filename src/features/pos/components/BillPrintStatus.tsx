@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "@/lib/api/client";
 import { Button } from "@/components/ui/Button";
+import { PrintBillNow } from "@/features/billing/PrintBillNow";
 
 type PrinterRow = { id: string; name: string; role: string; active: boolean; autoReceipt: boolean };
 type JobRow = { id: string; kind: string; status: string; lastError: string | null; printerId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null };
@@ -14,6 +15,7 @@ const GIVE_UP_MS = 30_000;
 type State =
   | { kind: "loading" }
   | { kind: "manual" }
+  | { kind: "silent" }
   | { kind: "waiting"; printer: string }
   | { kind: "sent"; printer: string; simulated: boolean }
   | { kind: "failed"; printer: string; jobId: string; error: string }
@@ -48,9 +50,11 @@ export function BillPrintStatus({ orderId, outletId }: { orderId: string; outlet
         return;
       }
       // Anything unexpected from the server: fall back to the one-click print, never to a broken dialog.
-      const auto = Array.isArray(printers) ? printers.filter((p) => p.active && p.autoReceipt && (p.role === "RECEIPT" || p.role === "BOTH")) : [];
+      const receipt = Array.isArray(printers) ? printers.filter((p) => p.active && (p.role === "RECEIPT" || p.role === "BOTH")) : [];
+      const auto = receipt.filter((p) => p.autoReceipt);
       if (!auto.length) {
-        if (!stop) setState({ kind: "manual" });
+        // A bill printer without automatic printing: one tap prints silently on it; no printer at all: the browser.
+        if (!stop) setState({ kind: receipt.length ? "silent" : "manual" });
         return;
       }
       const names = new Map(auto.map((p) => [p.id, p.name]));
@@ -115,6 +119,13 @@ export function BillPrintStatus({ orderId, outletId }: { orderId: string; outlet
   );
 
   if (state.kind === "loading") return <p className="text-sm text-ink-500">Checking the bill printer…</p>;
+  if (state.kind === "silent")
+    return (
+      <div className="flex flex-col items-center gap-2" data-testid="bill-print-silent">
+        <PrintBillNow orderId={orderId} label="Print bill" />
+        {other}
+      </div>
+    );
   if (state.kind === "manual")
     return (
       <div className="flex flex-col items-center gap-2" data-testid="bill-print-manual">

@@ -79,6 +79,8 @@ const printerSchema = z
     autoPrint: z.boolean().default(true),
     // Owner, 2026-11-19: the bill prints by itself when it is paid, like the KOT when it is sent.
     autoReceipt: z.boolean().default(true),
+    // Owner, 2026-11-22: the bill also prints with the kitchen ticket when the order is sent ("KOT & Print").
+    autoBill: z.boolean().default(true),
     /** KOT / BOTH: "Large print" item lines on kitchen tickets. Off by default: the Owner's KOT format is normal size. */
     kotDoubleSize: z.boolean().default(false),
     active: z.boolean().default(true),
@@ -91,7 +93,7 @@ type PrinterRow = Awaited<ReturnType<PrismaClient["printer"]["findUniqueOrThrow"
 const view = (p: PrinterRow) => ({
   id: p.id, outletId: p.outletId, name: p.name, role: p.role, station: p.station, transport: p.transport, host: p.host, port: p.port,
   windowsPrinterName: p.windowsPrinterName, width: p.width, paperWidthMm: p.paperWidthMm, kotDoubleSize: p.kotDoubleSize,
-  cashDrawer: p.cashDrawer, autoPrint: p.autoPrint, autoReceipt: p.autoReceipt, active: p.active, lastStatus: p.lastStatus, lastError: p.lastError, lastSeenAt: p.lastSeenAt,
+  cashDrawer: p.cashDrawer, autoPrint: p.autoPrint, autoReceipt: p.autoReceipt, autoBill: p.autoBill, active: p.active, lastStatus: p.lastStatus, lastError: p.lastError, lastSeenAt: p.lastSeenAt,
   /** MOCK for SIMULATED printers: nothing reaches paper. */
   mode: p.transport === "SIMULATED" ? "MOCK" : "LIVE",
 });
@@ -511,6 +513,36 @@ export async function autoPrintReceipt(ctx: AccessContext, orderId: string, db: 
     return printed;
   } catch (e) {
     log.error("auto receipt print failed", { event: "print_failed", orderId, error: e });
+    return 0;
+  }
+}
+
+/**
+ * "KOT & Print" (Owner, 2026-11-22): when an order is sent to the kitchen, its bill prints on the receipt printers
+ * that opted in (`autoBill`), right after the kitchen tickets. The bill is the proforma one (amount still due).
+ *
+ * Same first-print key as "Print bill" (printReceipt): one bill per amount, so pressing Print bill afterwards says
+ * "already sent" instead of printing a second paper, and sending more food later (a new total) prints the updated
+ * bill. An order that is already fully paid (a prepaid QR order) prints its receipt through autoPrintReceipt instead.
+ * Never throws: printing must not fail the send.
+ */
+export async function autoPrintBillOnSend(ctx: AccessContext, orderId: string, db: PrismaClient = prisma): Promise<number> {
+  try {
+    const order = await db.order.findUnique({ where: { id: orderId }, select: { organizationId: true, outletId: true } });
+    if (!order || order.organizationId !== ctx.organizationId) return 0;
+    const printers = await db.printer.findMany({ where: { organizationId: ctx.organizationId, outletId: order.outletId, role: { in: RECEIPT_ROLES }, active: true, autoBill: true }, orderBy: { createdAt: "asc" } });
+    if (!printers.length) return 0;
+    const bill = await getOrderBill(db, ctx, orderId);
+    if (bill.kind === "RECEIPT") return 0;
+    let printed = 0;
+    for (const printer of printers) {
+      const doc = receiptDoc(bill, receiptColumns(printer), { at: billStamp(bill), template: await receiptTemplateFor(db, ctx, orderId, printer) });
+      const r = await runJob(db, ctx, { printer, kind: "RECEIPT", dedupeKey: `bill:${orderId}:${printer.id}:${bill.paid}:${bill.total}`, doc, sourceType: "Order", sourceId: orderId });
+      if (!r.duplicate) printed++;
+    }
+    return printed;
+  } catch (e) {
+    log.error("auto bill print failed", { event: "print_failed", orderId, error: e });
     return 0;
   }
 }
