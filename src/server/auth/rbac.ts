@@ -91,6 +91,9 @@ export const PERMISSIONS = [
   "reservation.manage",
   // analytics / ops
   "reports.view",
+  // The Owner Dashboard headlines (Slice 1A): net sales, AOV, recipe coverage, collected against billed. Granted
+  // explicitly (EXPLICIT_GRANT_ONLY): never inherited by a role defined as "everything except ...".
+  "dashboard.owner",
   "anomaly.view",
   "anomaly.resolve",
   "task.view",
@@ -115,12 +118,23 @@ const ALL: Permission[] = [...PERMISSIONS];
  */
 export const OWNER_ONLY: Permission[] = ["org.manage", "customer.export", "vendor.approve", "recipe.approve"];
 
+/**
+ * Permissions no role receives by inheritance (finding S-2). ADMIN and AREA_MANAGER are defined as "ALL except ...",
+ * so before this list every new permission flowed to them silently, unreviewed. A permission listed here reaches a
+ * role only when that role names it below. OWNER and SUPER_ADMIN keep ALL.
+ *  - dashboard.owner: the Owner Dashboard. ADMIN holds it by an explicit grant (an organization administrator already
+ *    holds reports.view and finance.view at every outlet, which expose the same figures); AREA_MANAGER and the outlet
+ *    roles do not.
+ */
+export const EXPLICIT_GRANT_ONLY: Permission[] = ["dashboard.owner"];
+const inheritable = (p: Permission) => !OWNER_ONLY.includes(p) && !EXPLICIT_GRANT_ONLY.includes(p);
+
 // Role -> permissions. "*" via ALL for top roles.
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   SUPER_ADMIN: ALL,
   OWNER: ALL,
-  AREA_MANAGER: ALL.filter((p) => !OWNER_ONLY.includes(p) && p !== "role.manage" && p !== "settings.receipts"),
-  ADMIN: ALL.filter((p) => !OWNER_ONLY.includes(p)),
+  AREA_MANAGER: ALL.filter((p) => inheritable(p) && p !== "role.manage" && p !== "settings.receipts"),
+  ADMIN: [...ALL.filter(inheritable), "dashboard.owner"],
   // Outlet-scoped. Stage A (2026-11-03): staff accounts and roles moved to the Owner (staff.manage removed; shift work
   // kept as staff.schedule); recipe versions are approved by the Owner (recipe.approve removed); the organization menu
   // was never changeable by an outlet role, so menu.manage is replaced by the outlet's own price and availability.
