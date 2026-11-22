@@ -3382,3 +3382,36 @@ model ForecastSnapshot {
   @@unique([outletId, materialId, startDate, horizon])
   @@index([organizationId, outletId, evaluatedAt])
 }
+
+/// Owner Dashboard Slice 1B (operating calendar, approved engineering proposal 2026-11-22): a business day an outlet
+/// plans to be closed (holiday, renovation, weekly off). The owner view leaves these days out of its comparisons and
+/// says why. One row per outlet and business date (businessDate = the date's UTC midnight, as DayClose).
+model OutletClosure {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  businessDate   DateTime
+  reason         String
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  @@unique([outletId, businessDate])
+  @@index([organizationId, outletId, businessDate])
+}
+
+/// Owner Dashboard Slice 1C (daily sales targets, approved engineering proposal 2026-11-22): a net-sales target
+/// (ex-tax, the owner view's H1 basis) per outlet. key = "dow:0".."dow:6" (weekday of the business date, Sunday = 0)
+/// or "date:YYYY-MM-DD" (an override for one business day, which wins over the weekday).
+model OutletSalesTarget {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  key            String
+  amount         Decimal
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([outletId, key])
+  @@index([organizationId, outletId])
+}

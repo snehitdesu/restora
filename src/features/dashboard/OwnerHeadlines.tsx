@@ -38,6 +38,7 @@ export function comparisonText(h1: OwnerDashboardHeadlines["h1"], timeZone?: str
   const vs = h1.basis === "SAME_TIME" ? `vs same time on ${day}` : `vs ${day}`;
   if (h1.comparison.state === "OK") return `${signedPct(h1.comparison.changePct)} ${vs} (${formatMoney(h1.comparison.comparison)})`;
   if (h1.comparison.state === "NOT_CLOSED") return `No comparison: ${day} was not closed`;
+  if (h1.comparison.state === "PLANNED_CLOSURE") return `No comparison: ${day} was a planned closure (${h1.comparison.reason})`;
   return `No comparable day: no sales on ${day}`;
 }
 
@@ -50,7 +51,9 @@ export function trailingText(h1: OwnerDashboardHeadlines["h1"]): string {
 
 /** True when any figure could not be stated in full. */
 export function hasIncompleteData(h: OwnerDashboardHeadlines): boolean {
-  return h.h3.state === "INCOMPLETE" || h.h2.state === "INCOMPLETE" || h.h2.state === "PARTIAL" || h.h1.trailing.state === "INSUFFICIENT_DATA" || h.h1.comparison.state !== "OK";
+  // A planned closure (operating calendar) is a known reason, not missing data.
+  const comparisonMissing = h.h1.comparison.state !== "OK" && h.h1.comparison.state !== "PLANNED_CLOSURE";
+  return h.h3.state === "INCOMPLETE" || h.h2.state === "INCOMPLETE" || h.h2.state === "PARTIAL" || h.h1.trailing.state === "INSUFFICIENT_DATA" || comparisonMissing;
 }
 
 function Header({ asOf, dayStatus, timeZone, loading, onRefresh }: { asOf?: string; dayStatus?: string; timeZone?: string; loading: boolean; onRefresh: () => void }) {
@@ -100,6 +103,11 @@ export function OwnerHeadlines({ outletId, timeZone }: { outletId: string; timeZ
   return (
     <section aria-labelledby="owner-headlines-h" aria-busy={q.loading} className="space-y-3">
       <Header asOf={h.asOf} dayStatus={h.dayStatus} loading={q.loading} onRefresh={q.reload} timeZone={timeZone} />
+      {h.h1.todayClosure && (
+        <p className="rounded-lg border border-info-200 bg-info-50 px-3 py-2 text-xs text-info-700">
+          Planned closure today: {h.h1.todayClosure}. <Link href="/settings/closures" className="font-medium underline underline-offset-2">Operating calendar</Link>
+        </p>
+      )}
       {Boolean(q.error) && <p role="alert" className="text-xs text-bad-700">Refresh failed ({describeError(q.error)}); showing the figures as of the time above.</p>}
       {h.empty ? (
         <div className="rounded-xl border border-ink-200/70 bg-paper px-4 py-6 text-center shadow-card">
@@ -125,6 +133,7 @@ export function OwnerHeadlines({ outletId, timeZone }: { outletId: string; timeZ
                 hint={`${h.h3.incompleteOrders} bill${h.h3.incompleteOrders === 1 ? " has" : "s have"} no payment recorded, so the gap is not shown`} href="/finance/payments" />
             )}
           </div>
+          <TargetStrip target={h.target} open={h.dayStatus === "OPEN"} />
           {incomplete && (
             <p className="flex items-start gap-2 rounded-lg border border-warn-200 bg-warn-50 px-3 py-2 text-xs text-warn-700">
               <Icon name="alert" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -137,5 +146,57 @@ export function OwnerHeadlines({ outletId, timeZone }: { outletId: string; timeZ
         </>
       )}
     </section>
+  );
+}
+
+const TARGETS_HREF = "/settings/sales-targets";
+
+/** Pace line while the day is open: where sales should be by now, from earlier same weekdays, or why that is not shown. */
+export function paceText(pace: Extract<OwnerDashboardHeadlines["target"], { state: "SET" }>["pace"]): string | null {
+  if (pace.state === "FINAL") return null;
+  if (pace.state === "INSUFFICIENT_DATA") return `Expected by now: not enough history (${pace.eligible} of 3 closed same weekdays needed)`;
+  const where = pace.ahead === 0 ? "on pace" : pace.ahead > 0 ? `${formatMoney(pace.ahead)} ahead` : `${formatMoney(-pace.ahead)} behind`;
+  return `Expected by now ${formatMoney(pace.expectedByNow)} · ${where} (from ${pace.sample} earlier same weekdays)`;
+}
+
+/**
+ * Slice 1C: today's net sales against the day's target. While the day is open it also shows where sales should be by
+ * now (the same-time share of earlier same weekdays), with a marker on the bar; once closed the whole target applies.
+ */
+export function TargetStrip({ target, open }: { target: OwnerDashboardHeadlines["target"]; open: boolean }) {
+  if (target.state === "NONE") {
+    return (
+      <p className="text-xs text-ink-500">
+        No sales target for today. <Link href={TARGETS_HREF} className="font-medium text-ink-700 underline underline-offset-2">Set daily targets</Link>
+      </p>
+    );
+  }
+  const width = Math.min(100, Math.max(0, target.pct));
+  const pace = paceText(target.pace);
+  const marker = target.pace.state === "OK" ? Math.min(100, Math.max(0, target.pace.dayShare * 100)) : null;
+  const source = target.source === "DATE" ? "set for this date" : "weekday target";
+  const status = target.met
+    ? `Target met${open ? "" : " for the day"}`
+    : open ? `${formatMoney(target.remaining)} to go` : `Day closed ${formatMoney(target.remaining)} short`;
+  return (
+    <div className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="text-sm text-ink-700">
+          <span className="font-semibold text-ink-900">{formatMoney(target.achieved)}</span> of {formatMoney(target.target)} target
+          <span className="text-ink-500"> ({source})</span>
+        </p>
+        <p className={`text-sm font-medium ${target.met ? "text-ok-700" : "text-ink-700"}`}>{target.displayPct}% · {status}</p>
+      </div>
+      <div role="progressbar" aria-label="Net sales against today's target" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(width)} aria-valuetext={`${target.displayPct}% of the target`}
+        className="relative mt-2 h-2 overflow-hidden rounded-full bg-ink-100">
+        <div className={`h-full rounded-full ${target.met ? "bg-ok-500" : "bg-brand-500"}`} style={{ width: `${width}%` }} />
+        {marker !== null && <span aria-hidden="true" data-testid="pace-marker" className="absolute inset-y-0 w-0.5 bg-ink-700" style={{ left: `${marker}%` }} />}
+      </div>
+      {pace && <p className={`mt-1.5 text-xs ${target.pace.state === "OK" && target.pace.ahead < 0 ? "text-warn-700" : "text-ink-600"}`}>{pace}</p>}
+      <p className="mt-1.5 text-xs text-ink-500">
+        {open ? "The day is still open: these figures will change." : "Final for the closed day."}{" "}
+        <Link href={TARGETS_HREF} className="underline underline-offset-2">Change targets</Link>
+      </p>
+    </div>
   );
 }

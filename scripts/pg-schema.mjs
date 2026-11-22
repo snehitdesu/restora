@@ -79,6 +79,7 @@ export const DECIMAL_FIELDS = {
   OrderItem: { qty: "QTY", unitPrice: "RATE", discount: "MONEY", taxPct: "PCT", lineTotal: "MONEY", unitCost: "RATE", lineCost: "MONEY" },
   OrderItemModifier: { priceDelta: "MONEY" },
   Payment: { amount: "MONEY", tendered: "MONEY" },
+  OutletSalesTarget: { amount: "MONEY" },
   Refund: { amount: "MONEY" },
   GatewayRefund: { amount: "MONEY" },
   DiscountPolicy: { cashierMaxPct: "PCT", managerMaxPct: "PCT", adminMaxPct: "PCT" },

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { getSignInTiming, updateSignInTiming } from "@/server/services/signInTimingSettings";
+import { addClosures, listClosures, removeClosure } from "@/server/services/operatingCalendar";
+import { getSalesTargets, saveSalesTargets } from "@/server/services/salesTargets";
 import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
@@ -32,6 +34,13 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   // Owner's sign-in timing: idle sign-out and counter auto-lock (services/signInTimingSettings.ts).
   { method: "GET", path: "organization/sign-in-timing", permission: "org.manage", handler: ({ ctx }) => getSignInTiming(prisma, ctx) },
   { method: "PATCH", path: "organization/sign-in-timing", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => updateSignInTiming(ctx, body) },
+  // Operating calendar (Owner Dashboard Slice 1B): planned closures per outlet (services/operatingCalendar.ts).
+  { method: "GET", path: "closures", permission: ["outlet.manage", "dashboard.owner"], handler: ({ ctx, query }) => listClosures(prisma, ctx, query) },
+  { method: "POST", path: "closures", permission: "outlet.manage", handler: ({ ctx, body }) => addClosures(ctx, body) },
+  { method: "DELETE", path: "closures/:id", permission: "outlet.manage", handler: ({ ctx, params }) => removeClosure(ctx, params.id) },
+  // Daily sales targets (Owner Dashboard Slice 1C): the owner's figures (services/salesTargets.ts).
+  { method: "GET", path: "sales-targets", permission: "dashboard.owner", handler: ({ ctx, query }) => getSalesTargets(prisma, ctx, query) },
+  { method: "PATCH", path: "sales-targets", permission: "dashboard.owner", handler: ({ ctx, body }) => saveSalesTargets(ctx, body) },
   // departments (outlet-level)
   { method: "GET", path: "departments", permission: ["inventory.view", "master.view"], handler: ({ ctx, query }) => listDepartments(prisma, ctx, outletQuery.parse(query).outletId) },
   { method: "POST", path: "departments", permission: "outlet.manage", handler: ({ ctx, body }) => createDepartment(ctx, body as never) },

@@ -117,6 +117,8 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/settings/backups", label: "Backups", icon: "shield", permission: "outlet.manage", section: "Admin", description: "Last backup, next backup, the backup drive and what to do when one fails" },
   { href: "/settings/receipts", label: "Receipt templates", icon: "receipt", permission: "settings.receipts", section: "Admin", description: "What bills and receipts show on 58 mm, 80 mm and A4" },
   { href: "/settings/printers", label: "Printers & drawer", icon: "receipt", anyOf: ["outlet.manage", "payment.take"], section: "Admin", description: "Receipt / kitchen printers and the cash drawer" },
+  { href: "/settings/closures", label: "Operating calendar", icon: "calendar", anyOf: ["outlet.manage", "dashboard.owner"], section: "Admin", description: "Planned closures the owner view leaves out of comparisons" },
+  { href: "/settings/sales-targets", label: "Sales targets", icon: "chart", permission: "dashboard.owner", section: "Admin", description: "Daily net-sales targets shown on the owner view" },
   { href: "/settings/terminals", label: "Terminals", icon: "shield", permission: "outlet.manage", section: "Admin", description: "Tills where staff take over with their PIN; revoke a lost device" },
   { href: "/settings/departments", label: "Departments", icon: "grid", permission: "master.view", section: "Admin", description: "Outlet departments" },
   { href: "/audit", label: "Audit log", icon: "shield", permission: "audit.view", section: "Admin", description: "Who changed what" },

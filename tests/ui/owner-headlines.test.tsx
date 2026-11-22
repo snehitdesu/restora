@@ -27,8 +27,10 @@ const full = (over: Partial<OwnerDashboardHeadlines> = {}): OwnerDashboardHeadli
     netSales: 560, grossSales: 650, discounts: 70, refundsExTax: 20, settledOrders: 4,
     comparison: { state: "OK", changePct: 40, comparison: 400, date: "2026-11-15" },
     trailing: { state: "OK", average: 300, sample: 3, eligible: 3, excluded: [], dates: ["2026-11-15", "2026-11-08", "2026-11-01", "2026-10-25"] },
+    todayClosure: null,
     basis: "SAME_TIME",
   },
+  target: { state: "NONE" },
   aov: { aov: 193.33, orders: 4, zeroValueOrders: 1, payingOrders: 3, numerator: 580 },
   h2: { state: "COMPLETE", pct: 99.2, displayPct: 99.2, coveredValue: 575.36, soldValue: 580, uncoveredLines: 0 },
   h3: { state: "COMPLETE", billed: 273, collected: 294, refunded: 21, netCollected: 273, gap: 0, incompleteOrders: 0, ordersConsidered: 2, excludedOrders: 2 },
@@ -81,6 +83,33 @@ describe("Owner view: figures", () => {
     expect(screen.getByText(/insufficient data \(1 of 3 closed days needed\)/)).toBeInTheDocument();
     expect(screen.queryByText("Average order value")).not.toBeInTheDocument();
   });
+
+  it("today is a planned closure with no sales: the reason and the calendar link show above 'No sales yet today', no figures", async () => {
+    state.routes = { [GET]: () => full({ empty: true, h1: { ...full().h1, netSales: 0, todayClosure: "Diwali" }, target: { state: "NONE" } }) };
+    renderAs(<OwnerHeadlines outletId={OUT_A} />, ["dashboard.owner"]);
+    const note = await screen.findByText(/Planned closure today: Diwali\./);
+    expect(within(note).getByRole("link", { name: "Operating calendar" })).toHaveAttribute("href", "/settings/closures");
+    const empty = screen.getByText("No sales yet today");
+    expect(note.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("Net sales today (ex-tax)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("1A + 1B + 1C together from one response: four cards, the planned-closure comparison, and the target strip with pace", async () => {
+    state.routes = {
+      [GET]: () => full({
+        h1: { ...full().h1, comparison: { state: "PLANNED_CLOSURE", reason: "Holi", date: "2026-11-15" } },
+        target: { state: "SET", source: "WEEKDAY", target: 2000, achieved: 1400, pct: 70, displayPct: 70, remaining: 600, met: false, pace: { state: "OK", expectedByNow: 1000, dayShare: 0.5, sample: 3, ahead: 400 } },
+      }),
+    };
+    renderAs(<OwnerHeadlines outletId={OUT_A} />, ["dashboard.owner"]);
+    for (const label of ["Net sales today (ex-tax)", "Average order value", "Recipe coverage", "Collected vs billed"]) expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByText(/was a planned closure \(Holi\)/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Net sales against today's target" })).toHaveAttribute("aria-valuenow", "70");
+    expect(screen.getByText(/Expected by now .*1,000.* ahead/)).toBeInTheDocument();
+    // A planned closure is a known reason: it does not raise the incomplete-data warning.
+    expect(screen.queryByText(/Some figures are incomplete/)).not.toBeInTheDocument();
+  });
 });
 
 describe("Owner view: loading, refresh and errors", () => {
@@ -129,6 +158,8 @@ describe("Owner view: wording rules (pure)", () => {
     expect(comparisonText({ ...h1, basis: "FULL_DAY" }, "UTC")).toMatch(/^\+40\.0% vs (?!same time).* \(.*400.*\)$/);
     expect(comparisonText({ ...h1, comparison: { state: "NOT_CLOSED", date: "2026-11-15" } }, "UTC")).toMatch(/^No comparison: .* was not closed$/);
     expect(comparisonText({ ...h1, comparison: { state: "NO_COMPARABLE_DAY", date: "2026-11-15" } }, "UTC")).toMatch(/^No comparable day: no sales on /);
+    // Slice 1B: a planned closure names its reason and is never a percentage.
+    expect(comparisonText({ ...h1, comparison: { state: "PLANNED_CLOSURE", reason: "Diwali", date: "2026-11-15" } }, "UTC")).toMatch(/^No comparison: .* was a planned closure \(Diwali\)$/);
   });
 
   it("trailing average: the average and its sample, or insufficient data with the count", () => {
@@ -141,5 +172,7 @@ describe("Owner view: wording rules (pure)", () => {
     expect(hasIncompleteData(full())).toBe(false);
     expect(hasIncompleteData(full({ h2: { ...full().h2, state: "PARTIAL" } }))).toBe(true);
     expect(hasIncompleteData(full({ h1: { ...h1, comparison: { state: "NOT_CLOSED", date: "2026-11-15" } } }))).toBe(true);
+    // Slice 1B: a planned closure is a known reason, not missing data.
+    expect(hasIncompleteData(full({ h1: { ...h1, comparison: { state: "PLANNED_CLOSURE", reason: "Diwali", date: "2026-11-15" } } }))).toBe(false);
   });
 });

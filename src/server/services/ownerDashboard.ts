@@ -32,6 +32,8 @@ import { D, money } from "@/domain/money";
 import { addDays, businessDayRange, businessDateKey, type DayCalendar } from "@/domain/time";
 import { outletDayCalendar } from "@/server/services/businessDay";
 import { analyticsInternals, SETTLED_ORDER_STATUSES } from "@/server/services/analytics";
+import { closuresByDate } from "@/server/services/operatingCalendar";
+import { targetForDate } from "@/server/services/salesTargets";
 import { apportionOrderDiscount } from "@/server/services/orders";
 import {
   averageOrderValue,
@@ -46,8 +48,7 @@ import {
   type CoverageState,
   type H3Result,
   type PastDay,
-  type TrailingResult,
-} from "@/domain/dashboardHeadlines";
+  type TrailingResult, targetProgress, type TargetProgress, type PaceDay } from "@/domain/dashboardHeadlines";
 
 /** Orders that reached the bill: the H3 population (CANCELLED and still-open orders are not billed). */
 export const H3_ORDER_STATUSES = ["BILLED", "PAID", "REFUNDED"];
@@ -74,8 +75,11 @@ export type OwnerDashboardHeadlines = {
     discounts: number;
     refundsExTax: number;
     settledOrders: number;
-    comparison: ComparisonResult & { date: string };
+    /** PLANNED_CLOSURE: the comparison day was a planned closure (operating calendar, Slice 1B), with its reason. */
+    comparison: (ComparisonResult | { state: "PLANNED_CLOSURE"; reason: string }) & { date: string };
     trailing: TrailingResult & { dates: string[] };
+    /** Today is a planned closure (Slice 1B), with its reason; null otherwise. */
+    todayClosure: string | null;
     /**
      * SAME_TIME while today is open: each earlier day counts only up to the same time of day as now (today's figures
      * are partial, so a whole earlier day would always look bigger). FULL_DAY once today is closed.
@@ -99,6 +103,8 @@ export type OwnerDashboardHeadlines = {
     uncoveredLines: number;
   };
   h3: H3Result & { ordersConsidered: number; excludedOrders: number };
+  /** Slice 1C: today's net sales (H1) against the day's sales target; NONE when no target is set. */
+  target: TargetProgress;
 };
 
 type Day = { date: string; start: Date; end: Date };
@@ -122,11 +128,17 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
   const window = { gte: today.start, lt: today.end };
 
   // Latest revision per business date decides closed (rows come newest revision first).
-  const closes = await db.dayClose.findMany({
-    where: { organizationId: ctx.organizationId, outletId, businessDate: { in: [today, ...past].map((d) => businessDateKey(d.date, cal)) } },
-    orderBy: { revision: "desc" },
-    select: { businessDate: true, status: true },
-  });
+  const dayKeys = [today, ...past].map((d) => businessDateKey(d.date, cal));
+  const [closes, closures] = await Promise.all([
+    db.dayClose.findMany({
+      where: { organizationId: ctx.organizationId, outletId, businessDate: { in: dayKeys } },
+      orderBy: { revision: "desc" },
+      select: { businessDate: true, status: true },
+    }),
+    // Operating calendar (Slice 1B): planned closures leave the comparisons with their reason.
+    closuresByDate(db, ctx.organizationId, outletId, dayKeys),
+  ]);
+  const dayTarget = await targetForDate(db, ctx.organizationId, outletId, today.date);
   const latest = new Map<string, string>();
   for (const c of closes) {
     const k = c.businessDate.toISOString().slice(0, 10);
@@ -155,10 +167,23 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
 
   // H1, comparison and trailing average.
   const [todaySummary, ...pastSummaries] = summaries;
-  const pastDays: PastDay[] = past.map((d, i) => ({ date: d.date, netSales: pastSummaries[i].netSales, closed: isClosed(d.date) }));
+  const pastDays: PastDay[] = past.map((d, i) => ({ date: d.date, netSales: pastSummaries[i].netSales, closed: isClosed(d.date), plannedClosure: closures.has(d.date) }));
   const lastWeek = pastDays[0];
-  const comparison = { ...sameWeekdayChange(todaySummary.netSales, { netSales: lastWeek.netSales, closed: lastWeek.closed }), date: lastWeek.date };
-  const trailing = { ...trailingWeekdayAverage(pastDays), dates: pastDays.map((d) => d.date) };
+  const comparison: OwnerDashboardHeadlines["h1"]["comparison"] = closures.has(lastWeek.date)
+    ? { state: "PLANNED_CLOSURE", reason: closures.get(lastWeek.date)!, date: lastWeek.date }
+    : { ...sameWeekdayChange(todaySummary.netSales, { netSales: lastWeek.netSales, closed: lastWeek.closed }), date: lastWeek.date };
+  const trailingRaw = trailingWeekdayAverage(pastDays);
+  // Name the closure's own reason ("Planned closure: Diwali").
+  const named = (x: { date: string; reason: string }) => (x.reason === "Planned closure" && closures.has(x.date) ? { ...x, reason: `Planned closure: ${closures.get(x.date)}` } : x);
+  const trailing = { ...trailingRaw, excluded: trailingRaw.excluded.map(named), dates: pastDays.map((d) => d.date) };
+
+  // Slice 1C pace: while today is open and has a target, how much of a whole day earlier same weekdays had sold by now.
+  // Their same-time figures are pastSummaries; whole days are read only here (FULL_DAY basis already has them).
+  let paceDays: PaceDay[] | null = null;
+  if (dayTarget && !todayClosed) {
+    const fullDays = await Promise.all(past.map((d) => analyticsInternals.salesSummary(db, ctx, ids, inclusive(d))));
+    paceDays = past.map((d, i) => ({ sameTime: pastSummaries[i].netSales, fullDay: fullDays[i].netSales, closed: isClosed(d.date), plannedClosure: closures.has(d.date) }));
+  }
 
   // AOV.
   const aov = averageOrderValue(settled.map((o) => ({ subtotal: o.subtotal, discount: o.discount })));
@@ -199,6 +224,7 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
       settledOrders: todaySummary.orders,
       comparison,
       trailing,
+      todayClosure: closures.get(today.date) ?? null,
       basis: todayClosed ? "FULL_DAY" : "SAME_TIME",
     },
     aov,
@@ -211,5 +237,6 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
       uncoveredLines,
     },
     h3: { ...h3, ordersConsidered: eligibleCount, excludedOrders: h3Input.length - eligibleCount },
+    target: targetProgress(todaySummary.netSales, dayTarget, paceDays),
   };
 }
