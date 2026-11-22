@@ -20,6 +20,7 @@ import { fillHours } from "@/components/charts/series";
 import { compareTrend } from "@/lib/trend";
 import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes";
 import { taxWithoutGstin } from "@/server/services/invoicing";
+import { OwnerHeadlines } from "@/features/dashboard/OwnerHeadlines";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard — RESTORA" };
@@ -55,6 +56,10 @@ export default async function DashboardPage() {
     return <p className="text-sm text-ink-500">You don&apos;t have access to any active outlet yet. Ask a manager to add you to an outlet.</p>;
   }
   const has = new Set(shell.permissions);
+  // Owner Dashboard Slice 1A (dashboard.owner: Owner, Admin). Its net sales and AOV replace the operations tiles of the
+  // same name for these users: the operations AOV is tax-inclusive over every settled order, the owner AOV is ex-tax
+  // over paying orders (SD-4 / SD-15), and two different "average order value" figures on one screen would mislead.
+  const ownerView = has.has("dashboard.owner");
   // The outlet's business day (its day-start calendar), the same day the day close and reports use.
   const today = businessDayRange(new Date(), await outletDayCalendar(prisma, outlet.id));
 
@@ -66,7 +71,8 @@ export default async function DashboardPage() {
   const [sales, salesPrev, hourly, openOrderCount, kitchen, openBookings, anomalies, tables, stockAlerts] = await Promise.all([
     tile(has.has("reports.view"), () => salesSummary(prisma, ctx, { outletId: outlet.id, from: today.start, to: new Date(today.end.getTime() - 1) })),
     // Trend baseline: the previous business day up to the same time of day (a half day vs a whole day always "falls").
-    tile(has.has("reports.view"), () => salesSummary(prisma, ctx, { outletId: outlet.id, from: new Date(today.start.getTime() - DAY_MS), to: new Date(now.getTime() - DAY_MS) })),
+    // Not for the owner view: its net sales / AOV tiles (the only users of this baseline) are hidden there.
+    tile(has.has("reports.view") && !ownerView, () => salesSummary(prisma, ctx, { outletId: outlet.id, from: new Date(today.start.getTime() - DAY_MS), to: new Date(now.getTime() - DAY_MS) })),
     tile(has.has("reports.view"), () => dayPartSales(prisma, ctx, { outletId: outlet.id, from: today.start, to: now })),
     tile(has.has("order.view"), () => countOrders(prisma, ctx, { outletId: outlet.id, active: true })),
     // No kitchen display at this outlet: tickets only print and close at payment, so a count would mislead.
@@ -131,8 +137,10 @@ export default async function DashboardPage() {
         </div>
       )}
 
+      {ownerView && <OwnerHeadlines key={outlet.id} outletId={outlet.id} timeZone={outlet.timezone} />}
+
       <section aria-label="Today" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {sales && (
+        {sales && !ownerView && (
           <div className="col-span-2 lg:col-span-1">
             <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today" value={sales.ok ? formatMoney(sales.value.netSales) : unavailable} trend={salesTrend}
               hint={sales.ok ? `${sales.value.orders} settled orders${salesTrend ? ` \u00B7 vs ${VS}` : ""}` : undefined} />
@@ -145,7 +153,7 @@ export default async function DashboardPage() {
 
       {(sales || tables || stockAlerts) && (
         <section aria-label="Supporting metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-          {sales && <MetricCard tone="accent" icon="chart" label="Average order value" value={sales.ok ? formatMoney(sales.value.aov) : unavailable} trend={aovTrend} hint="Settled orders today" />}
+          {sales && !ownerView && <MetricCard tone="accent" icon="chart" label="Average order value" value={sales.ok ? formatMoney(sales.value.aov) : unavailable} trend={aovTrend} hint="Settled orders today" />}
           {tables && <MetricCard tone="ok" icon="table" href="/tables" label="Open tables" value={tables.ok ? `${availableTables} / ${tables.value.length}` : unavailable} hint="Available now" />}
           {stockAlerts && <MetricCard tone={stockAlerts.ok && stockAlerts.value.length > 0 ? "warn" : "ok"} icon="box" href={has.has("purchase.view") ? "/procurement/reorder" : "/inventory"} label="Low stock" value={stockAlerts.ok ? stockAlerts.value.length : unavailable} hint={has.has("purchase.view") ? "At or below reorder level \u00B7 open reorder" : "At or below reorder level"} />}
         </section>
@@ -183,7 +191,7 @@ export default async function DashboardPage() {
         </section>
       )}
 
-      {!sales && !openOrderCount && !kitchen && !openBookings && !anomalies && (
+      {!ownerView && !sales && !openOrderCount && !kitchen && !openBookings && !anomalies && (
         <p className="text-sm text-ink-500">Your role has no dashboard widgets at this outlet. Use the navigation to reach your screens.</p>
       )}
     </div>

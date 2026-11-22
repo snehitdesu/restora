@@ -96,7 +96,7 @@ export const { GET } = createRouter([
     method: "GET",
     path: "owner-headlines", permission: "dashboard.owner",
     handler: async ({ ctx, query }) => {
-      const q = z.object({ outletId: z.string().min(1, "outletId is required") }).safeParse(query);
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64) }).safeParse(query);
       if (!q.success) throw new ValidationError("Invalid dashboard filters", q.error.flatten());
       await assertOutletInOrg(prisma, ctx, q.data.outletId);
       return ownerDashboardHeadlines(prisma, ctx, { outletId: q.data.outletId });

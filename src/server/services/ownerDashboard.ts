@@ -14,10 +14,12 @@
  *  - H1 net sales: analytics salesSummary over the day: Σ subtotal − Σ discount − refunds ex-tax dated in the day,
  *    settled orders (PAID, REFUNDED) by order time. The same figure the sales reports show.
  *  - Comparison and trailing average: H1 net sales of the same weekday 7, 14, 21 and 28 days earlier, with that day's
- *    latest DayClose revision deciding "closed" (dayLock semantics: CLOSED while the latest revision is CLOSED).
+ *    latest DayClose revision deciding "closed" (dayLock semantics: CLOSED while the latest revision is CLOSED). While
+ *    today is open, each earlier day counts only up to the same time of its business day (h1.basis SAME_TIME).
  *  - AOV: settled orders of the day (domain averageOrderValue: ex-tax, after discount, zero-value orders excluded).
  *  - H2 coverage: Σ value of settled order lines with a recorded cost (OrderItem.lineCost not null, set when the sale
- *    consumed stock through its recipe) after the line's share of the order discount, ÷ H1 net sales. Coverage reads
+ *    consumed stock through its recipe) after the line's share of the order discount, ÷ today's sales before refunds
+ *    (gross − discounts: the same basis as the numerator, so it never exceeds 100%; finding F1). Coverage reads
  *    the order line itself, never the inventory ledger: SALE_CONSUMPTION rows are not reliably linked to their order
  *    (finding V-14, see OWNER_DASHBOARD_IMPLEMENTATION_STATUS.md).
  *  - H3: orders of the day that reached the bill (BILLED, PAID, REFUNDED), excluding aggregator and manual orders and
@@ -74,6 +76,11 @@ export type OwnerDashboardHeadlines = {
     settledOrders: number;
     comparison: ComparisonResult & { date: string };
     trailing: TrailingResult & { dates: string[] };
+    /**
+     * SAME_TIME while today is open: each earlier day counts only up to the same time of day as now (today's figures
+     * are partial, so a whole earlier day would always look bigger). FULL_DAY once today is closed.
+     */
+    basis: "SAME_TIME" | "FULL_DAY";
   };
   aov: AovResult;
   h2: {
@@ -83,7 +90,11 @@ export type OwnerDashboardHeadlines = {
     /** One-decimal display value. */
     displayPct: number | null;
     coveredValue: number;
-    netSales: number;
+    /**
+     * The denominator: today's sales before refunds (gross − discounts, ex-tax), the same basis as coveredValue, so
+     * coverage can never exceed 100%. (H1 net sales also subtracts refunds, which are not attributed to lines.)
+     */
+    soldValue: number;
     /** Settled lines with no recorded cost (no recipe, unmapped, or stock not consumed). */
     uncoveredLines: number;
   };
@@ -110,13 +121,25 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
   const ids = [outletId];
   const window = { gte: today.start, lt: today.end };
 
-  const [summaries, closes, settled, h3Orders] = await Promise.all([
-    Promise.all([today, ...past].map((d) => analyticsInternals.salesSummary(db, ctx, ids, inclusive(d)))),
-    db.dayClose.findMany({
-      where: { organizationId: ctx.organizationId, outletId, businessDate: { in: [today, ...past].map((d) => businessDateKey(d.date, cal)) } },
-      orderBy: { revision: "desc" },
-      select: { businessDate: true, status: true },
-    }),
+  // Latest revision per business date decides closed (rows come newest revision first).
+  const closes = await db.dayClose.findMany({
+    where: { organizationId: ctx.organizationId, outletId, businessDate: { in: [today, ...past].map((d) => businessDateKey(d.date, cal)) } },
+    orderBy: { revision: "desc" },
+    select: { businessDate: true, status: true },
+  });
+  const latest = new Map<string, string>();
+  for (const c of closes) {
+    const k = c.businessDate.toISOString().slice(0, 10);
+    if (!latest.has(k)) latest.set(k, c.status);
+  }
+  const isClosed = (date: string) => latest.get(date) === "CLOSED";
+  const todayClosed = isClosed(today.date);
+  // While today is open, earlier days are compared up to the same point of their business day (finding F2).
+  const elapsedMs = Math.max(0, Math.min(now.getTime(), today.end.getTime()) - today.start.getTime());
+  const pastWindow = (d: Day) => (todayClosed ? inclusive(d) : { from: d.start, to: new Date(Math.min(d.start.getTime() + elapsedMs, d.end.getTime()) - 1) });
+
+  const [summaries, settled, h3Orders] = await Promise.all([
+    Promise.all([analyticsInternals.salesSummary(db, ctx, ids, inclusive(today)), ...past.map((d) => analyticsInternals.salesSummary(db, ctx, ids, pastWindow(d)))]),
     db.order.findMany({
       where: { organizationId: ctx.organizationId, outletId, status: { in: SETTLED_ORDER_STATUSES }, createdAt: window },
       select: { id: true, subtotal: true, discount: true, items: { select: { lineTotal: true, lineCost: true }, orderBy: { id: "asc" } } },
@@ -129,14 +152,6 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
       },
     }),
   ]);
-
-  // Latest revision per business date decides closed (rows come newest revision first).
-  const latest = new Map<string, string>();
-  for (const c of closes) {
-    const k = c.businessDate.toISOString().slice(0, 10);
-    if (!latest.has(k)) latest.set(k, c.status);
-  }
-  const isClosed = (date: string) => latest.get(date) === "CLOSED";
 
   // H1, comparison and trailing average.
   const [todaySummary, ...pastSummaries] = summaries;
@@ -159,7 +174,9 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
       else covered = covered.plus(nets[i].minus(shares[i]));
     });
   }
-  const pct = coverageRatio(covered, todaySummary.netSales);
+  // Same basis on both sides (finding F1): sales before refunds. Refunds are not attributed to lines.
+  const soldValue = D(todaySummary.grossSales).minus(D(todaySummary.discounts));
+  const pct = coverageRatio(covered, soldValue);
 
   // H3.
   const eligible = (o: (typeof h3Orders)[number]) => !H3_EXCLUDED_CHANNELS.includes(o.channel) && !H3_EXCLUDED_SOURCES.includes(o.source) && D(o.total).gt(0);
@@ -172,7 +189,7 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
     outlet,
     businessDate: today.date,
     asOf: now.toISOString(),
-    dayStatus: isClosed(today.date) ? "CLOSED" : "OPEN",
+    dayStatus: todayClosed ? "CLOSED" : "OPEN",
     empty: settled.length === 0 && h3Orders.length === 0,
     h1: {
       netSales: todaySummary.netSales,
@@ -182,6 +199,7 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
       settledOrders: todaySummary.orders,
       comparison,
       trailing,
+      basis: todayClosed ? "FULL_DAY" : "SAME_TIME",
     },
     aov,
     h2: {
@@ -189,7 +207,7 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
       pct,
       displayPct: displayPct(pct),
       coveredValue: money(covered).toNumber(),
-      netSales: todaySummary.netSales,
+      soldValue: money(soldValue).toNumber(),
       uncoveredLines,
     },
     h3: { ...h3, ordersConsidered: eligibleCount, excludedOrders: h3Input.length - eligibleCount },

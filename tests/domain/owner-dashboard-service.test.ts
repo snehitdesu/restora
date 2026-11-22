@@ -15,7 +15,8 @@
  *  H1 net = (200+100+300+50) − (20+50) − refund ex-tax 21×100/105 = 650 − 70 − 20 = 560.
  *  AOV: nets A 180, B 100, C 300, E 0 → 3 paying orders, 580 / 3 = 193.33; E is a zero-value order.
  *  H2: discount 20 on A apportioned 15 to the 150 line (largest) and 5 to the 50 line. Covered = (150−15) + 100 + 300
- *      + (50−50) = 535. 535 / 560 = 95.5357…% → PARTIAL, shown 95.5. One uncovered line.
+ *      + (50−50) = 535, over today's sales before refunds (650 − 70 = 580; F1): 535 / 580 = 92.2414…% → PARTIAL, shown
+ *      92.2. One uncovered line.
  *  H3: eligible A and B (C aggregator, E nothing due). Billed 189+105−21 = 273, collected 294, refunded 21,
  *      net collected 273, gap 0.
  *  Past: 04-08 net 400 CLOSED; 04-01 net 300, revision 1 REOPENED then revision 2 CLOSED; 03-25 net 250, only a
@@ -105,10 +106,10 @@ describe("ownerDashboardHeadlines: figures", () => {
     expect(r.aov).toEqual({ aov: 193.33, orders: 4, zeroValueOrders: 1, payingOrders: 3, numerator: 580 });
 
     expect(r.h2.state).toBe("PARTIAL");
-    expect(r.h2.pct).toBeCloseTo((535 / 560) * 100, 10);
-    expect(r.h2.displayPct).toBe(95.5);
+    expect(r.h2.pct).toBeCloseTo((535 / 580) * 100, 10);
+    expect(r.h2.displayPct).toBe(92.2);
     expect(r.h2.coveredValue).toBe(535);
-    expect(r.h2.netSales).toBe(560);
+    expect(r.h2.soldValue).toBe(580);
     expect(r.h2.uncoveredLines).toBe(1);
 
     expect(r.h3).toEqual({ state: "COMPLETE", billed: 273, collected: 294, refunded: 21, netCollected: 273, gap: 0, incompleteOrders: 0, ordersConsidered: 2, excludedOrders: 2 });
@@ -116,6 +117,8 @@ describe("ownerDashboardHeadlines: figures", () => {
 
   it("same-weekday comparison and trailing average follow each day's latest close revision", async () => {
     const r = await ownerDashboardHeadlines(prisma, asRole("OWNER"), { outletId: A, now: NOW });
+    // Today is open: earlier days count up to 13:30 (their orders are at 13:00, so whole).
+    expect(r.h1.basis).toBe("SAME_TIME");
     expect(r.h1.comparison).toEqual({ state: "OK", changePct: 40, comparison: 400, date: "2026-04-08" });
     expect(r.h1.trailing).toEqual({
       state: "OK", average: 300, sample: 3, eligible: 3,
@@ -131,7 +134,7 @@ describe("ownerDashboardHeadlines: figures", () => {
     expect(r.h1.comparison).toEqual({ state: "NOT_CLOSED", date: "2026-04-08" });
     expect(r.h1.trailing.state).toBe("INSUFFICIENT_DATA");
     // B's line has no recorded cost: 0% covered.
-    expect(r.h2).toMatchObject({ state: "INCOMPLETE", coveredValue: 0, netSales: 80, uncoveredLines: 1 });
+    expect(r.h2).toMatchObject({ state: "INCOMPLETE", coveredValue: 0, soldValue: 80, uncoveredLines: 1 });
   });
 
   it("a day with no orders is empty: no paying orders, no sales coverage, H3 complete at zero", async () => {
@@ -149,6 +152,35 @@ describe("ownerDashboardHeadlines: figures", () => {
     expect(r.businessDate).toBe("2026-04-08");
     expect(r.dayStatus).toBe("CLOSED");
     expect(r.h1.netSales).toBe(400);
+    expect(r.h1.basis).toBe("FULL_DAY");
+  });
+
+  it("F1: refunds can no longer push coverage above 100% (both sides before refunds)", async () => {
+    const C = (await prisma.outlet.create({ data: { organizationId: orgId, code: `ODC${RUN}`, name: "Refunds", timezone: "Asia/Kolkata" } })).id;
+    // One fully costed order of 100, half of it refunded today. Old basis: 100 / (100 − ~50 ex-tax) ≈ 200%.
+    await order(C, ist("2026-04-15", "09:00"), { subtotal: 100, total: 100, lines: [{ lineTotal: 100, lineCost: 30 }], payments: [{ status: "PARTIAL", amount: 100, refunds: [{ amount: 50, at: ist("2026-04-15", "10:00") }] }] });
+    const ctx = contextFromMemberships({ id: "u", organizationId: orgId, isSuperAdmin: false }, [{ role: "OWNER", outletId: null }], [{ id: A, active: true }, { id: B, active: true }, { id: C, active: true }]);
+    const r = await ownerDashboardHeadlines(prisma, ctx, { outletId: C, now: NOW });
+    expect(r.h1.netSales).toBe(50);
+    expect(r.h2).toMatchObject({ state: "COMPLETE", pct: 100, displayPct: 100, coveredValue: 100, soldValue: 100 });
+  });
+
+  it("F2: while today is open, an earlier day counts only up to the same time; once today is closed, the whole day", async () => {
+    const E = (await prisma.outlet.create({ data: { organizationId: orgId, code: `ODE${RUN}`, name: "Evenings", timezone: "Asia/Kolkata" } })).id;
+    const ctx = contextFromMemberships({ id: "u", organizationId: orgId, isSuperAdmin: false }, [{ role: "OWNER", outletId: null }], [{ id: A, active: true }, { id: B, active: true }, { id: E, active: true }]);
+    // Today (open) by 13:30: 200. Last week: 100 by 13:00 and 300 more at 20:00, day closed.
+    await order(E, ist("2026-04-15", "12:00"), { subtotal: 200, total: 200, payments: [{ status: "SUCCESS", amount: 200 }] });
+    await order(E, ist("2026-04-08", "13:00"), { subtotal: 100, total: 100, payments: [{ status: "SUCCESS", amount: 100 }] });
+    await order(E, ist("2026-04-08", "20:00"), { subtotal: 300, total: 300, payments: [{ status: "SUCCESS", amount: 300 }] });
+    await dayClose(E, "2026-04-08", 1, "CLOSED");
+    const open = await ownerDashboardHeadlines(prisma, ctx, { outletId: E, now: NOW });
+    expect(open.h1.basis).toBe("SAME_TIME");
+    expect(open.h1.comparison).toMatchObject({ state: "OK", comparison: 100, changePct: 100 }); // 200 vs 100 by 13:30
+    // Today closed: the whole earlier day (400) is the comparison.
+    await dayClose(E, "2026-04-15", 1, "CLOSED");
+    const closed = await ownerDashboardHeadlines(prisma, ctx, { outletId: E, now: NOW });
+    expect(closed.h1.basis).toBe("FULL_DAY");
+    expect(closed.h1.comparison).toMatchObject({ state: "OK", comparison: 400, changePct: -50 });
   });
 });
 

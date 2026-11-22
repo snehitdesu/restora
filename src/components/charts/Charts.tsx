@@ -68,6 +68,8 @@ function Frame({ summary, height, children, testId }: { summary: string; height:
   return (
     <figure className="m-0" data-testid={testId}>
       <figcaption className="sr-only">{summary}</figcaption>
+      {/* The figcaption is the accessible summary; the drawing is hidden from screen readers, so it must not take
+          keyboard focus either (Recharts 3's accessibilityLayer is switched off on every chart below: axe aria-hidden-focus). */}
       <div aria-hidden style={{ height }} className="w-full min-w-0">
         {measurable ? children : null}
       </div>
@@ -111,7 +113,7 @@ export function SalesTrendChart({ points, emptyTitle = "No settled orders in thi
     <Frame summary={summary} height={height} testId="sales-trend-chart">
       {colors && (
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+          <AreaChart accessibilityLayer={false} data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <defs>
               <linearGradient id="restora-trend-fill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={colors.brand} stopOpacity={0.28} />
@@ -152,7 +154,7 @@ export function HourlySalesChart({ hours, height = 200, emptyTitle = "No settled
     <Frame summary={summary} height={height} testId="hourly-sales-chart">
       {colors && (
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+          <BarChart accessibilityLayer={false} data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid stroke={colors.grid} vertical={false} />
             <XAxis dataKey="label" tick={{ fill: colors.axis, fontSize: 11 }} tickLine={false} axisLine={{ stroke: colors.grid }} interval="preserveStartEnd" />
             <YAxis tickFormatter={compactMoney} tick={{ fill: colors.axis, fontSize: 11 }} tickLine={false} axisLine={false} width={52} />
@@ -187,7 +189,7 @@ export function BreakdownChart({ rows, emptyTitle, valueLabel = "Amount", height
     <Frame summary={summary} height={height ?? Math.max(120, data.length * 40 + 24)} testId="breakdown-chart">
       {colors && (
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} layout="vertical" margin={{ top: 4, right: 16, bottom: 4, left: 4 }}>
+          <BarChart accessibilityLayer={false} data={data} layout="vertical" margin={{ top: 4, right: 16, bottom: 4, left: 4 }}>
             <CartesianGrid stroke={colors.grid} horizontal={false} />
             <XAxis type="number" tickFormatter={compactMoney} tick={{ fill: colors.axis, fontSize: 11 }} tickLine={false} axisLine={false} />
             <YAxis type="category" dataKey="label" tick={{ fill: colors.text, fontSize: 12 }} tickLine={false} axisLine={false} width={96} />

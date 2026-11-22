@@ -42,7 +42,8 @@ export function AlertStrip({ id, title, action, children, tone = "warn" }: { id:
     <section role="status" aria-label={title} data-alert={id} className={`rounded-xl border-l-4 px-3 py-2 text-sm shadow-card ${t.strip}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Icon name="alert" className={`h-4 w-4 shrink-0 ${t.icon}`} />
-        <p className={`min-w-0 flex-1 font-semibold ${t.title}`}>{title}</p>
+        {/* basis-48: on a phone the actions wrap under the title instead of squeezing it into a narrow column. */}
+        <p className={`min-w-0 flex-1 basis-48 font-semibold ${t.title}`}>{title}</p>
         <div className="flex shrink-0 items-center gap-1">
           {children && (
             <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((o) => !o)} className="inline-flex min-h-9 items-center rounded-md px-2 text-xs font-semibold text-ink-700 hover:bg-paper/70">
