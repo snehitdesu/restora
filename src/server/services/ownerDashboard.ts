@@ -1,0 +1,197 @@
+/**
+ * Owner Dashboard headline query service (Phase 1, Slice 1A).
+ *
+ * Loads one outlet's figures for its current business day and hands them to the pure rules in
+ * domain/dashboardHeadlines.ts. Nothing is estimated or filled in: every number comes from orders, order lines,
+ * payments, refunds and day closes, and every figure that cannot be stated carries its state instead
+ * ("No paying orders", "Not closed", "Insufficient data", H3 "Incomplete").
+ *
+ * Authorization: `dashboard.owner` at the outlet (an explicit grant, rbac.EXPLICIT_GRANT_ONLY / finding S-2), after
+ * the outlet-access check. Every query is scoped by organizationId and outletId.
+ *
+ * Definitions (one source each):
+ *  - Business day: the outlet's day calendar (businessDay.outletDayCalendar), [start, end).
+ *  - H1 net sales: analytics salesSummary over the day: Σ subtotal − Σ discount − refunds ex-tax dated in the day,
+ *    settled orders (PAID, REFUNDED) by order time. The same figure the sales reports show.
+ *  - Comparison and trailing average: H1 net sales of the same weekday 7, 14, 21 and 28 days earlier, with that day's
+ *    latest DayClose revision deciding "closed" (dayLock semantics: CLOSED while the latest revision is CLOSED).
+ *  - AOV: settled orders of the day (domain averageOrderValue: ex-tax, after discount, zero-value orders excluded).
+ *  - H2 coverage: Σ value of settled order lines with a recorded cost (OrderItem.lineCost not null, set when the sale
+ *    consumed stock through its recipe) after the line's share of the order discount, ÷ H1 net sales. Coverage reads
+ *    the order line itself, never the inventory ledger: SALE_CONSUMPTION rows are not reliably linked to their order
+ *    (finding V-14, see OWNER_DASHBOARD_IMPLEMENTATION_STATUS.md).
+ *  - H3: orders of the day that reached the bill (BILLED, PAID, REFUNDED), excluding aggregator and manual orders and
+ *    zero-due orders; their payments and the refunds on them dated in the day (domain collectedAgainstBilled).
+ */
+import type { PrismaClient } from "@prisma/client";
+import { type AccessContext, assertOutletAccess, NotFoundError } from "@/server/db/scope";
+import { assertCan } from "@/server/auth/rbac";
+import { D, money } from "@/domain/money";
+import { addDays, businessDayRange, businessDateKey, type DayCalendar } from "@/domain/time";
+import { outletDayCalendar } from "@/server/services/businessDay";
+import { analyticsInternals, SETTLED_ORDER_STATUSES } from "@/server/services/analytics";
+import { apportionOrderDiscount } from "@/server/services/orders";
+import {
+  averageOrderValue,
+  classifyCoverage,
+  collectedAgainstBilled,
+  coverageRatio,
+  displayPct,
+  sameWeekdayChange,
+  trailingWeekdayAverage,
+  type AovResult,
+  type ComparisonResult,
+  type CoverageState,
+  type H3Result,
+  type PastDay,
+  type TrailingResult,
+} from "@/domain/dashboardHeadlines";
+
+/** Orders that reached the bill: the H3 population (CANCELLED and still-open orders are not billed). */
+export const H3_ORDER_STATUSES = ["BILLED", "PAID", "REFUNDED"];
+/** Excluded from H3: money for these is collected elsewhere (aggregator payouts) or entered as already settled. */
+export const H3_EXCLUDED_CHANNELS = ["AGGREGATOR"];
+export const H3_EXCLUDED_SOURCES = ["ZOMATO", "SWIGGY", "MANUAL"];
+/** Weeks looked back for the trailing same-weekday average. */
+export const TRAILING_WEEKS = 4;
+
+export type DayCloseState = "OPEN" | "CLOSED";
+
+export type OwnerDashboardHeadlines = {
+  outlet: { id: string; name: string; timezone: string };
+  businessDate: string;
+  /** When these figures were read (ISO instant). Every figure is "as of" this moment. */
+  asOf: string;
+  /** The business day's close state: an OPEN day's figures are still changing. */
+  dayStatus: DayCloseState;
+  /** True when the day has no settled order and no billed order: nothing to show yet. */
+  empty: boolean;
+  h1: {
+    netSales: number;
+    grossSales: number;
+    discounts: number;
+    refundsExTax: number;
+    settledOrders: number;
+    comparison: ComparisonResult & { date: string };
+    trailing: TrailingResult & { dates: string[] };
+  };
+  aov: AovResult;
+  h2: {
+    state: CoverageState;
+    /** Unrounded coverage % (classification uses this), null when there are no sales. */
+    pct: number | null;
+    /** One-decimal display value. */
+    displayPct: number | null;
+    coveredValue: number;
+    netSales: number;
+    /** Settled lines with no recorded cost (no recipe, unmapped, or stock not consumed). */
+    uncoveredLines: number;
+  };
+  h3: H3Result & { ordersConsidered: number; excludedOrders: number };
+};
+
+type Day = { date: string; start: Date; end: Date };
+
+const dayOf = (date: string, cal: DayCalendar): Day => businessDayRange(date, cal);
+/** The day as an inclusive analytics filter (salesSummary filters with lte). */
+const inclusive = (d: Day) => ({ from: d.start, to: new Date(d.end.getTime() - 1) });
+
+export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessContext, input: { outletId: string; now?: Date }): Promise<OwnerDashboardHeadlines> {
+  const { outletId } = input;
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "dashboard.owner", outletId);
+  const outlet = await db.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { id: true, name: true, timezone: true } });
+  if (!outlet) throw new NotFoundError("Outlet not found");
+
+  const now = input.now ?? new Date();
+  const cal = await outletDayCalendar(db, outletId);
+  const today = businessDayRange(now, cal);
+  const past = Array.from({ length: TRAILING_WEEKS }, (_, i) => dayOf(addDays(today.date, -7 * (i + 1)), cal));
+  const ids = [outletId];
+  const window = { gte: today.start, lt: today.end };
+
+  const [summaries, closes, settled, h3Orders] = await Promise.all([
+    Promise.all([today, ...past].map((d) => analyticsInternals.salesSummary(db, ctx, ids, inclusive(d)))),
+    db.dayClose.findMany({
+      where: { organizationId: ctx.organizationId, outletId, businessDate: { in: [today, ...past].map((d) => businessDateKey(d.date, cal)) } },
+      orderBy: { revision: "desc" },
+      select: { businessDate: true, status: true },
+    }),
+    db.order.findMany({
+      where: { organizationId: ctx.organizationId, outletId, status: { in: SETTLED_ORDER_STATUSES }, createdAt: window },
+      select: { id: true, subtotal: true, discount: true, items: { select: { lineTotal: true, lineCost: true }, orderBy: { id: "asc" } } },
+    }),
+    db.order.findMany({
+      where: { organizationId: ctx.organizationId, outletId, status: { in: H3_ORDER_STATUSES }, createdAt: window },
+      select: {
+        id: true, channel: true, source: true, total: true,
+        payments: { select: { status: true, amount: true, refunds: { where: { createdAt: window }, select: { amount: true } } } },
+      },
+    }),
+  ]);
+
+  // Latest revision per business date decides closed (rows come newest revision first).
+  const latest = new Map<string, string>();
+  for (const c of closes) {
+    const k = c.businessDate.toISOString().slice(0, 10);
+    if (!latest.has(k)) latest.set(k, c.status);
+  }
+  const isClosed = (date: string) => latest.get(date) === "CLOSED";
+
+  // H1, comparison and trailing average.
+  const [todaySummary, ...pastSummaries] = summaries;
+  const pastDays: PastDay[] = past.map((d, i) => ({ date: d.date, netSales: pastSummaries[i].netSales, closed: isClosed(d.date) }));
+  const lastWeek = pastDays[0];
+  const comparison = { ...sameWeekdayChange(todaySummary.netSales, { netSales: lastWeek.netSales, closed: lastWeek.closed }), date: lastWeek.date };
+  const trailing = { ...trailingWeekdayAverage(pastDays), dates: pastDays.map((d) => d.date) };
+
+  // AOV.
+  const aov = averageOrderValue(settled.map((o) => ({ subtotal: o.subtotal, discount: o.discount })));
+
+  // H2: covered line value after each line's share of the order discount.
+  let covered = D(0);
+  let uncoveredLines = 0;
+  for (const o of settled) {
+    const nets = o.items.map((it) => D(it.lineTotal));
+    const shares = apportionOrderDiscount(nets, o.discount);
+    o.items.forEach((it, i) => {
+      if (it.lineCost === null) uncoveredLines++;
+      else covered = covered.plus(nets[i].minus(shares[i]));
+    });
+  }
+  const pct = coverageRatio(covered, todaySummary.netSales);
+
+  // H3.
+  const eligible = (o: (typeof h3Orders)[number]) => !H3_EXCLUDED_CHANNELS.includes(o.channel) && !H3_EXCLUDED_SOURCES.includes(o.source) && D(o.total).gt(0);
+  const h3Input = h3Orders.map((o) => ({ id: o.id, eligible: eligible(o), total: o.total, payments: o.payments.map((p) => ({ status: p.status, amount: p.amount })) }));
+  const h3Refunds = h3Orders.flatMap((o) => o.payments.flatMap((p) => p.refunds.map((r) => ({ orderId: o.id, amount: r.amount }))));
+  const h3 = collectedAgainstBilled(h3Input, h3Refunds);
+  const eligibleCount = h3Input.filter((o) => o.eligible).length;
+
+  return {
+    outlet,
+    businessDate: today.date,
+    asOf: now.toISOString(),
+    dayStatus: isClosed(today.date) ? "CLOSED" : "OPEN",
+    empty: settled.length === 0 && h3Orders.length === 0,
+    h1: {
+      netSales: todaySummary.netSales,
+      grossSales: todaySummary.grossSales,
+      discounts: todaySummary.discounts,
+      refundsExTax: todaySummary.refundsExTax,
+      settledOrders: todaySummary.orders,
+      comparison,
+      trailing,
+    },
+    aov,
+    h2: {
+      state: classifyCoverage(pct),
+      pct,
+      displayPct: displayPct(pct),
+      coveredValue: money(covered).toNumber(),
+      netSales: todaySummary.netSales,
+      uncoveredLines,
+    },
+    h3: { ...h3, ordersConsidered: eligibleCount, excludedOrders: h3Input.length - eligibleCount },
+  };
+}

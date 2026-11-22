@@ -169,7 +169,7 @@ describe("route files", () => {
       }
     }
     expect(problems).toEqual([]);
-    expect(PERMISSIONS.length).toBe(64); // V6 increment 8 added settings.receipts
+    expect(PERMISSIONS.length).toBe(65); // V6 increment 8 added settings.receipts; Owner Dashboard Slice 1A added dashboard.owner (S-2)
     expect(counts.routes).toBe(counts.permission + counts.signedIn + counts.public + counts.guest);
   });
 
