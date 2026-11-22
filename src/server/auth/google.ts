@@ -179,6 +179,7 @@ export async function completeGoogleSignIn(
   if (!who.emailVerified) throw new GoogleSignInFailure("unverified_email");
 
   const email = who.email.toLowerCase().trim();
+  // tenant-scope: Google sign-in finds the account by its globally unique e-mail before any organization is known.
   const user = await db.user.findUnique({ where: { email } });
   if (!user || !user.active) {
     inc("restora_sign_in_failures_total", { reason: "google_no_account" });
@@ -193,6 +194,7 @@ export async function completeGoogleSignIn(
 
   const session = await createSession(db, user.id, meta, { authMethod: "GOOGLE" });
   const replaced = opts.replacesToken ? await revokeToken(db, opts.replacesToken) : false;
+  // tenant-scope: the account just matched above (by its own id), recording its own sign-in time.
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await db.auditLog.create({
     data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, after: JSON.stringify({ method: "GOOGLE", ...(replaced ? { replacedSession: true } : {}) }) },

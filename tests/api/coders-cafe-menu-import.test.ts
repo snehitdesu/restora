@@ -298,7 +298,7 @@ describe.skipIf(!desktopEngine)("F1: existing restaurant data is never changed",
     expect(res.status).toBe(200);
     const stock = (res.json.data as { report: Report }).report.records.openingStock;
     expect(stock).toMatchObject({ created: EXPECTED.openingStock - 1, skipped: 0, failed: [] });
-    expect(stock.conflicts).toEqual(["Chicken wings (split) 28 kg: this material already has stock movements at this outlet; use a stock adjustment or a stock count"]);
+    expect(stock.conflicts).toEqual(["Chicken wings (split) 28 kg: \"Chicken wings (split)\" already has stock movements at this outlet; use a stock adjustment or a stock count"]);
     expect(await prisma.inventoryLedger.findMany({ where: { materialId: wings.id } })).toHaveLength(1); // only the sale
     // And once more: the ten are replays, the conflict stays reported, nothing new is written.
     const ledgerBefore = await prisma.inventoryLedger.count({ where: { organizationId: E.orgId } });

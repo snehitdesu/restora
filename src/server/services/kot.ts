@@ -127,8 +127,8 @@ export const KOT_STAMP: Partial<Record<KOTStatus, "acceptedAt" | "startedAt" | "
  * order, which the notification's dedupe relies on.
  */
 const CHANNEL_LABEL: Record<string, string> = { DINE_IN: "Dine-in", TAKEAWAY: "Takeaway", DELIVERY: "Delivery", QR: "QR order" };
-export async function orderReadyBody(tx: Tx, orderId: string): Promise<string> {
-  const o = await tx.order.findUnique({ where: { id: orderId }, select: { channel: true, token: true, table: { select: { code: true } } } });
+export async function orderReadyBody(tx: Tx, organizationId: string, orderId: string): Promise<string> {
+  const o = await tx.order.findFirst({ where: { id: orderId, organizationId }, select: { channel: true, token: true, table: { select: { code: true } } } });
   const where = o?.table ? `Table ${o.table.code}` : o ? (CHANNEL_LABEL[o.channel] ?? "Order") : "Order";
   return [where, o?.token ? `Token ${o.token}` : null, `order #${orderId.slice(-6).toUpperCase()}`].filter(Boolean).join(" · ");
 }
@@ -186,7 +186,7 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     if (to === "READY") {
       const pending = await tx.kot.count({ where: { orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
       if (pending === 0) {
-        await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "ORDER_READY", title: "Order ready", body: await orderReadyBody(tx, kot.orderId), dedupeWindowMinutes: 60 });
+        await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "ORDER_READY", title: "Order ready", body: await orderReadyBody(tx, ctx.organizationId, kot.orderId), dedupeWindowMinutes: 60 });
         orderReady = kot.orderId;
       }
     }

@@ -101,8 +101,11 @@ export type DetectedAnomaly = { type: string; id: string; created: boolean };
  */
 async function namesById(tx: Tx, ctx: AccessContext, kind: "material" | "vendor", ids: Iterable<string>): Promise<(id: string) => string> {
   const unique = [...new Set(ids)];
-  const where = { organizationId: ctx.organizationId, id: { in: unique } };
-  const rows = !unique.length ? [] : kind === "material" ? await tx.material.findMany({ where, select: { id: true, name: true } }) : await tx.vendor.findMany({ where, select: { id: true, name: true } });
+  const rows = !unique.length
+    ? []
+    : kind === "material"
+      ? await tx.material.findMany({ where: { organizationId: ctx.organizationId, id: { in: unique } }, select: { id: true, name: true } })
+      : await tx.vendor.findMany({ where: { organizationId: ctx.organizationId, id: { in: unique } }, select: { id: true, name: true } });
   const names = new Map(rows.map((r) => [r.id, r.name.trim()]));
   return (id) => names.get(id) || `unknown ${kind}`;
 }

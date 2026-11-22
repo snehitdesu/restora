@@ -148,6 +148,7 @@ export async function loginWithPassword(
  */
 async function userByMobile(db: PrismaClient, typed: string) {
   const last10 = digitsOf(typed).slice(-10);
+  // tenant-scope: mobile sign-in finds the account before any organization is known; only an exact, unique match signs in.
   const candidates = await db.user.findMany({ where: { phone: { contains: last10.slice(-4) } }, take: 200 });
   const hits = candidates.filter((u) => u.phone && digitsOf(u.phone).slice(-10) === last10);
   return hits.length === 1 ? hits[0] : null;
