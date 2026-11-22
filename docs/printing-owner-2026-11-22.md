@@ -39,7 +39,12 @@ net sales by category, tax by rate (from the tax invoices), payments by method, 
 sale, people, average per person), open orders, complimentary and cancelled bills, channels. `reports.view` at the
 outlet. Each press prints (kind REPORT).
 
-## Paper test (one session, real printer, after the exe is built)
+## Paper test: PASSED (2026-11-22)
+
+The Owner ran the paper test on the EPSON TM-T88V with the release/counter-batch exe (dist-desktop-batch, 09:37,
+Setup SHA-256 e12a026e...8dc2) and reported the output as excellent: KOT, bill and receipt printed correctly.
+
+## Paper test steps (for the next printer or a new layout)
 
 1. Send an order with a modifier and a note: KOT prints, then the proforma bill. Check the **"2x" at the left edge is
    fully on the paper**, the banner and TOKEN box are solid black with white letters, every line dark.
