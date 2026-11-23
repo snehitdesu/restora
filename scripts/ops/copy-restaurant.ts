@@ -26,7 +26,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import {
-  EXCLUDED_TABLES, SUPPORTED_TYPES, decimalPlaces, normalizeForChecksum, roundToScale, orderSelfReferencing, planInsertOrder, redactUrl, tableChecksum, toPgParam,
+  EXCLUDED_TABLES, TRANSIENT_TARGET_TABLES, SUPPORTED_TYPES, decimalPlaces, normalizeForChecksum, roundToScale, orderSelfReferencing, planInsertOrder, redactUrl, tableChecksum, toPgParam,
   type ForeignKey, type SqliteValue,
 } from "./copy-restaurant-lib";
 
@@ -102,12 +102,12 @@ async function main() {
     if (pgLatest !== srcLatest) throw new Error(`Migration mismatch: backup ${srcLatest}, target ${pgLatest}. Bring both to the same RESTORA version first`);
     const busy: string[] = [];
     for (const t of pgTables) {
-      if (t === MIGRATIONS) continue;
+      if (t === MIGRATIONS || TRANSIENT_TARGET_TABLES.has(t)) continue;
       const [{ x }] = await pg.$queryRawUnsafe<{ x: boolean }[]>(`SELECT EXISTS (SELECT 1 FROM ${q(t)}) AS x`);
       if (x) busy.push(t);
     }
     if (busy.length) throw new Error(`The target is not empty (rows in ${busy.slice(0, 8).join(", ")}${busy.length > 8 ? "…" : ""}). The copy only fills an empty database`);
-    say(`Target: same migration (${pgLatest}), empty`);
+    say(`Target: same migration (${pgLatest}), empty (rate-limit counters ignored)`);
 
     // ---------- 3. what to copy ----------
     const cols = await pg.$queryRawUnsafe<{ t: string; c: string; udt: string; n: number; nul: string; sc: number | null }[]>(

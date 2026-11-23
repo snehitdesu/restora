@@ -1,7 +1,7 @@
 /** Pure rules of the one-time restaurant copy (scripts/ops/copy-restaurant-lib.ts). */
 import { describe, it, expect } from "vitest";
 import {
-  EXCLUDED_TABLES, canonicalDecimal, decimalPlaces, normalizeForChecksum, roundToScale, orderSelfReferencing, planInsertOrder, redactUrl, tableChecksum, toPgParam, topoOrder,
+  EXCLUDED_TABLES, canonicalDecimal, decimalPlaces, normalizeForChecksum, roundToScale, orderSelfReferencing, planInsertOrder, redactUrl, tableChecksum, toPgParam, topoOrder, TRANSIENT_TARGET_TABLES,
 } from "../../scripts/ops/copy-restaurant-lib";
 
 describe("value conversion SQLite -> PostgreSQL", () => {
@@ -109,5 +109,12 @@ describe("safety", () => {
   it("addresses are shown without credentials", () => {
     expect(redactUrl("postgresql://owner:Secr3t!@db.example.com:5432/restora?sslmode=require")).toBe("db.example.com:5432/restora");
     expect(redactUrl("postgresql://owner:Secr3t!@db.example.com:5432/restora")).not.toContain("Secr3t");
+  });
+});
+
+describe("target emptiness", () => {
+  it("only the sign-in rate-limit counters may already hold rows, and they are never copied", () => {
+    expect([...TRANSIENT_TARGET_TABLES]).toEqual(["RateLimitWindow"]);
+    for (const t of TRANSIENT_TARGET_TABLES) expect(EXCLUDED_TABLES[t]).toBeTruthy();
   });
 });

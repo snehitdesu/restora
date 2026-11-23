@@ -15,6 +15,12 @@ import { createHash } from "node:crypto";
  * Tables that exist only in the desktop edition (CloudLink, CloudRecordMap, SyncOperation) are absent from the hosted
  * schema and are skipped automatically.
  */
+/**
+ * Tables that may already hold rows in an otherwise empty target: a freshly deployed hosted server counts sign-in
+ * attempts (a smoke test's wrong password) before anything is copied. Not copied, no foreign keys, safe to leave.
+ */
+export const TRANSIENT_TARGET_TABLES: ReadonlySet<string> = new Set(["RateLimitWindow"]);
+
 export const EXCLUDED_TABLES: Record<string, string> = {
   Session: "sign-in sessions belong to this computer; everyone signs in again on the hosted site",
   PasswordToken: "one-time password links expire; issue new ones on the hosted site if needed",
