@@ -110,4 +110,13 @@ describe("print stations over HTTP", () => {
     expect([403, 404]).toContain((await call("POST", `stations/${any.id}/revoke`, { token: foreignOwner, body: {} })).status);
     expect((await prisma.printStation.findUniqueOrThrow({ where: { id: any.id } })).revokedAt).toBeNull();
   });
+
+  it("capabilities: staff who see printers learn who prints Windows printers here", async () => {
+    delete process.env.PRINT_STATIONS_ENABLED;
+    expect((await call("GET", "capabilities")).status).toBe(401);
+    expect((await call("GET", "capabilities", { token: manager })).json.data).toEqual({ windowsPrinters: "none" });
+    process.env.PRINT_STATIONS_ENABLED = "1";
+    expect((await call("GET", "capabilities", { token: owner })).json.data).toEqual({ windowsPrinters: "print-station" });
+  });
 });
+

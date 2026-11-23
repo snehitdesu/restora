@@ -10,6 +10,7 @@ import type { AccessContext } from "@/server/db/scope";
 import { systemContext } from "@/server/auth/context";
 import { POST } from "@/app/api/desktop/print-agent/route";
 import { createPrintStation, revokePrintStation, hashStationToken, authenticatePrintStation } from "@/server/services/printStations";
+import { createPrinter, testPrint, windowsPrinting } from "@/server/services/printing";
 import { resetRateLimitStoreForTests, setRateLimitStoreForTests, type RateLimitStore } from "@/server/api/rateLimit";
 
 const RUN = Date.now().toString(36);
@@ -170,5 +171,23 @@ describe("print-agent endpoint with station tokens", () => {
     } finally {
       resetRateLimitStoreForTests();
     }
+  });
+
+  it("a cloud restaurant can add the counter's Windows printer; its test page reaches that outlet's station", async () => {
+    delete process.env.AHAROS_DESKTOP;
+    delete process.env.PRINT_STATIONS_ENABLED;
+    expect(windowsPrinting()).toBe("none");
+    const spec = { outletId: outletA, name: `Counter Epson ${RUN}`, role: "BOTH", transport: "WINDOWS", windowsPrinterName: "EPSON TM-T88V Receipt", width: 42, paperWidthMm: 80 } as const;
+    await expect(createPrinter(owner, spec as never)).rejects.toThrow(/print station of a cloud-hosted restaurant/);
+    process.env.PRINT_STATIONS_ENABLED = "1";
+    expect(windowsPrinting()).toBe("print-station");
+    const printer = await createPrinter(owner, spec as never);
+    const job = await testPrint(owner, printer.id);
+    expect(job.status).toBe("QUEUED");
+    const { token } = await createPrintStation(owner, { outletId: outletA, name: "Epson counter" });
+    const claimed = (await (await POST(req({ action: "claim" }, token))).json()).data.jobs as { id: string; printerName: string; kind: string }[];
+    expect(claimed.find((j) => j.id === job.id)).toMatchObject({ printerName: "EPSON TM-T88V Receipt", kind: "TEST" });
+    process.env.AHAROS_DESKTOP = "1";
+    expect(windowsPrinting()).toBe("this-computer");
   });
 });

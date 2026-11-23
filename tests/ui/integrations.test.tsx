@@ -129,6 +129,32 @@ describe("printers screen + receipt actions", () => {
     await waitFor(() => expect(posts().map((p) => p.path)).toEqual(expect.arrayContaining(["/api/print/printers/p1/test", "/api/print/jobs/j1/retry"])));
   });
 
+  it("cloud-hosted with print stations: the Owner adds the counter PC's Windows printer by its exact name", async () => {
+    state.routes = {
+      "GET /api/print/printers": () => [],
+      "GET /api/print/jobs": () => [],
+      "GET /api/print/capabilities": () => ({ windowsPrinters: "print-station" }),
+      "POST /api/print/printers": (c) => ({ id: "w9", ...c.body }),
+    };
+    renderAs(<PrintersScreen />, ["outlet.manage", "payment.take", "order.view"]);
+    await userEvent.click(await screen.findByRole("button", { name: /Add printer/ }));
+    await userEvent.type(screen.getByLabelText(/^Name/), "Counter Epson");
+    await waitFor(() => expect(screen.getByRole("option", { name: "Windows printer at a counter PC (print station)" })).toBeInTheDocument());
+    expect(screen.queryByRole("option", { name: /on this computer/ })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText(/^Connection/), "WINDOWS");
+    await userEvent.type(screen.getByLabelText(/^Windows printer name/), "EPSON TM-T88V Receipt");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts().find((p) => p.path === "/api/print/printers")?.body).toMatchObject({ transport: "WINDOWS", windowsPrinterName: "EPSON TM-T88V Receipt", cashDrawer: false }));
+  });
+
+  it("a hosted restaurant without print stations is not offered Windows printers", async () => {
+    state.routes = { "GET /api/print/printers": () => [], "GET /api/print/jobs": () => [], "GET /api/print/capabilities": () => ({ windowsPrinters: "none" }) };
+    renderAs(<PrintersScreen />, ["outlet.manage", "payment.take", "order.view"]);
+    await userEvent.click(await screen.findByRole("button", { name: /Add printer/ }));
+    await waitFor(() => expect(state.calls.some((c) => c.path === "/api/print/capabilities")).toBe(true));
+    expect(screen.queryByRole("option", { name: /Windows printer/ })).toBeNull();
+  });
+
   it("RESTORA Desktop: adds a USB printer as a Windows printer for receipts + KOTs; shows 'sent to Windows', never 'printed'", async () => {
     (globalThis as { aharosDesktop?: unknown }).aharosDesktop = {
       printers: vi.fn(async () => [{ name: "EPSON TM-T82III Receipt", displayName: "EPSON TM-T82III Receipt", isDefault: true }]),

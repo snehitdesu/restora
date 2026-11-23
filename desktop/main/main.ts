@@ -964,9 +964,12 @@ async function showPrintingStatus() {
   }
   const st = printAgent.status();
   const when = (d: Date | null) => (d ? d.toLocaleString() : "not yet");
+  // The exact names the Owner types for this counter's printer on the website (Settings → Printers).
+  const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const names = wc ? await listPrinters(wc).then((ps) => ps.map((p) => p.name), () => [] as string[]) : [];
   await dialog.showMessageBox({
     type: st.problem ? "warning" : "info", title: "Printing", message: st.problem ? "Printing has a problem" : "Printing is working",
-    detail: [`Connected to: ${origin}`, `Last contact with the print queue: ${when(st.lastContactAt)}`, `Last print sent to Windows: ${when(st.lastPrintAt)} (${st.printed} this session)`, st.problem ? `Problem: ${st.problem}` : ""].filter(Boolean).join("\n"),
+    detail: [`Connected to: ${origin}`, `Last contact with the print queue: ${when(st.lastContactAt)}`, `Last print sent to Windows: ${when(st.lastPrintAt)} (${st.printed} this session)`, st.problem ? `Problem: ${st.problem}` : "", `Windows printers on this computer: ${names.length ? names.join(", ") : "none found"}`].filter(Boolean).join("\n"),
   });
 }
 

@@ -99,13 +99,23 @@ const view = (p: PrinterRow) => ({
   mode: p.transport === "SIMULATED" ? "MOCK" : "LIVE",
 });
 
+/**
+ * Who prints this server's Windows-printer jobs: RESTORA Desktop on this computer ("this-computer"), the counter PCs of a
+ * cloud-hosted restaurant through print stations ("print-station", PRINT_STATIONS_ENABLED=1), or nobody ("none").
+ */
+export function windowsPrinting(env: NodeJS.ProcessEnv = process.env): "this-computer" | "print-station" | "none" {
+  if (env.AHAROS_DESKTOP === "1") return "this-computer";
+  return env.PRINT_STATIONS_ENABLED === "1" ? "print-station" : "none";
+}
+
 function validateTransport(d: { transport?: string; host?: string | null; port?: number; windowsPrinterName?: string | null; cashDrawer?: boolean }) {
   if (d.transport === "NETWORK_ESCPOS") {
     const problem = printerAddressProblem(d.host, d.port);
     if (problem) throw new ValidationError(problem, { fieldErrors: { host: [problem] } });
   }
   if (d.transport === "WINDOWS") {
-    if (process.env.AHAROS_DESKTOP !== "1") throw new ValidationError("A printer installed in Windows can only be used by RESTORA Desktop on that computer", { fieldErrors: { transport: ["RESTORA Desktop only"] } });
+    // RESTORA Desktop prints to its own Windows printers; a cloud-hosted restaurant through a print station (Option A).
+    if (windowsPrinting() === "none") throw new ValidationError("A printer installed in Windows can only be used by RESTORA Desktop on that computer, or by a print station of a cloud-hosted restaurant", { fieldErrors: { transport: ["RESTORA Desktop or print stations only"] } });
     if (!d.windowsPrinterName) throw new ValidationError("Choose the printer as Windows lists it", { fieldErrors: { windowsPrinterName: ["Required"] } });
     // The drawer kick is raw ESC/POS on the printer's port; a Windows driver does not pass it through (docs/handover/epson-usb-printer-setup.md).
     if (d.cashDrawer) throw new ValidationError("RESTORA cannot open a cash drawer through a Windows printer. Use the printer driver's own drawer setting, or a network printer", { fieldErrors: { cashDrawer: ["Not available for Windows printers"] } });

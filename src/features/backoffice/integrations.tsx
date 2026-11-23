@@ -398,6 +398,9 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   const [station, setStation] = useState(initial?.station ?? "");
   const bridge = desktopPrintBridge();
   const windowsList = useWindowsPrinters(bridge);
+  // Cloud-hosted restaurant: the Windows printer is on a counter PC that prints through its print station (Option A).
+  const caps = useQuery<{ windowsPrinters: "this-computer" | "print-station" | "none" }>(bridge ? null : "/api/print/capabilities");
+  const viaStation = !bridge && caps.data?.windowsPrinters === "print-station";
   const [transport, setTransport] = useState(initial?.transport ?? (bridge ? "WINDOWS" : "NETWORK_ESCPOS"));
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(String(initial?.port ?? 9100));
@@ -433,12 +436,18 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
       <div className="grid gap-3 sm:grid-cols-4">
         <Field label="Connection" name="transport">
           <Select value={transport} onChange={(e) => setTransport(e.target.value)}>
-            {(bridge || transport === "WINDOWS") && <option value="WINDOWS">Windows printer on this computer (USB)</option>}
+            {(bridge || (transport === "WINDOWS" && !viaStation)) && <option value="WINDOWS">Windows printer on this computer (USB)</option>}
+            {viaStation && <option value="WINDOWS">Windows printer at a counter PC (print station)</option>}
             <option value="NETWORK_ESCPOS">Network (ESC/POS)</option>
             <option value="SIMULATED">Simulated (no hardware)</option>
           </Select>
         </Field>
-        {windows && (
+        {windows && !bridge && (
+          <Field label="Windows printer name" name="windowsPrinterName" required hint="Exactly as on the counter PC: RESTORA → Printing Status… lists its printers">
+            <Input value={windowsPrinterName} onChange={(e) => setWindowsPrinterName(e.target.value)} maxLength={256} placeholder="EPSON TM-T88V Receipt" required />
+          </Field>
+        )}
+        {windows && bridge && (
           <Field label="Windows printer" name="windowsPrinterName" required hint={windowsList.error ?? (windowsList.list && !windowsList.list.length ? "Windows reports no printers: install the printer's driver first" : undefined)}>
             <Select value={windowsPrinterName} onChange={(e) => setWindowsPrinterName(e.target.value)} required>
               <option value="">Choose…</option>

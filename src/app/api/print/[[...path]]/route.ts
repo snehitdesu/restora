@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
-import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printA4Receipt, printDaySummary, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
+import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printA4Receipt, printDaySummary, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter, windowsPrinting } from "@/server/services/printing";
 import { listTemplates, listTemplateVersions, saveTemplate } from "@/server/services/receiptTemplates";
 import { assertPrintStationsEnabled, createPrintStation, listPrintStations, revokePrintStation } from "@/server/services/printStations";
 
@@ -16,6 +16,8 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "POST", path: "printers/:id/test", permission: "outlet.manage", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => testPrint(ctx, params.id) },
   { method: "GET", path: "printers/:id/status", permission: ["outlet.manage", "order.view"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => printerStatus(ctx, params.id) },
   // Print stations (Option A, cloud-hosted restaurants): a counter PC's credential to print one outlet's jobs.
+  // Which Windows printers this server can use (the printer form offers them accordingly).
+  { method: "GET", path: "capabilities", permission: ["outlet.manage", "order.view", "kot.view"], handler: async () => ({ windowsPrinters: windowsPrinting() }) },
   { method: "GET", path: "stations", permission: "org.manage", handler: ({ ctx, query }) => listPrintStations(prisma, ctx, query) },
   { method: "POST", path: "stations", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => { assertPrintStationsEnabled(); return createPrintStation(ctx, body); } },
   { method: "POST", path: "stations/:id/revoke", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, params }) => revokePrintStation(ctx, params.id) },
