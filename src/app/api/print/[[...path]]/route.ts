@@ -4,6 +4,7 @@ import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
 import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printA4Receipt, printDaySummary, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter } from "@/server/services/printing";
 import { listTemplates, listTemplateVersions, saveTemplate } from "@/server/services/receiptTemplates";
+import { assertPrintStationsEnabled, createPrintStation, listPrintStations, revokePrintStation } from "@/server/services/printStations";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,10 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "PATCH", path: "printers/:id", permission: "outlet.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => updatePrinter(ctx, params.id, body as never) },
   { method: "POST", path: "printers/:id/test", permission: "outlet.manage", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => testPrint(ctx, params.id) },
   { method: "GET", path: "printers/:id/status", permission: ["outlet.manage", "order.view"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => printerStatus(ctx, params.id) },
+  // Print stations (Option A, cloud-hosted restaurants): a counter PC's credential to print one outlet's jobs.
+  { method: "GET", path: "stations", permission: "org.manage", handler: ({ ctx, query }) => listPrintStations(prisma, ctx, query) },
+  { method: "POST", path: "stations", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => { assertPrintStationsEnabled(); return createPrintStation(ctx, body); } },
+  { method: "POST", path: "stations/:id/revoke", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, params }) => revokePrintStation(ctx, params.id) },
   { method: "GET", path: "jobs", permission: ["outlet.manage", "order.view"], handler: ({ ctx, query }) => listPrintJobs(prisma, ctx, query as never) },
   { method: "POST", path: "jobs/:id/retry", permission: ["outlet.manage", "order.view", "payment.take"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => retryPrintJob(ctx, params.id) },
   { method: "POST", path: "orders/:id/receipt", permission: "order.view", handler: ({ ctx, params, body }) => printReceipt(ctx, params.id, body as never) },

@@ -3,7 +3,7 @@
  * jobs of ONE outlet. The Owner creates a station; its token is shown once and only its SHA-256 hash is stored.
  *
  * Rules:
- *  - Creating and revoking: org.manage (Owner, Admin) only. Every change is audited.
+ *  - Creating and revoking: org.manage (the Owner; Owner-only in RESTORA's roles). Every change is audited.
  *  - A station token resolves to exactly one (organization, outlet). Nothing else is granted: no other outlet's jobs,
  *    no other API.
  *  - A revoked station is refused from the next request.
@@ -13,7 +13,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
-import { type AccessContext, assertOutletAccess, ConflictError, NotFoundError } from "@/server/db/scope";
+import { type AccessContext, assertOutletAccess, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, runInTx } from "@/server/services/_workflow";
@@ -70,6 +70,20 @@ export async function revokePrintStation(ctx: AccessContext, id: string, db: Cli
     await writeAudit(tx, ctx, { action: "VOID", entityType: "PrintStation", entityId: id, outletId: s.outletId, before: { revoked: false }, after: { revoked: true, name: s.name } });
     return view({ ...s, revokedAt: r.count ? new Date() : s.revokedAt });
   });
+}
+
+/** The outlet's stations (never their tokens) and whether this server accepts station tokens at all. */
+export async function listPrintStations(db: PrismaClient, ctx: AccessContext, input: { outletId?: unknown }): Promise<{ enabled: boolean; stations: PrintStationView[] }> {
+  const { outletId } = z.object({ outletId: z.string().min(1).max(64) }).parse(input);
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "org.manage");
+  const rows = await db.printStation.findMany({ where: { organizationId: ctx.organizationId, outletId }, orderBy: [{ revokedAt: "asc" }, { name: "asc" }] });
+  return { enabled: printStationsEnabled(), stations: rows.map(view) };
+}
+
+/** Route guard: stations exist only on a server that accepts their tokens (PRINT_STATIONS_ENABLED=1). */
+export function assertPrintStationsEnabled(): void {
+  if (!printStationsEnabled()) throw new ValidationError("Print stations are for cloud-hosted restaurants. On a RESTORA Desktop counter, printing needs no station.");
 }
 
 export type StationScope = { stationId: string; organizationId: string; outletId: string };
