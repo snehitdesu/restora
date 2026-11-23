@@ -399,7 +399,7 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   const bridge = desktopPrintBridge();
   const windowsList = useWindowsPrinters(bridge);
   // Cloud-hosted restaurant: the Windows printer is on a counter PC that prints through its print station (Option A).
-  const caps = useQuery<{ windowsPrinters: "this-computer" | "print-station" | "none" }>(bridge ? null : "/api/print/capabilities");
+  const caps = useQuery<{ windowsPrinters: "this-computer" | "print-station" | "none" }>(bridge ? null : "/api/print/capabilities", { outletId });
   const viaStation = !bridge && caps.data?.windowsPrinters === "print-station";
   const [transport, setTransport] = useState(initial?.transport ?? (bridge ? "WINDOWS" : "NETWORK_ESCPOS"));
   const [host, setHost] = useState(initial?.host ?? "");

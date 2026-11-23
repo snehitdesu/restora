@@ -103,6 +103,13 @@ const view = (p: PrinterRow) => ({
  * Who prints this server's Windows-printer jobs: RESTORA Desktop on this computer ("this-computer"), the counter PCs of a
  * cloud-hosted restaurant through print stations ("print-station", PRINT_STATIONS_ENABLED=1), or nobody ("none").
  */
+/** GET /api/print/capabilities: for staff who may see this outlet's printers (the printer form offers Windows printers accordingly). */
+export async function printCapabilities(db: PrismaClient, ctx: AccessContext, outletId: string) {
+  await assertOutletInOrg(db, ctx, outletId); // another tenant's outlet is 404
+  if (!can(ctx, "outlet.manage", outletId) && !can(ctx, "order.view", outletId) && !can(ctx, "kot.view", outletId)) throw new ForbiddenError("Missing permission to view printers");
+  return { windowsPrinters: windowsPrinting() };
+}
+
 export function windowsPrinting(env: NodeJS.ProcessEnv = process.env): "this-computer" | "print-station" | "none" {
   if (env.AHAROS_DESKTOP === "1") return "this-computer";
   return env.PRINT_STATIONS_ENABLED === "1" ? "print-station" : "none";

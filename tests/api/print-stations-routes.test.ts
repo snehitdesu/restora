@@ -113,10 +113,11 @@ describe("print stations over HTTP", () => {
 
   it("capabilities: staff who see printers learn who prints Windows printers here", async () => {
     delete process.env.PRINT_STATIONS_ENABLED;
-    expect((await call("GET", "capabilities")).status).toBe(401);
-    expect((await call("GET", "capabilities", { token: manager })).json.data).toEqual({ windowsPrinters: "none" });
+    expect((await call("GET", "capabilities", { query: { outletId: A } })).status).toBe(401);
+    expect((await call("GET", "capabilities", { token: manager, query: { outletId: A } })).json.data).toEqual({ windowsPrinters: "none" });
     process.env.PRINT_STATIONS_ENABLED = "1";
-    expect((await call("GET", "capabilities", { token: owner })).json.data).toEqual({ windowsPrinters: "print-station" });
+    expect((await call("GET", "capabilities", { token: owner, query: { outletId: A } })).json.data).toEqual({ windowsPrinters: "print-station" });
+    expect([403, 404]).toContain((await call("GET", "capabilities", { token: foreignOwner, query: { outletId: A } })).status);
   });
 });
 
