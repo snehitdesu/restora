@@ -10,6 +10,7 @@ import type { AccessContext } from "@/server/db/scope";
 import { systemContext } from "@/server/auth/context";
 import { POST } from "@/app/api/desktop/print-agent/route";
 import { createPrintStation, revokePrintStation, hashStationToken, authenticatePrintStation } from "@/server/services/printStations";
+import { resetRateLimitStoreForTests, setRateLimitStoreForTests, type RateLimitStore } from "@/server/api/rateLimit";
 
 const RUN = Date.now().toString(36);
 const before = { desktop: process.env.AHAROS_DESKTOP, token: process.env.AHAROS_PRINT_AGENT_TOKEN, flag: process.env.PRINT_STATIONS_ENABLED };
@@ -149,5 +150,25 @@ describe("print-agent endpoint with station tokens", () => {
     delete process.env.PRINT_STATIONS_ENABLED;
     const res = await POST(req({ action: "claim" }, desktop));
     expect(res.status).toBe(200);
+  });
+
+  it("rate limits: a station over its limit gets 429 with Retry-After; the local desktop token is never limited", async () => {
+    const full: RateLimitStore = { hit: async (_k: string, windowMs: number, now: number) => ({ count: 1_000_000, resetAt: now + windowMs }) } as unknown as RateLimitStore;
+    process.env.PRINT_STATIONS_ENABLED = "1";
+    const { token } = await createPrintStation(owner, { outletId: outletA, name: "Busy till" });
+    setRateLimitStoreForTests(full);
+    try {
+      const limited = await POST(req({ action: "claim" }, token));
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+      const guessed = await POST(req({ action: "claim" }, "0".repeat(64)));
+      expect(guessed.status).toBe(429);
+      const desktop = "e".repeat(64);
+      process.env.AHAROS_DESKTOP = "1";
+      process.env.AHAROS_PRINT_AGENT_TOKEN = desktop;
+      expect((await POST(req({ action: "claim" }, desktop))).status).toBe(200);
+    } finally {
+      resetRateLimitStoreForTests();
+    }
   });
 });

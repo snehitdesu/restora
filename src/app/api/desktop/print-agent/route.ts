@@ -20,6 +20,7 @@ import { prisma } from "@/server/db/client";
 import { authenticatePrintStation, printStationsEnabled, touchPrintStation } from "@/server/services/printStations";
 import { log } from "@/server/observability/log";
 import { assertJsonBounds } from "@/server/api/jsonBounds";
+import { clientIp, enforceRateLimit, RATE_POLICIES, RateLimitError } from "@/server/api/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,11 +68,32 @@ const bodySchema = z.union([
 export async function POST(req: Request): Promise<Response> {
   // Without the desktop token and without the station feature the endpoint does not exist.
   if (!agentToken() && !printStationsEnabled()) return notFound();
+  const tooMany = (e: RateLimitError) => Response.json({ ok: false, error: { code: "RateLimited", message: "Too many requests" } }, { status: 429, headers: { ...headers, "Retry-After": String(e.retryAfterSeconds) } });
+  // Stations only (the local desktop's own token is never limited): per IP before the token is checked.
+  const presented = bearer(req.headers.get("authorization"));
+  const desktop = agentToken();
+  const isDesktopCaller = Boolean(presented && desktop && sameSecret(presented, desktop));
+  if (!isDesktopCaller && printStationsEnabled()) {
+    try {
+      await enforceRateLimit(RATE_POLICIES.printAgentIp, clientIp(req));
+    } catch (e) {
+      if (e instanceof RateLimitError) return tooMany(e);
+      throw e;
+    }
+  }
   const caller = await authorize(req.headers.get("authorization"));
   if (!caller) {
     return Response.json({ ok: false, error: { code: "UnauthorizedError", message: "Authentication required" } }, { status: 401, headers });
   }
   const scope = caller.kind === "station" ? { outletId: caller.outletId } : undefined;
+  if (caller.kind === "station") {
+    try {
+      await enforceRateLimit(RATE_POLICIES.printStation, caller.stationId);
+    } catch (e) {
+      if (e instanceof RateLimitError) return tooMany(e);
+      throw e;
+    }
+  }
   const invalid = () => Response.json({ ok: false, error: { code: "ValidationError", message: "Invalid request" } }, { status: 400, headers });
   // Same order as the routed API (router.ts): size cap, JSON, shape bounds, then Zod (GHSA-mrhx-c7xc-m3w5 mitigation).
   const text = await req.text();

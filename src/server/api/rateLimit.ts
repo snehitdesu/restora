@@ -100,6 +100,10 @@ export const RATE_POLICIES = {
   customerLookup: { name: "customer-lookup-user", limit: 60, windowMs: 10 * 60_000 },
   // Calls that reach an external provider or device (test connection / test print / test message).
   integrationAction: { name: "integration-action", limit: 30, windowMs: 60_000 },
+  // Print stations (cloud counters polling the print queue every 1.5 s, ~40 claims a minute plus one report per print):
+  // per station, and per IP before the token is checked (guessing tokens cannot hammer the database).
+  printStation: { name: "print-station", limit: 240, windowMs: 60_000 },
+  printAgentIp: { name: "print-agent-ip", limit: 600, windowMs: 60_000 },
   // Staff table-QR scanner checks (per user): a person checks a handful of codes; a loop guessing tokens is not a person.
   qrScanPerUser: { name: "qr-scan-user", limit: 60, windowMs: 60_000 },
   // Desktop sync: a feed poll every few seconds plus queued actions; one device per signed-in user.
