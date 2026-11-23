@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SESSION_COOKIE } from "@/constants/auth";
-import { dataPaths, ensureDirs, loadOrCreateConfig, prismaEngineFile, readOrRecoverSecret, saveConfig, type DataPaths, type DesktopConfig, type SecretCodec } from "./config";
+import { dataPaths, ensureDirs, loadOrCreateConfig, openPrintStationToken, prismaEngineFile, readOrRecoverSecret, saveConfig, sealPrintStationToken, type DataPaths, type DesktopConfig, type SecretCodec } from "./config";
 import { createLogger, type Logger } from "./log";
 import { appOrigin, childEnv, hasDebugSwitch, isAllowedRendererRequest, isAppUrl, mayReloadAfterCrash, parseReauthReply, restoreAuthorizationFrom, splitStarterChoice, validatePrinterName, validateSetupInput, type ReauthOutcome, type RestoreAuthorization } from "./policy";
 import { AharosServer, anyFreePort, DbTool, DbToolError, portFree } from "./processes";
@@ -22,7 +22,7 @@ import { applyOutcome, BackupLock, BackupScheduler, intervalHours, readStatusFil
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
 import type { FirstRunResult } from "../runtime/firstRun";
-import { DATA_OWNERSHIP_TEXT, cloudStartUrl, needsModeChoice, reconnectDelayMs, resolveDesktopMode, validateModeChoice, type ResolvedMode } from "./cloudMode";
+import { DATA_OWNERSHIP_TEXT, cloudStartUrl, needsModeChoice, nextPrintStation, reconnectDelayMs, resolveDesktopMode, validateModeChoice, type ResolvedMode } from "./cloudMode";
 
 const T0 = Date.now();
 /** A clean quit takes a backup unless one succeeded this recently (closing time is the backup that matters most). */
@@ -91,6 +91,8 @@ const allowLoopbackHttp = () => !app.isPackaged;
 let quitting = false;
 let restoring = false;
 let printAgent: PrintAgent | null = null;
+/** The OS key store (DPAPI on Windows) used for the install secret and the print-station token. */
+let codec: SecretCodec;
 /** One backup at a time: scheduled, manual, on quit, and the restore flow. */
 const backupLock = new BackupLock();
 let scheduler: BackupScheduler | null = null;
@@ -303,7 +305,7 @@ function runModeChoice(firstRun: boolean): Promise<void> {
     };
     ipcMain.handle("mode:info", (e) => {
       fromMode(e);
-      return { firstRun, mode: desktopMode.mode === "cloud" ? "cloud" : "local", origin: desktopMode.mode === "cloud" ? desktopMode.origin : null, text: DATA_OWNERSHIP_TEXT };
+      return { firstRun, mode: desktopMode.mode === "cloud" ? "cloud" : "local", origin: desktopMode.mode === "cloud" ? desktopMode.origin : null, hasPrintStation: Boolean(config.printStation), text: DATA_OWNERSHIP_TEXT };
     });
     ipcMain.handle("mode:choose", async (e, raw: unknown) => {
       fromMode(e);
@@ -318,10 +320,13 @@ function runModeChoice(firstRun: boolean): Promise<void> {
         });
         if (r.response !== 0) return { ok: false, message: "Nothing was changed" };
       }
+      const station = nextPrintStation(config.cloudOrigin, v.value);
       config.mode = v.value.mode;
       if (v.value.mode === "cloud") config.cloudOrigin = v.value.origin;
+      if (station === "set" && v.value.mode === "cloud" && v.value.printStationToken) config.printStation = sealPrintStationToken(v.value.printStationToken, codec);
+      if (station === "clear") delete config.printStation;
       saveConfig(paths.config, config);
-      log.info(`Restaurant mode set to ${v.value.mode}${v.value.mode === "cloud" ? ` (${v.value.origin})` : ""}${firstRun ? " at first run" : ""}`);
+      log.info(`Restaurant mode set to ${v.value.mode}${v.value.mode === "cloud" ? ` (${v.value.origin})` : ""}${firstRun ? " at first run" : ""}; print station ${station === "set" ? "token saved" : station === "clear" ? "none" : "kept"}`);
       done = true;
       cleanup();
       if (firstRun) {
@@ -451,7 +456,7 @@ async function boot() {
   createSplash();
   mark("splash");
 
-  const codec: SecretCodec = {
+  codec = {
     available: safeStorage.isEncryptionAvailable(),
     encrypt: (s) => safeStorage.encryptString(s).toString("base64"),
     decrypt: (v) => safeStorage.decryptString(Buffer.from(v, "base64")),
@@ -495,6 +500,8 @@ ${DATA_OWNERSHIP_TEXT.switching}`,
     log.info(`Cloud mode: ${origin} (nothing is stored on this computer)`);
     buildMenu();
     createMainWindow();
+    startStationPrintAgent();
+    buildMenu(); // "Printing Status…" reflects whether this PC prints
     return;
   }
 
@@ -910,8 +917,29 @@ async function restoreLocked(file: string, owner: string): Promise<string> {
 
 /** Prints the server's Windows-printer jobs (automatic KOTs, receipts, test pages) silently (printAgent.ts). */
 function startPrintAgent() {
-  printAgent = new PrintAgent({
-    call: agentCaller(() => server?.origin ?? null, printAgentToken),
+  printAgent = new PrintAgent(printAgentDeps(agentCaller(() => server?.origin ?? null, printAgentToken)));
+  printAgent.start();
+}
+
+/**
+ * Cloud mode, a printing counter (Option A): print this outlet's jobs from the hosted site with the print-station
+ * token. No "recover" step: the hosted server fails jobs that were claimed and never reported (ops/worker.ts).
+ */
+function startStationPrintAgent() {
+  const token = openPrintStationToken(config, codec);
+  if (!token) {
+    if (config.printStation) log.error("This computer's print station token cannot be read (another Windows user, or the key store changed): enter it again under Restaurant Mode…");
+    else log.info("Cloud mode without a print station: this computer does not print");
+    return;
+  }
+  printAgent = new PrintAgent(printAgentDeps(agentCaller(() => origin, token)), { recoverOnStart: false });
+  printAgent.start();
+  log.info(`Print station active: printing this outlet's jobs from ${origin}`);
+}
+
+function printAgentDeps(call: ReturnType<typeof agentCaller>): ConstructorParameters<typeof PrintAgent>[0] {
+  return {
+    call,
     listPrinters: async () => {
       const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
       if (!wc) throw new Error("no app window to read the Windows printers from");
@@ -922,8 +950,24 @@ function startPrintAgent() {
       return r.ok ? { ok: true, simulated: r.simulated } : { ok: false, error: r.error, retryable: r.retryable };
     },
     log,
+  };
+}
+
+/** Cloud mode: what this counter's printing is doing (no token, last contact, last print, last problem). */
+async function showPrintingStatus() {
+  if (!printAgent) {
+    await dialog.showMessageBox({
+      type: "info", title: "Printing", message: "This computer does not print.",
+      detail: "To print bills and kitchen tickets on this computer's printer, the Owner creates a print station on the RESTORA website (Settings → Terminals → Print stations) and you paste its token here under RESTORA → Restaurant Mode….",
+    });
+    return;
+  }
+  const st = printAgent.status();
+  const when = (d: Date | null) => (d ? d.toLocaleString() : "not yet");
+  await dialog.showMessageBox({
+    type: st.problem ? "warning" : "info", title: "Printing", message: st.problem ? "Printing has a problem" : "Printing is working",
+    detail: [`Connected to: ${origin}`, `Last contact with the print queue: ${when(st.lastContactAt)}`, `Last print sent to Windows: ${when(st.lastPrintAt)} (${st.printed} this session)`, st.problem ? `Problem: ${st.problem}` : ""].filter(Boolean).join("\n"),
   });
-  printAgent.start();
 }
 
 function printerDriver(name: string | null): PrinterDriver {
@@ -984,6 +1028,7 @@ function buildMenu() {
         { label: "About RESTORA", click: () => void dialog.showMessageBox({ type: "info", title: "About RESTORA", message: `RESTORA ${app.getVersion()}`, detail: "The Operating System for Restaurants" }) },
         { type: "separator" },
         { label: "Restaurant Mode…", click: () => void runModeChoice(false).catch(() => undefined) },
+        ...(cloud() ? ([{ label: "Printing Status…", click: () => void showPrintingStatus() }] as MenuItemConstructorOptions[]) : []),
         { type: "separator" },
         ...(cloud() ? [] : ([
         { label: "Back Up Now", click: () => void backupNow() },
