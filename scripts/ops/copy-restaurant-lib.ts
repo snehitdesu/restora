@@ -27,6 +27,7 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   Terminal: "counter enrolments are bound to this computer's browser; enrol counters again on the hosted site",
   DevicePairing: "device pairings are bound to this computer",
   RateLimitWindow: "temporary sign-in rate-limit counters",
+  OwnerSignup: "pending website sign-ups for new restaurants (not part of a restaurant)",
   PrintStation: "print-station tokens are created on the hosted site",
 };
 

@@ -36,12 +36,23 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       subtitle="to your restaurant workspace"
       help={
         <>
-          New to RESTORA? Ask your restaurant owner to add you, or{" "}
+          New to RESTORA? Staff: ask your restaurant owner to add you, or{" "}
           <Link href="/" className="font-medium text-brand-700 hover:text-brand-800 hover:underline">
             see what RESTORA does
           </Link>
           .
         </>
+      }
+      footer={
+        // A hosted site only: RESTORA Desktop is one restaurant's own computer, where sign-up never applies.
+        process.env.AHAROS_DESKTOP === "1" ? undefined : (
+          <p className="mt-5 text-center text-sm text-ink-600">
+            Opening a new restaurant?{" "}
+            <Link href="/signup" className="font-semibold text-brand-700 hover:text-brand-800 hover:underline">
+              Create a restaurant workspace
+            </Link>
+          </p>
+        )
       }
     >
       <LoginForm next={next} google={googleSignInAvailable() || googleDesktopAvailable()} desktop={googleDesktopAvailable()} notice={googleNotice(error)} />

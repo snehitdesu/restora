@@ -70,6 +70,10 @@ export const RATE_POLICIES = {
   passwordResetPerEmail: { name: "pwreset-email", limit: 5, windowMs: 60 * 60_000 },
   passwordResetPerIp: { name: "pwreset-ip", limit: 20, windowMs: 15 * 60_000 },
   passwordCompletePerIp: { name: "pwcomplete-ip", limit: 20, windowMs: 15 * 60_000 },
+  // Restaurant sign-up (anonymous): each request sends one email, so both limits stay low; the email key is HMAC-ed.
+  signupRequestPerIp: { name: "signup-ip", limit: 10, windowMs: 60 * 60_000 },
+  signupRequestPerEmail: { name: "signup-email", limit: 3, windowMs: 60 * 60_000 },
+  signupCompletePerIp: { name: "signup-complete-ip", limit: 20, windowMs: 15 * 60_000 },
   passwordChangePerUser: { name: "pwchange-user", limit: 10, windowMs: 15 * 60_000 },
   reauthPerUser: { name: "reauth-user", limit: 30, windowMs: 15 * 60_000 },
   // Staff PIN sign-in / switching / in-place approvals at an enrolled terminal (server/auth/staffPin.ts). Each PIN also
