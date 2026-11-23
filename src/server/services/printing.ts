@@ -666,10 +666,13 @@ export type WindowsJobClaim = { id: string; kind: string; printerName: string; h
  * Take the Windows jobs that are due: new ones (QUEUED) and automatic retries (FAILED with a retry time), within
  * WINDOWS_AUTO_PRINT_WINDOW_MS, oldest first. Each claim is a compare-and-set to PRINTING, so a job is handed out once.
  */
-export async function claimWindowsJobs(db: PrismaClient = prisma, now = new Date(), limit = 5): Promise<WindowsJobClaim[]> {
+/** A print station (or any caller) may be limited to one outlet; without a scope the desktop agent sees every outlet of its server. */
+export type PrintScope = { outletId: string };
+
+export async function claimWindowsJobs(db: PrismaClient = prisma, now = new Date(), limit = 5, scope?: PrintScope): Promise<WindowsJobClaim[]> {
   const since = new Date(now.getTime() - WINDOWS_AUTO_PRINT_WINDOW_MS);
   const due = await db.printJob.findMany({
-    where: { status: { in: ["QUEUED", "FAILED"] }, nextAttemptAt: { gte: since, lte: now }, attempts: { lt: MAX_PRINT_ATTEMPTS }, printer: { transport: "WINDOWS", active: true } },
+    where: { status: { in: ["QUEUED", "FAILED"] }, nextAttemptAt: { gte: since, lte: now }, attempts: { lt: MAX_PRINT_ATTEMPTS }, printer: { transport: "WINDOWS", active: true }, ...(scope ? { outletId: scope.outletId } : {}) },
     include: { printer: { select: { windowsPrinterName: true } } },
     orderBy: { createdAt: "asc" },
     take: limit,
@@ -696,9 +699,11 @@ export const windowsResultSchema = z.discriminatedUnion("ok", [
 export type WindowsJobResult = { ok: true; simulated?: boolean } | { ok: false; error: string; retryable: boolean };
 
 /** Record what the desktop app reports for a job it claimed. A report for a job that is not PRINTING is ignored. */
-export async function finishWindowsJob(db: PrismaClient, jobId: string, r: WindowsJobResult, now = new Date()) {
+export async function finishWindowsJob(db: PrismaClient, jobId: string, r: WindowsJobResult, now = new Date(), scope?: PrintScope) {
   const job = await db.printJob.findUnique({ where: { id: jobId }, include: { printer: true } });
   if (!job || job.status !== "PRINTING") return { recorded: false as const };
+  // A station may only report on its own outlet's jobs; another outlet's job is ignored, as an unknown job is.
+  if (scope && job.outletId !== scope.outletId) return { recorded: false as const };
   const attempts = job.attempts + 1;
   const status = r.ok ? (r.simulated ? "SIMULATED" : "SPOOLED") : "FAILED";
   const retryAt = !r.ok && r.retryable && attempts < MAX_PRINT_ATTEMPTS ? new Date(now.getTime() + WINDOWS_RETRY_DELAYS_MS[Math.min(attempts, WINDOWS_RETRY_DELAYS_MS.length) - 1]) : null;

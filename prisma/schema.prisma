@@ -3415,3 +3415,21 @@ model OutletSalesTarget {
   @@unique([outletId, key])
   @@index([organizationId, outletId])
 }
+
+/// Print station (cloud-hosted restaurants, Option A): a counter PC's credential to print the Windows-printer jobs of ONE
+/// outlet. The token is shown once when the Owner creates the station; only its SHA-256 hash is stored. Revoked = revokedAt
+/// set (refused from the next request). Used only when the server runs with PRINT_STATIONS_ENABLED=1.
+model PrintStation {
+  id             String    @id @default(cuid())
+  organizationId String
+  outletId       String
+  name           String
+  tokenHash      String    @unique
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime?
+  revokedAt      DateTime?
+
+  @@unique([outletId, name])
+  @@index([organizationId, outletId])
+}
