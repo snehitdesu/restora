@@ -5,8 +5,11 @@
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { prisma } from "@/server/db/client";
-import { operatorImportCodersCafe } from "@/server/services/codersCafeOperatorImport";
-import { buildCodersCafePlan } from "@/server/services/codersCafeData";
+import { operatorImportCodersCafe, OPERATOR_IMPORT_TX_TIMEOUT_MS } from "@/server/services/codersCafeOperatorImport";
+import { DEFAULT_TX_TIMEOUT_MS } from "@/server/services/_workflow";
+import { buildAccessContext } from "@/server/auth/context";
+import type { PrismaClient } from "@prisma/client";
+import { buildCodersCafePlan, importCodersCafeData } from "@/server/services/codersCafeData";
 import * as review from "../../prisma/coders-cafe/source/review";
 
 const RUN = Date.now().toString(36);
@@ -124,4 +127,46 @@ describe("preview and import", () => {
     await expect(operatorImportCodersCafe(prisma, { ...busy.input, apply: true }, true)).rejects.toMatchObject({ name: "ConflictError" });
     expect(await contents(busy.org.id)).toEqual(before);
   });
+});
+
+describe("transaction time limit (remote operator runs)", () => {
+  /** The shared client, recording the time limit of every transaction opened through it. */
+  function recording(): { db: PrismaClient; timeouts: number[] } {
+    const timeouts: number[] = [];
+    const db = new Proxy(prisma, {
+      get(target, prop, receiver) {
+        if (prop === "$transaction") {
+          return (fn: unknown, opts?: { timeout?: number }) => {
+            if (typeof fn === "function") timeouts.push(opts?.timeout ?? -1);
+            return (target.$transaction as (...a: unknown[]) => unknown).call(target, fn, opts);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }) as PrismaClient;
+    return { db, timeouts };
+  }
+
+  it(
+    "the operator import gives its transactions 5 minutes; the request paths keep the 20 s default",
+    async () => {
+      expect(OPERATOR_IMPORT_TX_TIMEOUT_MS).toBe(300_000);
+      expect(DEFAULT_TX_TIMEOUT_MS).toBe(20_000);
+
+      const op = await workspace("timeout-op");
+      const a = recording();
+      await operatorImportCodersCafe(a.db, { ...op.input, apply: true }, true);
+      expect(a.timeouts.length).toBeGreaterThanOrEqual(2); // the core transaction and the opening stock
+      expect(new Set(a.timeouts)).toEqual(new Set([OPERATOR_IMPORT_TX_TIMEOUT_MS]));
+      expect((await contents(op.org.id)).menuItems).toBe(plan.items.length);
+
+      // The same importer as the desktop first run / Menu screen / sign-up call it: the default limit.
+      const desk = await workspace("timeout-default");
+      const b = recording();
+      await importCodersCafeData(await buildAccessContext(b.db, desk.owner.id), { outletId: desk.outlet.id }, b.db);
+      expect(b.timeouts.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(b.timeouts)).toEqual(new Set([DEFAULT_TX_TIMEOUT_MS]));
+    },
+    LONG,
+  );
 });

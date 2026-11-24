@@ -478,7 +478,7 @@ const openingSchema = z.object({
  * a no-op, a different quantity/rate/batch number for an already-opened material is refused.
  * Quantity and rate may be given in a purchase unit; they are posted in the base unit.
  */
-export async function recordOpeningStock(ctx: AccessContext, input: z.input<typeof openingSchema>, db: Client = prisma) {
+export async function recordOpeningStock(ctx: AccessContext, input: z.input<typeof openingSchema>, db: Client = prisma, txOptions: { timeoutMs?: number } = {}) {
   const data = openingSchema.parse(input);
   requirePermission(ctx, "inventory.adjust", data.outletId);
   const ids = data.lines.map((l) => l.materialId);
@@ -506,7 +506,7 @@ export async function recordOpeningStock(ctx: AccessContext, input: z.input<type
     const fresh = posted.filter((p) => !p.replayed);
     if (fresh.length) await writeAudit(tx, ctx, { action: "STOCK_ADJUSTMENT", entityType: "OpeningStock", entityId: data.outletId, outletId: data.outletId, after: { lines: fresh, note: data.note } });
     return { lines: posted };
-  });
+  }, txOptions);
 }
 
 // ------------------------------------------------------------

@@ -452,7 +452,7 @@ async function insertMany<T>(rows: T[], write: (data: T[]) => Promise<unknown>):
  * as counted (already posted with other values, or the material already has stock movements here), every other line
  * is posted on its own and that line is reported: nothing is ever overwritten.
  */
-async function postOpeningStock(ctx: AccessContext, outletId: string, db: Client, out: KindOutcome): Promise<{ posted: number; replayed: number }> {
+async function postOpeningStock(ctx: AccessContext, outletId: string, db: Client, out: KindOutcome, txOptions: ImportTxOptions = {}): Promise<{ posted: number; replayed: number }> {
   const organizationId = ctx.organizationId;
   const src = new Map(SOURCE.ingredients.map((i) => [i.id, i]));
   const mats = await db.material.findMany({ where: { organizationId, sku: { in: review.OPENING_STOCK.map((l) => `CC-${l.id}`) } }, select: { id: true, sku: true, name: true } });
@@ -466,7 +466,7 @@ async function postOpeningStock(ctx: AccessContext, outletId: string, db: Client
   }
   const note = `Coders' Cafe stock count ${review.OPENING_STOCK_COUNT_DATE} (owner's stock sheets)`;
   const post = async (ls: typeof lines) => {
-    const r = await recordOpeningStock(ctx, { outletId, note, lines: ls.map((x) => ({ materialId: x.materialId, qty: x.qty, unitId: x.unitId, rate: x.rate })) }, db);
+    const r = await recordOpeningStock(ctx, { outletId, note, lines: ls.map((x) => ({ materialId: x.materialId, qty: x.qty, unitId: x.unitId, rate: x.rate })) }, db, txOptions);
     for (const p of r.lines) {
       if (p.replayed) out.skipped++;
       else out.created++;
@@ -494,7 +494,14 @@ async function postOpeningStock(ctx: AccessContext, outletId: string, db: Client
  * creates nothing. Any conflict with the restaurant's own data refuses the import before anything is written (409; the
  * error's details carry the full report).
  */
-export async function importCodersCafeData(ctx: AccessContext, input: { outletId: string }, db: Client, tokenSource: () => string = newTableQrToken): Promise<CafeImportResult> {
+/**
+ * Transaction limits for the import. Request paths (the desktop first run, the Menu screen, sign-up) use the defaults;
+ * only the operator command (services/codersCafeOperatorImport.ts), run from outside the database's region with a
+ * round trip per statement, passes a longer `timeoutMs`. All-or-nothing is unchanged.
+ */
+export type ImportTxOptions = { timeoutMs?: number };
+
+export async function importCodersCafeData(ctx: AccessContext, input: { outletId: string }, db: Client, tokenSource: () => string = newTableQrToken, txOptions: ImportTxOptions = {}): Promise<CafeImportResult> {
   guard(ctx, input.outletId);
   const plan = buildCodersCafePlan();
   const organizationId = ctx.organizationId;
@@ -652,10 +659,10 @@ export async function importCodersCafeData(ctx: AccessContext, input: { outletId
       Object.assign(records.tables, { created: tables.length });
       const count = (rs: PlanRecipe[]) => ({ approved: rs.filter((r) => r.status === "APPROVED").length, draft: rs.filter((r) => r.status === "DRAFT").length });
       return { records, core: { materials: materials.length, batchRecipes: count(plan.preps), menuItems: items.length, dishRecipes: count(plan.items.map((i) => i.recipe)), vendors: vendors.length, tablesCreated: missing } };
-    }));
+    }, txOptions));
   }
 
-  const openingStock = await postOpeningStock(ctx, input.outletId, db, records.openingStock);
+  const openingStock = await postOpeningStock(ctx, input.outletId, db, records.openingStock, txOptions);
   const report = await reportOf(db, ctx, input.outletId, plan, already ? "resume" : "import", records);
   return { imported: !already, ...core, openingStock, report };
 }

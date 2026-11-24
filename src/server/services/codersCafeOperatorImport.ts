@@ -41,6 +41,14 @@ export type OperatorImportResult = {
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * The operator runs this from their own computer against the hosted database (Antideploy: Singapore), so the import's
+ * transactions get 5 minutes instead of the 20 s every request path uses. Measured 2026-11-24 from the operator's PC:
+ * ~230 statements at ~100 ms each (~23 s) and ~1 MB of parameters at ~17 KB/s upload (~60 s); the first run timed out
+ * at 20 s and rolled back completely. Still one all-or-nothing transaction.
+ */
+export const OPERATOR_IMPORT_TX_TIMEOUT_MS = 300_000;
+
 /** Checks that the four identifiers name one Coders' Cafe workspace, then previews or applies the import. */
 export async function operatorImportCodersCafe(db: PrismaClient, input: OperatorImportInput, bundled: boolean = codersCafeDataBundled()): Promise<OperatorImportResult> {
   if (!bundled) throw new ValidationError("This checkout has the stand-in Coders' Cafe files, not the real ones: run the import from a trusted checkout that has prisma/coders-cafe/");
@@ -72,7 +80,7 @@ export async function operatorImportCodersCafe(db: PrismaClient, input: Operator
     const preview = await previewCodersCafeImport(ctx, { outletId: outlet.id }, db);
     return { applied: false, target, mode: preview.mode, counts: countsOf(preview.records), canImport: preview.canImport };
   }
-  const done = await importCodersCafeData(ctx, { outletId: outlet.id }, db);
+  const done = await importCodersCafeData(ctx, { outletId: outlet.id }, db, undefined, { timeoutMs: OPERATOR_IMPORT_TX_TIMEOUT_MS });
   await db.auditLog.create({
     data: {
       organizationId: org.id, outletId: outlet.id, actorId: null, action: "IMPORT", entityType: "CodersCafeData", entityId: org.id,
