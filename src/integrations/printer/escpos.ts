@@ -6,7 +6,7 @@
  * thermal printers' default code page has no rupee sign.
  */
 import type { Bill, PaymentAck } from "@/server/services/bill";
-import { DEFAULT_RECEIPT_TEMPLATE, stripControl, type ReceiptTemplateConfig } from "@/domain/receiptTemplate";
+import { DEFAULT_RECEIPT_TEMPLATE, stripControl, whatsAppJoinLink, type ReceiptTemplateConfig } from "@/domain/receiptTemplate";
 import type { Stamp } from "./stamp";
 
 export { stamp, type Stamp } from "./stamp";
@@ -352,6 +352,10 @@ export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean;
       doc.push({ qr: upiPayLink(bill.restaurant.upiVpa, bill.restaurant.name, bill.balanceDue, `Bill ${bill.billNo}`) }, { text: "SCAN TO PAY", bold: true, center: true }, ...B([`UPI: ${ascii(bill.restaurant.upiVpa)}`], { center: true }), rule);
     }
   }
+  // Join us on WhatsApp: one QR per bill, so not when "Scan to pay" was just printed (the guest scans the wrong one).
+  const upiPrinted = !paidDoc && Boolean(bill.restaurant.upiVpa) && Number(bill.balanceDue) > 0;
+  const join = t.whatsappNumber && !upiPrinted ? whatsAppJoinLink(t.whatsappNumber, ascii(bill.restaurant.name), bill.billNo) : null;
+  if (join) doc.push({ qr: join }, ...B(wrap(stripControl(t.whatsappCaption) || "SCAN FOR OFFERS ON WHATSAPP", width), { center: true }), rule);
   const footer = userLines(t.footerLines);
   if (footer.length) doc.push(...footer);
   return doc;

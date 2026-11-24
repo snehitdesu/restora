@@ -154,7 +154,9 @@ describe("campaigns", () => {
     renderAs(<CampaignDetailScreen id="cm1" />, [...MANAGER]);
     expect(await screen.findByRole("heading", { name: "Weekend special" })).toBeInTheDocument();
     expect(screen.getByText("Counted when sending starts")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /Send…/ }));
+    // A WhatsApp draft offers both: from the owner's own WhatsApp, or automatically through a provider.
+    expect(screen.getByRole("button", { name: /Send from my WhatsApp…/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Send automatically…/ }));
     const dlg = await screen.findByRole("dialog", { name: "Send campaign" });
     await userEvent.click(within(dlg).getByRole("button", { name: "Send now" }));
     expect(await within(dlg).findByRole("alert")).toHaveTextContent("Connect a WHATSAPP provider first");
@@ -175,7 +177,80 @@ describe("campaigns", () => {
     renderAs(<CampaignDetailScreen id="cm1" />, ["growth.view"]);
     await screen.findByRole("heading", { name: "Weekend special" });
     expect(screen.queryByRole("button", { name: /Send…/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Send from my WhatsApp…/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Send automatically…/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel campaign" })).toBeNull();
+  });
+
+  it("sent from the owner's own WhatsApp: the list is prepared, each guest opens in WhatsApp and is marked sent, undo and finish", async () => {
+    let status = "DRAFT";
+    let sent = false;
+    const link = "https://wa.me/919812345678?text=Hi%20Asha";
+    state.routes = {
+      "GET /api/growth/campaigns/cm1": () => ({ campaign: campaign({ status, startedAt: status === "DRAFT" ? null : at, recipientCount: status === "DRAFT" ? 0 : 2 }), recipients: status === "DRAFT" ? {} : { QUEUED: sent ? 1 : 2, ...(sent ? { SENT: 1 } : {}) }, skippedBecause: [], deliveries: {} }),
+      "GET /api/growth/coupons": () => [],
+      "POST /api/growth/campaigns/cm1/hand-send": () => { status = "HAND_SENDING"; return { id: "cm1", status, recipientCount: 2 }; },
+      "GET /api/growth/campaigns/cm1/hand-send": () => ({
+        status, dailyLimit: 50, sentLast24h: sent ? 1 : 0, quietHours: { now: false, start: 21, end: 9 }, counts: { QUEUED: sent ? 1 : 2, ...(sent ? { SENT: 1 } : {}) },
+        waiting: status !== "HAND_SENDING" ? [] : [
+          ...(sent ? [] : [{ recipientId: "r1", customerId: "c1", name: "Asha Rao", phone: "+91******5678", status: "QUEUED", link, blocked: null }]),
+          { recipientId: "r2", customerId: "c2", name: "Ravi Kumar", phone: "+91******1111", status: "QUEUED", link: null, blocked: "Weekly message limit reached for this guest" },
+        ],
+        recentlySent: sent ? [{ recipientId: "r1", customerId: "c1", name: "Asha Rao", phone: "+91******5678", status: "SENT", link: null, blocked: null }] : [],
+      }),
+      "POST /api/growth/campaigns/cm1/hand-send/r1/sent": () => { sent = true; return { status: "SENT", duplicate: false }; },
+      "POST /api/growth/campaigns/cm1/hand-send/r1/undo": () => { sent = false; return { status: "QUEUED" }; },
+      "POST /api/growth/campaigns/cm1/hand-send/finish": () => { status = "SENT"; return { status, notSent: 1 }; },
+    };
+    renderAs(<CampaignDetailScreen id="cm1" />, [...MANAGER]);
+    await userEvent.click(await screen.findByRole("button", { name: /Send from my WhatsApp…/ }));
+    const dlg = await screen.findByRole("dialog", { name: "Send from your own WhatsApp" });
+    expect(dlg).toHaveTextContent("At most 50 guests in any 24 hours");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Prepare the list" }));
+
+    const list = await screen.findByRole("list", { name: "Guests waiting" });
+    expect(await screen.findByText("Sending from your WhatsApp")).toBeInTheDocument();
+    const open = within(list).getByRole("link", { name: /Open in WhatsApp for Asha Rao/ });
+    expect(open).toHaveAttribute("href", link);
+    expect(open).toHaveAttribute("target", "_blank");
+    expect(open.getAttribute("rel")).toContain("noopener");
+    // The guest the rules hold back has no link, and says why.
+    const ravi = within(list).getByRole("button", { name: /Leave out Ravi Kumar/ }).closest("li")!;
+    expect(within(ravi).queryByRole("link")).toBeNull();
+    expect(ravi).toHaveTextContent("Weekly message limit reached for this guest");
+
+    open.addEventListener("click", (e) => e.preventDefault()); // jsdom cannot open WhatsApp
+    await userEvent.click(open);
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/growth/campaigns/cm1/hand-send/r1/sent")).toBe(true));
+    const done = await screen.findByRole("list", { name: "Guests marked sent" });
+    await userEvent.click(within(done).getByRole("button", { name: /Did not send to Asha Rao/ }));
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/growth/campaigns/cm1/hand-send/r1/undo")).toBe(true));
+
+    await userEvent.click(screen.getByRole("button", { name: "Finish campaign" }));
+    const confirm = await screen.findByRole("dialog", { name: "Finish this campaign?" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Finish" }));
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/growth/campaigns/cm1/hand-send/finish")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Guests waiting" })).toBeNull());
+  });
+
+  it("a guest who messaged the restaurant's WhatsApp is added with the number it came from", async () => {
+    state.routes = {
+      "GET /api/growth/campaigns": () => [],
+      "POST /api/growth/whatsapp-joins": () => ({ customerId: "c9", name: "WhatsApp guest", created: true, alreadyAgreed: false }),
+    };
+    renderAs(<CampaignsScreen />, [...MANAGER]);
+    await userEvent.click(await screen.findByRole("button", { name: /Guest messaged us/ }));
+    const dlg = await screen.findByRole("dialog", { name: "Guest messaged us on WhatsApp" });
+    await userEvent.type(within(dlg).getByLabelText(/Their WhatsApp number/), "+91 98123 45678");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Add to WhatsApp offers" }));
+    await waitFor(() => expect(posts().find((p) => p.path === "/api/growth/whatsapp-joins")?.body).toEqual({ phone: "+91 98123 45678" }));
+  });
+
+  it("only staff who manage guests see the WhatsApp join button", async () => {
+    state.routes = { "GET /api/growth/campaigns": () => [] };
+    renderAs(<CampaignsScreen />, ["growth.view", "growth.manage", "customer.view"]);
+    await screen.findByRole("table", { name: "Campaigns" });
+    expect(screen.queryByRole("button", { name: /Guest messaged us/ })).toBeNull();
   });
 });
 

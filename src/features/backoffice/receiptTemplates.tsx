@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, PageHeader, Tabs } from "@/components/ui/Page";
 import { DataTable } from "@/components/ui/Table";
-import { Checkbox, Field, FormAlert, Textarea, formError } from "@/components/ui/Form";
+import { Checkbox, Field, FormAlert, Input, Textarea, formError } from "@/components/ui/Form";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { receiptDoc, stamp } from "@/integrations/printer/escpos";
@@ -134,6 +134,24 @@ export function ReceiptTemplatesScreen() {
             <Field label="Footer lines" name="footerLines" hint="Up to 4 lines, 64 characters each">
               <Textarea rows={3} value={footer} onChange={(e) => setFooter(e.target.value)} />
             </Field>
+            {format !== "A4" && (
+              <fieldset className="rounded-md border border-ink-200 p-3">
+                <legend className="px-1 text-sm font-medium text-ink-700">Join us on WhatsApp</legend>
+                <p className="mb-2 text-xs text-ink-600">
+                  Prints a QR code on the bill. A guest who scans it gets a chat with your WhatsApp with &quot;please send me your offers&quot; already
+                  typed. When their message arrives, add them under Customers &gt; Campaigns &gt; Guest messaged us. Not printed on a bill that already
+                  has the UPI &quot;Scan to pay&quot; code.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Your WhatsApp number" name="whatsappNumber" hint="With the country code, e.g. +91 98765 43210. Leave empty for no QR code.">
+                    <Input inputMode="tel" maxLength={40} value={config.whatsappNumber} onChange={(e) => setConfig((c) => ({ ...c, whatsappNumber: e.target.value }))} />
+                  </Field>
+                  <Field label="Words under the QR code" name="whatsappCaption" hint="Up to 32 characters">
+                    <Input maxLength={32} value={config.whatsappCaption} onChange={(e) => setConfig((c) => ({ ...c, whatsappCaption: e.target.value }))} />
+                  </Field>
+                </div>
+              </fieldset>
+            )}
             <p className="text-xs text-ink-600">The seller name, GSTIN, invoice number, items, tax lines and total of a tax invoice are always printed.</p>
             <FormAlert message={error} />
             <Button variant="primary" onClick={save} loading={saving}>Save as new version</Button>

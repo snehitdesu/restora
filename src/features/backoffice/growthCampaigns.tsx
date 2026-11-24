@@ -26,7 +26,9 @@ import type { CouponRow, TierRow } from "@/features/backoffice/growthCoupons";
 
 export const CHANNELS = [{ value: "WHATSAPP", label: "WhatsApp" }, { value: "SMS", label: "SMS" }, { value: "EMAIL", label: "E-mail" }] as const;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const STATUS_TONE: Record<string, "neutral" | "info" | "ok" | "warn" | "bad" | "brand"> = { DRAFT: "neutral", SCHEDULED: "info", SENDING: "warn", SENT: "ok", CANCELLED: "bad" };
+const STATUS_TONE: Record<string, "neutral" | "info" | "ok" | "warn" | "bad" | "brand"> = { DRAFT: "neutral", SCHEDULED: "info", SENDING: "warn", HAND_SENDING: "warn", SENT: "ok", CANCELLED: "bad" };
+/** HAND_SENDING: a WhatsApp campaign the owner is sending from his own WhatsApp (HandSendPanel). */
+export const statusLabel = (s: string) => (s === "HAND_SENDING" ? "Sending from your WhatsApp" : humanize(s));
 
 type Audience = { segment?: string; minOrders?: number; minSpend?: number; lastOrderBeforeDays?: number; lastOrderWithinDays?: number; birthdayMonth?: number; anniversaryMonth?: number; tier?: string };
 export type CampaignRow = {
@@ -137,21 +139,28 @@ export function CampaignsScreen() {
   const [status, setStatus] = useState("");
   const list = useQuery<CampaignRow[]>("/api/growth/campaigns", { status: status || undefined });
   const [creating, setCreating] = useState(false);
+  const [joining, setJoining] = useState(false);
   return (
     <>
-      <PageHeader title="Campaigns" subtitle="Offers to guests who agreed to hear from you" actions={can("growth.manage") && <Button variant="primary" onClick={() => setCreating(true)}><Icon name="plus" /> New campaign</Button>} />
-      <FilterBar><SelectFilter label="Status" value={status} onChange={setStatus} options={["DRAFT", "SCHEDULED", "SENDING", "SENT", "CANCELLED"].map((s) => ({ value: s, label: humanize(s) }))} /></FilterBar>
+      <PageHeader title="Campaigns" subtitle="Offers to guests who agreed to hear from you" actions={
+        <>
+          {can("customer.manage") && <Button onClick={() => setJoining(true)}><Icon name="user" /> Guest messaged us</Button>}
+          {can("growth.manage") && <Button variant="primary" onClick={() => setCreating(true)}><Icon name="plus" /> New campaign</Button>}
+        </>
+      } />
+      <FilterBar><SelectFilter label="Status" value={status} onChange={setStatus} options={["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING", "SENT", "CANCELLED"].map((s) => ({ value: s, label: statusLabel(s) }))} /></FilterBar>
       <DataTable label="Campaigns" rows={list.data ?? []} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} onRowClick={(r) => router.push(`/customers/campaigns/${r.id}`)}
         empty={status ? "No campaigns with this status" : "No campaigns yet"} emptyHint={can("growth.manage") ? "Start with a weekend special for guests who agreed to WhatsApp offers." : undefined}
         columns={[
           { key: "n", header: "Name", cell: (r) => <span className="font-medium text-ink-900">{r.name}</span> },
           { key: "c", header: "Channel", cell: (r) => channelLabel(r.channel) },
           { key: "a", header: "Audience", cell: (r) => <span className="text-ink-500">{audienceSummary(r.audience)}</span> },
-          { key: "s", header: "Status", cell: (r) => <Badge tone={STATUS_TONE[r.status] ?? "neutral"}>{humanize(r.status)}</Badge> },
+          { key: "s", header: "Status", cell: (r) => <Badge tone={STATUS_TONE[r.status] ?? "neutral"}>{statusLabel(r.status)}</Badge> },
           { key: "w", header: "When", cell: (r) => formatDateTime(r.completedAt ?? r.scheduledAt ?? r.createdAt) },
           { key: "r", header: "Guests", numeric: true, cell: (r) => (r.recipientCount || "—") },
         ]} />
       {creating && <CampaignDialog onClose={() => setCreating(false)} onDone={(c) => router.push(`/customers/campaigns/${c.id}`)} />}
+      {joining && <WhatsAppJoinDialog onClose={() => setJoining(false)} />}
     </>
   );
 }
@@ -176,7 +185,7 @@ export function CampaignDetailScreen({ id }: { id: string }) {
   const detail = useQuery<Detail>(`/api/growth/campaigns/${id}`);
   const coupons = useQuery<CouponRow[]>("/api/growth/coupons");
   const act = useAction();
-  const [dialog, setDialog] = useState<"edit" | "schedule" | "cancel" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "schedule" | "cancel" | "hand" | null>(null);
   const status = detail.data?.campaign.status;
   useEffect(() => {
     if (status !== "SCHEDULED" && status !== "SENDING") return;
@@ -195,13 +204,14 @@ export function CampaignDetailScreen({ id }: { id: string }) {
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
   return (
     <>
-      <PageHeader title={c.name} back={{ href: "/customers/campaigns", label: "Campaigns" }} badge={<Badge tone={STATUS_TONE[c.status] ?? "neutral"}>{humanize(c.status)}</Badge>}
+      <PageHeader title={c.name} back={{ href: "/customers/campaigns", label: "Campaigns" }} badge={<Badge tone={STATUS_TONE[c.status] ?? "neutral"}>{statusLabel(c.status)}</Badge>}
         subtitle={`${channelLabel(c.channel)} · ${audienceSummary(c.audience)}`}
         actions={can("growth.manage") && (
           <>
             {c.status === "DRAFT" && <Button onClick={() => setDialog("edit")}><Icon name="edit" /> Edit</Button>}
-            {c.status === "DRAFT" && <Button variant="primary" onClick={() => setDialog("schedule")}><Icon name="send" /> Send…</Button>}
-            {["DRAFT", "SCHEDULED", "SENDING"].includes(c.status) && <Button variant="danger" onClick={() => setDialog("cancel")}>Cancel campaign</Button>}
+            {c.status === "DRAFT" && c.channel === "WHATSAPP" && <Button variant="primary" onClick={() => setDialog("hand")}><Icon name="send" /> Send from my WhatsApp…</Button>}
+            {c.status === "DRAFT" && <Button variant={c.channel === "WHATSAPP" ? "secondary" : "primary"} onClick={() => setDialog("schedule")}><Icon name="send" /> {c.channel === "WHATSAPP" ? "Send automatically…" : "Send…"}</Button>}
+            {["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING"].includes(c.status) && <Button variant="danger" onClick={() => setDialog("cancel")}>Cancel campaign</Button>}
           </>
         )} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -210,6 +220,7 @@ export function CampaignDetailScreen({ id }: { id: string }) {
         <Stat label="Waiting" value={recipients.QUEUED ?? 0} hint={c.status === "SENDING" ? "Sent in batches; quiet hours wait for the morning" : undefined} />
         <Stat label="Skipped" value={recipients.SKIPPED ?? 0} tone={recipients.SKIPPED ? "bad" : undefined} />
       </div>
+      {c.channel === "WHATSAPP" && c.startedAt && !c.scheduledAt && <HandSendPanel campaignId={c.id} canSend={can("growth.manage")} onChange={() => detail.reload()} />}
       <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
         <Card title="Message">
           <p className="whitespace-pre-wrap rounded-md bg-paper-warm p-3 text-sm text-ink-900">{c.body}</p>
@@ -229,6 +240,7 @@ export function CampaignDetailScreen({ id }: { id: string }) {
       </div>
       {dialog === "edit" && <CampaignDialog campaign={c} onClose={() => setDialog(null)} onDone={() => detail.reload()} />}
       {dialog === "schedule" && <ScheduleDialog campaign={c} onClose={() => setDialog(null)} onDone={() => detail.reload()} />}
+      {dialog === "hand" && <HandSendStartDialog campaign={c} onClose={() => setDialog(null)} onDone={() => detail.reload()} />}
       {dialog === "cancel" && (
         <Dialog open onClose={() => setDialog(null)} title="Cancel this campaign?" size="sm"
           footer={<><Button onClick={() => setDialog(null)}>Keep it</Button><Button variant="danger" loading={act.busy} onClick={() => void act.run(async () => { await api(`/api/growth/campaigns/${c.id}/cancel`, { method: "POST", body: {} }); setDialog(null); detail.reload(); }, { success: "Campaign cancelled" })}>Cancel campaign</Button></>}>
@@ -237,5 +249,115 @@ export function CampaignDetailScreen({ id }: { id: string }) {
       )}
       <p className="mt-4 text-sm text-ink-500">Guests&apos; own preferences are on <Link className="text-brand-600 underline underline-offset-2 hover:no-underline" href="/customers">their profiles</Link>.</p>
     </>
+  );
+}
+
+// ---------------------------------------------------------------- sent from the owner's own WhatsApp
+
+type HandRow = { recipientId: string; customerId: string; name: string; phone: string; status: string; link: string | null; blocked: string | null };
+type HandList = {
+  status: string; dailyLimit: number; sentLast24h: number; quietHours: { now: boolean; start: number; end: number };
+  counts: Record<string, number>; waiting: HandRow[]; recentlySent: HandRow[];
+};
+
+function HandSendStartDialog({ campaign, onClose, onDone }: { campaign: CampaignRow; onClose: () => void; onDone: () => void }) {
+  return (
+    <FormDialog open onClose={onClose} title="Send from your own WhatsApp" submitLabel="Prepare the list"
+      description="RESTORA lists the guests who agreed to WhatsApp offers, each with the message already written. You tap a guest, WhatsApp opens on this phone or computer, and you press Send there. No WhatsApp provider or charges are involved."
+      onSubmit={() => api(`/api/growth/campaigns/${campaign.id}/hand-send`, { method: "POST", body: {} })} onDone={onDone}>
+      <ul className="list-disc space-y-1 pl-5 text-sm text-ink-700">
+        <li>Use the WhatsApp (or WhatsApp Business) app on the restaurant&apos;s number.</li>
+        <li>At most 50 guests in any 24 hours, nobody during quiet hours, and each guest at most the weekly limit: many messages to people who have not saved your number can get it blocked by WhatsApp.</li>
+        <li>Every message ends with an unsubscribe link.</li>
+      </ul>
+    </FormDialog>
+  );
+}
+
+export function HandSendPanel({ campaignId, canSend, onChange }: { campaignId: string; canSend: boolean; onChange: () => void }) {
+  const list = useQuery<HandList>(canSend ? `/api/growth/campaigns/${campaignId}/hand-send` : null);
+  const act = useAction();
+  const [finishing, setFinishing] = useState(false);
+  if (!canSend) return null;
+  if (list.loading && !list.data) return <Card title="Send from your WhatsApp" className="mb-4"><LoadingState /></Card>;
+  if (list.error && !list.data) return <Card title="Send from your WhatsApp" className="mb-4"><ErrorState error={list.error} onRetry={list.reload} /></Card>;
+  if (!list.data) return null;
+  const d = list.data;
+  const active = d.status === "HAND_SENDING";
+  const refresh = () => { list.reload(); onChange(); };
+  const post = (path: string, success?: string) => act.run(async () => { await api(`/api/growth/campaigns/${campaignId}/hand-send/${path}`, { method: "POST", body: {} }); refresh(); }, { success });
+  // The link opens WhatsApp (new tab or the app); the guest is marked sent at the same moment ("Did not send" undoes it).
+  const opened = (r: HandRow) => {
+    void api(`/api/growth/campaigns/${campaignId}/hand-send/${r.recipientId}/sent`, { method: "POST", body: {} }).then(refresh, refresh);
+  };
+  const left = Math.max(0, d.dailyLimit - d.sentLast24h);
+  return (
+    <Card title="Send from your WhatsApp" className="mb-4"
+      actions={active ? <Button size="sm" onClick={() => setFinishing(true)}>Finish campaign</Button> : undefined}>
+      <p className="mb-3 text-sm text-ink-700" role="status" aria-live="polite">
+        <strong className="text-ink-900">{d.counts.SENT ?? 0}</strong> sent · <strong className="text-ink-900">{d.counts.QUEUED ?? 0}</strong> waiting · {d.counts.SKIPPED ?? 0} left out
+        <span className="text-ink-500"> · {left} of {d.dailyLimit} WhatsApp messages left for the last 24 hours</span>
+      </p>
+      {active && d.quietHours.now && <p className="mb-3 rounded-md bg-paper-warm p-2 text-sm text-ink-700">Quiet hours ({d.quietHours.start}:00 to {d.quietHours.end}:00): guests are not messaged at night. Come back in the morning.</p>}
+      {active && (d.waiting.length ? (
+        <ul className="divide-y divide-ink-100" aria-label="Guests waiting">
+          {d.waiting.map((r) => (
+            <li key={r.recipientId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0">
+                <span className="font-medium text-ink-900">{r.name}</span> <span className="tabular-nums text-ink-500">{r.phone}</span>
+                {r.blocked && <span className="block text-xs text-ink-500">{r.blocked}</span>}
+              </span>
+              <span className="flex gap-2">
+                {r.link && (
+                  <a href={r.link} target="_blank" rel="noopener noreferrer" onClick={() => opened(r)}
+                    className="inline-flex h-8 items-center gap-2 rounded-md bg-action-success px-2.5 text-sm font-semibold text-white hover:bg-action-success-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
+                    <Icon name="send" /> Open in WhatsApp<span className="sr-only"> for {r.name}</span>
+                  </a>
+                )}
+                <Button size="sm" variant="ghost" disabled={act.busy} onClick={() => void post(`${r.recipientId}/skip`)}>Leave out<span className="sr-only"> {r.name}</span></Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-ink-500">Nobody is waiting. Finish the campaign when you are done.</p>)}
+      {d.recentlySent.length > 0 && (
+        <>
+          <p className="eyebrow mb-1 mt-4">Marked sent</p>
+          <ul className="divide-y divide-ink-100" aria-label="Guests marked sent">
+            {d.recentlySent.map((r) => (
+              <li key={r.recipientId} className="flex items-center justify-between gap-2 py-1.5 text-sm">
+                <span><span className="text-ink-900">{r.name}</span> <span className="tabular-nums text-ink-500">{r.phone}</span></span>
+                {active && <Button size="sm" variant="ghost" disabled={act.busy} onClick={() => void post(`${r.recipientId}/undo`, "Put back in the list")}>Did not send<span className="sr-only"> to {r.name}</span></Button>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {finishing && (
+        <Dialog open onClose={() => setFinishing(false)} title="Finish this campaign?" size="sm"
+          footer={<><Button onClick={() => setFinishing(false)}>Keep sending</Button><Button variant="primary" loading={act.busy} onClick={() => void act.run(async () => { await api(`/api/growth/campaigns/${campaignId}/hand-send/finish`, { method: "POST", body: {} }); setFinishing(false); refresh(); }, { success: "Campaign finished" })}>Finish</Button></>}>
+          <p className="text-sm text-ink-700">Guests still waiting ({d.counts.QUEUED ?? 0}) are left out of this campaign.</p>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+/** A guest sent "please send me your offers" to the restaurant's WhatsApp (the QR on the bill): add them to the list. */
+function WhatsAppJoinDialog({ onClose }: { onClose: () => void }) {
+  const [phone, setPhone] = useState("");
+  const [name, setName] = useState("");
+  return (
+    <FormDialog open onClose={onClose} title="Guest messaged us on WhatsApp" submitLabel="Add to WhatsApp offers"
+      description="When a guest messages your WhatsApp asking for offers (for example from the QR code on the bill), their message is their yes. Enter the number it came from."
+      onSubmit={() => api<{ name: string; created: boolean; alreadyAgreed: boolean }>("/api/growth/whatsapp-joins", { method: "POST", body: { phone: phone.trim(), ...(name.trim() ? { name: name.trim() } : {}) } })}
+      onDone={onClose}>
+      <Field label="Their WhatsApp number" name="phone" required hint="As shown in WhatsApp, e.g. +91 98765 43210">
+        <Input inputMode="tel" required minLength={6} maxLength={24} value={phone} onChange={(e) => setPhone(e.target.value)} />
+      </Field>
+      <Field label="Name" name="name" hint="Only used for a new guest; an existing guest keeps their name">
+        <Input maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+    </FormDialog>
   );
 }

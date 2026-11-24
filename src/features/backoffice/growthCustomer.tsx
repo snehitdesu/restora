@@ -21,7 +21,7 @@ type Loyalty = { tier: { code: string; name: string; perks: string | null; earnM
 type Referrals = { code: string | null; brought: Array<{ id: string; referredCustomerId: string; status: string; rewardedAt: string | null }>; cameWith: { status: string; referrerCustomerId: string } | null };
 
 const LABEL = { SMS: "SMS", WHATSAPP: "WhatsApp", EMAIL: "E-mail" } as const;
-const SOURCE: Record<string, string> = { STAFF: "by staff", GUEST_QR: "by the guest when ordering", IMPORT: "from an import", GUEST_REPLY: "by the guest (unsubscribe link or reply)" };
+const SOURCE: Record<string, string> = { STAFF: "by staff", GUEST_QR: "by the guest when ordering", IMPORT: "from an import", GUEST_REPLY: "by the guest (unsubscribe link or reply)", GUEST_WHATSAPP: "by the guest messaging us on WhatsApp" };
 const REF_TONE: Record<string, "info" | "ok" | "bad"> = { PENDING: "info", REWARDED: "ok", REJECTED: "bad" };
 
 function ConsentCard({ customerId, phone, email }: { customerId: string; phone: boolean; email: boolean }) {

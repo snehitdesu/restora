@@ -183,7 +183,8 @@ export async function cancelCampaign(ctx: AccessContext, id: string, db: Client 
   return runInTx(db, async (tx) => {
     const c = await tx.campaign.findUnique({ where: { id } });
     if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Campaign not found");
-    if (!["DRAFT", "SCHEDULED", "SENDING"].includes(c.status)) throw new ConflictError(`A ${c.status.toLowerCase()} campaign cannot be cancelled`);
+    // HAND_SENDING: a WhatsApp campaign the owner sends from his own WhatsApp (campaignHandSend.ts).
+    if (!["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING"].includes(c.status)) throw new ConflictError(`A ${c.status.toLowerCase()} campaign cannot be cancelled`);
     // Whoever is still QUEUED is dropped; what was already sent stays sent.
     await tx.campaignRecipient.updateMany({ where: { campaignId: id, status: "QUEUED" }, data: { status: "SKIPPED", skipReason: "Campaign cancelled" } });
     const row = await tx.campaign.update({ where: { id }, data: { status: "CANCELLED", completedAt: new Date() } });
