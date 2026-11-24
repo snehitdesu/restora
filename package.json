@@ -36,7 +36,8 @@
     "desktop:dist": "node desktop/scripts/build.mjs && electron-builder --win --publish never",
     "desktop:dist:mac": "node desktop/scripts/build.mjs && electron-builder --mac --publish never",
     "desktop:verify": "tsx desktop/scripts/verify-package.ts",
-    "desktop:e2e": "playwright test -c playwright.desktop.config.ts"
+    "desktop:e2e": "playwright test -c playwright.desktop.config.ts",
+    "provision:owner": "tsx scripts/provision-owner.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

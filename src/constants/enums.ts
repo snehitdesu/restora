@@ -295,6 +295,9 @@ export const AuditAction = makeEnum([
   "BOOTSTRAP",
   // a new restaurant workspace created from the website sign-up (server/auth/ownerSignup.ts); actor = the new owner
   "SIGNUP",
+  // an additional restaurant workspace created by an operator (services/bootstrap.ts provisionOwner,
+  // scripts/provision-owner.ts); actor = none (operator command); `after` = { outletId, outletCode, ownerId, ownerEmail, source }
+  "OWNER_PROVISION",
   "PASSWORD_LINK",
   "PASSWORD_LINK_REVOKED",
   "PASSWORD_SET",
