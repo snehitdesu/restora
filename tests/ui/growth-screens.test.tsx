@@ -252,6 +252,50 @@ describe("campaigns", () => {
     await screen.findByRole("table", { name: "Campaigns" });
     expect(screen.queryByRole("button", { name: /Guest messaged us/ })).toBeNull();
   });
+
+  it("today's WhatsApp list: one tap per guest marks it sent; held-back guests say why; sent ones can be undone", async () => {
+    let sent = false;
+    state.routes = {
+      "GET /api/growth/campaigns": () => [],
+      "GET /api/growth/whatsapp-today": () => ({
+        dailyLimit: 50, sentLast24h: sent ? 1 : 0, quietHours: { now: false, start: 21, end: 9 },
+        items: [
+          ...(sent ? [] : [{ kind: "BIRTHDAY", customerId: "c1", name: "Meena Iyer", phone: "+91******1234", link: "https://wa.me/919800001234?text=Happy", blocked: null }]),
+          { kind: "WINBACK", customerId: "c2", name: "Long Gone", phone: "+91******9999", link: null, blocked: "Weekly message limit reached for this guest" },
+        ],
+        done: sent ? [{ kind: "BIRTHDAY", customerId: "c1", name: "Meena Iyer" }] : [],
+      }),
+      "POST /api/growth/whatsapp-today/sent": () => { sent = true; return { status: "SENT", duplicate: false }; },
+      "POST /api/growth/whatsapp-today/undo": () => { sent = false; return { status: "QUEUED" }; },
+    };
+    renderAs(<CampaignsScreen />, [...MANAGER]);
+    const list = await screen.findByRole("list", { name: "To send today" });
+    expect(list).toHaveTextContent("Birthday today");
+    expect(within(list).getByText("Long Gone").closest("li")).toHaveTextContent("Weekly message limit reached for this guest");
+    const open = within(list).getByRole("link", { name: /Open in WhatsApp for Meena Iyer/ });
+    open.addEventListener("click", (e) => e.preventDefault());
+    await userEvent.click(open);
+    await waitFor(() => expect(posts().find((p) => p.path === "/api/growth/whatsapp-today/sent")?.body).toEqual({ kind: "BIRTHDAY", customerId: "c1" }));
+    const done = await screen.findByRole("list", { name: "Sent today" });
+    await userEvent.click(within(done).getByRole("button", { name: /Did not send to Meena Iyer/ }));
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/growth/whatsapp-today/undo")).toBe(true));
+  });
+
+  it("a sent campaign shows who came back, their bills and coupon uses", async () => {
+    state.routes = {
+      "GET /api/growth/campaigns/cm1": () => ({
+        campaign: campaign({ status: "SENT", couponId: "cp1", recipientCount: 10, completedAt: at }), recipients: { SENT: 10 }, skippedBecause: [], deliveries: { SENT: 10 },
+        results: { windowDays: 14, messaged: 10, cameBack: 3, revenue: 1450.5, couponUses: 2, couponDiscount: 40, measuring: true },
+      }),
+      "GET /api/growth/coupons": () => [coupon()],
+    };
+    renderAs(<CampaignDetailScreen id="cm1" />, ["growth.view"]);
+    expect(await screen.findByText("3 of 10")).toBeInTheDocument();
+    expect(screen.getByText("30% of guests messaged")).toBeInTheDocument();
+    expect(screen.getByText("₹1,450.50")).toBeInTheDocument();
+    expect(screen.getByText("Used the coupon").parentElement).toHaveTextContent("2");
+    expect(screen.getByText(/still counting until 14 days after the last message/)).toBeInTheDocument();
+  });
 });
 
 describe("loyalty and referrals", () => {

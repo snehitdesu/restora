@@ -28,6 +28,7 @@ import { PageHeader, Stat, StatusBadge } from "@/components/ui/Page";
 import { FilterBar, SelectFilter, rangeToQuery } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
 import { QrCode, qrSvgDocument } from "@/components/ui/QrCode";
+import { whatsAppJoinLink } from "@/domain/receiptTemplate";
 import type { DesktopGuestQr } from "@/lib/sync/wire";
 import { TABLE_BAND_LABEL, tableActivity, tableBand, type TableBand } from "@/features/backoffice/tableBand";
 
@@ -154,6 +155,38 @@ function useHostedQr(outletId: string) {
 }
 
 const HOSTED_NOTE = "Guests order on the hosted restaurant, so this code is the hosted one: rotate or disable it on the hosted POS (Floors & tables), then reopen this screen.";
+
+/**
+ * "Join us on WhatsApp" table tent (Owner request 2026-11-24): the same chat link as the bill's QR (the WhatsApp number
+ * saved in Receipt templates), to print on a card for each table so guests can join before the bill arrives.
+ */
+function WhatsAppJoinTentCard({ outletId }: { outletId: string }) {
+  const { outlet, can } = useShell();
+  const templates = useQuery<Array<{ config: { whatsappNumber?: string } }>>(can("settings.receipts") ? "/api/print/templates" : null, { outletId });
+  const number = templates.data?.map((t) => t.config.whatsappNumber).find(Boolean) ?? "";
+  const name = outlet?.name ?? "us";
+  const link = number ? whatsAppJoinLink(number, name) : null;
+  if (!can("settings.receipts")) return null;
+  return (
+    <section aria-label="Join us on WhatsApp" className="mb-4 rounded-xl border border-ink-200 bg-paper p-4 shadow-card">
+      <h2 className="text-sm font-semibold text-ink-900">Join us on WhatsApp (table card)</h2>
+      <p className="mt-1 text-xs text-ink-600">Print it on a card for each table. Guests who scan it message your WhatsApp asking for offers; add them with Campaigns &gt; Guest messaged us.</p>
+      {link ? (
+        <div className="mt-3 flex flex-wrap items-start gap-4">
+          <QrCode value={link} label={`WhatsApp join QR code for ${name}`} className="h-40 w-40 rounded-md border border-ink-200 bg-white p-1" />
+          <div className="space-y-2">
+            <p className="text-sm text-ink-700">Opens a chat with {number}.</p>
+            <Button onClick={() => downloadQr(qrSvgDocument(link, "Scan for offers on WhatsApp"), "whatsapp-join-qr.svg")}>Download QR (SVG)</Button>
+          </div>
+        </div>
+      ) : (
+        <p role="note" className="mt-3 rounded-md border border-ink-200 bg-ink-50 px-3 py-2 text-xs text-ink-700">
+          {templates.loading ? "Loading…" : <>Save your WhatsApp number in <Link className="text-brand-700 underline" href="/settings/receipts">Receipt templates</Link> first.</>}
+        </p>
+      )}
+    </section>
+  );
+}
 
 function downloadQr(svg: string, filename: string) {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
@@ -342,6 +375,7 @@ export function TablesScreen() {
       )}
 
       {guestQr && manage && outletId && <CommonQrCard outletId={outletId} />}
+      {manage && outletId && <WhatsAppJoinTentCard outletId={outletId} />}
 
       <FilterBar>
         <SelectFilter label="Floor" value={floorFilter} onChange={setFloorFilter} options={[...floorOptions.map((f) => ({ value: f.id, label: f.name })), { value: "none", label: "No floor" }]} />

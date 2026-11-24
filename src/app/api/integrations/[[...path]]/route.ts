@@ -6,6 +6,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scop
 import { can } from "@/server/auth/rbac";
 import { deploymentProviders, integrationAudit, listIntegrations, sendTestEmail, testConnection, upsertIntegration } from "@/server/services/integrations";
 import { deliverMessage, listDeliveries, MESSAGE_TEMPLATES, sendBillEmail, sendOrderMessage } from "@/server/services/messaging";
+import { billWhatsAppLink } from "@/server/services/billWhatsApp";
 import { pushAggregatorStatus } from "@/server/services/aggregatorSync";
 import { deliverItemAvailability } from "@/server/services/aggregatorMenu";
 import { accountingBatch, exportAccounting } from "@/server/services/accounting";
@@ -37,6 +38,8 @@ export const { GET, POST } = createRouter([
       throw new ValidationError("This delivery cannot be retried");
     },
   },
+  // The bill on WhatsApp: RESTORA builds the chat link, staff press Send on the restaurant's own WhatsApp.
+  { method: "POST", path: "orders/:id/whatsapp-bill", permission: "order.view", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params, body }) => billWhatsAppLink(prisma, ctx, params.id, body) },
   // E-mail the bill to the guest (their address, or one they gave at the counter).
   { method: "POST", path: "orders/:id/email-bill", permission: "order.view", rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params, body }) => sendBillEmail(ctx, params.id, z.object({ to: z.string().max(254).optional() }).strict().parse(body ?? {}).to) },
   // Customer message for one order (staff action; the provider must be connected).

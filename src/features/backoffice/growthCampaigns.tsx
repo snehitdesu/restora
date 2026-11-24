@@ -35,7 +35,7 @@ export type CampaignRow = {
   id: string; name: string; channel: "SMS" | "WHATSAPP" | "EMAIL"; kind: string; audience: Audience; body: string; couponId: string | null; status: string;
   scheduledAt: string | null; startedAt: string | null; completedAt: string | null; recipientCount: number; createdAt: string;
 };
-type Detail = { campaign: CampaignRow; recipients: Record<string, number>; skippedBecause: Array<{ reason: string; count: number }>; deliveries: Record<string, number> };
+type Detail = { campaign: CampaignRow; recipients: Record<string, number>; skippedBecause: Array<{ reason: string; count: number }>; deliveries: Record<string, number>; results?: Results };
 type Preview = { matching: number; optedInOnChannel: number; sample: string[] };
 
 const channelLabel = (c: string) => CHANNELS.find((x) => x.value === c)?.label ?? humanize(c);
@@ -54,7 +54,7 @@ export function audienceSummary(a: Audience): string {
   return parts.length ? parts.join(", ") : "Everyone who agreed to offers";
 }
 
-const PLACEHOLDER_HELP = "{name} · {restaurant} · {code} (needs a coupon)";
+const PLACEHOLDER_HELP = "{name} · {restaurant} · {code} (needs a coupon) · {referral} (the guest's own referral code)";
 
 function CampaignDialog({ campaign, onClose, onDone }: { campaign?: CampaignRow; onClose: () => void; onDone: (c: CampaignRow) => void }) {
   const tiers = useQuery<TierRow[]>("/api/growth/tiers");
@@ -148,6 +148,7 @@ export function CampaignsScreen() {
           {can("growth.manage") && <Button variant="primary" onClick={() => setCreating(true)}><Icon name="plus" /> New campaign</Button>}
         </>
       } />
+      {can("growth.manage") && can("customer.view") && <TodayWhatsAppCard />}
       <FilterBar><SelectFilter label="Status" value={status} onChange={setStatus} options={["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING", "SENT", "CANCELLED"].map((s) => ({ value: s, label: statusLabel(s) }))} /></FilterBar>
       <DataTable label="Campaigns" rows={list.data ?? []} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} onRowClick={(r) => router.push(`/customers/campaigns/${r.id}`)}
         empty={status ? "No campaigns with this status" : "No campaigns yet"} emptyHint={can("growth.manage") ? "Start with a weekend special for guests who agreed to WhatsApp offers." : undefined}
@@ -199,7 +200,7 @@ export function CampaignDetailScreen({ id }: { id: string }) {
   if (detail.loading && !detail.data) return <LoadingState />;
   if (detail.error && !detail.data) return <ErrorState error={detail.error} onRetry={detail.reload} />;
   if (!detail.data) return null;
-  const { campaign: c, recipients, skippedBecause, deliveries } = detail.data;
+  const { campaign: c, recipients, skippedBecause, deliveries, results } = detail.data;
   const coupon = coupons.data?.find((x) => x.id === c.couponId);
   const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
   return (
@@ -221,6 +222,7 @@ export function CampaignDetailScreen({ id }: { id: string }) {
         <Stat label="Skipped" value={recipients.SKIPPED ?? 0} tone={recipients.SKIPPED ? "bad" : undefined} />
       </div>
       {c.channel === "WHATSAPP" && c.startedAt && !c.scheduledAt && <HandSendPanel campaignId={c.id} canSend={can("growth.manage")} onChange={() => detail.reload()} />}
+      {results && c.status !== "DRAFT" && <ResultsCard r={results} hasCoupon={Boolean(c.couponId)} />}
       <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
         <Card title="Message">
           <p className="whitespace-pre-wrap rounded-md bg-paper-warm p-3 text-sm text-ink-900">{c.body}</p>
@@ -359,5 +361,94 @@ function WhatsAppJoinDialog({ onClose }: { onClose: () => void }) {
         <Input maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
     </FormDialog>
+  );
+}
+
+// ---------------------------------------------------------------- today's WhatsApp list (whatsappDaily.ts)
+
+type DailyKind = "THANKYOU" | "BIRTHDAY" | "ANNIVERSARY" | "WINBACK";
+type DailyItem = { kind: DailyKind; customerId: string; name: string; phone: string; link: string | null; blocked: string | null };
+type DailyList = { dailyLimit: number; sentLast24h: number; quietHours: { now: boolean; start: number; end: number }; items: DailyItem[]; done: Array<{ kind: DailyKind; customerId: string; name: string }> };
+const DAILY_LABEL: Record<DailyKind, string> = { THANKYOU: "Thank you, first visit", BIRTHDAY: "Birthday today", ANNIVERSARY: "Anniversary today", WINBACK: "We miss you" };
+
+/** Personal messages worth sending today, one tap each from the restaurant's own WhatsApp. */
+export function TodayWhatsAppCard() {
+  const list = useQuery<DailyList>("/api/growth/whatsapp-today");
+  const act = useAction();
+  if (list.loading && !list.data) return null;
+  if (list.error && !list.data) return null;
+  const d = list.data;
+  if (!d || (!d.items.length && !d.done.length)) {
+    return (
+      <Card title="Today on WhatsApp" className="mb-4">
+        <p className="text-sm text-ink-500">Nobody to message today. First-time guests, birthdays, anniversaries and guests you have not seen for a while appear here each day.</p>
+      </Card>
+    );
+  }
+  const opened = (r: DailyItem) => {
+    void api("/api/growth/whatsapp-today/sent", { method: "POST", body: { kind: r.kind, customerId: r.customerId } }).then(list.reload, list.reload);
+  };
+  const left = Math.max(0, d.dailyLimit - d.sentLast24h);
+  return (
+    <Card title="Today on WhatsApp" className="mb-4">
+      <p className="mb-2 text-sm text-ink-600" role="status" aria-live="polite">
+        {d.items.length} to send · {d.done.length} sent · {left} of {d.dailyLimit} WhatsApp messages left for the last 24 hours
+      </p>
+      {d.quietHours.now && <p className="mb-2 rounded-md bg-paper-warm p-2 text-sm text-ink-700">Quiet hours ({d.quietHours.start}:00 to {d.quietHours.end}:00): send these in the morning.</p>}
+      {d.items.length > 0 && (
+        <ul className="divide-y divide-ink-100" aria-label="To send today">
+          {d.items.map((r) => (
+            <li key={`${r.kind}:${r.customerId}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0">
+                <Badge tone={r.kind === "THANKYOU" ? "info" : r.kind === "WINBACK" ? "warn" : "brand"}>{DAILY_LABEL[r.kind]}</Badge>{" "}
+                <span className="font-medium text-ink-900">{r.name}</span> <span className="tabular-nums text-ink-500">{r.phone}</span>
+                {r.blocked && <span className="block text-xs text-ink-500">{r.blocked}</span>}
+              </span>
+              {r.link && (
+                <a href={r.link} target="_blank" rel="noopener noreferrer" onClick={() => opened(r)}
+                  className="inline-flex h-8 items-center gap-2 rounded-md bg-action-success px-2.5 text-sm font-semibold text-white hover:bg-action-success-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
+                  <Icon name="send" /> Open in WhatsApp<span className="sr-only"> for {r.name}</span>
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {d.done.length > 0 && (
+        <>
+          <p className="eyebrow mb-1 mt-3">Sent today</p>
+          <ul className="divide-y divide-ink-100" aria-label="Sent today">
+            {d.done.map((r) => (
+              <li key={`${r.kind}:${r.customerId}`} className="flex items-center justify-between gap-2 py-1.5 text-sm">
+                <span><span className="text-ink-500">{DAILY_LABEL[r.kind]}:</span> {r.name}</span>
+                <Button size="sm" variant="ghost" disabled={act.busy} onClick={() => void act.run(async () => { await api("/api/growth/whatsapp-today/undo", { method: "POST", body: { kind: r.kind, customerId: r.customerId } }); list.reload(); }, { success: "Put back in the list" })}>
+                  Did not send<span className="sr-only"> to {r.name}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
+type Results = { windowDays: number; messaged: number; cameBack: number; revenue: number; couponUses: number; couponDiscount: number; measuring: boolean };
+
+/** Did it work: guests who came back within the window after their message, from bills. */
+function ResultsCard({ r, hasCoupon }: { r: Results; hasCoupon: boolean }) {
+  const inr = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const pct = r.messaged ? Math.round((r.cameBack / r.messaged) * 100) : 0;
+  return (
+    <Card title="Results" className="mb-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label={`Came back within ${r.windowDays} days`} value={r.messaged ? `${r.cameBack} of ${r.messaged}` : "—"} hint={r.messaged ? `${pct}% of guests messaged` : "Nobody messaged yet"} tone={r.cameBack ? "ok" : undefined} />
+        <Stat label="Their bills" value={inr(r.revenue)} />
+        {hasCoupon && <Stat label="Used the coupon" value={r.couponUses} hint={r.couponUses ? `${inr(r.couponDiscount)} discount given` : undefined} />}
+      </div>
+      <p className="mt-2 text-xs text-ink-500">
+        Counted from paid bills that carry the guest&apos;s name{r.measuring ? `; still counting until ${r.windowDays} days after the last message` : ""}. A guest who came back without giving their number is not counted.
+      </p>
+    </Card>
   );
 }

@@ -16,6 +16,7 @@ import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { D, money, num } from "@/domain/money";
 import { textContains } from "@/server/db/search";
+import { setConsent } from "@/server/services/consent";
 
 /** A complete phone number as customers are stored (6-15 digits, optional +). Lookups must give one in full. */
 const EXACT_PHONE = /^\+?[0-9]{6,15}$/;
@@ -25,8 +26,22 @@ const customerSchema = z.object({
   phone: phone.optional(),
   email: z.string().trim().toLowerCase().email().optional(),
   birthday: z.coerce.date().optional(),
+  /** Group 6 anniversary offers; asked at the counter with the birthday (Owner request 2026-11-24). */
+  anniversary: z.coerce.date().optional(),
   notes: z.string().optional(),
 });
+
+/** A plausible birthday / anniversary: not in the future, not before 1900. */
+const plausibleDate = (d: Date | undefined) => d === undefined || (d.getTime() <= Date.now() && d.getUTCFullYear() >= 1900);
+
+/**
+ * Creating a guest at the counter (Owner request 2026-11-24): the guest's offers consent per channel can be recorded in
+ * the same step (only a "yes" the guest gave; nothing is ticked for them). Saved in the same transaction as the guest.
+ */
+const createSchema = customerSchema
+  .extend({ consent: z.object({ WHATSAPP: z.boolean().optional(), SMS: z.boolean().optional(), EMAIL: z.boolean().optional() }).strict().optional() })
+  .refine((d) => plausibleDate(d.birthday), { message: "Date of birth cannot be in the future", path: ["birthday"] })
+  .refine((d) => plausibleDate(d.anniversary), { message: "Anniversary cannot be in the future", path: ["anniversary"] });
 
 /** Order filter restricted to outlets the actor can see. */
 function orderScope(ctx: AccessContext) {
@@ -44,13 +59,15 @@ async function assertPhoneFree(tx: Tx, ctx: AccessContext, phoneNo: string, exce
   if (existing && existing.id !== exceptId) throw new ValidationError("A customer with this phone already exists");
 }
 
-export async function createCustomer(ctx: AccessContext, input: z.input<typeof customerSchema>, db: Client = prisma) {
-  const data = customerSchema.parse(input);
+export async function createCustomer(ctx: AccessContext, input: z.input<typeof createSchema>, db: Client = prisma) {
+  const { consent, ...data } = createSchema.parse(input);
   assertCan(ctx, "customer.manage");
   return runInTx(db, async (tx) => {
     if (data.phone) await assertPhoneFree(tx, ctx, data.phone);
     const customer = await tx.customer.create({ data: { organizationId: ctx.organizationId, ...data } });
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Customer", entityId: customer.id, after: { name: data.name, phone: data.phone } });
+    const yes = (["WHATSAPP", "SMS", "EMAIL"] as const).filter((ch) => consent?.[ch] === true);
+    if (yes.length) await setConsent(ctx, customer.id, yes.map((channel) => ({ channel, marketing: true })), "STAFF", tx);
     return customer;
   });
 }

@@ -193,12 +193,41 @@ describe("POS", () => {
     handler = posBackend({ "POST /api/orders": () => ({ status: 422, error: { code: "ValidationError", message: "Masala Dosa is sold out at this outlet" } }) });
     renderPos();
     await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+    // A new order starts as Takeaway (Owner request 2026-11-24); dine-in still needs a table.
+    expect(screen.getByRole("radio", { name: "Takeaway" })).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("radio", { name: "Dine-in" }));
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose a table for dine-in");
     expect(calls.some((c) => c.method === "POST")).toBe(false);
     await user.click(screen.getByRole("radio", { name: "Takeaway" }));
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
     expect(await screen.findByText("Masala Dosa is sold out at this outlet")).toBeInTheDocument();
+  });
+
+  it("a new guest is saved with name, date of birth, anniversary and the offers they agreed to (Owner request 2026-11-24)", async () => {
+    const user = userEvent.setup();
+    handler = posBackend({
+      "GET /api/customers": () => ok([]),
+      "POST /api/customers": () => ok({ id: "c-new", name: "Asha Rao", phone: "9812345678", email: null }),
+    });
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: "Customer" }));
+    const dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "98123 45678");
+    await user.click(within(dlg).getByRole("button", { name: "Find" }));
+    await user.type(await within(dlg).findByLabelText(/^Name/), "Asha Rao");
+    await user.type(within(dlg).getByLabelText("Date of birth"), "1995-03-14");
+    await user.type(within(dlg).getByLabelText("Anniversary"), "2020-12-01");
+    // E-mail offers need an e-mail address; nothing is ticked for the guest.
+    expect(within(dlg).getByRole("checkbox", { name: "E-mail" })).toBeDisabled();
+    for (const ch of ["WhatsApp", "SMS"]) expect(within(dlg).getByRole("checkbox", { name: ch })).not.toBeChecked();
+    await user.click(within(dlg).getByRole("checkbox", { name: "WhatsApp" }));
+    await user.click(within(dlg).getByRole("button", { name: "Add customer" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/customers")).toBe(true));
+    expect(calls.find((c) => c.method === "POST" && c.url === "/api/customers")!.body).toEqual({
+      name: "Asha Rao", phone: "9812345678", birthday: "1995-03-14", anniversary: "2020-12-01", consent: { WHATSAPP: true, SMS: false, EMAIL: false },
+    });
+    expect(await screen.findByRole("button", { name: "Asha Rao" })).toBeInTheDocument();
   });
 
   it("shows an error state (with retry) when the menu cannot load", async () => {

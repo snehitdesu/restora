@@ -9,6 +9,7 @@ import { getConsent, setConsent, consentSummary } from "@/server/services/consen
 import { createCampaign, updateCampaign, listCampaigns, campaignDetail, previewAudience, scheduleCampaign, cancelCampaign } from "@/server/services/campaigns";
 import { startHandSend, handSendList, markHandSent, undoHandSent, skipHandSend, finishHandSend } from "@/server/services/campaignHandSend";
 import { recordWhatsAppJoin } from "@/server/services/whatsappJoin";
+import { dailyWhatsAppList, markDailySent, undoDailySent } from "@/server/services/whatsappDaily";
 import { feedbackInbox, handleFeedback, feedbackTrends, feedbackAttention } from "@/server/services/feedbackLoop";
 import { digestPreview } from "@/server/services/digest";
 
@@ -61,6 +62,10 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "POST", path: "campaigns/:id/hand-send/:recipientId/sent", permission: "growth.manage", handler: ({ ctx, params }) => markHandSent(ctx, params.id, params.recipientId) },
   { method: "POST", path: "campaigns/:id/hand-send/:recipientId/undo", permission: "growth.manage", handler: ({ ctx, params }) => undoHandSent(ctx, params.id, params.recipientId) },
   { method: "POST", path: "campaigns/:id/hand-send/:recipientId/skip", permission: "growth.manage", handler: ({ ctx, params }) => skipHandSend(ctx, params.id, params.recipientId) },
+  // Today's WhatsApp list: thank-yous, birthdays, anniversaries, win-backs, sent by hand (whatsappDaily.ts).
+  { method: "GET", path: "whatsapp-today", permission: "growth.manage", handler: ({ ctx }) => dailyWhatsAppList(prisma, ctx) },
+  { method: "POST", path: "whatsapp-today/sent", permission: "growth.manage", handler: ({ ctx, body }) => markDailySent(ctx, body as never) },
+  { method: "POST", path: "whatsapp-today/undo", permission: "growth.manage", handler: ({ ctx, body }) => undoDailySent(ctx, body as never) },
   { method: "POST", path: "whatsapp-joins", permission: "customer.manage", handler: ({ ctx, body }) => recordWhatsAppJoin(ctx, body as never) },
   { method: "POST", path: "campaigns/:id/cancel", permission: "growth.manage", handler: ({ ctx, params }) => cancelCampaign(ctx, params.id) },
 

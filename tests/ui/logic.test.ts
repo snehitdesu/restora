@@ -3,7 +3,7 @@
  * submit guard, payment math, KDS lifecycle, navigation, formatting.
  */
 import { describe, it, expect } from "vitest";
-import { cartReducer, emptyCart, cartBlocker, toOrderItems, cartFingerprint, cartContextFromOrder, lineKey, type CartLine } from "@/features/pos/cart";
+import { POS_DEFAULT_ORDER_TYPE, cartReducer, emptyCart, cartBlocker, toOrderItems, cartFingerprint, cartContextFromOrder, lineKey, type CartLine } from "@/features/pos/cart";
 import { toggleOption, validateSelection, summarizeSelection, needsConfiguration, activeGroups, groupRule } from "@/features/pos/modifiers";
 import { estimateTotals } from "@/features/pos/estimate";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
@@ -68,6 +68,11 @@ describe("cart", () => {
     s = cartReducer(s, { type: "setOrderType", orderType: "DELIVERY" });
     expect(cartBlocker(s)).toBe("Attach a customer for delivery");
     expect(cartReducer(s, { type: "clear" }).orderType).toBe("DELIVERY");
+    // The POS clears back to its default (Takeaway); choosing a table makes a takeaway cart dine-in.
+    const fresh = cartReducer(s, { type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
+    expect(fresh.orderType).toBe("TAKEAWAY");
+    expect(cartReducer(fresh, { type: "setTable", tableId: "t9" })).toMatchObject({ orderType: "DINE_IN", tableId: "t9" });
+    expect(cartReducer(fresh, { type: "setTable", tableId: null })).toMatchObject({ orderType: "TAKEAWAY", tableId: null });
   });
 
   it("restoreContext hydrates customer, type and table from a saved order", () => {

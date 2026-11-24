@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
-import { cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine } from "@/features/pos/cart";
+import { POS_DEFAULT_ORDER_TYPE, cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine } from "@/features/pos/cart";
 import { needsConfiguration } from "@/features/pos/modifiers";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
 import type { MenuItemDTO, OrderDTO, TableDTO } from "@/features/pos/types";
@@ -40,7 +40,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [menu, setMenu] = useState<MenuItemDTO[] | null>(null);
   const [tables, setTables] = useState<TableDTO[]>([]);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [cart, dispatch] = useReducer(cartReducer, emptyCart("DINE_IN"));
+  const [cart, dispatch] = useReducer(cartReducer, emptyCart(POS_DEFAULT_ORDER_TYPE));
   const [running, setRunning] = useState<OrderDTO | null>(null);
   const [configuring, setConfiguring] = useState<MenuItemDTO | null>(null);
   const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | "split" | "merge" | null>(null);
@@ -256,7 +256,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
       setRunning(null);
       setDialog(null);
       setReason("");
-      dispatch({ type: "clear" });
+      dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
       void loadTables();
     } catch (e) {
       failure(e);
@@ -322,7 +322,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
             {incoming > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-warn-500 px-2 text-xs font-bold text-white tabular-nums">{incoming}</span>}
             {held > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-ink-200 px-2 text-xs font-semibold text-ink-700 tabular-nums">{held} held</span>}
           </Button>
-          <Button size="lg" onClick={() => (running ? (setRunning(null), dispatch({ type: "clear" })) : dispatch({ type: "clear" }))} disabled={!hasLines && !running}>
+          <Button size="lg" onClick={() => (running ? (setRunning(null), dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE })) : dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE }))} disabled={!hasLines && !running}>
             {running ? "Close" : "Clear"}
           </Button>
           {running ? (
@@ -396,7 +396,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           onClose={() => { setPayingOrderId(null); setPayMode("amount"); if (running) void refreshRunning(running.id).catch(() => undefined); }}
           onSettled={() => {
             setRunning(null);
-            dispatch({ type: "clear" });
+            dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
             void loadTables();
             toast.show("Payment complete", "ok");
           }}

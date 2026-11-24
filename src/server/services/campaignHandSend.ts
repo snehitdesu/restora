@@ -25,7 +25,7 @@ import { type AccessContext, ConflictError, NotFoundError, ValidationError } fro
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
-import { marketingFooter, renderBody, resolveAudience, type Audience } from "@/server/services/campaigns";
+import { marketingFooter, referralCodeFor, renderBody, resolveAudience, usesReferral, type Audience } from "@/server/services/campaigns";
 import { mayMessage } from "@/server/services/consent";
 import { getGrowthSettings } from "@/server/services/growthSettings";
 import { orgTimeZone } from "@/server/services/businessDay";
@@ -52,17 +52,36 @@ async function loadCampaign(db: PrismaClient | Tx, ctx: AccessContext, id: strin
   return c;
 }
 
-async function dailyUsed(db: PrismaClient | Tx, organizationId: string, now: Date) {
+/** Hand-sent WhatsApp messages in the last 24 hours (campaigns and the daily list share HAND_SEND_DAILY_LIMIT). */
+export async function dailyUsed(db: PrismaClient | Tx, organizationId: string, now: Date) {
   return db.integrationDelivery.count({ where: { organizationId, kind: "MESSAGE", provider: HAND_SEND_PROVIDER, status: { not: "SKIPPED" }, createdAt: { gte: new Date(now.getTime() - 86400_000) } } });
 }
 
-async function quietNow(db: PrismaClient | Tx, ctx: AccessContext, now: Date) {
+export async function quietNow(db: PrismaClient | Tx, ctx: AccessContext, now: Date) {
   const s = await getGrowthSettings(db as PrismaClient, ctx.organizationId);
   const tz = await orgTimeZone(db as PrismaClient, ctx);
   return { quiet: inQuietHours(now, tz, s.quietHoursStart, s.quietHoursEnd), start: s.quietHoursStart, end: s.quietHoursEnd, weeklyCap: s.marketingWeeklyCap };
 }
 
-async function weeklyCounts(db: PrismaClient | Tx, organizationId: string, customerIds: string[], now: Date) {
+/**
+ * Record one hand-sent WhatsApp message in the outbox (status SENT, masked number only). A key put back with
+ * "Did not send" (SKIPPED) is reused, so a key is still one message.
+ */
+export async function recordHandDelivery(tx: Tx, ctx: AccessContext, m: { key: string; phone: string; body: string; template: string; subject: string; purpose: "MARKETING" | "TRANSACTIONAL"; sourceType: string; sourceId: string; batchId?: string | null; outletId?: string | null; now: Date }) {
+  const data = {
+    provider: HAND_SEND_PROVIDER, mode: "LIVE", status: "SENT", attempts: 1, maxAttempts: 1, target: maskPhone(m.phone), sentAt: m.now, lastError: null,
+    payload: JSON.stringify({ template: m.template, channel: "WHATSAPP", purpose: m.purpose, subject: m.subject, body: m.body, sentBy: "hand" }),
+  };
+  const prior = await tx.integrationDelivery.findUnique({ where: { organizationId_idempotencyKey: { organizationId: ctx.organizationId, idempotencyKey: m.key } } });
+  if (prior && prior.status !== "SKIPPED") return { delivery: prior, duplicate: true };
+  const delivery = prior
+    ? await tx.integrationDelivery.update({ where: { id: prior.id, organizationId: ctx.organizationId }, data: { ...data, createdAt: m.now } })
+    : await tx.integrationDelivery.create({ data: { ...data, organizationId: ctx.organizationId, outletId: m.outletId ?? null, kind: "MESSAGE", idempotencyKey: m.key, sourceType: m.sourceType, sourceId: m.sourceId, batchId: m.batchId ?? null, createdAt: m.now } });
+  await writeAudit(tx, ctx, { action: "MESSAGE_SEND", entityType: "IntegrationDelivery", entityId: delivery.id, after: { provider: HAND_SEND_PROVIDER, target: delivery.target, status: "SENT", template: m.template } });
+  return { delivery, duplicate: false };
+}
+
+export async function weeklyCounts(db: PrismaClient | Tx, organizationId: string, customerIds: string[], now: Date) {
   if (!customerIds.length) return new Map<string, number>();
   const g = await db.integrationDelivery.groupBy({
     by: ["sourceId"],
@@ -79,8 +98,14 @@ async function messageParts(db: PrismaClient | Tx, c: { organizationId: string; 
   return { body: c.body, code: coupon?.active ? coupon.code : "", restaurant: org?.name ?? "" };
 }
 
-const messageFor = (p: { body: string; code: string; restaurant: string }, customer: { id: string; name: string }) =>
-  renderBody(p.body, { name: customer.name, code: p.code, restaurant: p.restaurant }) + marketingFooter(customer.id, "WHATSAPP");
+const messageFor = (p: { body: string; code: string; restaurant: string }, customer: { id: string; name: string }, referral: string | null = null) =>
+  renderBody(p.body, { name: customer.name, code: p.code, restaurant: p.restaurant, referral }) + marketingFooter(customer.id, "WHATSAPP");
+
+/** Referral codes for a {referral} message, read (they are created when the campaign starts). */
+async function referralCodes(db: PrismaClient | Tx, organizationId: string, body: string, customerIds: string[]) {
+  if (!usesReferral(body) || !customerIds.length) return new Map<string, string>();
+  return new Map((await db.referralCode.findMany({ where: { organizationId, customerId: { in: customerIds } }, select: { customerId: true, code: true } })).map((r) => [r.customerId, r.code]));
+}
 
 /** Start a WhatsApp draft as a hand-sent campaign: the guests who match now become its list. */
 export async function startHandSend(ctx: AccessContext, id: string, db: Client = prisma, now = new Date()) {
@@ -92,6 +117,8 @@ export async function startHandSend(ctx: AccessContext, id: string, db: Client =
     if (!(process.env.PUBLIC_BASE_URL ?? "").trim()) throw new ValidationError("PUBLIC_BASE_URL must be set so every marketing message can carry an unsubscribe link");
     const members = await resolveAudience(tx as unknown as PrismaClient, ctx.organizationId, "WHATSAPP", JSON.parse(c.audience) as Audience, now);
     if (!members.length) throw new ValidationError("Nobody matches this audience (guests must have agreed to WhatsApp offers)");
+    // A {referral} message: every guest's code exists before the first link is built.
+    if (usesReferral(c.body)) for (const m of members) await referralCodeFor(tx, ctx.organizationId, m.customerId);
     for (let i = 0; i < members.length; i += 500) await tx.campaignRecipient.createMany({ data: members.slice(i, i + 500).map((m) => ({ organizationId: ctx.organizationId, campaignId: id, customerId: m.customerId })) });
     await tx.campaign.updateMany({ where: { id, organizationId: ctx.organizationId }, data: { status: HAND_SENDING, startedAt: now, recipientCount: members.length } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Campaign", entityId: id, before: { status: "DRAFT" }, after: { status: HAND_SENDING, recipients: members.length } });
@@ -126,6 +153,7 @@ export async function handSendList(db: PrismaClient, ctx: AccessContext, id: str
   const weekly = await weeklyCounts(db, ctx.organizationId, waitingRows.map((r) => r.customerId), now);
   const consents = new Map((await db.customerConsent.findMany({ where: { organizationId: ctx.organizationId, channel: "WHATSAPP", customerId: { in: waitingRows.map((r) => r.customerId) } }, select: { customerId: true, marketing: true } })).map((x) => [x.customerId, x.marketing]));
   const parts = waitingRows.length ? await messageParts(db, c) : null;
+  const codes = await referralCodes(db, ctx.organizationId, c.body, waitingRows.map((r) => r.customerId));
   let budget = HAND_SEND_DAILY_LIMIT - used;
   const waiting: HandSendRow[] = [];
   for (const r of waitingRows) {
@@ -139,7 +167,7 @@ export async function handSendList(db: PrismaClient, ctx: AccessContext, id: str
     else if (budget <= 0) blocked = `Today's limit of ${HAND_SEND_DAILY_LIMIT} WhatsApp messages is reached`;
     let link: string | null = null;
     if (!blocked) {
-      link = whatsAppLink(phone!, messageFor(parts!, cust!));
+      link = whatsAppLink(phone!, messageFor(parts!, cust!, codes.get(r.customerId) ?? null));
       budget--;
     }
     waiting.push({ recipientId: r.id, customerId: r.customerId, name: cust?.name ?? "Guest", phone: phone ? maskPhone(phone) : "", status: r.status, link, blocked });
@@ -175,19 +203,10 @@ export async function markHandSent(ctx: AccessContext, campaignId: string, recip
     if (q.quiet) throw new ValidationError(`Quiet hours (${q.start}:00 to ${q.end}:00): send in the morning`);
     if (((await weeklyCounts(tx, ctx.organizationId, [cust.id], now)).get(cust.id) ?? 0) >= q.weeklyCap) throw new ValidationError("Weekly message limit reached for this guest");
     if ((await dailyUsed(tx, ctx.organizationId, now)) >= HAND_SEND_DAILY_LIMIT) throw new ValidationError(`Today's limit of ${HAND_SEND_DAILY_LIMIT} WhatsApp messages is reached`);
-    const body = messageFor(await messageParts(tx, c), cust);
-    const k = key(c.id, cust.id);
-    const data = {
-      provider: HAND_SEND_PROVIDER, mode: "LIVE", status: "SENT", attempts: 1, maxAttempts: 1, target: maskPhone(phone), sentAt: now, lastError: null,
-      payload: JSON.stringify({ template: `CAMPAIGN_${c.kind}`, channel: "WHATSAPP", purpose: "MARKETING", subject: c.name, body, sentBy: "hand" }),
-    };
-    const prior = await tx.integrationDelivery.findUnique({ where: { organizationId_idempotencyKey: { organizationId: ctx.organizationId, idempotencyKey: k } } });
+    const body = messageFor(await messageParts(tx, c), cust, usesReferral(c.body) ? await referralCodeFor(tx, ctx.organizationId, cust.id) : null);
     // A guest put back with "Did not send" reuses the row: one message per guest per campaign, as with automatic sending.
-    const d = prior
-      ? await tx.integrationDelivery.update({ where: { id: prior.id, organizationId: ctx.organizationId }, data: { ...data, createdAt: now } })
-      : await tx.integrationDelivery.create({ data: { ...data, organizationId: ctx.organizationId, kind: "MESSAGE", idempotencyKey: k, sourceType: "Marketing", sourceId: cust.id, batchId: c.id, createdAt: now } });
+    const { delivery: d } = await recordHandDelivery(tx, ctx, { key: key(c.id, cust.id), phone, body, template: `CAMPAIGN_${c.kind}`, subject: c.name, purpose: "MARKETING", sourceType: "Marketing", sourceId: cust.id, batchId: c.id, now });
     await tx.campaignRecipient.updateMany({ where: { id: r.id, organizationId: ctx.organizationId }, data: { status: "SENT", deliveryId: d.id } });
-    await writeAudit(tx, ctx, { action: "MESSAGE_SEND", entityType: "IntegrationDelivery", entityId: d.id, after: { provider: HAND_SEND_PROVIDER, target: d.target, status: "SENT", campaignId: c.id } });
     return { status: "SENT" as const, duplicate: false };
   });
 }
