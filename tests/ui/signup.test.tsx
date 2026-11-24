@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { SignupForm } from "@/app/signup/SignupForm";
 import { SignupNotOpen } from "@/app/signup/SignupNotOpen";
 import { SignupCompleteForm } from "@/app/signup/complete/SignupCompleteForm";
-import { SIGNUP_CLOSED_MESSAGE, SIGNUP_CONTACT_EMAIL, SIGNUP_LINK_MESSAGES, SIGNUP_SENT_MESSAGE, SIGNUP_UNAVAILABLE_MESSAGE } from "@/constants/signup";
+import { SIGNUP_CLOSED_MESSAGE, SIGNUP_CONTACT_EMAIL, SIGNUP_LINK_MESSAGES, SIGNUP_SENT_MESSAGE, SIGNUP_STARTER_FAILED_MESSAGE, SIGNUP_UNAVAILABLE_MESSAGE } from "@/constants/signup";
 import { fail, installFetch, posts, state, teardown } from "./harness";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/signup" }));
@@ -142,6 +142,64 @@ describe("the page the email link opens", () => {
     await userEvent.type(screen.getByLabelText(/^Repeat the password/), "short1");
     await userEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     expect(await screen.findByText("Use at least 10 characters")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create workspace" })).toBeEnabled();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("the optional Coders' Cafe starter data", () => {
+  const ready = (offered: boolean) => () => ({ state: "ready", email: "asha@example.com", organizationName: "Spice Route", outletName: "Main branch", starterDataOffered: offered });
+  async function createWith(password = "Tandoor!Night77") {
+    await userEvent.type(await screen.findByLabelText(/^Choose a password/), password);
+    await userEvent.type(screen.getByLabelText(/^Repeat the password/), password);
+    await userEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+  }
+
+  it("is not shown, and not sent, where the site does not offer it", async () => {
+    vi.stubGlobal("location", { ...window.location, hash: `#token=${TOKEN}`, pathname: "/signup/complete", assign: vi.fn() });
+    state.routes = { "POST /api/auth/signup/check": ready(false), "POST /api/auth/signup/complete": () => ({ next: "/dashboard", starter: null }) };
+    render(<SignupCompleteForm />);
+    await screen.findByText(/Email confirmed/);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await createWith();
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].body).toEqual({ token: TOKEN, password: "Tandoor!Night77" });
+    vi.unstubAllGlobals();
+  });
+
+  it("is offered unticked with its explanation; unticked sends false, ticked sends true", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, hash: `#token=${TOKEN}`, pathname: "/signup/complete", assign });
+    state.routes = { "POST /api/auth/signup/check": ready(true), "POST /api/auth/signup/complete": () => ({ next: "/dashboard", starter: { menuItems: 149, tablesCreated: [] } }) };
+    const { unmount } = render(<SignupCompleteForm />);
+    const box = await screen.findByRole("checkbox", { name: /Start with the Coders' Cafe starter data/ });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(/not your restaurant's data/);
+    expect(box).toHaveAccessibleDescription(/T01–T10/);
+    await createWith();
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/dashboard"));
+    expect(posts()[1].body).toEqual({ token: TOKEN, password: "Tandoor!Night77", starterData: false });
+    unmount();
+
+    render(<SignupCompleteForm />);
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Start with the Coders' Cafe starter data/ }));
+    await createWith();
+    await waitFor(() => expect(posts()).toHaveLength(4));
+    expect(posts()[3].body).toEqual({ token: TOKEN, password: "Tandoor!Night77", starterData: true });
+    vi.unstubAllGlobals();
+  });
+
+  it("a failed import is explained, nothing claims success, and the form stays for a retry", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, hash: `#token=${TOKEN}`, pathname: "/signup/complete", assign });
+    state.routes = { "POST /api/auth/signup/check": ready(true), "POST /api/auth/signup/complete": () => fail(503, "SignupStarterDataError", SIGNUP_STARTER_FAILED_MESSAGE) };
+    render(<SignupCompleteForm />);
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Start with the Coders' Cafe starter data/ }));
+    await createWith();
+    expect(await screen.findByText(SIGNUP_STARTER_FAILED_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText(/is ready/)).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: /Start with the Coders' Cafe starter data/ })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Create workspace" })).toBeEnabled();
     vi.unstubAllGlobals();
   });

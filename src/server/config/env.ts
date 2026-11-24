@@ -216,7 +216,7 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
   // --- The demo seed wipes data and creates public-password accounts ---
   if (env.ALLOW_DEMO_SEED === "true") problems.push("ALLOW_DEMO_SEED must not be 'true' in production");
 
-  // Password-reset email is optional. A partial Resend setup must not boot:
+  // Account email is optional. A partial Resend / relay setup must not boot:
   // it would look configured while no message can be accepted.
   for (const p of resendPasswordProblems(env)) problems.push(p);
 
@@ -305,8 +305,8 @@ export function productionEnvWarnings(env: NodeJS.ProcessEnv = process.env): str
     if (!isSet(env.PUBLIC_BASE_URL)) w.push("PUBLIC_BASE_URL is unset: table QR codes use the address the Tables screen is viewed on, which guests' phones may not reach");
     if (!isSet(env.RESEND_API_KEY)) w.push("RESEND_API_KEY is unset: password-reset emails are not sent; a manager issues the link");
     const signupOn = ["true", "1"].includes(env.RESTORA_SIGNUP_ENABLED?.trim().toLowerCase() ?? "");
-    if (signupOn && !(isSet(env.RESEND_API_KEY) && isSet(env.RESEND_FROM) && isSet(env.PUBLIC_BASE_URL))) {
-      w.push("RESTORA_SIGNUP_ENABLED is on but RESEND_API_KEY, RESEND_FROM or PUBLIC_BASE_URL is unset: /signup reports itself temporarily unavailable until email is configured");
+    if (signupOn && !(isSet(env.RESEND_API_KEY) && (isSet(env.RESEND_FROM) || isSet(env.EMAIL_FROM)) && isSet(env.PUBLIC_BASE_URL))) {
+      w.push("RESTORA_SIGNUP_ENABLED is on but RESEND_API_KEY, RESEND_FROM / EMAIL_FROM or PUBLIC_BASE_URL is unset: /signup reports itself temporarily unavailable until email is configured");
     }
     if (!isSet(env.NEXT_PUBLIC_SITE_URL)) w.push("NEXT_PUBLIC_SITE_URL is unset (it must be set when building the website too): the website's canonical links, sitemap and Open Graph URLs point at http://localhost:3000");
     if (db.startsWith("postgres") && (env.RATE_LIMIT_STORE ?? "memory").trim().toLowerCase() !== "database") w.push("RATE_LIMIT_STORE is not \"database\": login and other limits are counted per process, so each additional instance multiplies them (set RATE_LIMIT_STORE=database when running more than one instance)");

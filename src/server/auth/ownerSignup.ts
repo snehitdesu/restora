@@ -16,8 +16,15 @@
  * schemas). The first-run bootstrap (services/bootstrap.ts) is unrelated and untouched: it still refuses any non-empty
  * database, while sign-up provisions a new tenant next to existing ones.
  *
+ * Optional starter data (complete step): only for an address the operator named in RESTORA_SIGNUP_STARTER_DATA_EMAILS,
+ * with RESTORA_SIGNUP_STARTER_DATA on, may the owner tick "Start with the Coders' Cafe starter data". The existing importer (services/codersCafeData.ts, the same one RESTORA Desktop's first run uses)
+ * then runs as the new owner INSIDE the creating transaction, against the outlet created there: workspace and data
+ * commit together or not at all (the link is not used up either), so a failed import never leaves a half-filled
+ * workspace. The dataset is one real café's business data (recipes, purchase prices, suppliers), so the hosted Menu
+ * screen does not offer it and sign-up offers it only while the operator's switch is on.
+ *
  * Operator switches: RESTORA_SIGNUP_ENABLED (closed unless "true" / "1"; never on RESTORA Desktop) and the deployment's
- * Resend settings (RESEND_API_KEY, RESEND_FROM, PUBLIC_BASE_URL) — without a way to email the link, sign-up reports
+ * account-email settings (RESEND_API_KEY, RESEND_FROM or EMAIL_FROM, optional RESEND_BASE_URL, PUBLIC_BASE_URL) — without a way to email the link, sign-up reports
  * itself as temporarily unavailable rather than create anything. Raw tokens and passwords are never logged or stored.
  */
 import type { PrismaClient } from "@prisma/client";
@@ -33,7 +40,13 @@ import { brandedEmail, mailTime } from "@/server/auth/mailTemplate";
 import { postResendEmail, resendPasswordConfig, type ResendMessage } from "@/server/auth/passwordResetMail";
 import { runInTx } from "@/server/services/_workflow";
 import { log } from "@/server/observability/log";
-import { SIGNUP_CLOSED_MESSAGE, SIGNUP_EMAIL_TAKEN_MESSAGE, SIGNUP_LINK_MESSAGES, SIGNUP_SENT_MESSAGE, SIGNUP_UNAVAILABLE_MESSAGE, type SignupLinkState } from "@/constants/signup";
+import { buildAccessContext } from "@/server/auth/context";
+import { codersCafeDataBundled, importCodersCafeData, type CafeImportResult } from "@/server/services/codersCafeData";
+import { completeSetup } from "@/server/services/setup";
+import {
+  SIGNUP_CLOSED_MESSAGE, SIGNUP_EMAIL_TAKEN_MESSAGE, SIGNUP_LINK_MESSAGES, SIGNUP_SENT_MESSAGE, SIGNUP_STARTER_FAILED_MESSAGE, SIGNUP_STARTER_NOT_OFFERED_MESSAGE,
+  SIGNUP_UNAVAILABLE_MESSAGE, type SignupLinkState,
+} from "@/constants/signup";
 
 export { SIGNUP_CLOSED_MESSAGE, SIGNUP_EMAIL_TAKEN_MESSAGE, SIGNUP_LINK_MESSAGES, SIGNUP_SENT_MESSAGE, SIGNUP_UNAVAILABLE_MESSAGE, type SignupLinkState };
 
@@ -56,6 +69,27 @@ export function signupEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.AHAROS_DESKTOP === "1") return false;
   const v = env.RESTORA_SIGNUP_ENABLED?.trim().toLowerCase();
   return v === "true" || v === "1";
+}
+
+/** The exact addresses an operator approved for the starter data (RESTORA_SIGNUP_STARTER_DATA_EMAILS, comma-separated). */
+export function signupStarterDataEmails(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set((env.RESTORA_SIGNUP_STARTER_DATA_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter((e) => /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(e)));
+}
+
+/**
+ * Whether the last sign-up step offers the Coders' Cafe starter data to the owner of this (verified) sign-up email.
+ * The dataset is one real café's recipes, purchase prices, stock count and suppliers (GSTINs, a trader's phone and
+ * email, addresses, invoice references), so the switch alone never offers it to the public: it needs sign-up open,
+ * RESTORA_SIGNUP_STARTER_DATA "true" / "1", AND the address named exactly in RESTORA_SIGNUP_STARTER_DATA_EMAILS. The
+ * address is the one the emailed link proved, never one the browser sends. No wildcards or domains. A build without the
+ * real files (the Antideploy upload ships invented stand-ins) never offers it.
+ */
+export function signupStarterDataOffered(email: string, env: NodeJS.ProcessEnv = process.env, bundled: boolean = codersCafeDataBundled()): boolean {
+  // A build with the invented stand-ins (the Antideploy upload) has no real data to offer.
+  if (!bundled || !signupEnabled(env)) return false;
+  const v = env.RESTORA_SIGNUP_STARTER_DATA?.trim().toLowerCase();
+  if (v !== "true" && v !== "1") return false;
+  return signupStarterDataEmails(env).has(email.trim().toLowerCase());
 }
 
 /** Sends one sign-up email (the link, or the "you already have an account" notice). Throws when not accepted. */
@@ -234,18 +268,66 @@ function stateOf(row: Pending | null, now: Date): SignupLinkState {
 }
 
 /** The state of a link, for the page it opens. Only the holder of the link learns its email and restaurant name. */
-export async function checkOwnerSignup(db: PrismaClient, input: unknown, now = new Date()): Promise<{ state: SignupLinkState; email?: string; organizationName?: string; outletName?: string; message?: string }> {
+export async function checkOwnerSignup(
+  db: PrismaClient,
+  input: unknown,
+  now = new Date(),
+): Promise<{ state: SignupLinkState; email?: string; organizationName?: string; outletName?: string; starterDataOffered?: boolean; message?: string }> {
   const { token } = tokenSchema.parse(input);
   if (!signupEnabled()) return { state: "closed", message: SIGNUP_LINK_MESSAGES.closed };
   const row = await findByToken(db, token);
   const state = stateOf(row, now);
   if (state !== "ready" || !row) return { state, message: SIGNUP_LINK_MESSAGES[state as Exclude<SignupLinkState, "ready">] };
-  return { state, email: row.email, organizationName: row.organizationName, outletName: row.outletName };
+  return { state, email: row.email, organizationName: row.organizationName, outletName: row.outletName, starterDataOffered: signupStarterDataOffered(row.email) };
 }
 
 // ---------------- 3. Complete: create the workspace ----------------
 
-export const signupCompleteSchema = z.object({ token: z.string().max(200), password: z.string().max(PASSWORD_MAX_BYTES * 4) }).strict();
+export const signupCompleteSchema = z
+  .object({ token: z.string().max(200), password: z.string().max(PASSWORD_MAX_BYTES * 4), starterData: z.boolean().optional().default(false) })
+  .strict();
+
+/**
+ * 503: the ticked starter data could not be imported, so nothing was created (the whole transaction rolled back and the
+ * link still works). The cause is logged server-side; the page explains and offers a retry or an empty workspace.
+ */
+export class SignupStarterDataError extends Error {
+  status = 503;
+  retryAfterSeconds = 1;
+  constructor(message = SIGNUP_STARTER_FAILED_MESSAGE) {
+    super(message);
+    this.name = "SignupStarterDataError";
+  }
+}
+
+export type SignupStarterSummary = { menuItems: number; materials: number; vendors: number; tablesCreated: string[]; openingStockLines: number; setupCompleted: boolean };
+
+/** Test seam: replaces the importer (to force a failure); null restores the real one. */
+let starterImporterOverride: typeof importCodersCafeData | null = null;
+export function setSignupStarterImporter(fn: typeof importCodersCafeData | null): void {
+  starterImporterOverride = fn;
+}
+
+/**
+ * The Coders' Cafe data into the workspace created a moment ago in this same transaction, as its new owner. The
+ * context comes from the database (the owner's own membership) and the outlet is the one just created: nothing from
+ * the request names a tenant. Anything short of a complete import throws, which rolls the whole sign-up back.
+ */
+async function importStarterData(tx: Prisma.TransactionClient, ownerId: string, outletId: string): Promise<SignupStarterSummary> {
+  try {
+    const ctx = await buildAccessContext(tx, ownerId);
+    const r: CafeImportResult = await (starterImporterOverride ?? importCodersCafeData)(ctx, { outletId }, tx);
+    const stock = r.report.records.openingStock;
+    const problems = [...stock.conflicts, ...stock.failed];
+    if (!r.imported || problems.length) throw new Error(`starter data incomplete (imported=${r.imported}): ${problems.slice(0, 3).join("; ")}`);
+    // As on RESTORA Desktop: a restaurant that starts with the full data skips onboarding (whose menu step would refuse a non-empty menu).
+    const setup = await completeSetup(ctx, tx);
+    return { menuItems: r.menuItems, materials: r.materials, vendors: r.vendors, tablesCreated: r.tablesCreated, openingStockLines: r.openingStock.posted, setupCompleted: setup.setupCompleted };
+  } catch (e) {
+    log.error("sign-up starter data import failed; the sign-up was rolled back", { event: "signup_starter_failed", error: e });
+    throw new SignupStarterDataError();
+  }
+}
 
 /** The link is not usable; `details.state` tells the page which message to show. */
 export class SignupLinkError extends ValidationError {
@@ -275,16 +357,18 @@ export async function completeOwnerSignup(
   input: unknown,
   meta: Meta = {},
   now = new Date(),
-): Promise<{ session: CreatedSession; user: { id: string; name: string; email: string; organizationId: string }; organizationId: string; outletId: string }> {
-  const { token, password } = signupCompleteSchema.parse(input);
+): Promise<{ session: CreatedSession; user: { id: string; name: string; email: string; organizationId: string }; organizationId: string; outletId: string; starter: SignupStarterSummary | null }> {
+  const { token, password, starterData } = signupCompleteSchema.parse(input);
   if (!signupEnabled()) throw new SignupLinkError("closed");
   const row = await findByToken(db, token);
   const state = stateOf(row, now);
   if (state !== "ready" || !row) throw new SignupLinkError(state as Exclude<SignupLinkState, "ready">);
+  // Decided by the address this link was sent to (already proven), not by anything in the request.
+  if (starterData && !signupStarterDataOffered(row.email)) throw new ValidationError(SIGNUP_STARTER_NOT_OFFERED_MESSAGE, { fieldErrors: { starterData: [SIGNUP_STARTER_NOT_OFFERED_MESSAGE] } });
   assertPasswordPolicy(password, { email: row.email, name: row.ownerName });
   const passwordHash = await hashPassword(password);
 
-  let created: { organizationId: string; outletId: string; userId: string };
+  let created: { organizationId: string; outletId: string; userId: string; starter: SignupStarterSummary | null };
   try {
     created = await runInTx(db, async (tx) => {
       const consumed = await tx.ownerSignup.updateMany({
@@ -301,10 +385,11 @@ export async function completeOwnerSignup(
       await tx.auditLog.create({
         data: {
           organizationId: org.id, actorId: owner.id, action: "SIGNUP", entityType: "Organization", entityId: org.id, ip: meta.ip, userAgent: meta.userAgent,
-          after: JSON.stringify({ outletId: outlet.id, outletCode: outlet.code, ownerId: owner.id, emailVerified: true, source: "website_signup" }),
+          after: JSON.stringify({ outletId: outlet.id, outletCode: outlet.code, ownerId: owner.id, emailVerified: true, source: "website_signup", starterData }),
         },
       });
-      return { organizationId: org.id, outletId: outlet.id, userId: owner.id };
+      const starter = starterData ? await importStarterData(tx, owner.id, outlet.id) : null;
+      return { organizationId: org.id, outletId: outlet.id, userId: owner.id, starter };
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ConflictError(SIGNUP_EMAIL_TAKEN_MESSAGE);
@@ -313,12 +398,13 @@ export async function completeOwnerSignup(
   const session = await createSession(db, created.userId, meta);
   // tenant-scope: the user created above, in the organization created above
   await db.user.update({ where: { id: created.userId }, data: { lastLoginAt: now } });
-  log.info("workspace created from sign-up", { event: "signup_completed", organizationId: created.organizationId });
+  log.info("workspace created from sign-up", { event: "signup_completed", organizationId: created.organizationId, starterData: created.starter !== null });
   return {
     session,
     user: { id: created.userId, name: row.ownerName, email: row.email, organizationId: created.organizationId },
     organizationId: created.organizationId,
     outletId: created.outletId,
+    starter: created.starter,
   };
 }
 

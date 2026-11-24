@@ -79,6 +79,36 @@ Account token: `~/.antideploy/config.json` (never print it). API contract: `GET 
 Releases are not zero-downtime on Antideploy: if a new version does not start, the site (and the installer download)
 is down until a working version is deployed. A failed build or migration never goes live.
 
+## Go plan, upload-based application (plan of 2026-11-24; nothing done yet)
+
+The account's existing GitHub-connected application `restora` (e182c086…, never deployed, `deployOnPush` off) and
+`adprobe-migrate-test` are left untouched. A GitHub application builds the repository as it is (real Coders' Cafe
+files, the SQLite `prisma/migrations`) and skips this builder, so RESTORA is never deployed through it.
+
+Owner, in the dashboard (each step is the owner's decision):
+1. Buy the Go plan (3 live server apps, 1 database, 2 buckets).
+2. Create an **upload-based** application for RESTORA (any name; it gets `<subdomain>.antideploy.app`).
+3. Give it the account's one database and a bucket (installer downloads). Do not create a second database.
+4. Turn on its email (no Resend account, domain or DNS). Do not set `RESEND_API_KEY` / `RESEND_FROM` yourself.
+
+Prepared in the repository, run only with the owner's approval:
+5. Variables via `PUT /api/v1/secrets` (names in "Variables" below): `AUTH_SECRET` and `INTEGRATION_SECRETS_KEY`
+   generated straight into the request (never printed), `PUBLIC_BASE_URL`, `RESTORA_DEPLOYMENT_ENVIRONMENT` and
+   `RESTORA_DATABASE_ENVIRONMENT` = `production`, `PRODUCTION_DATABASE_HOST`, `RATE_LIMIT_STORE=database`,
+   `RESTORA_MIGRATION_TARGET` = the newest shipped migration and `RESTORA_PRE_MIGRATION_BACKUP` =
+   `<target>:<backup reference>` (a new database: `none-required-empty-database-<date>`), `PRINT_STATIONS_ENABLED=1`.
+   Leave `RESTORA_SIGNUP_ENABLED`, `RESTORA_SIGNUP_STARTER_DATA*` unset.
+6. Upload the installer to `releases/<version>/<file>` in the bucket and verify its SHA-256.
+7. Commit, `node deploy/antideploy/build-upload.mjs --out <dir> --ref <commit>`, check `upload-manifest.json`
+   (`checks.problems` 0, the stand-ins listed), `POST /api/v1/deploy` with `restora-upload.tgz`, watch it ("Deploying").
+8. Verify: `/api/health/ready` (database up, migrations ok), `/`, `/login`, `/download/windows`, `POST /api/v1/email/test`,
+   then a password-reset email to the owner's own address.
+9. Measure `TRUSTED_PROXY_HOPS`, then `RESTORA_SIGNUP_ENABLED=true` and a test sign-up.
+10. Coders' Cafe: its owner signs up (or is provisioned); then the operator import (`docs/restaurant-signup.md`).
+
+Railway production stays as it is until the owner decides otherwise; it holds no restaurant data, so nothing is copied.
+A custom domain (Go: 3) is one CNAME, when the owner chooses.
+
 ## Rollback
 
 `POST /api/v1/rollback` with `{"applicationId":"<id>","deploymentId":"<previous live deployment>"}` rebuilds that
@@ -96,10 +126,21 @@ again. The database and the bucket are not touched by a rollback. The website-on
 | `AUTH_SECRET` | owner (via `PUT /api/v1/secrets`) | at least 32 characters; the server refuses to start otherwise |
 | `PUBLIC_BASE_URL` | owner | `https://restora-download.antideploy.app`: QR codes, invitation and reset links |
 | `RESTORA_DOWNLOAD_BASE_URL` | nobody | must stay unset (it would replace the private bucket) |
+| `RESEND_API_KEY`, `RESEND_BASE_URL`, `RESEND_API_URL`, `EMAIL_FROM` | platform, once the app's email is turned on (dashboard or `POST /api/v1/email`) | the built-in Resend-compatible relay: password resets, sign-up links, security notices. RESTORA posts to `$RESEND_BASE_URL/emails` and accepts the relay's own token. **Never set `RESEND_API_KEY` or `RESEND_FROM` yourself** here: the platform then refuses to set up its relay (409 `own_email`) |
+| `RESTORA_DEPLOYMENT_ENVIRONMENT`, `RESTORA_DATABASE_ENVIRONMENT` | owner | both `production`; Antideploy sets no platform variable, so the server refuses to migrate or start without them |
+| `PRODUCTION_DATABASE_HOST` | owner | the production database's host name (a label, not a secret) |
+| `RATE_LIMIT_STORE` | owner | `database` (required on a PostgreSQL production server) |
+| `RESTORA_MIGRATION_TARGET`, `RESTORA_PRE_MIGRATION_BACKUP` | owner | the migration gate: the newest migration the release ships and `<target>:<backup reference>`; checked by the upload's `prisma.config.ts` in Antideploy's own migration step too |
+| `INTEGRATION_SECRETS_KEY` | owner | 32+ random characters (otherwise derived from `AUTH_SECRET`) |
+| `TRUSTED_PROXY_HOPS` | owner | measure behind Antideploy before relying on per-IP limits (see below) |
+| `PRINT_STATIONS_ENABLED` | owner | `1` for hosted Windows printing through print stations (as on Railway) |
+| `RESTORA_SIGNUP_ENABLED` | owner | `true` opens `/signup` (after email works); see `docs/restaurant-signup.md` |
+| `RESTORA_SIGNUP_STARTER_DATA`, `RESTORA_SIGNUP_STARTER_DATA_EMAILS` | nobody on Antideploy | the upload carries invented stand-ins for the Coders' Cafe files, so the starter data is never offered by an Antideploy build whatever these say |
 
 ## First Owner
 
-The hosted app has no sign-up page. The first Owner is created once, on the empty database, with
+New restaurants can create their own workspace at `/signup` once email works and `RESTORA_SIGNUP_ENABLED=true`
+(`docs/restaurant-signup.md`). Without that, the first Owner is created once, on the empty database, with
 `npm run bootstrap:owner` (`scripts/bootstrap-owner.ts`; refuses if any organization or user exists; never prints the
 password) from a checkout whose `.env` holds the database variables written by
 `GET /api/v1/database/env?applicationId=<id>` (redirect into the file, never print it). Only the owner decides when,
@@ -129,5 +170,14 @@ with which name and e-mail, and types the password.
   everyone) or a client-supplied entry may be read. Measure it before relying on per-IP limits
   (`docs/security/AUTHENTICATION_FINAL_SIGNOFF_2026-11-16.md`, item Q3). Per-account limits are unaffected. Set
   `PUBLIC_BASE_URL` to the https origin so sign-in does not depend on forwarded hosts.
-- No email delivery is configured (password resets are issued by a manager), no online payment provider (SBI UPI is not
+- Email: the built-in relay sends from the app's own address on `mail.antideploy.com` (no custom sending domain), at
+  most 5 recipients a message, 10 messages a minute, and per day 20 addresses on Free / 100 on Go (10 while the account is
+  under 7 days old). Sign-up is capped site-wide (`RESTORA_SIGNUP_DAILY_EMAIL_LIMIT`, default 40) so resets keep working.
+  Replies do not come back to the sending address.
+- Go plan (₹399/month): 3 live server apps, 1 Postgres database, 2 buckets, 3 custom domains; every app 1 shared vCPU /
+  1 GB, single instance, one region (Singapore); apps still sleep when idle (cold start ~3–14 s). The database has no
+  snapshot or point-in-time restore you can trigger: export it yourself before each schema change.
+- An application connected to GitHub builds the repository as it is (real Coders' Cafe files, SQLite `prisma/migrations`)
+  and skips this builder: deploy RESTORA only from a push application with `build-upload.mjs` output.
+- No online payment provider (SBI UPI is not
   implemented), no printers or cash drawers (desktop only).

@@ -74,6 +74,10 @@ export const RATE_POLICIES = {
   signupRequestPerIp: { name: "signup-ip", limit: 10, windowMs: 60 * 60_000 },
   signupRequestPerEmail: { name: "signup-email", limit: 3, windowMs: 60 * 60_000 },
   signupCompletePerIp: { name: "signup-complete-ip", limit: 20, windowMs: 15 * 60_000 },
+  // Whole site, per day: sign-up emails share the host's email quota with password resets and security notices
+  // (Antideploy Go: 100 addresses/day per app), so public sign-up can never use all of it. RESTORA_SIGNUP_DAILY_EMAIL_LIMIT
+  // overrides the limit (1–1000).
+  signupRequestPerSite: { name: "signup-site", limit: 40, windowMs: 24 * 60 * 60_000 },
   passwordChangePerUser: { name: "pwchange-user", limit: 10, windowMs: 15 * 60_000 },
   reauthPerUser: { name: "reauth-user", limit: 30, windowMs: 15 * 60_000 },
   // Staff PIN sign-in / switching / in-place approvals at an enrolled terminal (server/auth/staffPin.ts). Each PIN also
@@ -156,4 +160,11 @@ export async function enforceRateLimit(policy: RatePolicy, key: string, now = Da
   if (process.env.RATE_LIMIT_DISABLED === "true") return;
   const { count, resetAt } = await getRateLimitStore().hit(rateLimitKey(policy, key), policy.windowMs, now);
   if (count > policy.limit) throw new RateLimitError(Math.max(1, Math.ceil((resetAt - now) / 1000)));
+}
+
+/** The site-wide daily sign-up email limit: RESTORA_SIGNUP_DAILY_EMAIL_LIMIT (1–1000) or the policy's default. */
+export function signupDailyEmailPolicy(env: NodeJS.ProcessEnv = process.env): RatePolicy {
+  const n = Number(env.RESTORA_SIGNUP_DAILY_EMAIL_LIMIT?.trim());
+  const base = RATE_POLICIES.signupRequestPerSite;
+  return Number.isInteger(n) && n >= 1 && n <= 1000 ? { ...base, limit: n } : base;
 }

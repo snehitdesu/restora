@@ -29,7 +29,7 @@ import { POST as completeRoute } from "@/app/api/auth/signup/complete/route";
 
 const RUN = Date.now().toString(36);
 const GOOD = "Tandoor!Night77";
-const ENV_KEYS = ["RESTORA_SIGNUP_ENABLED", "PUBLIC_BASE_URL", "AHAROS_DESKTOP", "RESEND_API_KEY", "RESEND_FROM"] as const;
+const ENV_KEYS = ["RESTORA_SIGNUP_ENABLED", "PUBLIC_BASE_URL", "AHAROS_DESKTOP", "RESEND_API_KEY", "RESEND_FROM", "RESTORA_SIGNUP_DAILY_EMAIL_LIMIT"] as const;
 const saved: Record<string, string | undefined> = {};
 
 let mailbox: ResendMessage[] = [];
@@ -309,7 +309,7 @@ describe("HTTP routes", () => {
     expect((await (await checkRoute(req("check", { token }))).json()).data).toMatchObject({ state: "ready", email: d.email });
     const res = await completeRoute(req("complete", { token, password: GOOD }));
     expect(res.status).toBe(201);
-    expect((await res.json()).data).toEqual({ user: { name: "Asha Rao", email: d.email }, next: "/dashboard" });
+    expect((await res.json()).data).toEqual({ user: { name: "Asha Rao", email: d.email }, next: "/dashboard", starter: null });
     const sessionUser = await validateToken(prisma, jar.get(SESSION_COOKIE)!);
     expect(sessionUser).toBe((await prisma.user.findUniqueOrThrow({ where: { email: d.email } })).id);
   });
@@ -347,5 +347,16 @@ describe("housekeeping", () => {
     await purgeOwnerSignups(prisma);
     expect(await prisma.ownerSignup.count({ where: { email: d.email } })).toBe(0);
     expect(await prisma.ownerSignup.count({ where: { email: recent.email } })).toBe(1);
+  });
+});
+
+describe("site-wide daily email limit (the host's email quota is shared with password resets)", () => {
+  it("stops sending sign-up email for the day once the site limit is reached, from any address or IP", async () => {
+    process.env.RESTORA_SIGNUP_DAILY_EMAIL_LIMIT = "2";
+    for (const tag of ["site1", "site2"]) expect((await requestRoute(req("request", details(tag)))).status).toBe(202);
+    const third = await requestRoute(req("request", details("site3")));
+    expect(third.status).toBe(429);
+    expect(Number(third.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(mailbox).toHaveLength(2);
   });
 });

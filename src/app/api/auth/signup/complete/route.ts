@@ -20,9 +20,9 @@ export async function POST(req: NextRequest) {
     if (insecure) throw new ValidationError(insecure);
     const ip = clientIp(req);
     await enforceRateLimit(RATE_POLICIES.signupCompletePerIp, ip);
-    const { session, user } = await completeOwnerSignup(prisma, body, { ip, userAgent: req.headers.get("user-agent") ?? undefined });
+    const { session, user, starter } = await completeOwnerSignup(prisma, body, { ip, userAgent: req.headers.get("user-agent") ?? undefined });
     await setSessionCookie(session.token, session.expiresAt);
-    return ok({ user: { name: user.name, email: user.email }, next: "/dashboard" }, 201);
+    return ok({ user: { name: user.name, email: user.email }, next: "/dashboard", starter: starter ? { menuItems: starter.menuItems, tablesCreated: starter.tablesCreated } : null }, 201);
   } catch (e) {
     return fail(e);
   }

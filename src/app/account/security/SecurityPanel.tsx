@@ -244,7 +244,7 @@ export function SecurityPanel() {
               <Button type="button" variant="secondary" loading={busy === "email"} onClick={sendVerification}>Send confirmation email</Button>
             ) : (
               <FormAlert tone="error">
-                Email delivery is not set up, so a confirmation email cannot be sent. Connect an e-mail provider under Integrations › Messaging (or, on a hosted server, set RESEND_API_KEY, RESEND_FROM and PUBLIC_BASE_URL). {emailDelivery.problems.join(". ")}
+                Email delivery is not set up, so a confirmation email cannot be sent. Connect an e-mail provider under Integrations › Messaging (or, on a hosted server, turn on the host&apos;s email relay or set RESEND_API_KEY, RESEND_FROM and PUBLIC_BASE_URL). {emailDelivery.problems.join(". ")}
               </FormAlert>
             )}
           </>

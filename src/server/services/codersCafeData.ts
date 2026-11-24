@@ -192,6 +192,14 @@ export type CafeImportReport = {
 };
 
 const SOURCE_FILE = "prisma/coders-cafe/source/coders_cafe_recipes.json";
+/**
+ * Whether this build carries the real reviewed Coders' Cafe files. The Antideploy upload replaces them with invented
+ * stand-ins (deploy/antideploy/synthetic, SOURCE_SHA256 all zeros) so the café's records never leave the trusted
+ * machines; such a build must never offer the data as if it were real.
+ */
+export function codersCafeDataBundled(sha256: string = review.SOURCE_SHA256): boolean {
+  return /^[0-9a-f]{64}$/.test(sha256) && !/^0+$/.test(sha256);
+}
 const newOutcomes = () => Object.fromEntries(IMPORT_KINDS.map((k) => [k, { planned: 0, created: 0, updated: 0, skipped: 0, conflicts: [], failed: [] }])) as unknown as Record<ImportKind, KindOutcome>;
 export const conflictsOf = (records: Record<ImportKind, KindOutcome>) => IMPORT_KINDS.flatMap((k) => records[k].conflicts);
 const lower = (s: string) => s.trim().toLowerCase();
