@@ -111,6 +111,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/setup", label: "Restaurant setup", icon: "sliders", permission: "org.manage", section: "Admin", description: "Onboarding: menu, recipe drafts and approval, opening stock, completion" },
   { href: "/settings/organization", label: "Organization", icon: "building", anyOf: ["org.manage", "outlet.manage"], section: "Admin", description: "Organization profile" },
   { href: "/settings/outlets", label: "Outlets", icon: "store", anyOf: ["org.manage", "outlet.manage"], section: "Admin", description: "Outlets" },
+  { href: "/settings/roles", label: "Roles & permissions", icon: "shield", permission: "org.manage", section: "Admin", description: "Choose what each staff role can do in your restaurant" },
   { href: "/settings/purchasing", label: "Purchasing rules", icon: "sliders", permission: "org.manage", section: "Admin", description: "Who approves a purchase order, by its size: automatic below one amount, two approvers above another" },
   { href: "/settings/integrations", label: "Integrations", icon: "swap", permission: "integration.manage", section: "Admin", description: "Payment gateway, ordering platforms, messaging, accounting export" },
   { href: "/settings/cloud-sync", label: "Cloud sync", icon: "swap", permission: "outlet.manage", section: "Admin", description: "Link the desktop POS to the hosted restaurant, or pair a desktop from the hosted POS", feature: "cloudSync" },

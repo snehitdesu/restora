@@ -251,6 +251,22 @@ model OwnerSignup {
   @@index([expiresAt])
 }
 
+/// What a role may do in THIS organization, where the Owner changed the platform default (Owner request 2026-11-25;
+/// server/auth/roleOverrides.ts). No row = the default (rbac.ROLE_PERMISSIONS). granted = true adds the permission to
+/// the role, false removes it. Owner and Super admin are never overridden; Owner-only permissions are never granted.
+model RolePermissionOverride {
+  id             String   @id @default(cuid())
+  organizationId String
+  role           String
+  permission     String
+  granted        Boolean
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, role, permission])
+}
+
 // Owner offline recovery codes: a batch of single-use codes shown once when
 // generated. Only a SHA-256 of each code (bound to the user id) is stored; a
 // new batch deletes the previous one. Only active org-wide OWNERs hold codes.

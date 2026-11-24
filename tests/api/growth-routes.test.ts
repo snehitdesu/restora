@@ -349,7 +349,8 @@ describe("R4. public links", () => {
     expect((await call(Guest, "POST", `feedback/${feedbackToken}`, { origin: "https://evil.example", body: { rating: 2 } })).status).toBe(403);
 
     const answer = await call(Guest, "POST", `feedback/${feedbackToken}`, { origin: ORIGIN, body: { rating: 2, comment: "Cold food" } });
-    expect(answer.json.data).toMatchObject({ thanks: true, routedTo: "PRIVATE", reviewUrl: null }); // unhappy guests are never sent to a public review page
+    // Every guest is offered the review link (no review gating); an unhappy one also goes privately to the manager.
+    expect(answer.json.data).toMatchObject({ thanks: true, routedTo: "PRIVATE", reviewUrl: "https://g.page/r/abc/review" });
     expect((await call(Guest, "POST", `feedback/${feedbackToken}`, { origin: ORIGIN, body: { rating: 5 } })).json.data).toMatchObject({ alreadyAnswered: true });
 
     const inbox = await staff("GET", "feedback?maxRating=3&status=NEW", "manager");

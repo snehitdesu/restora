@@ -5,7 +5,7 @@
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { Role } from "@/constants/enums";
-import type { AccessContext } from "@/server/db/scope";
+import type { AccessContext, RoleOverrides } from "@/server/db/scope";
 import { NotFoundError } from "@/server/db/scope";
 
 export const ORG_WIDE_ROLES: Role[] = ["SUPER_ADMIN", "OWNER", "ADMIN", "AREA_MANAGER"];
@@ -24,6 +24,17 @@ export function isValidMembershipShape(role: string, outletId: string | null): b
   return !ORG_ONLY_ROLES.includes(role as Role);
 }
 
+/** The organization's role changes (auth/roleOverrides.ts), as role -> { add, remove }. */
+export async function loadRoleOverrides(db: PrismaClient | Prisma.TransactionClient, organizationId: string): Promise<RoleOverrides> {
+  const rows = await db.rolePermissionOverride.findMany({ where: { organizationId }, select: { role: true, permission: true, granted: true } });
+  const out: RoleOverrides = {};
+  for (const r of rows) {
+    const o = (out[r.role] ??= { add: [], remove: [] });
+    (r.granted ? o.add : o.remove).push(r.permission);
+  }
+  return out;
+}
+
 /** Also usable inside a transaction (an approver's authority is re-read in the acting service's own transaction). */
 export async function buildAccessContext(db: PrismaClient | Prisma.TransactionClient, userId: string): Promise<AccessContext> {
   const user = await db.user.findUnique({
@@ -35,7 +46,8 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
     where: { organizationId: user.organizationId },
     select: { id: true, active: true },
   });
-  return contextFromMemberships({ id: user.id, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin }, user.memberships, outlets);
+  const overrides = await loadRoleOverrides(db, user.organizationId);
+  return contextFromMemberships({ id: user.id, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin }, user.memberships, outlets, overrides);
 }
 
 /**
@@ -46,6 +58,7 @@ export function contextFromMemberships(
   user: { id: string; organizationId: string; isSuperAdmin: boolean },
   memberships: ReadonlyArray<{ role: string; outletId: string | null }>,
   outlets: ReadonlyArray<{ id: string; active: boolean }>,
+  roleOverrides?: RoleOverrides,
 ): AccessContext {
   const orgRoles: string[] = [];
   const outletRoles: Record<string, string[]> = {};
@@ -78,6 +91,7 @@ export function contextFromMemberships(
     isOrgWide,
     isSuperAdmin: user.isSuperAdmin,
     orgOutletIds: outlets.filter((o) => o.active).map((o) => o.id),
+    ...(roleOverrides && Object.keys(roleOverrides).length ? { roleOverrides } : {}),
   };
 }
 

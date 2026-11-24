@@ -1,13 +1,15 @@
 /**
- * Guest feedback loop (proposal p. 17: feedback request after the visit, happy guests to a public review site,
- * unhappy ones privately to the manager, complaint trends).
+ * Guest feedback loop (proposal p. 17: feedback request after the visit, a public review link, unhappy guests
+ * privately to the manager, complaint trends).
  *
  *  - A request is created when an order is paid (if the restaurant turned feedback on) and sent once, after the
  *    configured delay, through the guest's consented channel. It carries an unguessable link; the order page has the
  *    same form behind the order's own access key.
- *  - One answer per order. A rating above the low-rating line AND of 4 or 5 is shown the owner's review link
- *    (allowlisted hosts, https); anything at or below the line is private: a NEW feedback item and an in-app alert for
- *    the managers, and the guest is never sent to a public site.
+ *  - One answer per order. EVERY guest who answers is offered the owner's review link (allowlisted hosts, https),
+ *    whatever their rating (Owner decision 2026-11-25): Google's review policy forbids asking only happy guests for
+ *    reviews ("review gating"). A rating at or below the low-rating line is ALSO private: a NEW feedback item and an
+ *    in-app alert for the managers, so the team follows up. `routedTo` records that: PRIVATE (to the manager) or
+ *    GOOGLE (a happy guest, offered the review link).
  *  - Staff work a private item NEW -> ACKNOWLEDGED -> RESOLVED (a resolution note is required).
  *  - Trends read the answers back against what was ordered, when and by whom: by dish, by day-part and by the staff
  *    member who took the order.
@@ -95,7 +97,7 @@ async function recordAnswerTx(tx: Tx, ctx: AccessContext, order: { id: string; o
   const claimed = await tx.feedbackRequest.updateMany({ where: { id: req.id, status: { not: "ANSWERED" } }, data: { status: "ANSWERED", answeredAt: new Date() } });
   if (claimed.count !== 1) {
     const prior = await tx.feedback.findFirst({ where: { organizationId: ctx.organizationId, orderId: order.id, source: "GUEST" }, orderBy: { createdAt: "asc" } });
-    return { thanks: true, routedTo: (prior?.routedTo as "GOOGLE" | "PRIVATE" | null) ?? null, reviewUrl: prior?.routedTo === "GOOGLE" ? settings.googleReviewUrl : null, alreadyAnswered: true };
+    return { thanks: true, routedTo: (prior?.routedTo as "GOOGLE" | "PRIVATE" | null) ?? null, reviewUrl: settings.googleReviewUrl ?? null, alreadyAnswered: true };
   }
   const low = input.rating <= settings.lowRatingMax;
   const routedTo = low ? "PRIVATE" : input.rating >= 4 && settings.googleReviewUrl ? "GOOGLE" : null;
@@ -110,7 +112,8 @@ async function recordAnswerTx(tx: Tx, ctx: AccessContext, order: { id: string; o
     await createNotificationTx(tx, ctx, { outletId: order.outletId, type: "LOW_RATING", title: `${input.rating}-star feedback`, body: [input.comment ? `“${input.comment.slice(0, 140)}”` : "No comment", "Open Customers › Feedback to follow up."].join(" "), dedupeWindowMinutes: 1 });
   }
   await writeAudit(tx, ctx, { action: "CREATE", entityType: "Feedback", entityId: fb.id, outletId: order.outletId, after: { via: "guest", rating: input.rating, routedTo } });
-  return { thanks: true, routedTo, reviewUrl: routedTo === "GOOGLE" ? settings.googleReviewUrl : null, alreadyAnswered: false };
+  // Offered to every guest, not only happy ones (no review gating).
+  return { thanks: true, routedTo, reviewUrl: settings.googleReviewUrl ?? null, alreadyAnswered: false };
 }
 
 /** The feedback link (`/f/<token>`): the token is the credential. */

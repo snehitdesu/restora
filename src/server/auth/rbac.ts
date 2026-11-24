@@ -6,7 +6,7 @@
  * change. Never rely on the frontend hiding a route/button.
  */
 import type { Role } from "@/constants/enums";
-import { type AccessContext, ForbiddenError } from "@/server/db/scope";
+import { type AccessContext, ForbiddenError, type RoleOverrides } from "@/server/db/scope";
 
 // Granular permissions. Add here, then grant to roles in ROLE_PERMISSIONS.
 export const PERMISSIONS = [
@@ -247,13 +247,25 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   CUSTOMER: [],
 };
 
-/** Compute the union of permissions for a set of roles. */
-export function permissionsForRoles(roles: string[]): Set<Permission> {
-  const set = new Set<Permission>();
-  for (const r of roles) {
-    const perms = ROLE_PERMISSIONS[r as Role];
-    if (perms) for (const p of perms) set.add(p);
+/** Roles whose permissions the Owner may change (never Owner, Super admin or Customer). */
+export const CUSTOMIZABLE_ROLES: Role[] = ["ADMIN", "AREA_MANAGER", "MANAGER", "STORE", "KITCHEN", "CAPTAIN", "CASHIER", "ACCOUNTANT"];
+
+/** A role's permissions in an organization: the platform default with the Owner's changes (auth/roleOverrides.ts). */
+export function rolePermissions(role: string, overrides?: RoleOverrides): Set<Permission> {
+  const set = new Set<Permission>(ROLE_PERMISSIONS[role as Role] ?? []);
+  const o = overrides?.[role];
+  if (o && CUSTOMIZABLE_ROLES.includes(role as Role)) {
+    for (const p of o.remove) set.delete(p as Permission);
+    // Defence in depth: an Owner-only permission or an unknown name never reaches another role, whatever is stored.
+    for (const p of o.add) if ((PERMISSIONS as readonly string[]).includes(p) && !OWNER_ONLY.includes(p as Permission)) set.add(p as Permission);
   }
+  return set;
+}
+
+/** Compute the union of permissions for a set of roles (with the organization's role changes, when given). */
+export function permissionsForRoles(roles: string[], overrides?: RoleOverrides): Set<Permission> {
+  const set = new Set<Permission>();
+  for (const r of roles) for (const p of rolePermissions(r, overrides)) set.add(p);
   return set;
 }
 
@@ -293,7 +305,7 @@ function coversEveryOutlet(ctx: AccessContext, permission: Permission): boolean 
   if (catalogueStrict()) return false;
   const all = ctx.orgOutletIds;
   if (!all || all.length === 0) return false;
-  return all.every((o) => ctx.outletIds.includes(o) && permissionsForRoles([...ctx.orgRoles, ...(ctx.outletRoles[o] ?? [])]).has(permission));
+  return all.every((o) => ctx.outletIds.includes(o) && permissionsForRoles([...ctx.orgRoles, ...(ctx.outletRoles[o] ?? [])], ctx.roleOverrides).has(permission));
 }
 
 /**
@@ -307,11 +319,11 @@ export function can(ctx: AccessContext, permission: Permission, outletId?: strin
   const scope = PERMISSION_SCOPE[permission];
   // Org-admin needs an organization-wide role, whose outlets are the whole organization. As before Stage A, a foreign
   // outlet id is not refused here: the service's own lookup answers 404, so another tenant's outlets stay invisible.
-  if (scope === "org-admin") return ctx.isOrgWide && permissionsForRoles(ctx.orgRoles).has(permission);
+  if (scope === "org-admin") return ctx.isOrgWide && permissionsForRoles(ctx.orgRoles, ctx.roleOverrides).has(permission);
   // Catalogue scope governs organization-level checks (no outlet named): edits to the shared catalogue. A check that
   // names an outlet (e.g. resolving that outlet's unmapped POS sales) keeps the ordinary outlet rule below, exactly as
   // before Stage A.
-  if (scope === "catalogue" && !outletId) return ctx.isOrgWide ? permissionsForRoles(ctx.roles).has(permission) : coversEveryOutlet(ctx, permission);
+  if (scope === "catalogue" && !outletId) return ctx.isOrgWide ? permissionsForRoles(ctx.roles, ctx.roleOverrides).has(permission) : coversEveryOutlet(ctx, permission);
 
   // Roles that apply for this check.
   let roles: string[];
@@ -323,7 +335,7 @@ export function can(ctx: AccessContext, permission: Permission, outletId?: strin
     // Must actually have access to the outlet at all.
     if (!ctx.outletIds.includes(outletId)) return false;
   }
-  return permissionsForRoles(roles).has(permission);
+  return permissionsForRoles(roles, ctx.roleOverrides).has(permission);
 }
 
 export type AssertProbeEvent = { permission: Permission; outletId?: string; allowed: boolean };
@@ -338,7 +350,7 @@ export function __setAssertProbe(probe: ((e: AssertProbeEvent) => void) | null):
  */
 export function explainRefusal(ctx: AccessContext, permission: Permission, outletId?: string): string {
   const scope = PERMISSION_SCOPE[permission];
-  const heldSomewhere = permissionsForRoles(ctx.roles).has(permission);
+  const heldSomewhere = permissionsForRoles(ctx.roles, ctx.roleOverrides).has(permission);
   if (scope === "catalogue" && !outletId && heldSomewhere) {
     return `Materials, units, suppliers and recipes are shared by every outlet: "${permission}" is needed at every outlet of the organization, or through an organization-wide role`;
   }

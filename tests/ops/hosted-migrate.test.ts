@@ -121,7 +121,7 @@ describe("hosted-migrate: production migration gate", () => {
     const names = shippedMigrations(historyDirFor(process.cwd()));
     expect(names.length).toBe(48);
     expect(names).toEqual([...names].sort());
-    expect(latest).toBe("20261124100000_owner_signup");
+    expect(latest).toBe("20261125100000_role_permission_overrides");
   });
 
   it("environment guard: NODE_ENV missing does not switch it off (hosted scripts always check)", () => {

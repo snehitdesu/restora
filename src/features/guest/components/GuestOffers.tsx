@@ -103,7 +103,7 @@ export function RatingForm({ url, headers, onSent, heading = "How was it?" }: { 
         <p style={{ marginTop: 6 }}>{result.alreadyAnswered ? "We already have your answer for this visit." : low ? "We're sorry it wasn't right. The team has your message and will follow up." : "We're glad you enjoyed it."}</p>
         {result.reviewUrl && (
           <p style={{ marginTop: 10 }}>
-            <a className="sf-btn sf-btn-accent" href={result.reviewUrl} target="_blank" rel="noopener noreferrer">Share it on the review page</a>
+            <a className="sf-btn sf-btn-accent" href={result.reviewUrl} target="_blank" rel="noopener noreferrer">{low ? "You can also leave a public review" : "Share it on the review page"}</a>
           </p>
         )}
       </section>
