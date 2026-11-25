@@ -34,6 +34,7 @@ const ok = (data: unknown) => ({ data });
 
 beforeEach(() => {
   calls = [];
+  sessionStorage.clear(); // each test is a fresh counter tab (the POS keeps an unsent order per tab)
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const c: Call = { url, method: init.method ?? "GET", headers: (init.headers ?? {}) as Record<string, string>, body: init.body ? JSON.parse(init.body as string) : undefined };
     calls.push(c);
@@ -275,6 +276,33 @@ describe("POS", () => {
     (document.activeElement as HTMLElement | null)?.blur();
     fireEvent.keyDown(document.body, { key: "?" });
     expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toHaveTextContent("Add 3 of that dish");
+  });
+
+  it("an order not yet sent comes back after a reload or sign-out in the same tab; an empty cart leaves nothing behind", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    sessionStorage.setItem("restora.pos.draft.out1", JSON.stringify({ lines: [{ key: "k", menuItemId: "i-dosa", name: "Masala Dosa", modifierOptionIds: [], modifierLabels: [], unitPrice: 120, modifiersPerUnit: 0, taxPct: 5, qty: 2 }] }));
+    renderPos();
+    expect(await screen.findByText("Brought back the order you had not sent yet")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "New items" })).getByText("Masala Dosa")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(sessionStorage.getItem("restora.pos.draft.out1")).toBeNull());
+    sessionStorage.clear();
+  });
+
+  it("guests picked at this counter are offered again as one-tap chips", async () => {
+    const user = userEvent.setup();
+    handler = posBackend({ "GET /api/customers": () => ok([{ id: "c-asha", name: "Asha Rao", phone: "9812345678", email: null }]) });
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: "Customer" }));
+    let dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "9812345678");
+    await user.click(await within(dlg).findByRole("button", { name: /Asha Rao/ }));
+    await user.click(await screen.findByRole("button", { name: "Asha Rao" }));
+    dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.clear(within(dlg).getByPlaceholderText("Phone number"));
+    expect(within(dlg).getByText("Recent at this counter")).toBeInTheDocument();
+    sessionStorage.clear();
   });
 
   it("shows an error state (with retry) when the menu cannot load", async () => {

@@ -51,11 +51,13 @@ const config: Config = {
         "slide-up": { from: { opacity: "0", transform: "translateY(6px)" }, to: { opacity: "1", transform: "translateY(0)" } },
         "scale-in": { from: { opacity: "0", transform: "scale(0.98)" }, to: { opacity: "1", transform: "scale(1)" } },
         shimmer: { "100%": { transform: "translateX(100%)" } },
+        shake: { "0%, 100%": { transform: "translateX(0)" }, "20%, 60%": { transform: "translateX(-6px)" }, "40%, 80%": { transform: "translateX(6px)" } },
       },
       animation: {
         "fade-in": "fade-in 0.15s ease-out",
         "slide-up": "slide-up 0.18s ease-out",
         "scale-in": "scale-in 0.14s ease-out",
+        shake: "shake 0.32s ease-in-out",
       },
     },
   },

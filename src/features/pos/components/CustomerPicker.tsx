@@ -13,7 +13,26 @@ import { Button } from "@/components/ui/Button";
  * name and, when they give them, date of birth, anniversary, e-mail and the channels on which they agree to receive
  * offers (Owner request 2026-11-24). Consent is only ever a box the cashier ticks when the guest says yes.
  */
-export function CustomerPicker({ current, canCreate, onSelect, onClose }: { current: CartCustomer | null; canCreate: boolean; onSelect: (c: CartCustomer | null) => void; onClose: () => void }) {
+const RECENT_KEY = "restora.pos.recentGuests";
+/** Guests chosen at this counter in this browser tab, newest first (sessionStorage: gone when the tab closes). */
+export function recentGuests(): CartCustomer[] {
+  try {
+    return (JSON.parse(sessionStorage.getItem(RECENT_KEY) ?? "[]") as CartCustomer[]).slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+export function rememberGuest(c: CartCustomer) {
+  try {
+    sessionStorage.setItem(RECENT_KEY, JSON.stringify([c, ...recentGuests().filter((x) => x.id !== c.id)].slice(0, 6)));
+  } catch {
+    /* private window */
+  }
+}
+
+export function CustomerPicker({ current, canCreate, onSelect: select, onClose }: { current: CartCustomer | null; canCreate: boolean; onSelect: (c: CartCustomer | null) => void; onClose: () => void }) {
+  const onSelect = (c: CartCustomer | null) => { if (c) rememberGuest(c); select(c); };
+  const [recent] = useState(recentGuests);
   const [phone, setPhone] = useState(current?.phone ?? "");
   const [name, setName] = useState("");
   const [birthday, setBirthday] = useState("");
@@ -87,6 +106,16 @@ export function CustomerPicker({ current, canCreate, onSelect, onClose }: { curr
           </label>
           <Button type="submit" loading={busy && !name}>Find</Button>
         </div>
+        {!phone && recent.length > 0 && (
+          <div>
+            <p className="mb-1 text-xs font-medium text-ink-600">Recent at this counter</p>
+            <div className="flex flex-wrap gap-2">
+              {recent.map((g) => (
+                <Button key={g.id} size="sm" onClick={() => onSelect(g)}>{g.name}</Button>
+              ))}
+            </div>
+          </div>
+        )}
         {error && <p role="alert" className="text-sm text-bad-500">{error}</p>}
         {results && results.length > 0 && (
           <ul className="divide-y divide-ink-100 rounded-md border border-ink-300">

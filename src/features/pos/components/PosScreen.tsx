@@ -45,6 +45,34 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [running, setRunning] = useState<OrderDTO | null>(null);
   const [configuring, setConfiguring] = useState<MenuItemDTO | null>(null);
   const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | "split" | "merge" | "keys" | null>(null);
+  // The order being built (not yet sent) is kept for this browser tab, so a sign-out, an expired session or a reload
+  // brings it back instead of losing it (UX fix list 2026-11-25). Only new lines, never a running order; cleared when
+  // the cart is empty. sessionStorage: nothing outlives the tab.
+  const draftKey = `restora.pos.draft.${outletId}`;
+  const draftRestored = useRef(false);
+  useEffect(() => {
+    if (draftRestored.current) return;
+    draftRestored.current = true;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(draftKey) ?? "null") as { lines?: CartLine[] } | null;
+      if (saved?.lines?.length) {
+        for (const l of saved.lines) { const { key: _key, ...line } = l; dispatch({ type: "add", line }); }
+        toast.show("Brought back the order you had not sent yet", "ok");
+      }
+    } catch {
+      /* nothing to bring back */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the POS opens
+  }, []);
+  useEffect(() => {
+    if (!draftRestored.current) return;
+    try {
+      if (cart.lines.length && !running) sessionStorage.setItem(draftKey, JSON.stringify({ lines: cart.lines }));
+      else sessionStorage.removeItem(draftKey);
+    } catch {
+      /* private window: no draft kept */
+    }
+  }, [cart.lines, running, draftKey]);
   /** Digits typed outside any field: the quantity of the next dish tapped ("3" then Masala Dosa = 3 dosas). */
   const [pendingQty, setPendingQty] = useState("");
   const [voidedItem, setVoidedItem] = useState<OrderDTO["items"][number] | null>(null);

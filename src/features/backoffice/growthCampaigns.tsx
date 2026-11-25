@@ -301,6 +301,8 @@ export function HandSendPanel({ campaignId, canSend, onChange }: { campaignId: s
   const list = useQuery<HandList>(canSend ? `/api/growth/campaigns/${campaignId}/hand-send` : null);
   const act = useAction();
   const [finishing, setFinishing] = useState(false);
+  /** Opened just now, not yet confirmed by the server: hidden from the waiting list straight away. */
+  const [openedNow, setOpenedNow] = useState<Set<string>>(new Set());
   if (!canSend) return null;
   if (list.loading && !list.data) return <Card title="Send from your WhatsApp" className="mb-4"><LoadingState /></Card>;
   if (list.error && !list.data) return <Card title="Send from your WhatsApp" className="mb-4"><ErrorState error={list.error} onRetry={list.reload} /></Card>;
@@ -311,7 +313,9 @@ export function HandSendPanel({ campaignId, canSend, onChange }: { campaignId: s
   const post = (path: string, success?: string) => act.run(async () => { await api(`/api/growth/campaigns/${campaignId}/hand-send/${path}`, { method: "POST", body: {} }); refresh(); }, { success });
   // The link opens WhatsApp (new tab or the app); the guest is marked sent at the same moment ("Did not send" undoes it).
   const opened = (r: HandRow) => {
-    void api(`/api/growth/campaigns/${campaignId}/hand-send/${r.recipientId}/sent`, { method: "POST", body: {} }).then(refresh, refresh);
+    setOpenedNow((s) => new Set(s).add(r.recipientId));
+    const settle = () => { setOpenedNow((s) => { const n = new Set(s); n.delete(r.recipientId); return n; }); refresh(); };
+    void api(`/api/growth/campaigns/${campaignId}/hand-send/${r.recipientId}/sent`, { method: "POST", body: {} }).then(settle, settle);
   };
   const left = Math.max(0, d.dailyLimit - d.sentLast24h);
   return (
@@ -322,15 +326,16 @@ export function HandSendPanel({ campaignId, canSend, onChange }: { campaignId: s
         <span className="text-ink-500"> · {left} of {d.dailyLimit} WhatsApp messages left for the last 24 hours</span>
       </p>
       {active && d.quietHours.now && <p className="mb-3 rounded-md bg-paper-warm p-2 text-sm text-ink-700">Quiet hours ({d.quietHours.start}:00 to {d.quietHours.end}:00): guests are not messaged at night. Come back in the morning.</p>}
+      <LimitMeter used={d.sentLast24h + openedNow.size} limit={d.dailyLimit} />
       {active && (d.waiting.length ? (
         <ul className="divide-y divide-ink-100" aria-label="Guests waiting">
-          {d.waiting.map((r) => (
+          {d.waiting.filter((r) => !openedNow.has(r.recipientId)).map((r) => (
             <li key={r.recipientId} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <span className="min-w-0">
                 <span className="font-medium text-ink-900">{r.name}</span> <span className="tabular-nums text-ink-500">{r.phone}</span>
                 {r.blocked && <span className="block text-xs text-ink-500">{r.blocked}</span>}
               </span>
-              <span className="flex gap-2">
+              <span className="flex gap-3">
                 {r.link && (
                   <a href={r.link} target="_blank" rel="noopener noreferrer" onClick={() => opened(r)}
                     className="inline-flex h-8 items-center gap-2 rounded-md bg-action-success px-2.5 text-sm font-semibold text-white hover:bg-action-success-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
@@ -385,6 +390,16 @@ function WhatsAppJoinDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** How much of the daily WhatsApp allowance is used: a thin bar, amber near the limit (readable at a glance). */
+function LimitMeter({ used, limit }: { used: number; limit: number }) {
+  const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
+  return (
+    <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-ink-100" role="meter" aria-label="WhatsApp messages used in the last 24 hours" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used}>
+      <div className={`h-full rounded-full ${pct >= 90 ? "bg-bad-500" : pct >= 70 ? "bg-warn-500" : "bg-ok-500"}`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- today's WhatsApp list (whatsappDaily.ts)
 
 type DailyKind = "THANKYOU" | "BIRTHDAY" | "ANNIVERSARY" | "WINBACK";
@@ -396,6 +411,7 @@ const DAILY_LABEL: Record<DailyKind, string> = { THANKYOU: "Thank you, first vis
 export function TodayWhatsAppCard() {
   const list = useQuery<DailyList>("/api/growth/whatsapp-today");
   const act = useAction();
+  const [openedNow, setOpenedNow] = useState<Set<string>>(new Set());
   // A placeholder of the same height while loading, so the campaign list below does not jump (no layout shift).
   if (list.loading && !list.data) return <Card title="Today on WhatsApp" className="mb-4"><div className="h-12 animate-pulse rounded-md bg-ink-100" aria-hidden /><span className="sr-only">Loading today&apos;s list</span></Card>;
   if (list.error && !list.data) return null;
@@ -408,7 +424,10 @@ export function TodayWhatsAppCard() {
     );
   }
   const opened = (r: DailyItem) => {
-    void api("/api/growth/whatsapp-today/sent", { method: "POST", body: { kind: r.kind, customerId: r.customerId } }).then(list.reload, list.reload);
+    const k = `${r.kind}:${r.customerId}`;
+    setOpenedNow((s) => new Set(s).add(k));
+    const settle = () => { setOpenedNow((s) => { const n = new Set(s); n.delete(k); return n; }); list.reload(); };
+    void api("/api/growth/whatsapp-today/sent", { method: "POST", body: { kind: r.kind, customerId: r.customerId } }).then(settle, settle);
   };
   const left = Math.max(0, d.dailyLimit - d.sentLast24h);
   return (
@@ -419,7 +438,7 @@ export function TodayWhatsAppCard() {
       {d.quietHours.now && <p className="mb-2 rounded-md bg-paper-warm p-2 text-sm text-ink-700">Quiet hours ({d.quietHours.start}:00 to {d.quietHours.end}:00): send these in the morning.</p>}
       {d.items.length > 0 && (
         <ul className="divide-y divide-ink-100" aria-label="To send today">
-          {d.items.map((r) => (
+          {d.items.filter((r) => !openedNow.has(`${r.kind}:${r.customerId}`)).map((r) => (
             <li key={`${r.kind}:${r.customerId}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <span className="min-w-0">
                 <Badge tone={r.kind === "THANKYOU" ? "info" : r.kind === "WINBACK" ? "warn" : "brand"}>{DAILY_LABEL[r.kind]}</Badge>{" "}

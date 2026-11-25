@@ -166,3 +166,12 @@ html.theme-transition,
 html.theme-transition * {
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease !important;
 }
+
+/* Touch screens (UX fix list 2026-11-25): checkboxes and radio buttons big enough for a finger. */
+@media (pointer: coarse) {
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1.375rem;
+    height: 1.375rem;
+  }
+}

@@ -184,7 +184,7 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
             {state.lines.map((l) => {
               const selected = state.selectedKey === l.key;
               return (
-                <li key={l.key} className={`px-3 py-2 ${selected ? "bg-brand-50" : ""}`} onClick={() => dispatch({ type: "select", key: l.key })}>
+                <li key={l.key} className={`animate-slide-up px-3 py-2 ${selected ? "bg-brand-50" : ""}`} onClick={() => dispatch({ type: "select", key: l.key })}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-ink-900">{l.name}</p>
