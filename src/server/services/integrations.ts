@@ -24,6 +24,7 @@ import { writeAudit } from "@/server/audit/log";
 import { decryptSecret, encryptSecret } from "@/server/integrations/secrets";
 import { CHECKOUT_PROVIDERS, getCheckoutProvider, razorpayCredentialsSchema, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
 import { testPaymentConnection } from "@/server/services/paymentRouting";
+import { livePaymentsStatus } from "@/server/config/livePayments";
 import { getAggregatorProvider } from "@/integrations/aggregator";
 import { getPOSProvider } from "@/integrations/pos";
 import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, smtpCredentialsSchema, SmtpEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
@@ -98,6 +99,12 @@ function validateFor(d: z.output<typeof upsertSchema>) {
   }
   if (MOCK_PROVIDERS.has(d.provider) && d.mode === "LIVE") throw new ValidationError("A mock provider cannot be LIVE");
   if (d.kind === "PAYMENT" && !CHECKOUT_PROVIDERS.has(d.provider)) throw new ValidationError(`Unsupported payment provider "${d.provider}" (${[...CHECKOUT_PROVIDERS].join(", ")})`);
+  if (d.kind === "PAYMENT") {
+    // B2: live (real-money) payment connections only on an explicitly approved production deployment.
+    const liveKey = typeof d.credentials?.keyId === "string" && d.credentials.keyId.trim().startsWith("rzp_live_");
+    const live = livePaymentsStatus();
+    if ((d.mode === "LIVE" || liveKey) && !live.allowed) throw new ValidationError(`Live payment connections are not allowed on this deployment: ${live.reason}`, { fieldErrors: { mode: ["Use SANDBOX (test keys) here"] } });
+  }
   if (d.kind === "PAYMENT" && d.provider === "razorpay") {
     // Each restaurant uses ITS OWN Razorpay account: its keys and its webhook secret (never the app-wide ones).
     if (d.webhookSecret === null) throw new ValidationError("A Razorpay connection needs its own webhook secret", { fieldErrors: { webhookSecret: ["Required"] } });

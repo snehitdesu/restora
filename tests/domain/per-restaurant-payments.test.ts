@@ -30,9 +30,22 @@ const keyIdOf = (g: unknown) => (g as RazorpayPaymentProvider).resumeCheckout!({
 
 afterEach(() => vi.unstubAllEnvs());
 
+/**
+ * An explicitly approved production deployment (B2): a production server classified by the start-up environment rules
+ * (declared production, production database on PRODUCTION_DATABASE_HOST) with live payments enabled.
+ */
+function approvedProduction() {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("RESTORA_DEPLOYMENT_ENVIRONMENT", "production");
+  vi.stubEnv("RESTORA_DATABASE_ENVIRONMENT", "production");
+  vi.stubEnv("DATABASE_URL", "postgresql://app:pw@ep-prod-db.example.invalid:5432/restora");
+  vi.stubEnv("PRODUCTION_DATABASE_HOST", "ep-prod-db.example.invalid");
+  vi.stubEnv("RESTORA_LIVE_PAYMENTS", "enabled");
+}
+
 describe("per-restaurant checkout routing", () => {
   it("in production, a restaurant uses ITS OWN connection and never another restaurant's", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    approvedProduction();
     const db = fakeDb([row({ id: "conn-a", organizationId: "org-a" })]);
     const a = await resolveCheckoutGateway("org-a", db);
     expect(a?.connectionId).toBe("conn-a");
@@ -41,7 +54,7 @@ describe("per-restaurant checkout routing", () => {
   });
 
   it("in production, no connection means unavailable, even when the app-wide setting names a provider", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    approvedProduction();
     vi.stubEnv("PAYMENT_PROVIDER", "sbi_upi");
     expect(await resolveCheckoutGateway("org-new", fakeDb([]))).toBeNull();
   });
@@ -55,7 +68,7 @@ describe("per-restaurant checkout routing", () => {
   });
 
   it("each restaurant's Razorpay checkout uses ITS OWN keys, never another restaurant's or the app-wide ones", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    approvedProduction();
     vi.stubEnv("RAZORPAY_KEY_ID", "rzp_live_APPWIDE999");
     vi.stubEnv("RAZORPAY_KEY_SECRET", "app-wide-secret");
     const db = fakeDb([
@@ -71,7 +84,7 @@ describe("per-restaurant checkout routing", () => {
   });
 
   it("a Razorpay connection without keys is unusable; it never borrows the app-wide keys", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    approvedProduction();
     vi.stubEnv("RAZORPAY_KEY_ID", "rzp_live_APPWIDE999");
     vi.stubEnv("RAZORPAY_KEY_SECRET", "app-wide-secret");
     const g = await resolveCheckoutGateway("org-a", fakeDb([row({ provider: "razorpay", credentialsEnc: null })]));
@@ -80,7 +93,7 @@ describe("per-restaurant checkout routing", () => {
   });
 
   it("an existing payment is confirmed / refunded through the connection that created it, within its restaurant only", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    approvedProduction();
     const db = fakeDb([
       row({ id: "conn-a", organizationId: "org-a", provider: "razorpay", credentialsEnc: keys("rzp_live_RestaurantA1", "secret-a") }),
       row({ id: "conn-b", organizationId: "org-b", provider: "razorpay", credentialsEnc: keys("rzp_live_RestaurantB2", "secret-b") }),
@@ -93,12 +106,12 @@ describe("per-restaurant checkout routing", () => {
   });
 
   it("production uses only LIVE connections; a SANDBOX connection is ignored there", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    approvedProduction();
     expect(await resolveCheckoutGateway("org-a", fakeDb([row({ mode: "SANDBOX" })]))).toBeNull();
   });
 
   it("a test adapter connected in production is refused, not used as a fallback", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+    approvedProduction();
     expect(await resolveCheckoutGateway("org-a", fakeDb([row({ provider: "mock", mode: "LIVE" })]))).toBeNull();
   });
 
