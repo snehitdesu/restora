@@ -12,7 +12,7 @@
 import Link from "next/link";
 import { ApiError, describeError } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
-import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, formatKpiMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -117,7 +117,7 @@ export function OwnerHeadlines({ outletId, timeZone }: { outletId: string; timeZ
       ) : (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today (ex-tax)" value={formatMoney(h.h1.netSales)} href="/reports/day-summary"
+            <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today (ex-tax)" value={formatKpiMoney(h.h1.netSales)} href="/reports/day-summary"
               hint={<><span className="block">{comparisonText(h.h1, timeZone)}</span><span className="block">{trailingText(h.h1)}</span></>} />
             <MetricCard tone="accent" icon="chart" label="Average order value" value={h.aov.aov === null ? <span className="text-base font-normal text-ink-600">No paying orders</span> : formatMoney(h.aov.aov)}
               hint={`${h.aov.payingOrders} paying order${h.aov.payingOrders === 1 ? "" : "s"}${h.aov.zeroValueOrders ? ` · ${h.aov.zeroValueOrders} zero-value left out` : ""} · ex-tax, after discounts`} />

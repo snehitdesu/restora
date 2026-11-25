@@ -12,7 +12,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
-import { formatDateTime, humanize, isoDay } from "@/lib/format";
+import { formatDateTime, formatMoney, humanize, isoDay } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -289,7 +289,7 @@ function AccountingExportCard() {
         <div className="mt-3 space-y-2" data-testid="accounting-result">
           <p className="text-sm">{result.vouchers} vouchers exported · {result.skippedAlreadyExported} already exported · checksum <code className="text-xs">{result.checksum?.slice(0, 12)}…</code></p>
           {result.warnings?.map((w) => <p key={w} role="alert" className="rounded-md border border-warn-200 bg-warn-50 px-3 py-2 text-sm text-warn-700">{w}</p>)}
-          <ul className="text-sm">{result.reconciliation?.map((c) => <li key={c.check} className="flex items-center gap-2"><Badge tone={c.matches ? "ok" : "warn"}>{c.matches ? "Matches" : "Differs"}</Badge>{c.check}: {c.exported.toFixed(2)} exported / {c.finance.toFixed(2)} in the books</li>)}</ul>
+          <ul className="text-sm">{result.reconciliation?.map((c) => <li key={c.check} className="flex items-center gap-2"><Badge tone={c.matches ? "ok" : "warn"}>{c.matches ? "Matches" : "Differs"}</Badge>{c.check}: {formatMoney(c.exported)} exported / {formatMoney(c.finance)} in the books</li>)}</ul>
         </div>
       ))}
     </Card>

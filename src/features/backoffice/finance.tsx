@@ -12,7 +12,7 @@ import { api } from "@/lib/api/client";
 import { useQuery, usePaged } from "@/lib/hooks/useApi";
 import { useShell, useOutletId } from "@/lib/shellContext";
 import { createKeyedSubmitter, newIdempotencyKey } from "@/lib/idempotency";
-import { formatDate, formatDateTime, formatMoney, formatPct, humanize, isoDay, shortRef } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, formatPct, humanize, isoDay, shortRef, formatKpiMoney } from "@/lib/format";
 import { PaymentMethod, PaymentStatus, PettyCashType } from "@/constants/enums";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -93,10 +93,10 @@ export function FinanceOverviewScreen() {
             <a href="/finance/money-desk" className="font-medium underline">Close the day on the money desk →</a>
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Net sales" value={formatMoney(c.sales.netSales)} hint={`${c.sales.orders} orders · AOV ${formatMoney(c.sales.aov)}`} />
-            <Stat label="Discounts" value={formatMoney(c.sales.discounts)} />
-            <Stat label="Refunds" value={formatMoney(c.sales.refunds)} tone={c.sales.refunds > 0 ? "bad" : undefined} />
-            <Stat label="Expenses" value={formatMoney(c.expenses)} hint={`Petty cash net ${formatMoney(c.pettyCashNet)}`} />
+            <Stat label="Net sales" value={formatKpiMoney(c.sales.netSales)} hint={`${c.sales.orders} orders · AOV ${formatMoney(c.sales.aov)}`} />
+            <Stat label="Discounts" value={formatKpiMoney(c.sales.discounts)} />
+            <Stat label="Refunds" value={formatKpiMoney(c.sales.refunds)} tone={c.sales.refunds > 0 ? "bad" : undefined} />
+            <Stat label="Expenses" value={formatKpiMoney(c.expenses)} hint={`Petty cash net ${formatMoney(c.pettyCashNet)}`} />
           </div>
           <div className="mb-6 grid gap-3 lg:grid-cols-2">
             <Card title="Expected collections">
@@ -121,10 +121,10 @@ export function FinanceOverviewScreen() {
       {pnl.error ? <ErrorState error={pnl.error} onRetry={pnl.reload} /> : !p ? (range.from && range.to ? <LoadingState /> : null) : (
         <>
           <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Net sales" value={formatMoney(p.netSales)} />
-            <Stat label="Gross margin" value={formatMoney(p.grossMargin)} hint={formatPct(p.marginPct)} />
-            <Stat label="Net profit" value={formatMoney(p.netProfit)} tone={p.netProfit < 0 ? "bad" : "ok"} />
-            <Stat label="Purchases" value={formatMoney(p.purchases)} hint="Posted GRN value" />
+            <Stat label="Net sales" value={formatKpiMoney(p.netSales)} />
+            <Stat label="Gross margin" value={formatKpiMoney(p.grossMargin)} hint={formatPct(p.marginPct)} />
+            <Stat label="Net profit" value={formatKpiMoney(p.netProfit)} tone={p.netProfit < 0 ? "bad" : "ok"} />
+            <Stat label="Purchases" value={formatKpiMoney(p.purchases)} hint="Posted GRN value" />
           </div>
           <Card title="Statement">
             <table className="w-full text-sm" aria-label="Profit and loss statement">
@@ -340,7 +340,7 @@ export function ExpensesScreen() {
       </FilterBar>
       {byCat.data && byCat.data.length > 0 && (
         <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {byCat.data.slice(0, 4).map((c) => <Stat key={c.category} label={humanize(c.category)} value={formatMoney(c.amount)} hint={`${c.count} entries`} />)}
+          {byCat.data.slice(0, 4).map((c) => <Stat key={c.category} label={humanize(c.category)} value={formatKpiMoney(c.amount)} hint={`${c.count} entries`} />)}
         </div>
       )}
       <DataTable label="Expenses" rows={list.data ?? []} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} empty="No expenses"

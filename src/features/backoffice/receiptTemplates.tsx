@@ -121,7 +121,7 @@ export function ReceiptTemplatesScreen() {
     <>
       <PageHeader title="Receipt templates" subtitle="What bills and receipts show, per paper size. Amounts, tax and totals are never changed by a template." />
       <Tabs label="Paper size" value={format} onChange={setFormat} options={FORMATS.map((f) => ({ value: f.value, label: f.label }))} />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 xl:grid-cols-2">
         <Card title={current?.isDefault ? "Default template" : `Version ${current?.version ?? "—"}`} actions={current?.isDefault ? <Badge tone="neutral">Default</Badge> : <Badge tone="info">Active</Badge>}>
           <div className="space-y-3">
             <Field label="Header lines" name="headerLines" hint="Up to 4 lines, 48 characters each, printed under the outlet name">

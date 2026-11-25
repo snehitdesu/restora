@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
-import { formatDateTime, formatMoney, formatPct, formatQty, humanize, isoDay } from "@/lib/format";
+import { formatDateTime, formatMoney, formatPct, formatQty, humanize, isoDay, formatKpiMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Card, MetricCard, PageHeader, StatusBadge, Tabs } from "@/components/ui/Page";
 import { DataTable } from "@/components/ui/Table";
@@ -291,8 +291,8 @@ function InventoryPanel({ q }: { q: Q }) {
     <div className="space-y-4">
       <section aria-label="Inventory summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <MetricCard emphasis tone="accent" label="Stock value (now)" value={value.data === undefined ? "…" : formatMoney(value.data)} hint="On hand × weighted-average cost" />
-        <MetricCard tone="brand" label="Consumed" value={formatMoney(used)} hint={uncostedUse ? `Incomplete: ${uncostedUse} material(s) had no cost at this outlet` : "Sales, production and issues in the period"} />
-        <MetricCard tone={wasted > 0 ? "warn" : "ok"} label="Wastage" value={formatMoney(wasted)} hint={uncostedWaste ? `Incomplete: ${uncostedWaste} material(s) had no cost at this outlet` : used + wasted > 0 ? `${formatPct((wasted / (used + wasted)) * 100)} of stock used` : undefined} />
+        <MetricCard tone="brand" label="Consumed" value={formatKpiMoney(used)} hint={uncostedUse ? `Incomplete: ${uncostedUse} material(s) had no cost at this outlet` : "Sales, production and issues in the period"} />
+        <MetricCard tone={wasted > 0 ? "warn" : "ok"} label="Wastage" value={formatKpiMoney(wasted)} hint={uncostedWaste ? `Incomplete: ${uncostedWaste} material(s) had no cost at this outlet` : used + wasted > 0 ? `${formatPct((wasted / (used + wasted)) * 100)} of stock used` : undefined} />
         <MetricCard tone={(neg.data?.length ?? 0) > 0 ? "bad" : "ok"} label="Negative stock" value={neg.data ? neg.data.length : "…"} hint="Materials below zero in the ledger" />
       </section>
       <Card title="Consumption & wastage by material" bodyClassName="">
@@ -342,10 +342,10 @@ function FinancePanel({ q }: { q: Q }) {
   return (
     <div className="space-y-4">
       <section aria-label="Finance summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <MetricCard emphasis tone="accent" label="Net collected" value={formatMoney(d.collections.netCollected)} hint={`Collected ${formatMoney(d.collections.collected)} − refunded ${formatMoney(d.collections.refunded)}`} />
-        <MetricCard tone={d.revenueVsPayments.difference === 0 ? "ok" : "warn"} label="Billed vs collected" value={formatMoney(d.revenueVsPayments.difference)} hint={`Billed (net of refunds) ${formatMoney(d.revenueVsPayments.billedNet)}`} />
-        <MetricCard tone="neutral" label="Expenses" value={formatMoney(d.expenses.total)} hint={`${d.expenses.count} entries · ${d.expenses.voidedCount} voided (${formatMoney(d.expenses.voidedAmount)}) excluded`} />
-        <MetricCard tone={d.vendorDues.overdue > 0 ? "bad" : "ok"} label="Vendor dues" value={formatMoney(d.vendorDues.totalDue)} hint={`${formatMoney(d.vendorDues.overdue)} overdue · ${d.vendorDues.vendors} vendors`} />
+        <MetricCard emphasis tone="accent" label="Net collected" value={formatKpiMoney(d.collections.netCollected)} hint={`Collected ${formatMoney(d.collections.collected)} − refunded ${formatMoney(d.collections.refunded)}`} />
+        <MetricCard tone={d.revenueVsPayments.difference === 0 ? "ok" : "warn"} label="Billed vs collected" value={formatKpiMoney(d.revenueVsPayments.difference)} hint={`Billed (net of refunds) ${formatMoney(d.revenueVsPayments.billedNet)}`} />
+        <MetricCard tone="neutral" label="Expenses" value={formatKpiMoney(d.expenses.total)} hint={`${d.expenses.count} entries · ${d.expenses.voidedCount} voided (${formatMoney(d.expenses.voidedAmount)}) excluded`} />
+        <MetricCard tone={d.vendorDues.overdue > 0 ? "bad" : "ok"} label="Vendor dues" value={formatKpiMoney(d.vendorDues.totalDue)} hint={`${formatMoney(d.vendorDues.overdue)} overdue · ${d.vendorDues.vendors} vendors`} />
       </section>
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="Operational P&L (estimate)">

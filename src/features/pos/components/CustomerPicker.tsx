@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "@/lib/api/client";
+import { formatPhone } from "@/lib/format";
 import type { CustomerDTO } from "@/features/pos/types";
 import type { CartCustomer } from "@/features/pos/cart";
 import { Dialog } from "@/components/ui/Dialog";
@@ -92,7 +93,7 @@ export function CustomerPicker({ current, canCreate, onSelect, onClose }: { curr
             {results.map((c) => (
               <li key={c.id}>
                 <button type="button" onClick={() => onSelect({ id: c.id, name: c.name, phone: c.phone })} className="w-full px-3 py-2 text-left text-sm hover:bg-ink-100">
-                  <span className="font-medium">{c.name}</span> <span className="text-ink-500">{c.phone}</span>
+                  <span className="font-medium">{c.name}</span> <span className="text-ink-600 tabular-nums">{formatPhone(c.phone)}</span>
                 </button>
               </li>
             ))}

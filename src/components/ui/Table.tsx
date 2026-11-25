@@ -77,7 +77,7 @@ export function DataTable<T>({
               className={`border-b border-ink-200/60 last:border-0 even:bg-ink-50/70 ${onRowClick ? "cursor-pointer transition-colors hover:bg-vanilla-50 focus-visible:bg-brand-50 focus-visible:outline-none" : ""}`}
             >
               {columns.map((c) => (
-                <td key={c.key} className={`px-3.5 py-2.5 align-top ${c.numeric ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}>{c.cell(r)}</td>
+                <td key={c.key} className={`px-3.5 py-2.5 coarse:py-3.5 align-top ${c.numeric ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}>{c.cell(r)}</td>
               ))}
             </tr>
           ))}

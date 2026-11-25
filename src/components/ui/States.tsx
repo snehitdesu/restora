@@ -46,7 +46,7 @@ export function EmptyState({ title, hint, action, icon }: { title: string; hint?
         </span>
       )}
       <p className="font-display text-[1.05rem] font-semibold text-ink-800">{title}</p>
-      {hint && <p className="max-w-sm text-sm text-ink-500">{hint}</p>}
+      {hint && <p className="max-w-sm text-sm text-ink-600">{hint}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

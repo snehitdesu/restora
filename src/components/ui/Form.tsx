@@ -95,7 +95,7 @@ export function Field({ label, name, hint, required, children, className = "" }:
         {required && <span aria-hidden className="text-bad-500"> *</span>}
       </span>
       {control}
-      {err ? <span id={describedBy} role="alert" className="text-xs text-bad-500">{err}</span> : hint ? <span className="text-xs text-ink-500">{hint}</span> : null}
+      {err ? <span id={describedBy} role="alert" className="text-xs text-bad-500">{err}</span> : hint ? <span className="text-[0.8125rem] leading-snug text-ink-600">{hint}</span> : null}
     </label>
   );
 }

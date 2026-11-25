@@ -3,7 +3,7 @@
 import { forwardRef, useMemo, useState } from "react";
 import type { MenuItemDTO } from "@/features/pos/types";
 import { needsConfiguration } from "@/features/pos/modifiers";
-import { formatMoney } from "@/lib/format";
+import { formatPrice } from "@/lib/format";
 import { Icon } from "@/components/ui/Icon";
 import { ITEM_KIND_LABEL, itemKind, type ItemKind } from "@/features/pos/itemKind";
 import { KindMark } from "@/components/ui/FoodKind";
@@ -114,7 +114,7 @@ export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel(
                       type="button"
                       disabled={!ok}
                       onClick={() => onPick(item)}
-                      aria-label={`${item.name}, ${formatMoney(item.effectivePrice)}${ok ? (needsConfiguration(item) ? ", options" : "") : item.offered ? ", sold out" : ", not offered here"}`}
+                      aria-label={`${item.name}, ${formatPrice(item.effectivePrice)}${ok ? (needsConfiguration(item) ? ", options" : "") : item.offered ? ", sold out" : ", not offered here"}`}
                       data-kind={kind}
                       title={ITEM_KIND_LABEL[kind]}
                       className={`flex h-28 w-full flex-col justify-between rounded-lg border-l-4 bg-paper p-3 text-left shadow-card transition-[box-shadow,background-color] hover:bg-brand-50 hover:shadow-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-paper disabled:hover:shadow-card ${KIND_BORDER[kind]}`}
@@ -128,7 +128,7 @@ export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel(
                           {!ok ? <span className="font-semibold text-bad-700">{item.offered ? "Sold out" : "Not offered"}</span> : needsConfiguration(item) ? <span className="text-ink-500">Options</span> : null}
                         </span>
                         {/* Owner spec: bold price, bottom-right. */}
-                        <span className="shrink-0 whitespace-nowrap text-base font-extrabold text-ink-900">{formatMoney(item.effectivePrice)}</span>
+                        <span className="shrink-0 whitespace-nowrap text-base font-extrabold text-ink-900">{formatPrice(item.effectivePrice)}</span>
                       </span>
                     </button>
                   </li>
