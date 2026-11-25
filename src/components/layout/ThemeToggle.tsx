@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { applyTheme, isTheme, readStoredTheme, THEME_STORAGE_KEY, type Theme } from "@/theme/theme";
+import { applyTheme, autoTheme, hasChosenTheme, isTheme, readStoredTheme, THEME_STORAGE_KEY, type Theme } from "@/theme/theme";
 
 const Sun = () => (
   <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden focusable="false" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
@@ -32,7 +32,16 @@ export function ThemeToggle({ className = "", onChrome = false }: { className?: 
       }
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    // Not chosen on this device: follow the time of day while the screen stays open (checked every 5 minutes).
+    const tick = window.setInterval(() => {
+      if (hasChosenTheme()) return;
+      const next = autoTheme();
+      if (document.documentElement.getAttribute("data-theme") !== next) {
+        document.documentElement.setAttribute("data-theme", next);
+        setTheme(next);
+      }
+    }, 5 * 60_000);
+    return () => { window.removeEventListener("storage", onStorage); window.clearInterval(tick); };
   }, []);
 
   const dark = theme === "dark";

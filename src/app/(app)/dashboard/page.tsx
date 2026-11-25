@@ -104,7 +104,7 @@ export default async function DashboardPage() {
               Open POS
             </Link>
           )}
-          {has.has("order.create") && (
+          {has.has("order.create") && shell.features.includes("mobileApps") && (
             <Link href="/captain" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
               Captain app
             </Link>
@@ -112,6 +112,17 @@ export default async function DashboardPage() {
           {has.has("kot.view") && outlet.kdsEnabled && (
             <Link href="/kitchen" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
               Kitchen display
+            </Link>
+          )}
+          {/* The two things an owner opens every day (UX fix list 2026-11-25). */}
+          {has.has("reports.view") && (
+            <Link href="/reports/day-summary" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
+              Day summary
+            </Link>
+          )}
+          {has.has("growth.manage") && has.has("customer.view") && shell.features.includes("growth") && (
+            <Link href="/customers/campaigns" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
+              WhatsApp today
             </Link>
           )}
         </div>

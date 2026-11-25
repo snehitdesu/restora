@@ -7,18 +7,22 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
-import { THEME_BOOTSTRAP, THEME_STORAGE_KEY, readStoredTheme } from "@/theme/theme";
+import { THEME_BOOTSTRAP, THEME_STORAGE_KEY, autoTheme, readStoredTheme } from "@/theme/theme";
 
 const html = () => document.documentElement;
 const runBootstrap = () => new Function(THEME_BOOTSTRAP)();
 
+// The default follows the time of day (context-aware evening mode): these tests run at midday unless they say otherwise.
+const NOON = new Date(2026, 10, 25, 12, 0, 0);
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOON });
   localStorage.clear();
   html().setAttribute("data-theme", "light");
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("pre-paint bootstrap (runs in <head> before React)", () => {
@@ -28,7 +32,7 @@ describe("pre-paint bootstrap (runs in <head> before React)", () => {
     expect(html().getAttribute("data-theme")).toBe("dark");
   });
 
-  it("falls back to daylight for no value, an unknown value, or blocked storage", () => {
+  it("by day, falls back to daylight for no value, an unknown value, or blocked storage", () => {
     runBootstrap();
     expect(html().getAttribute("data-theme")).toBe("light");
     localStorage.setItem(THEME_STORAGE_KEY, "purple");
@@ -40,6 +44,20 @@ describe("pre-paint bootstrap (runs in <head> before React)", () => {
     expect(() => runBootstrap()).not.toThrow();
     expect(html().getAttribute("data-theme")).toBe("light");
     expect(readStoredTheme()).toBe("light");
+  });
+
+  it("with no choice made, evening mode from 19:00 to 06:00, and the kitchen display dark at any hour", () => {
+    vi.setSystemTime(new Date(2026, 10, 25, 19, 30));
+    runBootstrap();
+    expect(html().getAttribute("data-theme")).toBe("dark");
+    expect(autoTheme(new Date(2026, 10, 25, 5, 59), "/pos")).toBe("dark");
+    expect(autoTheme(new Date(2026, 10, 25, 6, 0), "/pos")).toBe("light");
+    expect(autoTheme(new Date(2026, 10, 25, 12, 0), "/kitchen")).toBe("dark");
+    expect(autoTheme(new Date(2026, 10, 25, 12, 0), "/kitchens-list")).toBe("light");
+    // A choice made with the switch always wins.
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    runBootstrap();
+    expect(html().getAttribute("data-theme")).toBe("light");
   });
 });
 
