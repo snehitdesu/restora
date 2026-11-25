@@ -93,3 +93,21 @@ describe("touch-size buttons", () => {
     expect(screen.getByRole("button", { name: "Save" }).className).toContain("coarse:h-11");
   });
 });
+
+describe("status footer", () => {
+  it("says where RESTORA runs and whether it is connected; desktop links to backups", async () => {
+    const { StatusFooter } = await import("@/components/layout/StatusFooter");
+    const { unmount } = render(<StatusFooter desktop cloudSync canSeeDevices />);
+    expect(screen.getByRole("contentinfo", { name: "Status" })).toHaveTextContent("Connected");
+    expect(screen.getByText("RESTORA Desktop, data on this PC")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Backups" })).toHaveAttribute("href", "/settings/backups");
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(screen.getByRole("status")).toHaveTextContent("No internet: billing works on this PC");
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    unmount();
+    render(<StatusFooter desktop={false} cloudSync={false} canSeeDevices />);
+    expect(screen.getByText("RESTORA online")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Backups" })).toBeNull();
+  });
+});

@@ -6,6 +6,7 @@ import { SideNav } from "@/components/layout/SideNav";
 import { OutletSwitcher } from "@/components/layout/OutletSwitcher";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { SearchPalette } from "@/components/layout/SearchPalette";
+import { StatusFooter } from "@/components/layout/StatusFooter";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { Icon } from "@/components/ui/Icon";
 import { BrandMark, Wordmark, TAGLINE } from "@/components/layout/BrandMark";
@@ -108,6 +109,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
             )}
           </ShellProvider>
         </main>
+        <StatusFooter desktop={shell.desktop} cloudSync={shell.features.includes("cloudSync")} canSeeDevices={shell.permissions.includes("outlet.manage")} />
       </div>
     </div>
   );
