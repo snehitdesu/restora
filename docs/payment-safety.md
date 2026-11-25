@@ -11,10 +11,10 @@ Status (2026-10-20, branch `release/coders-cafe-2026-10-13`, committed locally i
 | Recovery schedule on Vercel | **BLOCKED** — needs an external scheduler (§3) |
 | Direct-bank UPI checkout (QR screen, polling, callbacks) | Implemented against the local bank **emulator** only |
 | SBI adapter (`sbi_upi`) | **NOT IMPLEMENTED** — SBI specification / UAT missing (`docs/sbi-upi-integration.md`) |
-| Razorpay | Retired for new checkouts; legacy settlement / refunds kept (`docs/payments-razorpay.md`) |
+| Razorpay | Re-enabled 2026-11-26 per restaurant: each restaurant's own Razorpay account and keys (`docs/per-restaurant-payments.md`); live payments only on an approved production deployment (`RESTORA_LIVE_PAYMENTS`) |
 
-**Live-payment status: NOT IMPLEMENTED for SBI.** While `PAYMENT_PROVIDER` is
-`sbi_upi` (or the retired `razorpay`), online payment reports *unavailable*, and
+**Live-payment status: NOT IMPLEMENTED for SBI.** While a restaurant has no
+usable payment connection (or the deployment is not approved for live payments), online payment reports *unavailable*, and
 because guest QR orders are paid online before they reach the kitchen, **guest
 QR ordering is refused** ("please order with the staff"). Counter POS, captain
 and kitchen workflows are unaffected.
@@ -239,8 +239,9 @@ ordering is refused; staff take orders at the POS. Pending payments are
 re-asked automatically when the bank is back.
 
 **Rollback:** redeploy the previous build. Do **not** set
-`PAYMENT_PROVIDER=razorpay` to "restore" online payment: Razorpay is retired and
-the code refuses it for new checkouts. Every migration listed below is
+`PAYMENT_PROVIDER=razorpay` to "restore" online payment: production never uses the
+app-wide provider; each restaurant's own connection takes its payments, and only on an
+approved production deployment (`RESTORA_LIVE_PAYMENTS`). Every migration listed below is
 additive (columns, tables, indexes, triggers); the previous build ignores them,
 so a rollback needs no schema reversal. The repository has **no down-migration
 files**; the only documented reversal is the manual SQL in step 6 below, for

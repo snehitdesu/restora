@@ -59,7 +59,8 @@ DATABASE_URL=postgresql://restora_app:…@db:5432/restora?sslmode=require&connec
 AUTH_SECRET=…  INTEGRATION_SECRETS_KEY=…  METRICS_TOKEN=…  ALERT_WEBHOOK_URL=https://…
 TRUSTED_PROXY_HOPS=1  PUBLIC_BASE_URL=https://pos.example.com  EXPORT_DIR=/var/lib/restora/exports
 PAYMENT_PROVIDER=sbi_upi   # direct SBI UPI: NOT implemented yet -> online payment / QR ordering shows "unavailable" (docs/sbi-upi-integration.md)
-# RAZORPAY_KEY_ID / _SECRET / _WEBHOOK_SECRET only while legacy Razorpay payments remain (docs/payments-razorpay.md "Legacy-only")
+# RAZORPAY_KEY_ID / _SECRET / _WEBHOOK_SECRET: not needed in production; each restaurant connects its own Razorpay account (docs/per-restaurant-payments.md)
+# RESTORA_LIVE_PAYMENTS=enabled only on the approved production deployment (default off: no live payments)
 BACKUP_STATUS_FILE=/var/backups/restora/last-backup.json
 npx next start -p 3000
 ```
@@ -70,8 +71,9 @@ Check: the boot log has `server started` and only the `config_warning`s you expe
 Guest QR orders are paid online (direct-bank UPI QR) before they reach the kitchen; while
 online payment is unavailable, QR ordering is refused and guests order through the staff.
 1. **SBI UPI is not implemented yet.** Follow `docs/sbi-upi-integration.md` (SBI onboarding,
-   specification, UAT) before anything here can be enabled. Razorpay is retired for new
-   payments (`docs/payments-razorpay.md`).
+   specification, UAT) before anything here can be enabled. Razorpay: each restaurant
+   connects its own account (`docs/per-restaurant-payments.md`); live payments also need
+   `RESTORA_LIVE_PAYMENTS=enabled` on the approved production deployment.
 2. Once SBI is implemented: register the callback URL SBI requires
    (`https://pos.example.com/api/webhooks/payment/sbi_upi`), and bind the merchant id in
    Settings → Integrations → Payment · sbi_upi. Callbacks of an unbound merchant are refused.

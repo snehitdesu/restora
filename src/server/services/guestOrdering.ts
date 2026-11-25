@@ -145,9 +145,9 @@ export async function resolveTable(token: string, db: PrismaClient = prisma): Pr
 // ---------------- payment availability ----------------
 
 /**
- * online: a checkout provider (getCheckoutProvider: SBI UPI, or the emulator /
- * mock outside production — never Razorpay, which is legacy-only) is configured
- * and reachable. testMode: the in-process development gateway (MOCK — no
+ * online: the order's restaurant has a usable checkout gateway (paymentRouting:
+ * its own connection — Razorpay or SBI UPI — or, outside production only, the
+ * app-wide emulator / mock) that is reachable. testMode: the in-process development gateway (MOCK — no
  * gateway at all). mode: MOCK = emulator / simulator, SANDBOX = the bank's test
  * environment (no real money), LIVE = real money.
  */

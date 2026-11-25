@@ -332,8 +332,9 @@ function emulatorTimeoutMs(): number | undefined {
 }
 
 /**
- * The provider for a NEW guest checkout (PAYMENT_PROVIDER). Refuses Razorpay (legacy only) and,
- * through getPaymentProvider, mocks in production; there is no fallback. An unimplemented provider
+ * The APP-WIDE provider for a new guest checkout (PAYMENT_PROVIDER): only a fallback on non-production deployments
+ * without a restaurant connection (paymentRouting.resolveCheckoutGateway). Refuses providers kept only for older
+ * payments and, through getPaymentProvider, mocks in production; there is no further fallback. An unimplemented provider
  * (sbi_upi today) is returned and reports itself unhealthy, so online payment shows as unavailable.
  */
 export function getCheckoutProvider(): PaymentProvider {

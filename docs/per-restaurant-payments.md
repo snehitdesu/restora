@@ -25,8 +25,9 @@ a CONNECTED Razorpay connection must have its own keys **and** its own webhook s
 
 ### Before production
 
-1. Move the payment commits onto the live release line (`feat/owner-signup`, live `97ceb87`). This branch
-   started from an older base and also carries unfinished Owner Dashboard commits, so it is not deployable as is.
+1. Done: the payment commits, B1/B4 and B2 are on `feat/razorpay-payments-release` (based on `feat/owner-signup`
+   at `38306f7`), without the Owner Dashboard WIP commits. B2 uses the start-up server / database environment
+   rules (`database-environment.mjs`) and `RESTORA_LIVE_PAYMENTS=enabled`.
 2. Run the full suite on the release line, plus the PostgreSQL suite (needs the test VM's PostgreSQL binaries).
 3. Razorpay test mode end to end with a real `rzp_test_` account: connect, pay from a phone, webhook, refund.
 4. Fresh verified production backup (`backup-production.mjs`), then deploy; the migration runs on start.
@@ -92,7 +93,7 @@ would send every other restaurant's money to it.
   restaurant can collect directly into its own account through the provider, or whether RESTORA would
   need a licensed payment aggregator arrangement. Do not launch online payments until this is settled.
 - **Provider.** SBI UPI is not implemented (`SBI_UPI_IMPLEMENTED = false`). Needs SBI's API
-  specification and UAT access. Razorpay is retired for new payments.
+  specification and UAT access. Razorpay was re-enabled on 2026-11-26 for per-restaurant checkout.
 - **Refunds and disputes.** Who handles them for each restaurant, and how refunds are recorded.
 - **Staff-ordering fallback.** Confirm that staff ordering remains available when online payment is
   down.

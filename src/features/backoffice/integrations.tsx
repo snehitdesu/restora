@@ -36,8 +36,8 @@ export function ModeBadge({ mode }: { mode: Mode | string }) {
   return <Badge tone={MODE_TONE[mode as Mode] ?? "neutral"}>{mode}</Badge>;
 }
 
-// PAYMENT: sbi_upi is the direct-bank UPI collection (adapter not implemented yet); razorpay is kept only to bind the
-// account of older (legacy) Razorpay payments for their webhooks and refunds; upi_emulator / mock are test adapters.
+// PAYMENT: razorpay is the restaurant's own Razorpay account (its keys, account id and webhook secret); sbi_upi is the
+// direct-bank UPI collection (adapter not implemented yet); upi_emulator / mock are test adapters.
 const PROVIDERS: Record<string, string[]> = { PAYMENT: ["sbi_upi", "razorpay", "upi_emulator", "mock"], AGGREGATOR: ["zomato", "swiggy", "mock"], POS: ["petpooja", "mock"], MESSAGING: ["smtp", "resend", "twilio", "mock"], ACCOUNTING: ["generic", "tally", "zoho", "tally_gateway", "zoho_books"], SHEETS: ["google_sheets", "mock"] };
 /** How a provider is named in the form and the list (the stored value stays the provider id). */
 const PROVIDER_LABEL: Record<string, string> = { smtp: "E-mail: Gmail / SMTP", resend: "E-mail: Resend", twilio: "SMS / WhatsApp: Twilio" };

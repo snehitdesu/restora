@@ -140,7 +140,7 @@ export function deploymentProviders() {
   const name = (process.env.PAYMENT_PROVIDER ?? "mock").toLowerCase();
   let payment: { provider: string; mode: IntegrationMode | "UNAVAILABLE"; configured: boolean; note?: string };
   try {
-    // The provider NEW guest checkouts use: Razorpay is refused here (legacy only), so it shows as unavailable.
+    // The APP-WIDE provider: a non-production fallback only; production uses each restaurant's own connection.
     const p = getCheckoutProvider();
     const implemented = (p as { implemented?: boolean }).implemented !== false;
     const configured = p.name === "mock" ? true : implemented && (p as { configured?: boolean }).configured !== false;

@@ -34,7 +34,7 @@ const MIN_AUTH_SECRET_LENGTH = 32;
 export const DEV_SECRET_PLACEHOLDERS = ["dev-webhook-secret", "dev-cron-secret", "changeme", "change-me", "secret"];
 const WEBHOOK_SECRET_VARS = ["PAYMENT_WEBHOOK_SECRET", "AGGREGATOR_WEBHOOK_SECRET", "PETPOOJA_WEBHOOK_SECRET", "RAZORPAY_WEBHOOK_SECRET", "CRON_SECRET"] as const;
 const PROVIDER_VARS = ["PAYMENT_PROVIDER", "POS_PROVIDER", "WHATSAPP_PROVIDER", "EMAIL_PROVIDER", "GOOGLE_SHEETS_PROVIDER"] as const;
-/** integrations/payment getPaymentProvider: sbi_upi (not implemented yet), upi_emulator / mock (tests), razorpay (legacy only). */
+/** integrations/payment getPaymentProvider: sbi_upi (not implemented yet), upi_emulator / mock (tests), razorpay (each restaurant's own connection; app-wide keys only as a non-production fallback and for older payments). */
 const PAYMENT_PROVIDER_NAMES = ["sbi_upi", "upi_emulator", "mock", "razorpay"];
 const LOG_LEVELS = ["debug", "info", "warn", "error"];
 
@@ -186,11 +186,12 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
     if (mocksAllowed) problems.push("ALLOW_MOCK_PROVIDERS must not be true on a Railway production deployment (mock and test-bank adapters approve payments without a bank)");
     if (paymentProvider === "upi_emulator" || paymentProvider === "mock") problems.push(`PAYMENT_PROVIDER=${paymentProvider} is a test adapter and is refused on a Railway production deployment`);
   }
-  // --- Razorpay (LEGACY ONLY: settles / refunds payments made before it was retired). Keys, when present, must be complete. ---
+  // --- App-wide Razorpay keys (a non-production fallback, and payments made before per-restaurant connections were recorded).
+  //     Restaurants' own keys live on their PAYMENT connections. Keys, when present, must be complete. ---
   if (isSet(env.RAZORPAY_KEY_ID) || isSet(env.RAZORPAY_KEY_SECRET)) {
-    if (!isSet(env.RAZORPAY_KEY_ID) || !/^rzp_(test|live)_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID.trim())) problems.push("RAZORPAY_KEY_ID must be a Razorpay key id (rzp_test_… or rzp_live_…) when Razorpay keys are configured for legacy payments");
-    if (!isSet(env.RAZORPAY_KEY_SECRET)) problems.push("RAZORPAY_KEY_SECRET is required with RAZORPAY_KEY_ID (legacy Razorpay payments are verified and refunded with it)");
-    if (!isSet(env.RAZORPAY_WEBHOOK_SECRET)) problems.push("RAZORPAY_WEBHOOK_SECRET is required with RAZORPAY_KEY_ID (legacy Razorpay webhooks are verified with it)");
+    if (!isSet(env.RAZORPAY_KEY_ID) || !/^rzp_(test|live)_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID.trim())) problems.push("RAZORPAY_KEY_ID must be a Razorpay key id (rzp_test_… or rzp_live_…) when app-wide Razorpay keys are configured");
+    if (!isSet(env.RAZORPAY_KEY_SECRET)) problems.push("RAZORPAY_KEY_SECRET is required with RAZORPAY_KEY_ID (payments made with the app-wide keys are verified and refunded with it)");
+    if (!isSet(env.RAZORPAY_WEBHOOK_SECRET)) problems.push("RAZORPAY_WEBHOOK_SECRET is required with RAZORPAY_KEY_ID (webhooks for payments made with the app-wide keys are verified with it)");
   }
   // A public demo must not enable mock adapters: they approve any payment and
   // relax webhook-secret checks.
@@ -287,10 +288,10 @@ export function productionEnvWarnings(env: NodeJS.ProcessEnv = process.env): str
     }
   }
   const paymentProvider = env.PAYMENT_PROVIDER?.trim().toLowerCase();
-  if (paymentProvider === "razorpay") w.push("PAYMENT_PROVIDER=razorpay: Razorpay is retired for new online payments, so guest QR ordering reports online payment as unavailable (Razorpay keys still settle and refund older Razorpay payments). Set PAYMENT_PROVIDER=sbi_upi once SBI is live");
+  if (paymentProvider === "razorpay") w.push("PAYMENT_PROVIDER=razorpay: in production guests pay through each restaurant's own Razorpay connection, never the app-wide RAZORPAY_* keys; PAYMENT_PROVIDER=razorpay is only a fallback on non-production deployments without a restaurant connection. Live payments also need RESTORA_LIVE_PAYMENTS=enabled on an approved production deployment");
   if (paymentProvider === "sbi_upi") w.push("PAYMENT_PROVIDER=sbi_upi: the SBI UPI adapter is not implemented yet (waiting for SBI's API specification and UAT), so guest QR ordering reports online payment as unavailable");
   if (paymentProvider === "upi_emulator") w.push("PAYMENT_PROVIDER=upi_emulator: online payments go to the local TEST bank emulator, no real money (tests only)");
-  if (isSet(env.RAZORPAY_KEY_ID) && env.RAZORPAY_KEY_ID.trim().startsWith("rzp_test_")) w.push("RAZORPAY_KEY_ID is a TEST key: legacy Razorpay payments on this deployment are test-mode payments");
+  if (isSet(env.RAZORPAY_KEY_ID) && env.RAZORPAY_KEY_ID.trim().startsWith("rzp_test_")) w.push("RAZORPAY_KEY_ID is a TEST key: payments made with the app-wide Razorpay keys on this deployment are test-mode payments");
   const db = env.DATABASE_URL ?? "";
   if (db.startsWith("file:") && env.AHAROS_DESKTOP !== "1") w.push("DATABASE_URL is SQLite: the server deployment target is PostgreSQL (docs/production-infrastructure.md)");
   if (env.AHAROS_DESKTOP !== "1") {
