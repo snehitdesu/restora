@@ -334,7 +334,7 @@ export function IntegrationsScreen() {
               { key: "p", header: "Provider", cell: (c) => <span>{providerLabel(c.provider)}{c.outletId ? <span className="block text-xs text-ink-500">{outlets.find((o) => o.id === c.outletId)?.name ?? "Other outlet"}</span> : null}</span> },
               { key: "m", header: "Mode", cell: (c) => <ModeBadge mode={c.mode} /> },
               { key: "s", header: "Status", cell: (c) => <span className="flex flex-wrap gap-1"><Badge tone={c.status === "CONNECTED" ? "ok" : "neutral"}>{humanize(c.status)}</Badge>{!c.configured && <Badge tone="warn">Not configured</Badge>}</span> },
-              { key: "h", header: "Last check", cell: (c) => <span className="text-xs">{c.lastSuccessAt ? `OK ${formatDateTime(c.lastSuccessAt)}` : "—"}{c.lastFailureAt && <span className="block text-bad-600">Failed {formatDateTime(c.lastFailureAt)}{c.lastError ? `: ${c.lastError}` : ""}</span>}</span> },
+              { key: "h", header: "Last check", cell: (c) => <span className="text-xs">{c.lastSuccessAt ? `OK ${formatDateTime(c.lastSuccessAt)}` : "—"}{c.lastSuccessAt && c.kind === "PAYMENT" && c.provider === "razorpay" && <span className="block text-ink-500">Keys accepted. Account ID not verified.</span>}{c.lastFailureAt && <span className="block text-bad-600">Failed {formatDateTime(c.lastFailureAt)}{c.lastError ? `: ${c.lastError}` : ""}</span>}</span> },
               {
                 key: "a", header: "", cell: (c) => (
                   <span className="flex justify-end gap-1">

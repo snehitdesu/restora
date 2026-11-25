@@ -22,7 +22,8 @@ import { assertCan } from "@/server/auth/rbac";
 import { currentEdition, isFeatureEnabled } from "@/server/config/edition";
 import { writeAudit } from "@/server/audit/log";
 import { decryptSecret, encryptSecret } from "@/server/integrations/secrets";
-import { CHECKOUT_PROVIDERS, getCheckoutProvider, getPaymentProvider, razorpayCredentialsSchema, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
+import { CHECKOUT_PROVIDERS, getCheckoutProvider, razorpayCredentialsSchema, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
+import { testPaymentConnection } from "@/server/services/paymentRouting";
 import { getAggregatorProvider } from "@/integrations/aggregator";
 import { getPOSProvider } from "@/integrations/pos";
 import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, smtpCredentialsSchema, SmtpEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
@@ -301,7 +302,12 @@ export async function testConnection(ctx: AccessContext, id: string, db: PrismaC
   let ok = false;
   let error: unknown;
   try {
-    if (c.kind === "PAYMENT") ok = await getPaymentProvider(c.provider).healthCheck();
+    if (c.kind === "PAYMENT") {
+      // The restaurant's OWN credentials (B1), never the app-wide ones.
+      const r = await testPaymentConnection(c);
+      ok = r.ok;
+      if (!r.ok) error = r.error;
+    }
     else if (c.kind === "AGGREGATOR") ok = await getAggregatorProvider(c.provider).healthCheck();
     else if (c.kind === "POS") ok = await getPOSProvider(c.provider).healthCheck();
     else if (c.kind === "MESSAGING") {

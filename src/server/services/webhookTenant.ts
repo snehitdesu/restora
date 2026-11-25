@@ -9,6 +9,10 @@
  *        deployment-wide secret is then not accepted for it)
  *     -> tenant = { organizationId, outletId } from the connection
  *
+ * Payment providers that move real money (everything but the mock and the UPI emulator test adapters) accept
+ * ONLY the restaurant's own webhook secret (B4): a connection without one, or no connection at all, is refused as
+ * an invalid signature; the deployment-wide secret is never tried for them.
+ *
  * Event ids are namespaced per tenant account, so two restaurants' providers
  * reusing an id never collide (and one tenant's replay can't swallow another's
  * event). Nothing is mutated before the signature is verified.
@@ -27,6 +31,14 @@ export type TenantAuth =
   | { ok: true; payload: unknown; tenant: WebhookTenant }
   | { ok: false; reason: "INVALID_SIGNATURE" | "MALFORMED" | "UNKNOWN_ACCOUNT"; signatureValid: boolean };
 
+/** Test-only payment adapters (refused in production): they may still verify with the deployment secret. */
+const TEST_PAYMENT_ADAPTERS = new Set(["mock", "upi_emulator"]);
+
+/** Real-money payment webhooks must be signed with the restaurant's own secret; no deployment-wide fallback. */
+export function requiresTenantSecret(kind: WebhookKind, providerName: string): boolean {
+  return kind === "PAYMENT" && !TEST_PAYMENT_ADAPTERS.has(providerName.toLowerCase());
+}
+
 export async function authenticateWebhook(db: PrismaClient, kind: WebhookKind, provider: Verifier, rawBody: string, signature: string | undefined): Promise<TenantAuth> {
   let payload: unknown;
   let parsed = true;
@@ -42,6 +54,9 @@ export async function authenticateWebhook(db: PrismaClient, kind: WebhookKind, p
     ref = undefined;
   }
   const conn = ref ? await db.integrationConnection.findUnique({ where: { kind_provider_externalRef: { kind, provider: provider.name, externalRef: ref } } }) : null;
+  // No restaurant secret to check against (unknown account, or a connection without one): refused before any
+  // signature check, so nothing can fall back to the deployment-wide secret.
+  if (requiresTenantSecret(kind, provider.name) && !conn?.webhookSecretEnc) return { ok: false, reason: "INVALID_SIGNATURE", signatureValid: false };
   let secret: string | undefined;
   if (conn?.webhookSecretEnc) {
     try {

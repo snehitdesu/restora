@@ -9,6 +9,7 @@
  *  - A payment records the connection that created it (Payment.connectionId); confirming, refunding and
  *    reconciling it uses that same connection (gatewayForPayment).
  *  - Health is cached per restaurant and connection, so one restaurant's failure does not change another's.
+ *  - "Test connection" tests the restaurant's OWN keys (testPaymentConnection), never the app-wide ones (B1).
  */
 import type { PrismaClient } from "@prisma/client";
 import { prisma as defaultDb } from "@/server/db/client";
@@ -17,7 +18,7 @@ import { ProviderUnavailableError } from "@/integrations/policy";
 import type { Client } from "@/server/services/_workflow";
 import {
   CHECKOUT_PROVIDERS, GATEWAY_PROVIDERS, LEGACY_PROVIDERS, RazorpayPaymentProvider, getCheckoutProvider, getPaymentProvider,
-  type IntegrationMode, type PaymentProvider,
+  razorpayCredentialsSchema, type IntegrationMode, type PaymentProvider,
 } from "@/integrations/payment";
 
 export type CheckoutGateway = { gateway: PaymentProvider; connectionId: string | null };
@@ -98,6 +99,36 @@ export async function gatewayForPayment(
     return paymentProviderForConnection(conn);
   }
   return getPaymentProvider(payment.provider);
+}
+
+/**
+ * "Test connection" for a restaurant's payment connection (B1): reaches the provider with THAT restaurant's own
+ * credentials only — never the app-wide RAZORPAY_* keys — and, for Razorpay, checks that the stored key matches the
+ * connection's declared mode.
+ *
+ * LIMITATION: a successful test proves only that Razorpay accepted the keys. It does NOT prove that the account id
+ * entered on the connection (acc_…, used to bind webhooks) belongs to those keys: no documented key-authenticated
+ * Razorpay endpoint returns the account id. A signed webhook proves only that the account id and the webhook secret
+ * belong together, not that the keys do. If they were mixed up, guests would pay into the account whose keys were
+ * entered and that account's webhooks would be refused. Proof needs one test-mode payment end to end: its
+ * payment.captured webhook must arrive with the expected account id and settle that same order.
+ */
+export async function testPaymentConnection(conn: ConnectionForGateway & { mode: string }): Promise<{ ok: boolean; error?: string }> {
+  if (conn.provider.toLowerCase() === "razorpay") {
+    let keys;
+    try {
+      keys = razorpayCredentialsSchema.safeParse(connectionCredentials(conn));
+    } catch {
+      return { ok: false, error: "The stored Razorpay keys cannot be read" };
+    }
+    if (!keys.success) return { ok: false, error: "No Razorpay key id and key secret are stored for this restaurant" };
+    const liveKey = keys.data.keyId.startsWith("rzp_live_");
+    if (liveKey !== (conn.mode === "LIVE")) return { ok: false, error: "The stored key does not match the connection's mode" };
+    const gateway = new RazorpayPaymentProvider({ keyId: keys.data.keyId, keySecret: keys.data.keySecret, useEnvironment: false });
+    return (await gateway.healthCheck()) ? { ok: true } : { ok: false, error: "Razorpay did not accept this restaurant's keys" };
+  }
+  const gateway = paymentProviderForConnection(conn);
+  return (await gateway.healthCheck()) ? { ok: true } : { ok: false, error: "Provider did not confirm the connection" };
 }
 
 /** Health-cache key: one entry per restaurant, connection and gateway mode. */
