@@ -2,6 +2,19 @@
 
 Status: draft for review. No code changed yet. Blocked for live use on SBI UPI (not implemented; waiting for SBI's API specification and UAT access).
 
+## Status (2026-11-26)
+
+| Item | Status |
+|---|---|
+| 1. Checkout uses the restaurant's own connection | Done (`paymentRouting.ts`, commit 7d56394) |
+| 2. Confirm / refund use the same connection | Open: needs the payment to record its connection (schema change) and an adapter that takes per-restaurant credentials |
+| 3. Health check per restaurant | Done |
+| 4. Webhooks routed by merchant id only | Already implemented before this work (`webhookTenant.ts`); `tests/domain/webhook-tenant.test.ts` passes |
+| 5. Write-only credential entry | Server side done and tested (encrypted, write-only, never audited in clear). The settings screen has no credential fields for PAYMENT connections yet; they depend on the chosen provider |
+| 6. App-wide setting only outside production | Done |
+
+Decisions: direct model chosen (each restaurant settles into its own account), pending confirmation by a payment-regulation adviser. Provider not chosen: SBI UPI needs SBI's specification and UAT access; Razorpay was retired for new checkouts on 2026-10-20 (commit 2ba65ee; no reason recorded) and re-enabling it is a product decision.
+
 ## Problem
 
 Guest checkout takes its provider from one server-wide setting, `PAYMENT_PROVIDER`
