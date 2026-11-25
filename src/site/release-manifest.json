@@ -1,11 +1,11 @@
 {
-  "version": "1.0.0-rc.6",
-  "generatedAt": "2026-11-24",
+  "version": "1.0.0-rc.8",
+  "generatedAt": "2026-11-25",
   "verified": false,
-  "verifiedNote": "rc.6 (source 00400ad, built 2026-11-23, unsigned; record: docs/desktop-release-rc6-cloud.md) has passed its automated test suite and 44 packaged-app checks, but not the clean Windows machine checklist.",
+  "verifiedNote": "rc.8 (source 8568934, built 2026-11-25, unsigned; record: docs/desktop-release-rc8.md) has passed its automated screen and focused database tests and 44 packaged-app checks, but not the clean Windows machine checklist.",
   "unverifiedTestBuild": {
     "offered": true,
-    "approvedBy": "owner, 2026-11-24: make the Windows download work (offered as a clearly labelled unverified test build)",
+    "approvedBy": "owner, 2026-11-25: build, upload and offer the installer after the UX batches (offered as a clearly labelled unverified test build, as rc.6)",
     "targets": [
       "windows"
     ],
@@ -17,10 +17,10 @@
   },
   "windows": {
     "installer": {
-      "file": "RESTORA-Setup-1.0.0-rc.6.exe",
-      "bytes": 139673199,
-      "sha256": "500e8f254806a58003722c367301032596389453c3d0f7916552943c64bef91d",
-      "builtAt": "2026-11-23"
+      "file": "RESTORA-Setup-1.0.0-rc.8.exe",
+      "bytes": 139921387,
+      "sha256": "913ad57ad401628e0827f617c0842dfb6ca72d9b18a187a3df2f3e2facfb4976",
+      "builtAt": "2026-11-25"
     },
     "portable": null
   }
