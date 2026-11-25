@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
 import { createPoller, type Poller } from "@/lib/polling";
+import { playChime } from "@/lib/sound";
+import { SoundToggle } from "@/components/ui/SoundToggle";
 import { KDS_COLUMNS, NO_EXPECTATIONS, expectationsFrom, groupTickets, isJustIn, lateSummary, trackArrivals, type Arrivals, type KdsTicket, type PrepExpectations } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { TicketCard } from "@/features/kitchen/components/TicketCard";
@@ -38,6 +40,8 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   // Which tickets arrived while the board was open (highlighted as just in; presentation only).
   const [arrivals, setArrivals] = useState<Arrivals | null>(null);
   const poller = useRef<Poller | null>(null);
+  /** Tickets this board has already shown: a NEW ticket not in it chimes (UX fix list 2026-11-25). */
+  const seenIds = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     api<Station[]>("/api/kitchen/stations", { query: { outletId } }).then(setStations).catch(() => setStations([]));
@@ -59,11 +63,15 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   useEffect(() => {
     setTickets(null);
     setArrivals(null); // another station's board starts again: what is on it now is not "just in"
+    seenIds.current = null;
     const p = createPoller<KdsTicket[]>({
       intervalMs: intervalSec * 1000,
       // Background for everyone; the server alone grants the kitchen-display idle exemption (kitchen-only accounts).
       fetch: (signal) => api<KdsTicket[]>("/api/kitchen/kots", { query: { outletId, stationId: stationId === "all" ? undefined : stationId }, signal, headers: { [BACKGROUND_HEADER]: "1" } }),
       onData: (data) => {
+        const seen = seenIds.current;
+        if (seen && data.some((t) => t.status === "NEW" && !seen.has(t.id))) playChime("newTicket");
+        seenIds.current = new Set([...(seen ?? []), ...data.map((t) => t.id)]);
         setTickets(data);
         setArrivals((prev) => trackArrivals(prev, data, Date.now()));
         setError(null);
@@ -120,6 +128,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
             ))}
           </select>
         </label>
+        <SoundToggle />
         <label className="flex items-center gap-2 text-sm">
           Refresh
           <select id="kds-refresh" name="refresh" value={intervalSec} onChange={(e) => setIntervalSec(Number(e.target.value))} className="h-10 rounded-lg border border-ink-200 bg-ink-100 px-2.5 text-sm text-ink-900 focus:bg-paper">

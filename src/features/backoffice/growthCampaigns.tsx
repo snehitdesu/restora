@@ -12,7 +12,7 @@ import { api } from "@/lib/api/client";
 import { BACKGROUND_HEADER } from "@/constants/auth";
 import { useAction, useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
-import { formatDateTime, humanize } from "@/lib/format";
+import { formatDateTime, formatMoney, humanize } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
@@ -375,7 +375,8 @@ const DAILY_LABEL: Record<DailyKind, string> = { THANKYOU: "Thank you, first vis
 export function TodayWhatsAppCard() {
   const list = useQuery<DailyList>("/api/growth/whatsapp-today");
   const act = useAction();
-  if (list.loading && !list.data) return null;
+  // A placeholder of the same height while loading, so the campaign list below does not jump (no layout shift).
+  if (list.loading && !list.data) return <Card title="Today on WhatsApp" className="mb-4"><div className="h-12 animate-pulse rounded-md bg-ink-100" aria-hidden /><span className="sr-only">Loading today&apos;s list</span></Card>;
   if (list.error && !list.data) return null;
   const d = list.data;
   if (!d || (!d.items.length && !d.done.length)) {
@@ -437,7 +438,7 @@ type Results = { windowDays: number; messaged: number; cameBack: number; revenue
 
 /** Did it work: guests who came back within the window after their message, from bills. */
 function ResultsCard({ r, hasCoupon }: { r: Results; hasCoupon: boolean }) {
-  const inr = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const inr = formatMoney;
   const pct = r.messaged ? Math.round((r.cameBack / r.messaged) * 100) : 0;
   return (
     <Card title="Results" className="mb-4">

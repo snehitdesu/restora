@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
+import { useChimeOnIncrease } from "@/lib/sound";
 import { POS_DEFAULT_ORDER_TYPE, cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine } from "@/features/pos/cart";
 import { needsConfiguration } from "@/features/pos/modifiers";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
@@ -52,6 +53,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const guard = useRef(createSubmitGuard());
   const searchRef = useRef<HTMLInputElement>(null);
   const [incoming, setIncoming] = useState(0);
+  // A new guest QR order chimes at the counter (UX fix list 2026-11-25).
+  useChimeOnIncrease(incoming, "newOrder");
   const [held, setHeld] = useState(0);
   const [holdName, setHoldName] = useState("");
 
@@ -294,7 +297,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           canUseCustomers={perms.customerView}
           canRemoveVoided={perms.cancel}
           onRemoveVoided={setVoidedItem}
-          shortcuts={[{ key: "F1", label: "Search menu" }, { key: "F2", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : [])]}
+          shortcuts={[{ key: "F1 or /", label: "Search menu" }, { key: "F2 or Ctrl+Enter", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : [])]}
         />
         <UpsellStrip
           outletId={outletId}
@@ -335,9 +338,10 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           {running && perms.discount && (
             <Button size="xl" onClick={() => setDialog("discount")}>Discount</Button>
           )}
-          <Button size="xl" variant="primary" className={`${running && perms.discount ? "col-span-2" : "col-span-3"} text-lg font-bold`} onClick={() => void send()} loading={busy === "send"} disabled={(!hasLines && running?.status !== "OPEN") || busy !== null}>
+          {/* Takeaway is usually paid at once: "Send & pay" is then the one primary action and this one steps back. */}
+          <Button size="xl" variant={!running && cart.orderType === "TAKEAWAY" && perms.pay ? "secondary" : "primary"} className={`${running && perms.discount ? "col-span-2" : "col-span-3"} text-lg font-bold`} onClick={() => void send()} loading={busy === "send"} disabled={(!hasLines && running?.status !== "OPEN") || busy !== null}>
             Send to kitchen
-            <kbd aria-hidden className="rounded border border-white/40 px-1.5 text-xs font-semibold">F2</kbd>
+            <kbd aria-hidden className="rounded border border-current px-1.5 text-xs font-semibold opacity-80">F2</kbd>
           </Button>
           {perms.pay && (
             // Owner spec: rich emerald #16A34A. White on it is 3.3:1, so the label is LARGE BOLD (≥ 18.66 px bold: WCAG large text, 3:1).

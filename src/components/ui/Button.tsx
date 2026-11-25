@@ -16,8 +16,9 @@ const VARIANTS: Record<Variant, string> = {
   accent: `bg-vanilla-300 text-ink-900 ${PRESSED} hover:bg-vanilla-400 active:bg-vanilla-400 dark:hover:bg-vanilla-200 dark:active:bg-vanilla-200 disabled:bg-vanilla-200/60 disabled:text-ink-400 disabled:shadow-none`,
 };
 const SIZES: Record<Size, string> = {
-  sm: "h-8 px-2.5 text-sm",
-  md: "h-[2.375rem] px-3.5 text-sm",
+  // On touch screens small and medium buttons reach the 44 px touch minimum (`coarse:` in tailwind.config.ts).
+  sm: "h-8 px-2.5 text-sm coarse:h-11 coarse:px-3.5",
+  md: "h-[2.375rem] px-3.5 text-sm coarse:h-11",
   lg: "h-11 px-4 text-[0.95rem]",
   xl: "h-14 px-5 text-base", // touch targets on POS action bar
 };

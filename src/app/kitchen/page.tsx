@@ -4,6 +4,7 @@ import { ForbiddenPage } from "@/components/ui/States";
 import { ToastProvider } from "@/components/ui/Toast";
 import { ReauthProvider } from "@/components/auth/ReauthProvider";
 import { KitchenScreen } from "@/features/kitchen/components/KitchenScreen";
+import { ConnectionBanner } from "@/components/layout/ConnectionBanner";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Kitchen — RESTORA" };
@@ -16,6 +17,7 @@ export default async function KitchenPage() {
       <ReauthProvider>
       <div className="flex h-screen flex-col overflow-hidden bg-ink-100">
         <OperatorBar shell={shell} title="Kitchen display" />
+        <ConnectionBanner desktop={shell.desktop} />
         {!shell.outletId ? (
           <ForbiddenPage title="No outlet" reason="You don't have access to any active outlet." />
         ) : !has.has("kot.view") ? (

@@ -18,6 +18,8 @@ const config: Config = {
   darkMode: ["selector", '[data-theme="dark"]'],
   theme: {
     extend: {
+      // `coarse:` = a touch screen (finger, not mouse): controls grow to the 44 px touch minimum (UX fix list 2026-11-25).
+      screens: { coarse: { raw: "(pointer: coarse)" } },
       // Every colour reads a CSS variable from src/theme/palette.ts (daylight + evening counter themes).
       colors: tailwindColors(LIGHT),
       fontFamily: {

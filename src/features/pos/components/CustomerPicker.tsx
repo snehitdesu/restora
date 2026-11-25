@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "@/lib/api/client";
 import type { CustomerDTO } from "@/features/pos/types";
 import type { CartCustomer } from "@/features/pos/cart";
@@ -24,13 +24,25 @@ export function CustomerPicker({ current, canCreate, onSelect, onClose }: { curr
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const cleaned = phone.replace(/[^\d+]/g, "");
+  // A full mobile number searches by itself (UX fix list 2026-11-25): 10 digits, or 12 with the 91 country code.
+  const national = cleaned.replace(/^\+?91(?=\d{10}$)/, "");
+  /** What is looked up and saved: the 10-digit number for an Indian mobile, as the counter stores it; else as typed. */
+  const lookup = /^[6-9]\d{9}$/.test(national) ? national : cleaned;
+  const autoSearched = useRef<string | null>(null);
+  useEffect(() => {
+    if (/^[6-9]\d{9}$/.test(national) && autoSearched.current !== cleaned && !busy) {
+      autoSearched.current = cleaned;
+      void search();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a newly completed number triggers a search
+  }, [cleaned]);
 
   async function search() {
     if (cleaned.length < 6) return setError("Enter at least 6 digits");
     setBusy(true);
     setError(null);
     try {
-      setResults(await api<CustomerDTO[]>("/api/customers", { query: { phone: cleaned } }));
+      setResults(await api<CustomerDTO[]>("/api/customers", { query: { phone: lookup } }));
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -46,7 +58,7 @@ export function CustomerPicker({ current, canCreate, onSelect, onClose }: { curr
       const c = await api<CustomerDTO>("/api/customers", {
         method: "POST",
         body: {
-          name: name.trim(), phone: cleaned,
+          name: name.trim(), phone: lookup,
           ...(birthday ? { birthday } : {}), ...(anniversary ? { anniversary } : {}), ...(email.trim() ? { email: email.trim() } : {}),
           ...(Object.values(chosen).some(Boolean) ? { consent: chosen } : {}),
         },
@@ -59,7 +71,7 @@ export function CustomerPicker({ current, canCreate, onSelect, onClose }: { curr
   }
 
   return (
-    <Dialog open onClose={onClose} title="Customer" description="Find by phone number" size="sm">
+    <Dialog open onClose={onClose} title="Customer" description="Type the phone number: a full mobile number is looked up by itself" size="sm">
       <form
         className="space-y-3"
         onSubmit={(e) => {

@@ -79,7 +79,7 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
               aria-checked={state.orderType === t.value}
               disabled={locked}
               onClick={() => dispatch({ type: "setOrderType", orderType: t.value })}
-              className={`h-9 rounded text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed ${state.orderType === t.value ? "bg-paper text-ink-900 shadow-xs" : "text-ink-500 hover:text-ink-800"}`}
+              className={`h-11 rounded text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed ${state.orderType === t.value ? "bg-paper text-ink-900 shadow-xs" : "text-ink-500 hover:text-ink-800"}`}
             >
               {t.label}
             </button>

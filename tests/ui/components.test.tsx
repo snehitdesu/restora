@@ -118,7 +118,7 @@ describe("POS", () => {
 
     // The empty cart lists exactly the keys the screen implements.
     const keys = within(screen.getByTestId("cart-empty")).getByRole("list", { name: "Keyboard shortcuts" });
-    expect(within(keys).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Search menuF1", "Send to kitchenF2", "Send & payF4"]);
+    expect(within(keys).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Search menuF1 or /", "Send to kitchenF2 or Ctrl+Enter", "Send & payF4"]);
     // The key badges inside the buttons are not part of their accessible names.
     expect(screen.getByRole("button", { name: "Send to kitchen" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send & pay" })).toBeInTheDocument();
@@ -228,6 +228,32 @@ describe("POS", () => {
       name: "Asha Rao", phone: "9812345678", birthday: "1995-03-14", anniversary: "2020-12-01", consent: { WHATSAPP: true, SMS: false, EMAIL: false },
     });
     expect(await screen.findByRole("button", { name: "Asha Rao" })).toBeInTheDocument();
+  });
+
+  it("a full mobile number looks the guest up by itself, also typed with +91 (UX fix list 2026-11-25)", async () => {
+    const user = userEvent.setup();
+    handler = posBackend({ "GET /api/customers": () => ok([{ id: "c-asha", name: "Asha Rao", phone: "9812345678", email: null }]) });
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: "Customer" }));
+    const dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "+91 98123 4567");
+    expect(calls.some((c) => c.url.startsWith("/api/customers"))).toBe(false); // not complete yet
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "8");
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/customers"))).toHaveLength(1));
+    expect(calls.find((c) => c.url.startsWith("/api/customers"))!.url).toContain("phone=9812345678");
+    expect(await within(dlg).findByText("Asha Rao")).toBeInTheDocument();
+  });
+
+  it("for takeaway, Send & pay is the one primary action; dine-in keeps Send to kitchen primary", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+    const send = screen.getByRole("button", { name: /Send to kitchen/ });
+    expect(send.className).not.toContain("bg-action-brand");
+    expect(screen.getByRole("button", { name: /Send & pay/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Dine-in" }));
+    expect(screen.getByRole("button", { name: /Send to kitchen/ }).className).toContain("bg-action-brand");
   });
 
   it("shows an error state (with retry) when the menu cannot load", async () => {
