@@ -23,10 +23,11 @@ afterAll(async () => { await prisma.$disconnect(); });
 describe("SBI UPI stub through the real entry points", () => {
   it("PAYMENT_PROVIDER=sbi_upi: guests are never offered online payment, cached or fresh", async () => {
     vi.stubEnv("PAYMENT_PROVIDER", "sbi_upi");
-    expect(await guestPaymentOptions({ fresh: true })).toEqual({ online: false, testMode: false, mode: null });
-    expect(await guestPaymentOptions()).toEqual({ online: false, testMode: false, mode: null });
+    const org = `org-sbi-${RUN}`;
+    expect(await guestPaymentOptions(org, { fresh: true })).toEqual({ online: false, testMode: false, mode: null });
+    expect(await guestPaymentOptions(org)).toEqual({ online: false, testMode: false, mode: null });
     vi.stubEnv("SBI_UPI_ENVIRONMENT", "production");
-    expect((await guestPaymentOptions({ fresh: true })).online).toBe(false);
+    expect((await guestPaymentOptions(org, { fresh: true })).online).toBe(false);
   });
 
   it("a callback to /api/webhooks/payment/sbi_upi is refused and leaves the payment PENDING", async () => {
