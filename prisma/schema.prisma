@@ -1339,7 +1339,11 @@ model Payment {
   status            String    @default("PENDING") // PENDING | SUCCESS | FAILED | REFUNDED | PARTIAL
   amount            Decimal
   providerRef       String?
-  provider          String? // sbi_upi | upi_emulator (tests) | mock (dev/tests) | razorpay (legacy: verification / refunds only)
+  provider          String? // razorpay | sbi_upi | upi_emulator (tests) | mock (dev/tests)
+  /// The restaurant's payment connection (IntegrationConnection) that created this payment. Confirming,
+  /// refunding and reconciling use the same connection and its keys. NULL: a counter payment, or an online
+  /// payment made before connections were recorded (the app-wide adapter resolves it).
+  connectionId      String?
   verifiedAt        DateTime?
   /// Public checkout data the guest's screen shows (e.g. the bank's UPI QR string and expiry), stored so a
   /// refresh shows the same QR instead of asking the bank for a second one. Never a credential.

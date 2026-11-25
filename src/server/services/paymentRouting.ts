@@ -1,25 +1,31 @@
 /**
- * Per-restaurant checkout routing (docs/per-restaurant-payments.md, items 1, 3 and 6).
+ * Per-restaurant payment routing (docs/per-restaurant-payments.md).
  *
  *  - A guest's payment is taken by the ORDER'S restaurant's own payment connection (IntegrationConnection, kind
- *    PAYMENT, status CONNECTED). One restaurant's money never goes through another restaurant's connection.
+ *    PAYMENT, status CONNECTED), built with THAT restaurant's own credentials. One restaurant's money never goes
+ *    through another restaurant's connection or keys.
  *  - In production there is no fallback: a restaurant without a usable connection shows online payment as
  *    unavailable. The app-wide PAYMENT_PROVIDER is used only on NON-production deployments with no connection.
- *  - Razorpay is legacy-only and is never offered for a new checkout.
+ *  - A payment records the connection that created it (Payment.connectionId); confirming, refunding and
+ *    reconciling it uses that same connection (gatewayForPayment).
  *  - Health is cached per restaurant and connection, so one restaurant's failure does not change another's.
- *
- * Not yet done (see the spec): the adapter still reads its credentials from the environment. Per-restaurant
- * credentials (credentialsEnc) are passed to the adapter once a real checkout provider is implemented.
  */
 import type { PrismaClient } from "@prisma/client";
 import { prisma as defaultDb } from "@/server/db/client";
-import { CHECKOUT_PROVIDERS, LEGACY_PROVIDERS, getCheckoutProvider, getPaymentProvider, type IntegrationMode, type PaymentProvider } from "@/integrations/payment";
+import { decryptSecret } from "@/server/integrations/secrets";
+import { ProviderUnavailableError } from "@/integrations/policy";
+import type { Client } from "@/server/services/_workflow";
+import {
+  CHECKOUT_PROVIDERS, GATEWAY_PROVIDERS, LEGACY_PROVIDERS, RazorpayPaymentProvider, getCheckoutProvider, getPaymentProvider,
+  type IntegrationMode, type PaymentProvider,
+} from "@/integrations/payment";
 
 export type CheckoutGateway = { gateway: PaymentProvider; connectionId: string | null };
+type ConnectionForGateway = { id: string; provider: string; credentialsEnc: string | null };
 
 const isProduction = () => process.env.NODE_ENV === "production";
 
-/** A provider a restaurant may connect for NEW guest checkouts (Razorpay is legacy-only). */
+/** A provider a restaurant may connect for NEW guest checkouts. */
 export function connectableCheckoutProvider(name: string): boolean {
   return CHECKOUT_PROVIDERS.has(name) && !LEGACY_PROVIDERS.has(name);
 }
@@ -35,6 +41,26 @@ export async function checkoutConnectionFor(db: PrismaClient, organizationId: st
   return rows.find((r) => connectableCheckoutProvider(r.provider.toLowerCase())) ?? null;
 }
 
+function connectionCredentials(c: { credentialsEnc: string | null }): Record<string, string> {
+  if (!c.credentialsEnc) return {};
+  const v = JSON.parse(decryptSecret(c.credentialsEnc)) as unknown;
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {};
+}
+
+/**
+ * The adapter for ONE restaurant's connection, with that restaurant's credentials only. Throws when the
+ * connection cannot be used (unreadable credentials, a test adapter in production): callers treat that as
+ * "unavailable", never as a reason to use another account.
+ */
+export function paymentProviderForConnection(conn: ConnectionForGateway): PaymentProvider {
+  const name = conn.provider.toLowerCase();
+  if (name === "razorpay") {
+    const creds = connectionCredentials(conn);
+    return new RazorpayPaymentProvider({ keyId: creds.keyId, keySecret: creds.keySecret, useEnvironment: false });
+  }
+  return getPaymentProvider(name);
+}
+
 /**
  * The gateway that takes THIS restaurant's guest payments, or null when online payment is not available.
  * Never falls back to another restaurant's connection, and never to the app-wide provider in production.
@@ -43,9 +69,9 @@ export async function resolveCheckoutGateway(organizationId: string, db: PrismaC
   const conn = await checkoutConnectionFor(db, organizationId);
   if (conn) {
     try {
-      return { gateway: getPaymentProvider(conn.provider.toLowerCase()), connectionId: conn.id };
+      return { gateway: paymentProviderForConnection(conn), connectionId: conn.id };
     } catch {
-      return null; // refused here (for example a test adapter in production): unavailable, not a fallback
+      return null; // unusable connection: unavailable, not a fallback
     }
   }
   if (isProduction()) return null;
@@ -54,6 +80,24 @@ export async function resolveCheckoutGateway(organizationId: string, db: PrismaC
   } catch {
     return null;
   }
+}
+
+/**
+ * The gateway for an EXISTING payment: the connection that created it (any status, so a disconnected restaurant
+ * can still confirm and refund what it already took), or, for a payment made before connections were recorded,
+ * the app-wide adapter for its provider. Null for a counter payment.
+ */
+export async function gatewayForPayment(
+  payment: { provider: string | null; connectionId?: string | null; organizationId: string },
+  db: Client = defaultDb,
+): Promise<PaymentProvider | null> {
+  if (!payment.provider || !GATEWAY_PROVIDERS.has(payment.provider)) return null;
+  if (payment.connectionId) {
+    const conn = await db.integrationConnection.findFirst({ where: { id: payment.connectionId, organizationId: payment.organizationId, kind: "PAYMENT" } });
+    if (!conn) throw new ProviderUnavailableError("The payment connection that took this payment no longer exists");
+    return paymentProviderForConnection(conn);
+  }
+  return getPaymentProvider(payment.provider);
 }
 
 /** Health-cache key: one entry per restaurant, connection and gateway mode. */

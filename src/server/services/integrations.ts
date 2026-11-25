@@ -22,7 +22,7 @@ import { assertCan } from "@/server/auth/rbac";
 import { currentEdition, isFeatureEnabled } from "@/server/config/edition";
 import { writeAudit } from "@/server/audit/log";
 import { decryptSecret, encryptSecret } from "@/server/integrations/secrets";
-import { getCheckoutProvider, getPaymentProvider, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
+import { CHECKOUT_PROVIDERS, getCheckoutProvider, getPaymentProvider, razorpayCredentialsSchema, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
 import { getAggregatorProvider } from "@/integrations/aggregator";
 import { getPOSProvider } from "@/integrations/pos";
 import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, smtpCredentialsSchema, SmtpEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
@@ -96,6 +96,16 @@ function validateFor(d: z.output<typeof upsertSchema>) {
     validateSheetsConnection(d.provider, d.config, d.credentials);
   }
   if (MOCK_PROVIDERS.has(d.provider) && d.mode === "LIVE") throw new ValidationError("A mock provider cannot be LIVE");
+  if (d.kind === "PAYMENT" && !CHECKOUT_PROVIDERS.has(d.provider)) throw new ValidationError(`Unsupported payment provider "${d.provider}" (${[...CHECKOUT_PROVIDERS].join(", ")})`);
+  if (d.kind === "PAYMENT" && d.provider === "razorpay") {
+    // Each restaurant uses ITS OWN Razorpay account: its keys and its webhook secret (never the app-wide ones).
+    if (d.webhookSecret === null) throw new ValidationError("A Razorpay connection needs its own webhook secret", { fieldErrors: { webhookSecret: ["Required"] } });
+    if (d.credentials) {
+      const r = razorpayCredentialsSchema.safeParse(d.credentials);
+      if (!r.success) throw new ValidationError("Invalid Razorpay keys", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
+      assertRazorpayKeyMatchesMode(r.data.keyId, d.mode);
+    }
+  }
   if (d.credentials && d.kind === "MESSAGING" && d.provider === "twilio") {
     const r = twilioCredentialsSchema.safeParse(d.credentials);
     if (!r.success) throw new ValidationError("Invalid Twilio credentials", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
@@ -152,6 +162,11 @@ export async function upsertIntegration(ctx: AccessContext, input: z.input<typeo
   }
 }
 
+/** LIVE takes real money: only rzp_live_ keys. SANDBOX: only rzp_test_ keys. */
+function assertRazorpayKeyMatchesMode(keyId: string, mode: "SANDBOX" | "LIVE") {
+  if (keyId.startsWith("rzp_live_") !== (mode === "LIVE")) throw new ValidationError(mode === "LIVE" ? "LIVE needs rzp_live_ keys" : "SANDBOX needs rzp_test_ keys", { fieldErrors: { keyId: ["Key does not match the mode"] } });
+}
+
 async function save(ctx: AccessContext, d: z.output<typeof upsertSchema>, outletId: string | null, db: PrismaClient) {
   return db.$transaction(async (tx) => {
     // One provider account belongs to exactly one tenant. The message never reveals which.
@@ -162,6 +177,15 @@ async function save(ctx: AccessContext, d: z.output<typeof upsertSchema>, outlet
     const creds = d.credentials === undefined ? {} : { credentialsEnc: d.credentials === null ? null : encryptSecret(JSON.stringify(d.credentials)) };
     const config = d.config === undefined ? {} : { config: d.config === null ? null : JSON.stringify(d.kind === "MESSAGING" ? messagingConfigSchema.parse(d.config) : d.config) };
     const data = { outletId, externalRef: d.externalRef ?? null, status: d.status, mode: d.mode, ...secret, ...creds, ...config };
+    if (d.kind === "PAYMENT" && d.provider === "razorpay" && d.status === "CONNECTED") {
+      // A connected Razorpay account must carry its own keys and webhook secret (kept or newly entered).
+      const credsEnc = "credentialsEnc" in creds ? creds.credentialsEnc : existing?.credentialsEnc ?? null;
+      const secretEnc = "webhookSecretEnc" in secret ? secret.webhookSecretEnc : existing?.webhookSecretEnc ?? null;
+      if (!credsEnc) throw new ValidationError("Enter this restaurant's Razorpay key id and key secret", { fieldErrors: { keyId: ["Required"] } });
+      if (!secretEnc) throw new ValidationError("Enter this restaurant's Razorpay webhook secret", { fieldErrors: { webhookSecret: ["Required"] } });
+      // Kept keys must still match a changed mode.
+      if (!("credentialsEnc" in creds)) assertRazorpayKeyMatchesMode(razorpayCredentialsSchema.parse(connectionCredentials({ credentialsEnc: credsEnc })).keyId, d.mode);
+    }
     const row = existing
       ? await tx.integrationConnection.update({ where: { id: existing.id }, data })
       : await tx.integrationConnection.create({ data: { organizationId: ctx.organizationId, kind: d.kind, provider: d.provider, ...data } });

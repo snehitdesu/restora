@@ -41,7 +41,8 @@ import { prisma } from "@/server/db/client";
 import { runInTx } from "@/server/services/_workflow";
 import { systemContext } from "@/server/auth/context";
 import { verifyPayment } from "@/server/services/payment";
-import { GATEWAY_PROVIDERS, getPaymentProvider, type PaymentProvider } from "@/integrations/payment";
+import { GATEWAY_PROVIDERS, type PaymentProvider } from "@/integrations/payment";
+import { gatewayForPayment } from "@/server/services/paymentRouting";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
@@ -91,7 +92,7 @@ function dueInLane(db: PrismaClient, now: Date, lane: { from: Date; to: Date; ev
     },
     orderBy: [{ recheckedAt: { sort: "asc", nulls: "first" } }, { createdAt: "desc" }],
     take,
-    select: { id: true, organizationId: true, outletId: true, provider: true, providerRef: true, recheckedAt: true },
+    select: { id: true, organizationId: true, outletId: true, provider: true, connectionId: true, providerRef: true, recheckedAt: true },
   });
 }
 
@@ -101,7 +102,6 @@ export async function recheckPendingPayments(db: PrismaClient = prisma, now = ne
   const maxAgeMs = opts.maxAgeMs ?? recheckMaxAgeMs();
   const maxCalls = opts.maxCalls ?? DEFAULT_MAX_CALLS;
   const clock = opts.clock ?? Date.now;
-  const providerFor = opts.providerFor ?? getPaymentProvider;
   const t = now.getTime();
   const youngest = new Date(t - minAgeMs);
   const oldest = new Date(t - maxAgeMs);
@@ -121,7 +121,8 @@ export async function recheckPendingPayments(db: PrismaClient = prisma, now = ne
     const claim = () => runInTx(db, (tx) => tx.payment.updateMany({ where: { id: p.id, status: "PENDING", recheckedAt: p.recheckedAt }, data: { recheckedAt: new Date(clock()) } }));
     let gateway: PaymentProvider | null = null;
     try {
-      gateway = providerFor(p.provider!);
+      // A test may inject the adapter; otherwise the connection (and keys) of the restaurant that created the payment.
+      gateway = opts.providerFor ? opts.providerFor(p.provider!) : await gatewayForPayment(p, db);
     } catch {
       gateway = null; // e.g. the MOCK adapter on a production deployment
     }

@@ -751,11 +751,11 @@ export async function startGuestPayment(orderId: string, key: string | null | un
   const ctx = systemContext(order.organizationId, [order.outletId]);
   // A refresh resumes the guest's own open payment. Whole-bill payments share one open payment for the same amount; a part
   // belongs to the phone that asked for it (its Idempotency-Key), so two guests never end up on the same checkout.
-  const resumable = share ? undefined : order.payments.find((p) => p.status === "PENDING" && p.method === "ONLINE" && p.provider === gateway.name && !p.actorId && D(p.amount).eq(outstanding));
+  const resumable = share ? undefined : order.payments.find((p) => p.status === "PENDING" && p.method === "ONLINE" && p.provider === gateway.name && (p.connectionId ?? null) === resolved.connectionId && !p.actorId && D(p.amount).eq(outstanding));
   // An order the kitchen would no longer receive automatically is not charged again (a new QR / payment);
   // an open checkout can still finish (it is then held for staff, never lost).
   if (!resumable && isAwaitingOnlinePayment(order) && isPastFulfilmentWindow(order)) throw new ValidationError(ORDER_TOO_OLD_TO_PAY);
-  const payment = resumable ?? (await createPayment(ctx, order.id, { method: "ONLINE", amount: num(amount), provider: gateway.name, idempotencyKey: `qrpay:${order.id.slice(-12)}:${idem}` }, db));
+  const payment = resumable ?? (await createPayment(ctx, order.id, { method: "ONLINE", amount: num(amount), provider: gateway.name, idempotencyKey: `qrpay:${order.id.slice(-12)}:${idem}` }, db, { connectionId: resolved.connectionId }));
   // Gateway-side checkout for the SERVER's amount (the Payment row), created outside any DB
   // transaction. A failure leaves the payment PENDING without a reference; the next attempt
   // resumes it. A payment that already has its checkout keeps it (no second gateway order).

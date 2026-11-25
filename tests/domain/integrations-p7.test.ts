@@ -1,8 +1,9 @@
 /**
  * Phase 7 integrations against the real services and database:
- *  - Razorpay LEGACY (SANDBOX contract, fake Razorpay over fetch): Razorpay is
- *    retired for new checkouts (refused, never a fallback), but a Razorpay
- *    payment created before the switch still resolves: tampered checkout
+ *  - Razorpay (SANDBOX contract, fake Razorpay over fetch): a restaurant's own
+ *    Razorpay connection takes new guest payments with ITS keys (re-enabled
+ *    2026-11-26), and a payment created before connections were recorded still
+ *    resolves with the app-wide keys: tampered checkout
  *    refused, capture → PAID once (one invoice, one consumption), webhook
  *    capture / duplicate / bad signature / wrong account / amount mismatch,
  *    gateway refunds deduped with refund webhooks
@@ -51,8 +52,11 @@ const member = (id: string, role: string, outletId: string): AccessContext => ({
 const KEY_ID = "rzp_test_P7KEY0001";
 const KEY_SECRET = "p7-key-secret-0123456789abcdef";
 const RZP_WH = "p7-razorpay-webhook-secret-0001";
+/** The restaurant's OWN Razorpay keys (its PAYMENT connection), distinct from the app-wide KEY_ID / KEY_SECRET. */
+const TENANT_KEY_ID = "rzp_test_P7Tenant";
+const TENANT_KEY_SECRET = "p7-tenant-key-secret";
 type RzpOrder = { id: string; amount: number; amount_paid: number; status: string; payments: Array<{ id: string; amount: number; status: string }> };
-const rzp = { orders: new Map<string, RzpOrder>(), down: false, ordersDown: false, refunds: [] as Array<{ id: string; payment: string; amount: number }>, seq: 0 };
+const rzp = { orders: new Map<string, RzpOrder>(), down: false, ordersDown: false, refunds: [] as Array<{ id: string; payment: string; amount: number }>, seq: 0, auths: [] as Array<string | undefined> };
 const twilio = { sent: [] as URLSearchParams[], fail: false };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
 async function fakeFetch(url: string, init: RequestInit = {}): Promise<Response> {
@@ -68,6 +72,7 @@ async function fakeFetch(url: string, init: RequestInit = {}): Promise<Response>
   }
   if (!url.startsWith("https://api.razorpay.com/v1")) return json({}, 404);
   const path = url.slice("https://api.razorpay.com/v1".length).split("?")[0];
+  rzp.auths.push((init.headers as Record<string, string> | undefined)?.Authorization);
   if (rzp.down) return json({ error: { description: "down" } }, 503);
   if (method === "POST" && path === "/orders") {
     if (rzp.ordersDown) return json({ error: { description: "temporarily unavailable" } }, 503);
@@ -91,13 +96,13 @@ async function fakeFetch(url: string, init: RequestInit = {}): Promise<Response>
   return json({ error: { description: "not found" } }, 404);
 }
 /** The guest pays on Razorpay's page: the order is captured there. */
-function captureAtRazorpay(orderId: string) {
+function captureAtRazorpay(orderId: string, keySecret = KEY_SECRET) {
   const o = rzp.orders.get(orderId)!;
   const p = { id: `pay_${RUN}${++rzp.seq}`, amount: o.amount, status: "captured" };
   o.payments.push(p);
   o.status = "paid";
   o.amount_paid = o.amount;
-  return { razorpay_payment_id: p.id, razorpay_order_id: o.id, razorpay_signature: createHmac("sha256", KEY_SECRET).update(`${o.id}|${p.id}`).digest("hex") };
+  return { razorpay_payment_id: p.id, razorpay_order_id: o.id, razorpay_signature: createHmac("sha256", keySecret).update(`${o.id}|${p.id}`).digest("hex") };
 }
 const rzpWebhook = (event: string, order: RzpOrder, extra: Record<string, unknown> = {}) => {
   const pay = order.payments[0] ?? { id: `pay_${RUN}x`, amount: order.amount, status: "captured" };
@@ -168,23 +173,35 @@ async function legacyRazorpayPayment(orderId: string) {
   return { paymentId: p.id, gatewayOrderId: o.id };
 }
 
-describe("payment gateway — Razorpay LEGACY (payments created before it was retired)", () => {
+describe("payment gateway — Razorpay (a restaurant's own connection; older payments with the app-wide keys)", () => {
   beforeAll(async () => {
     process.env.PAYMENT_PROVIDER = "razorpay";
-    await upsertIntegration(owner, { kind: "PAYMENT", provider: "razorpay", externalRef: `acc_${RUN}`, webhookSecret: RZP_WH, mode: "SANDBOX" });
+    await upsertIntegration(owner, { kind: "PAYMENT", provider: "razorpay", externalRef: `acc_${RUN}`, webhookSecret: RZP_WH, mode: "SANDBOX", credentials: { keyId: TENANT_KEY_ID, keySecret: TENANT_KEY_SECRET } });
   });
   afterAll(() => {
     if (envBefore.PAYMENT_PROVIDER === undefined) delete process.env.PAYMENT_PROVIDER;
     else process.env.PAYMENT_PROVIDER = envBefore.PAYMENT_PROVIDER;
   });
 
-  it("PAYMENT_PROVIDER=razorpay no longer offers online payment: nothing is created, nothing falls back to another gateway", async () => {
-    const orders = rzp.orders.size;
-    const placed = await placeGuestOrder(await guestTableToken("G0"), { items: [{ menuItemId: tea, qty: 1 }] }, key()).catch((e: Error) => e);
-    // Guest QR ordering itself is refused while online payment is unavailable (orders are paid online first).
-    expect(placed).toBeInstanceOf(ValidationError);
-    expect(String((placed as Error).message)).toMatch(/Online payment isn't available/);
-    expect(rzp.orders.size).toBe(orders);
+  it("a restaurant's own Razorpay connection takes the guest's payment with ITS keys and records the connection", async () => {
+    const placed = await placeGuestOrder(await guestTableToken("G0"), { items: [{ menuItemId: tea, qty: 1 }] }, key());
+    rzp.auths.length = 0;
+    const started = await startGuestPayment(placed.orderId, placed.accessKey, key());
+    expect(started.provider).toBe("razorpay");
+    expect(started.checkout).toMatchObject({ provider: "razorpay", keyId: TENANT_KEY_ID });
+    // The gateway order was created with the restaurant's keys, never the app-wide RAZORPAY_* ones.
+    expect(rzp.auths.at(-1)).toBe(`Basic ${Buffer.from(`${TENANT_KEY_ID}:${TENANT_KEY_SECRET}`).toString("base64")}`);
+    const conn = await prisma.integrationConnection.findFirstOrThrow({ where: { organizationId: orgId, kind: "PAYMENT", provider: "razorpay" } });
+    const pay = await prisma.payment.findUniqueOrThrow({ where: { id: started.paymentId } });
+    expect(pay.connectionId).toBe(conn.id);
+    // The capture is verified with the restaurant's key secret: a signature made with the app-wide secret is refused.
+    const gatewayOrder = String(started.checkout!.orderId);
+    const forged = captureAtRazorpay(gatewayOrder, KEY_SECRET);
+    expect(await confirmGuestPayment(placed.orderId, placed.accessKey, { paymentId: started.paymentId, gateway: forged })).toMatchObject({ paymentStatus: "FAILED" });
+    const again = await startGuestPayment(placed.orderId, placed.accessKey, key());
+    const done = await confirmGuestPayment(placed.orderId, placed.accessKey, { paymentId: again.paymentId, gateway: captureAtRazorpay(String(again.checkout!.orderId), TENANT_KEY_SECRET) });
+    expect(done).toMatchObject({ paymentStatus: "SUCCESS", status: "PAID" });
+    for (const a of rzp.auths) expect(a).not.toBe(`Basic ${Buffer.from(`${KEY_ID}:${KEY_SECRET}`).toString("base64")}`);
   });
 
   it("a legacy payment is verified by the server: a tampered checkout is refused; capture settles once", async () => {
@@ -255,16 +272,23 @@ describe("payment gateway — Razorpay LEGACY (payments created before it was re
     expect(await prisma.taxInvoice.count({ where: { orderId: placed.orderId, kind: "CREDIT_NOTE" } })).toBe(2);
   });
 
-  it("a guest cannot start a new Razorpay payment, even for an order that has an older Razorpay payment", async () => {
-    process.env.PAYMENT_PROVIDER = "mock";
+  it("without a usable connection (disconnected), the guest cannot start a Razorpay payment and nothing falls back to the app-wide keys", async () => {
     const placed = await placeGuestOrder(await guestTableToken("G6"), { items: [{ menuItemId: tea, qty: 2 }] }, key());
-    process.env.PAYMENT_PROVIDER = "razorpay";
-    await legacyRazorpayPayment(placed.orderId);
-    const before = await prisma.payment.count({ where: { orderId: placed.orderId } });
-    const orders = rzp.orders.size;
-    await expect(startGuestPayment(placed.orderId, placed.accessKey, key())).rejects.toThrow(/Online payment isn't available/);
-    expect(await prisma.payment.count({ where: { orderId: placed.orderId } })).toBe(before);
-    expect(rzp.orders.size).toBe(orders);
+    await upsertIntegration(owner, { kind: "PAYMENT", provider: "razorpay", externalRef: `acc_${RUN}`, mode: "SANDBOX", status: "DISCONNECTED" });
+    // No CONNECTED connection: production offers nothing; this (non-production) run may use only the app-wide TEST gateway.
+    process.env.PAYMENT_PROVIDER = "mock";
+    try {
+      const before = await prisma.payment.count({ where: { orderId: placed.orderId, provider: "razorpay" } });
+      const orders = rzp.orders.size;
+      const r = await startGuestPayment(placed.orderId, placed.accessKey, key()).catch((e: Error) => e);
+      // Non-production with no CONNECTED connection: only the app-wide test gateway (mock) may be used, never Razorpay.
+      if (!(r instanceof Error)) expect(r.provider).toBe("mock");
+      expect(await prisma.payment.count({ where: { orderId: placed.orderId, provider: "razorpay" } })).toBe(before);
+      expect(rzp.orders.size).toBe(orders);
+    } finally {
+      process.env.PAYMENT_PROVIDER = "razorpay";
+      await upsertIntegration(owner, { kind: "PAYMENT", provider: "razorpay", externalRef: `acc_${RUN}`, mode: "SANDBOX", status: "CONNECTED" });
+    }
   });
 });
 
