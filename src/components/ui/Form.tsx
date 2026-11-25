@@ -197,6 +197,8 @@ export function FormDialog<R>({
     >
       <form
         id={formId}
+        // Ctrl/Cmd+Enter saves from any field, as on the POS (UX fix list 2026-11-25).
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !s.busy) { e.preventDefault(); e.currentTarget.requestSubmit(); } }}
         noValidate={false}
         onSubmit={async (e) => {
           e.preventDefault();

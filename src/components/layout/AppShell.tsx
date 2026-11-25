@@ -70,7 +70,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
             <OutletSwitcher outlets={shell.outlets} outletId={shell.outletId} />
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2.5">
-            <SearchPalette />
+            <SearchPalette pages={nav} />
             <ThemeToggle />
             {unread !== null && (
               <Link href="/notifications" className="relative inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-600 lg:h-9 lg:w-9 transition-colors hover:bg-ink-100 hover:text-ink-900" aria-label={`${unread} unread notifications`}>

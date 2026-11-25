@@ -10,6 +10,16 @@ import { useEffect } from "react";
 export function AutoPrint({ back }: { back?: string | null }) {
   useEffect(() => {
     let done = false;
+    // Take `print=1` out of the address at once, so Refresh or a bookmark shows the bill without printing it again.
+    try {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has("print")) {
+        u.searchParams.delete("print");
+        window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+      }
+    } catch {
+      /* the address stays as it was */
+    }
     const after = () => {
       if (done) return;
       done = true;

@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
+import { useQueryState } from "@/lib/hooks/useQueryState";
 import { useShell } from "@/lib/shellContext";
 import { formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
@@ -65,7 +66,7 @@ const toLines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean
 export function ReceiptTemplatesScreen() {
   const { outletId, outlet } = useShell();
   const toast = useToast();
-  const [format, setFormat] = useState<ReceiptFormat>("80");
+  const [format, setFormat] = useQueryState<ReceiptFormat>("paper", "80", ["80", "58", "A4"]);
   const list = useQuery<TemplateView[]>(outletId ? "/api/print/templates" : null, { outletId: outletId ?? undefined });
   const versions = useQuery<VersionRow[]>(outletId ? "/api/print/templates/versions" : null, { outletId: outletId ?? undefined, format });
   const current = list.data?.find((t) => t.format === format);

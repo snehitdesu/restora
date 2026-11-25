@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api/client";
 import { useAction, useQuery } from "@/lib/hooks/useApi";
+import { useQueryState } from "@/lib/hooks/useQueryState";
 import { humanize } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -33,7 +34,7 @@ const areaOf = (p: string) => AREAS.findIndex((a) => a.prefixes.includes(p.split
 export function RolePermissionsScreen() {
   const view = useQuery<View>("/api/staff/roles/permissions");
   const act = useAction();
-  const [role, setRole] = useState("MANAGER");
+  const [role, setRole] = useQueryState<string>("role", "MANAGER", ["ADMIN", "AREA_MANAGER", "MANAGER", "STORE", "KITCHEN", "CAPTAIN", "CASHIER", "ACCOUNTANT"]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [confirmReset, setConfirmReset] = useState(false);
   /** A role tab chosen while this role has unsaved changes: asked about first. */

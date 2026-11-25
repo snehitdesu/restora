@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describeError } from "@/lib/api/client";
 import { newIdempotencyKey } from "@/lib/idempotency";
 import type { OrderDTO, PaymentDTO } from "@/features/pos/types";
-import { COUNTER_METHODS, amountDue, planPayment, type CounterMethod } from "@/features/pos/paymentMath";
+import { COUNTER_METHODS, METHOD_KEYS, amountDue, planPayment, type CounterMethod } from "@/features/pos/paymentMath";
 import { paidShares, shareLabel, unconfirmedCounterPayments } from "@/features/pos/splitPlan";
 import { formatMoney, humanize, toNumber } from "@/lib/format";
 import { Dialog } from "@/components/ui/Dialog";
@@ -51,6 +51,17 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
   const [next, setNext] = useState<NextShare | null>(null);
   const [nextError, setNextError] = useState<string | null>(null);
   const [method, setMethod] = useState<CounterMethod>("CASH");
+  // C / D / U / W choose the method while the cursor is not in a field (METHOD_KEYS); the latest rules via a ref.
+  const chooseRef = useRef<((m: CounterMethod) => void) | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest("input, textarea, select")) return;
+      const m = (Object.entries(METHOD_KEYS) as Array<[CounterMethod, string]>).find(([, k]) => k === e.key.toUpperCase());
+      if (m && chooseRef.current) { e.preventDefault(); chooseRef.current(m[0]); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const [tendered, setTendered] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [received, setReceived] = useState<Received | null>(null);
@@ -207,6 +218,7 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
 
   const quick = method === "CASH" && target > 0 ? [...new Set([target, Math.ceil(target / 100) * 100, Math.ceil(target / 500) * 500, 2000].filter((v) => v >= target))].slice(0, 4) : [];
   const busy = phase.kind === "submitting" || resolving !== null;
+  chooseRef.current = busy || retrying ? null : (m) => { setMethod(m); if (m !== "CASH") setTendered(String(target)); };
   const hint = planError ?? (method === "CASH" && plan.change > 0 ? `Change to return: ${formatMoney(plan.change)}` : plan.amount < due ? `Partial payment — ${formatMoney(Math.round((due - plan.amount) * 100) / 100)} will remain` : " ");
 
   return (
@@ -327,6 +339,7 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
                 type="button"
                 role="radio"
                 aria-checked={method === m.value}
+                aria-keyshortcuts={METHOD_KEYS[m.value]}
                 disabled={busy || retrying}
                 onClick={() => {
                   setMethod(m.value);
@@ -335,6 +348,7 @@ export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amou
                 className={`h-12 rounded-md border text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 ${method === m.value ? "border-brand-600 bg-brand-50" : "border-ink-300 hover:bg-ink-100"}`}
               >
                 {m.label}
+                {METHOD_KEYS[m.value] && <kbd aria-hidden className="ml-1.5 rounded border border-ink-300 px-1 font-mono text-[11px] text-ink-500">{METHOD_KEYS[m.value]}</kbd>}
               </button>
             ))}
           </div>

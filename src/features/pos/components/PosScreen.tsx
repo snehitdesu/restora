@@ -44,7 +44,9 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [cart, dispatch] = useReducer(cartReducer, emptyCart(POS_DEFAULT_ORDER_TYPE));
   const [running, setRunning] = useState<OrderDTO | null>(null);
   const [configuring, setConfiguring] = useState<MenuItemDTO | null>(null);
-  const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | "split" | "merge" | null>(null);
+  const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | "split" | "merge" | "keys" | null>(null);
+  /** Digits typed outside any field: the quantity of the next dish tapped ("3" then Masala Dosa = 3 dosas). */
+  const [pendingQty, setPendingQty] = useState("");
   const [voidedItem, setVoidedItem] = useState<OrderDTO["items"][number] | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
   const [payMode, setPayMode] = useState<PaymentMode>("amount");
@@ -109,6 +111,13 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
       if (e.key === "/" && !typing) {
         e.preventDefault();
         searchRef.current?.focus();
+      } else if (e.key === "?" && !typing) {
+        e.preventDefault();
+        setDialog("keys");
+      } else if (/^[0-9]$/.test(e.key) && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setPendingQty((p) => (p + e.key).replace(/^0+/, "").slice(-2));
+      } else if (e.key === "Escape" && !typing) {
+        setPendingQty("");
       } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         sendRef.current();
@@ -124,7 +133,9 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   }, []);
 
   function addLine(line: Omit<CartLine, "key">) {
-    dispatch({ type: "add", line });
+    const typed = Number(pendingQty);
+    dispatch({ type: "add", line: typed > 0 && line.qty === 1 ? { ...line, qty: Math.min(99, typed) } : line });
+    setPendingQty("");
     setConfiguring(null);
   }
 
@@ -297,7 +308,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           canUseCustomers={perms.customerView}
           canRemoveVoided={perms.cancel}
           onRemoveVoided={setVoidedItem}
-          shortcuts={[{ key: "F1 or /", label: "Search menu" }, { key: "F2 or Ctrl+Enter", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : [])]}
+          shortcuts={[{ key: "F1 or /", label: "Search menu" }, { key: "F2 or Ctrl+Enter", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : []), { key: "?", label: "All shortcuts" }]}
         />
         <UpsellStrip
           outletId={outletId}
@@ -354,6 +365,30 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
       </div>
 
       {configuring && <ModifierDialog item={configuring} onClose={() => setConfiguring(null)} onAdd={addLine} />}
+      {pendingQty && (
+        <div role="status" className="fixed bottom-4 left-4 z-40 rounded-lg bg-espresso px-3 py-2 text-sm font-semibold text-white shadow-pop">
+          ×{pendingQty}: tap a dish to add {pendingQty} · Esc cancels
+        </div>
+      )}
+      {dialog === "keys" && (
+        <Dialog open onClose={() => setDialog(null)} title="Keyboard shortcuts" size="sm">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            {[
+              ["F1 or /", "Search the menu"],
+              ["3 then a dish", "Add 3 of that dish (any number up to 99)"],
+              ["F2 or Ctrl+Enter", "Send to kitchen"],
+              ...(perms.pay ? [["F4", "Send & pay (Pay on a running order)"]] : []),
+              ["Esc", "Cancel a typed quantity, close a window"],
+              ["?", "This list"],
+            ].map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt><kbd className="rounded border border-ink-300 bg-ink-50 px-1.5 py-0.5 font-mono text-xs">{k}</kbd></dt>
+                <dd className="text-ink-700">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </Dialog>
+      )}
       {dialog === "table" && <TablePicker tables={tables} selectedId={cart.tableId} onSelect={chooseTable} onClose={() => setDialog(null)} />}
       {dialog === "customer" && (
         <CustomerPicker current={cart.customer} canCreate={perms.customerManage} onSelect={(c) => { dispatch({ type: "setCustomer", customer: c }); setDialog(null); }} onClose={() => setDialog(null)} />

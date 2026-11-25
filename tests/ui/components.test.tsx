@@ -7,7 +7,7 @@
  */
 import "@testing-library/jest-dom/vitest";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, within, waitFor, act } from "@testing-library/react";
+import { render, screen, cleanup, within, waitFor, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PosScreen } from "@/features/pos/components/PosScreen";
 import { ModifierDialog } from "@/features/pos/components/ModifierDialog";
@@ -118,7 +118,7 @@ describe("POS", () => {
 
     // The empty cart lists exactly the keys the screen implements.
     const keys = within(screen.getByTestId("cart-empty")).getByRole("list", { name: "Keyboard shortcuts" });
-    expect(within(keys).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Search menuF1 or /", "Send to kitchenF2 or Ctrl+Enter", "Send & payF4"]);
+    expect(within(keys).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Search menuF1 or /", "Send to kitchenF2 or Ctrl+Enter", "Send & payF4", "All shortcuts?"]);
     // The key badges inside the buttons are not part of their accessible names.
     expect(screen.getByRole("button", { name: "Send to kitchen" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send & pay" })).toBeInTheDocument();
@@ -254,6 +254,27 @@ describe("POS", () => {
     expect(screen.getByRole("button", { name: /Send & pay/ })).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "Dine-in" }));
     expect(screen.getByRole("button", { name: /Send to kitchen/ }).className).toContain("bg-action-brand");
+  });
+
+  it("typing a number before tapping a dish adds that many; Esc cancels; ? lists every shortcut (UX fix list 2026-11-25)", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    renderPos();
+    const dosa = await screen.findByRole("button", { name: /Masala Dosa/ });
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "1" });
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(screen.getByText("×12: tap a dish to add 12 · Esc cancels")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByText(/tap a dish to add/)).toBeNull();
+    fireEvent.keyDown(document.body, { key: "3" });
+    await user.click(dosa);
+    await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/orders")).toBe(true));
+    expect(calls.find((c) => c.method === "POST" && c.url === "/api/orders")!.body).toMatchObject({ items: [{ menuItemId: "i-dosa", qty: 3 }] });
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "?" });
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toHaveTextContent("Add 3 of that dish");
   });
 
   it("shows an error state (with retry) when the menu cannot load", async () => {

@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
 import { BACKGROUND_HEADER } from "@/constants/auth";
 import { useAction, useQuery } from "@/lib/hooks/useApi";
+import { useQueryState } from "@/lib/hooks/useQueryState";
 import { useShell } from "@/lib/shellContext";
 import { formatDateTime, formatMoney, humanize } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
@@ -147,7 +148,7 @@ function CampaignDialog({ campaign, template, onClose, onDone }: { campaign?: Ca
 export function CampaignsScreen() {
   const router = useRouter();
   const { can } = useShell();
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useQueryState<string>("status", "", ["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING", "SENT", "CANCELLED"]);
   const list = useQuery<CampaignRow[]>("/api/growth/campaigns", { status: status || undefined });
   const [creating, setCreating] = useState(false);
   const [template, setTemplate] = useState<(typeof CAMPAIGN_TEMPLATES)[number] | undefined>(undefined);

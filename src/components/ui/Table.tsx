@@ -63,7 +63,15 @@ export function DataTable<T>({
             <tr
               key={rowKey(r)}
               onClick={onRowClick ? () => onRowClick(r) : undefined}
-              onKeyDown={onRowClick ? (e) => e.key === "Enter" && e.target === e.currentTarget && onRowClick(r) : undefined}
+              onKeyDown={onRowClick ? (e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === "Enter") onRowClick(r);
+                // Arrow keys move between rows (UX fix list 2026-11-25).
+                else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  const next = (e.key === "ArrowDown" ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling) as HTMLElement | null;
+                  if (next) { e.preventDefault(); next.focus(); }
+                }
+              } : undefined}
               tabIndex={onRowClick ? 0 : undefined}
               // Zebra rows keep long ledgers readable across a wide screen.
               className={`border-b border-ink-200/60 last:border-0 even:bg-ink-50/70 ${onRowClick ? "cursor-pointer transition-colors hover:bg-vanilla-50 focus-visible:bg-brand-50 focus-visible:outline-none" : ""}`}

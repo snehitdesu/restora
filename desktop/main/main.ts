@@ -398,6 +398,12 @@ function createMainWindow() {
     dialog.showErrorBox("RESTORA's screen keeps stopping", "The screen stopped several times in a few minutes. Close RESTORA and open it again; if it happens again, restart the computer. Orders and payments already saved are kept by RESTORA's local server, not by the screen.");
   });
   win.on("closed", () => (mainWindow = null));
+  // Mouse back / forward buttons (Windows "app-command") move through RESTORA's pages like a browser (UX fix list 2026-11-25).
+  win.on("app-command", (_e, cmd) => {
+    const nav = win.webContents.navigationHistory;
+    if (cmd === "browser-backward" && nav.canGoBack()) nav.goBack();
+    else if (cmd === "browser-forward" && nav.canGoForward()) nav.goForward();
+  });
   if (cloud()) {
     watchCloudConnection(win);
     void win.loadURL(cloudStartUrl(origin)).catch(() => undefined); // a failure is handled by did-fail-load
