@@ -116,7 +116,7 @@ describe("menu items", () => {
     state.routes = { "GET /api/menu": () => (broken ? fail(500, "Internal", "boom") : []), "GET /api/menu/categories": () => [] };
     renderAs(<MenuItemsScreen />, ["menu.view"]);
     expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(await screen.findByText("Something went wrong on the server. Please try again.")).toBeInTheDocument();
+    expect(await screen.findByText(/RESTORA couldn.t finish that\. Try again in a moment/)).toBeInTheDocument();
     expect(screen.queryByText("boom")).not.toBeInTheDocument(); // internal messages never shown
     broken = false;
     await userEvent.click(screen.getByRole("button", { name: /Retry/ }));

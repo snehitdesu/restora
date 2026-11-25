@@ -155,7 +155,7 @@ describe("POS", () => {
     await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
     await user.click(screen.getByRole("radio", { name: "Takeaway" }));
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Network error/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Can.t reach RESTORA/);
     expect(screen.getByRole("list", { name: "New items" })).toBeInTheDocument(); // not cleared
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "New items" })).toBeNull());

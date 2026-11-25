@@ -322,7 +322,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
         <div className="grid grid-cols-3 gap-2 border-t border-ink-200 bg-ink-50 p-2" role="toolbar" aria-label="Order actions">
           <Button size="lg" onClick={() => setDialog("orders")} aria-label={openOrdersLabel}>
             Open orders
-            {incoming > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-warn-500 px-2 text-xs font-bold text-white tabular-nums">{incoming}</span>}
+            {incoming > 0 && <span aria-hidden className="ml-1.5 inline-block min-w-[1.5rem] rounded-full bg-warn-500 px-2 text-center text-xs font-bold text-white tabular-nums">{incoming}</span>}
             {held > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-ink-200 px-2 text-xs font-semibold text-ink-700 tabular-nums">{held} held</span>}
           </Button>
           <Button size="lg" onClick={() => (running ? (setRunning(null), dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE })) : dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE }))} disabled={!hasLines && !running}>

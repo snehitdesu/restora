@@ -1,9 +1,10 @@
 "use client";
 
+import { emptyHintFor } from "@/components/ui/emptyHints";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { EmptyState, ErrorState, Spinner } from "@/components/ui/States";
+import { EmptyState, ErrorState, Spinner, Skeleton } from "@/components/ui/States";
 import { ScrollRegion } from "@/components/ui/ScrollRegion";
 
 export type Column<T> = {
@@ -75,7 +76,15 @@ export function DataTable<T>({
         </tbody>
         {footer && <tfoot className="border-t border-ink-300 bg-ink-50 font-semibold">{footer}</tfoot>}
       </table>
-      {rows.length === 0 && (loading ? <div className="flex justify-center p-6"><Spinner /></div> : <EmptyState title={empty} hint={typeof emptyHint === "string" ? emptyHint : undefined} action={typeof emptyHint === "string" ? undefined : emptyHint} />)}
+      {rows.length === 0 && (loading ? (
+        // Placeholder rows of the real row height: the table does not jump when its rows arrive.
+        <div role="status" className="grid gap-px p-2">
+          <span className="sr-only">Loading</span>
+          {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-10 w-full rounded-none" />)}
+        </div>
+      ) : (
+        <EmptyState title={empty} hint={typeof emptyHint === "string" ? emptyHint : emptyHint === undefined ? emptyHintFor(label) : undefined} action={typeof emptyHint === "string" || emptyHint === undefined ? undefined : emptyHint} />
+      ))}
       {loading && rows.length > 0 && <div className="pointer-events-none absolute right-2 top-2"><Spinner label="Refreshing" /></div>}
     </ScrollRegion>
   );

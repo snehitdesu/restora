@@ -58,7 +58,7 @@ export const WINDOWS_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000] as cons
  * It stays in the print queue as FAILED, to print again by hand if still needed.
  */
 export const WINDOWS_AUTO_PRINT_WINDOW_MS = 5 * 60_000;
-export const WINDOWS_NOT_TAKEN = "Not printed automatically: RESTORA Desktop did not take it within 5 minutes (closed?). Print again if it is still needed";
+export const WINDOWS_NOT_TAKEN = "Not printed: the counter PC did not pick it up within 5 minutes. Check RESTORA is open on that PC, then print again if it is still needed";
 export const WINDOWS_OUTCOME_UNKNOWN = "RESTORA stopped while sending this to Windows: it may or may not have printed. Check the paper before printing again";
 
 /** A Windows printer name as Windows lists it (no control characters). */

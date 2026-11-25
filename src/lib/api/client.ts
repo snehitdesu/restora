@@ -8,6 +8,7 @@
  * - Optional Idempotency-Key header for replay-safe mutations.
  * No business logic lives here.
  */
+import { PERMISSION_LABELS } from "@/server/auth/permissionInfo";
 export type ApiErrorKind = "network" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "validation" | "rate_limited" | "server" | "unknown";
 
 export class ApiError extends Error {
@@ -208,14 +209,33 @@ function specificValidationMessage(e: ApiError): string | null {
   return reasons[0] ?? null;
 }
 
+/** "in 45 seconds" / "in 2 minutes": the wait, as a person would say it. */
+export function waitPhrase(seconds: number | undefined): string {
+  const s = Math.max(1, Math.round(seconds ?? 60));
+  if (s < 90) return `in ${s} second${s === 1 ? "" : "s"}`;
+  const m = Math.round(s / 60);
+  return `in ${m} minute${m === 1 ? "" : "s"}`;
+}
+
+/**
+ * A refusal for a missing permission, in the words of the permission (UX fix list 2026-11-25): what the role cannot do
+ * and who can change it, instead of the permission's code name.
+ */
+export function forbiddenMessage(message: string): string {
+  const m = /^Missing permission "([a-z_.]+)"/.exec(message);
+  const label = m ? (PERMISSION_LABELS as Record<string, string>)[m[1]] : undefined;
+  if (!label) return message || "Your role can't do this here. Ask the Owner if you need it.";
+  return `Your role can't do this: “${label}”. Ask the Owner to allow it in Admin › Roles & permissions.`;
+}
+
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) {
     switch (e.kind) {
-      case "network": return e.message;
-      case "unauthorized": return "Your session has ended. Please sign in again.";
-      case "forbidden": return e.message || "You don't have permission to do that here.";
-      case "rate_limited": return `Too many requests. Try again in ${e.retryAfterSeconds ?? 60}s.`;
-      case "server": return "Something went wrong on the server. Please try again.";
+      case "network": return "Can't reach RESTORA. Check the internet or Wi-Fi, then try again.";
+      case "unauthorized": return "You've been signed out. Sign in again to carry on.";
+      case "forbidden": return forbiddenMessage(e.message);
+      case "rate_limited": return `Too many tries in a short time. Try again ${waitPhrase(e.retryAfterSeconds)}.`;
+      case "server": return "RESTORA couldn't finish that. Try again in a moment; if it keeps happening, tell the Owner what you were doing and when.";
       case "validation": return specificValidationMessage(e) ?? e.message;
       default: return e.message;
     }

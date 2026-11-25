@@ -38,7 +38,7 @@ export function EmailBillButton({ orderId, guestEmail }: { orderId: string; /** 
           <Button type="submit" variant="primary" loading={busy}>Send</Button>
         </form>
       )}
-      {msg && <p role="status" className={`max-w-xs text-right text-xs ${msg.ok ? "text-ok-700" : "text-bad-700"}`}>{msg.text}</p>}
+      <p role="status" className={`min-h-4 max-w-xs text-right text-xs ${msg?.ok ? "text-ok-700" : "text-bad-700"}`}>{msg?.text ?? ""}</p>
     </div>
   );
 }

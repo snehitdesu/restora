@@ -118,7 +118,7 @@ describe("table actions on a running order", () => {
     await userEvent.click(within(dlg).getByRole("button", { name: "Fewer Masala Dosa on the new bill" })); // back to 1 of 2
 
     await userEvent.click(go());
-    await screen.findAllByText(/Something went wrong on the server/);
+    await screen.findAllByText(/RESTORA couldn.t finish that/);
     await userEvent.click(go());
     await waitFor(() => expect(posts()).toHaveLength(2));
     const [first, second] = posts();

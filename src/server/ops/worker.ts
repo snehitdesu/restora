@@ -74,7 +74,7 @@ const HOUSEKEEPING_MS = 60 * 60_000;
 const BATCH = 50;
 
 export const INTERRUPTED_MESSAGE = "Interrupted before the outcome was recorded (server restart?); check the provider before retrying";
-export const INTERRUPTED_PRINT = "Interrupted before printing (server restart?); print again from the print queue if still needed";
+export const INTERRUPTED_PRINT = "Not printed: RESTORA restarted before it could print. Print again from the print queue if it is still needed";
 
 export type TickResult = { retried: number; sent: number; givenUp: number; stuckDeliveries: number; stuckPrints: number; staleExports: number; stuckWebhooks: number; housekeeping?: { sessions: number; passwordTokens: number }; paymentRecheck?: RecheckResult };
 

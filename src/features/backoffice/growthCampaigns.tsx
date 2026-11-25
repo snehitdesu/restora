@@ -56,13 +56,20 @@ export function audienceSummary(a: Audience): string {
 
 const PLACEHOLDER_HELP = "{name} · {restaurant} · {code} (needs a coupon) · {referral} (the guest's own referral code)";
 
-function CampaignDialog({ campaign, onClose, onDone }: { campaign?: CampaignRow; onClose: () => void; onDone: (c: CampaignRow) => void }) {
+/** Ready-made first campaigns (UX fix list 2026-11-25: an empty Campaigns screen offers somewhere to start). */
+export const CAMPAIGN_TEMPLATES: Array<{ name: string; body: string; audience: Audience; hint: string }> = [
+  { name: "Weekend special", body: "Hi {name}! This weekend at {restaurant}: our chef's special. See you soon!", audience: {}, hint: "Everyone who agreed to offers" },
+  { name: "We miss you", body: "Hi {name}, it's been a while! Come back to {restaurant} this week, we'd love to see you.", audience: { lastOrderBeforeDays: 30 }, hint: "Guests not seen for 30 days" },
+  { name: "Thank you, regulars", body: "Hi {name}, thank you for being a regular at {restaurant}! Your next coffee is on us.", audience: { minOrders: 5 }, hint: "Guests with 5 or more visits" },
+];
+
+function CampaignDialog({ campaign, template, onClose, onDone }: { campaign?: CampaignRow; template?: (typeof CAMPAIGN_TEMPLATES)[number]; onClose: () => void; onDone: (c: CampaignRow) => void }) {
   const tiers = useQuery<TierRow[]>("/api/growth/tiers");
   const coupons = useQuery<CouponRow[]>("/api/growth/coupons", { active: "true" });
-  const a = campaign?.audience ?? {};
-  const [name, setName] = useState(campaign?.name ?? "");
+  const a = campaign?.audience ?? template?.audience ?? {};
+  const [name, setName] = useState(campaign?.name ?? template?.name ?? "");
   const [channel, setChannel] = useState<CampaignRow["channel"]>(campaign?.channel ?? "WHATSAPP");
-  const [body, setBody] = useState(campaign?.body ?? "");
+  const [body, setBody] = useState(campaign?.body ?? template?.body ?? "");
   const [couponId, setCouponId] = useState(campaign?.couponId ?? "");
   const [segment, setSegment] = useState(a.segment ?? "");
   const [minOrders, setMinOrders] = useState(a.minOrders != null ? String(a.minOrders) : "");
@@ -80,13 +87,16 @@ function CampaignDialog({ campaign, onClose, onDone }: { campaign?: CampaignRow;
   // Live audience size: asked of the server (the rules run on real consent and order data), debounced.
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [counting, setCounting] = useState(true);
   const key = JSON.stringify([channel, audience]);
   useEffect(() => {
     const ctrl = new AbortController();
+    // The last count stays on screen while the new one is worked out (no flicker to "Counting…").
+    setCounting(true);
     const t = setTimeout(() => {
       api<Preview>("/api/growth/campaigns/preview", { method: "POST", body: { channel, audience }, signal: ctrl.signal })
-        .then((p) => { if (!ctrl.signal.aborted) { setPreview(p); setPreviewError(null); } })
-        .catch((e) => { if (!ctrl.signal.aborted && (e as { name?: string })?.name !== "AbortError") { setPreview(null); setPreviewError("Check the audience rules"); } });
+        .then((p) => { if (!ctrl.signal.aborted) { setPreview(p); setPreviewError(null); setCounting(false); } })
+        .catch((e) => { if (!ctrl.signal.aborted && (e as { name?: string })?.name !== "AbortError") { setPreview(null); setPreviewError("Check the audience rules"); setCounting(false); } });
     }, 350);
     return () => { clearTimeout(t); ctrl.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -119,6 +129,7 @@ function CampaignDialog({ campaign, onClose, onDone }: { campaign?: CampaignRow;
             <>
               <strong className="text-ink-900">{preview.matching}</strong> {preview.matching === 1 ? "guest matches" : "guests match"}
               <span className="text-ink-500"> · {preview.optedInOnChannel} agreed to {channelLabel(channel)} offers{preview.sample.length ? ` · e.g. ${preview.sample.slice(0, 3).join(", ")}` : ""}</span>
+              {counting && <span className="text-ink-500"> · updating…</span>}
             </>
           ) : <span className="text-ink-500">Counting…</span>}
         </p>
@@ -139,6 +150,7 @@ export function CampaignsScreen() {
   const [status, setStatus] = useState("");
   const list = useQuery<CampaignRow[]>("/api/growth/campaigns", { status: status || undefined });
   const [creating, setCreating] = useState(false);
+  const [template, setTemplate] = useState<(typeof CAMPAIGN_TEMPLATES)[number] | undefined>(undefined);
   const [joining, setJoining] = useState(false);
   return (
     <>
@@ -151,7 +163,15 @@ export function CampaignsScreen() {
       {can("growth.manage") && can("customer.view") && <TodayWhatsAppCard />}
       <FilterBar><SelectFilter label="Status" value={status} onChange={setStatus} options={["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING", "SENT", "CANCELLED"].map((s) => ({ value: s, label: statusLabel(s) }))} /></FilterBar>
       <DataTable label="Campaigns" rows={list.data ?? []} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} onRowClick={(r) => router.push(`/customers/campaigns/${r.id}`)}
-        empty={status ? "No campaigns with this status" : "No campaigns yet"} emptyHint={can("growth.manage") ? "Start with a weekend special for guests who agreed to WhatsApp offers." : undefined}
+        empty={status ? "No campaigns with this status" : "No campaigns yet"}
+        emptyHint={!status && can("growth.manage") ? (
+          <div className="flex flex-col items-center gap-2">
+            <p className="text-sm text-ink-500">Start from a ready message:</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {CAMPAIGN_TEMPLATES.map((t) => <Button key={t.name} onClick={() => { setTemplate(t); setCreating(true); }} title={t.hint}>{t.name}</Button>)}
+            </div>
+          </div>
+        ) : status ? "Clear the status filter to see every campaign." : undefined}
         columns={[
           { key: "n", header: "Name", cell: (r) => <span className="font-medium text-ink-900">{r.name}</span> },
           { key: "c", header: "Channel", cell: (r) => channelLabel(r.channel) },
@@ -160,7 +180,7 @@ export function CampaignsScreen() {
           { key: "w", header: "When", cell: (r) => formatDateTime(r.completedAt ?? r.scheduledAt ?? r.createdAt) },
           { key: "r", header: "Guests", numeric: true, cell: (r) => (r.recipientCount || "—") },
         ]} />
-      {creating && <CampaignDialog onClose={() => setCreating(false)} onDone={(c) => router.push(`/customers/campaigns/${c.id}`)} />}
+      {creating && <CampaignDialog template={template} onClose={() => { setCreating(false); setTemplate(undefined); }} onDone={(c) => router.push(`/customers/campaigns/${c.id}`)} />}
       {joining && <WhatsAppJoinDialog onClose={() => setJoining(false)} />}
     </>
   );
