@@ -18,7 +18,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 
 describe("messages", () => {
   it("a missing permission is named in words, with who can change it", () => {
-    expect(forbiddenMessage('Missing permission "menu.view"')).toBe("Your role can't do this: “See the menu”. Ask the Owner to allow it in Admin › Roles & permissions.");
+    expect(forbiddenMessage('Missing permission "menu.view"')).toBe("Your role can't do this: “See the menu”. Ask the Owner to allow it in Settings › Roles & permissions.");
     expect(describeError(new ApiError(403, "ForbiddenError", 'Missing permission "payment.take" for outlet abc'))).toMatch(/^Your role can't do this: “/);
     // Other refusals keep the server's own explanation.
     expect(forbiddenMessage("Only the Owner can do that")).toBe("Only the Owner can do that");

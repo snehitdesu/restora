@@ -225,7 +225,7 @@ export function forbiddenMessage(message: string): string {
   const m = /^Missing permission "([a-z_.]+)"/.exec(message);
   const label = m ? (PERMISSION_LABELS as Record<string, string>)[m[1]] : undefined;
   if (!label) return message || "Your role can't do this here. Ask the Owner if you need it.";
-  return `Your role can't do this: “${label}”. Ask the Owner to allow it in Admin › Roles & permissions.`;
+  return `Your role can't do this: “${label}”. Ask the Owner to allow it in Settings › Roles & permissions.`;
 }
 
 export function describeError(e: unknown): string {

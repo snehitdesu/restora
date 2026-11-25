@@ -99,9 +99,12 @@ export function ForbiddenPage({ title, reason }: { title: string; reason: string
       <div role="alert" className="max-w-md rounded-xl border border-ink-200 bg-paper p-6 text-center shadow-pop">
         <h1 className="text-[1.3rem] font-semibold">{title}</h1>
         <p className="mt-2 text-sm text-ink-500">{reason}</p>
-        <a href="/dashboard" className="mt-4 inline-block text-sm font-medium text-brand-600 underline">
-          Back to dashboard
-        </a>
+        {/* Not a dead end (UX fix list 2026-11-25): who can change it, and a way on. */}
+        <p className="mt-2 text-sm text-ink-600">If you need this, ask the Owner: they can allow it for your role in Settings › Roles &amp; permissions.</p>
+        <div className="mt-4 flex flex-wrap justify-center gap-3">
+          <a href="/dashboard" className="inline-flex min-h-11 items-center text-sm font-medium text-brand-600 underline">Back to dashboard</a>
+          <a href="/pos" className="inline-flex min-h-11 items-center text-sm font-medium text-brand-600 underline">Go to the POS</a>
+        </div>
       </div>
     </main>
   );

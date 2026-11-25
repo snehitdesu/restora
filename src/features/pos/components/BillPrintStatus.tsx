@@ -150,6 +150,7 @@ export function BillPrintStatus({ orderId, outletId }: { orderId: string; outlet
           <div className="flex flex-wrap justify-center gap-2">
             <Button size="sm" onClick={() => retry(state.jobId, state.printer)} loading={retrying}>Retry on {state.printer}</Button>
             <a href={billHref(orderId, true)} className="inline-flex h-9 items-center rounded-md border border-ink-300 bg-paper px-3 text-sm font-semibold text-ink-900 hover:bg-ink-50">Print from this screen</a>
+            <a href="/settings/printers" className="inline-flex h-9 items-center px-2 text-sm font-semibold text-bad-700 underline">Check the printer settings</a>
           </div>
           {retryError && <p>{retryError}</p>}
         </div>

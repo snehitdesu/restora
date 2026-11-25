@@ -58,7 +58,7 @@ describe("purchasing rules screen", () => {
     await userEvent.type(await screen.findByLabelText(/Approve small orders automatically/), "100");
     await userEvent.click(screen.getByRole("button", { name: "Save rules" }));
     // The refusal names the permission in words and who can change it (UX fix list 2026-11-25).
-    expect(await screen.findByText(/Your role can.t do this: .Run the organization.*Ask the Owner to allow it in Admin › Roles & permissions/)).toBeInTheDocument();
+    expect(await screen.findByText(/Your role can.t do this: .Run the organization.*Ask the Owner to allow it in Settings › Roles & permissions/)).toBeInTheDocument();
   });
 });
 
