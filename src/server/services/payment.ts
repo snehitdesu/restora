@@ -35,6 +35,7 @@ import { isFeatureEnabled } from "@/server/config/edition";
 import { D, money, moneyAmount, num, type Decimalish } from "@/domain/money";
 import { IntegrationError } from "@/integrations/http";
 import { ProviderUnavailableError } from "@/integrations/policy";
+import { gatewayForPayment } from "@/server/services/paymentRouting";
 import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, splitShare } from "@/domain/billSplit";
 import { assignOrderTokenTx, releaseIfCompleteTx, releaseOrderTokenTx } from "@/server/services/orderToken";
 
@@ -116,7 +117,11 @@ export async function getNextShare(ctx: AccessContext, orderId: string, input: {
  * is a 409. Concurrent retries race on the (organizationId, idempotencyKey)
  * unique index and the loser resolves to the winner's payment.
  */
-export async function createPayment(ctx: AccessContext, orderId: string, input: CreatePaymentInput, db: Client = prisma): Promise<CreatePaymentResult> {
+/**
+ * `internal.connectionId`: the restaurant payment connection that will take this payment (guest checkout only; set by
+ * the server, never accepted from a request body).
+ */
+export async function createPayment(ctx: AccessContext, orderId: string, input: CreatePaymentInput, db: Client = prisma, internal: { connectionId?: string | null } = {}): Promise<CreatePaymentResult> {
   const data = createPaymentSchema.parse(input);
   // RESTORA Desktop takes counter payments only (cash, card terminal, till UPI); gateway adapters are deferred there.
   if (gatewayFor(data.provider) && !isFeatureEnabled("onlinePayments")) throw new ValidationError("Online payment gateways are not available in RESTORA Desktop: take the payment at the counter");
@@ -127,7 +132,7 @@ export async function createPayment(ctx: AccessContext, orderId: string, input: 
     if (D(data.tendered).lt(D(data.amount))) throw new ValidationError("Cash handed over is less than the amount paid");
   }
   const key = data.idempotencyKey;
-  if (!key) return createPaymentTx(ctx, orderId, data, null, db);
+  if (!key) return createPaymentTx(ctx, orderId, data, null, db, internal);
   const hash = paymentRequestHash(orderId, data);
   const replay = async () => {
     const prior = await db.payment.findUnique({ where: { organizationId_idempotencyKey: { organizationId: ctx.organizationId, idempotencyKey: key } } });
@@ -139,7 +144,7 @@ export async function createPayment(ctx: AccessContext, orderId: string, input: 
   const prior = await replay();
   if (prior) return prior;
   try {
-    return await createPaymentTx(ctx, orderId, data, hash, db);
+    return await createPaymentTx(ctx, orderId, data, hash, db, internal);
   } catch (e) {
     if ((e as { code?: string })?.code === "P2002") {
       const winner = await replay();
@@ -172,7 +177,7 @@ async function assertPayableTx(tx: Tx, order: { id: string; status: string; tota
   if (D(amount).gt(outstanding)) throw new ValidationError(`Payment ${amount.toString()} exceeds outstanding ${money(outstanding).toString()}`);
 }
 
-async function createPaymentTx(ctx: AccessContext, orderId: string, data: z.infer<typeof createPaymentSchema>, hash: string | null, db: Client): Promise<CreatePaymentResult> {
+async function createPaymentTx(ctx: AccessContext, orderId: string, data: z.infer<typeof createPaymentSchema>, hash: string | null, db: Client, internal: { connectionId?: string | null } = {}): Promise<CreatePaymentResult> {
   // Same per-outlet queue as verification: a payment created while another
   // payment at the outlet settles would otherwise collide with it on shared
   // Payment / Order index pages (SSI) and be retried.
@@ -204,6 +209,7 @@ async function createPaymentTx(ctx: AccessContext, orderId: string, data: z.infe
         status: "PENDING",
         amount: money(data.amount),
         provider: data.provider,
+        connectionId: internal.connectionId ?? null,
         providerRef: data.providerRef,
         actorId: ctx.userId === "system" ? null : ctx.userId,
         idempotencyKey: data.idempotencyKey,
@@ -272,11 +278,13 @@ type GatewayCheck = { providerRef: string | null; amount: string; result: Verify
  * for payments already decided (verifyPaymentTx returns those as they are).
  */
 async function askGateway(ctx: AccessContext, paymentId: string, opts: { providerRef?: string; payload?: unknown }, db: Client): Promise<GatewayCheck | null> {
-  const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { organizationId: true, outletId: true, orderId: true, status: true, provider: true, providerRef: true, amount: true } });
+  const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { organizationId: true, outletId: true, orderId: true, status: true, provider: true, connectionId: true, providerRef: true, amount: true } });
   if (!payment || payment.organizationId !== ctx.organizationId) throw new NotFoundError("Payment not found");
   assertCan(ctx, "payment.take", payment.outletId);
-  const gateway = gatewayFor(payment.provider);
-  if (!gateway || (payment.status !== "PENDING" && payment.status !== "FAILED")) return null;
+  if (!gatewayFor(payment.provider) || (payment.status !== "PENDING" && payment.status !== "FAILED")) return null;
+  // Asked through the connection (and keys) of the restaurant that created the payment.
+  const gateway = await gatewayForPayment(payment, db);
+  if (!gateway) return null;
   // The reference stored when the checkout was created is authoritative: a
   // client-supplied one may not redirect verification to another gateway order.
   if (payment.providerRef && opts.providerRef && opts.providerRef !== payment.providerRef) throw new ValidationError("Payment reference does not match this payment");
@@ -658,12 +666,13 @@ async function refundAtGateway(ctx: AccessContext, paymentId: string, data: Refu
 
 /** Steps 2 and 3 of refundAtGateway, for a request this caller has just claimed (PENDING, attemptedAt now). */
 async function sendGatewayRefund(ctx: AccessContext, request: GatewayRefundRow, db: PrismaClient) {
-  const payment = await db.payment.findUniqueOrThrow({ where: { id: request.paymentId }, select: { providerRef: true } });
+  const payment = await db.payment.findUniqueOrThrow({ where: { id: request.paymentId }, select: { providerRef: true, provider: true, connectionId: true, organizationId: true } });
   const amount = num(request.amount);
   let refundRef: string;
   let sent = false;
   try {
-    const gateway = getPaymentProvider(request.provider);
+    // Refunded through the same restaurant connection (and keys) that took the payment.
+    const gateway = (await gatewayForPayment({ ...payment, provider: request.provider }, db)) ?? getPaymentProvider(request.provider);
     if (!gateway.refund) throw new ValidationError(`Provider ${request.provider} cannot execute refunds`);
     sent = true;
     refundRef = (await gateway.refund({ providerRef: payment.providerRef!, amount, idempotencyKey: request.gatewayKey })).refundRef;

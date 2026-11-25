@@ -2,18 +2,36 @@
 
 Status: draft for review. No code changed yet. Blocked for live use on SBI UPI (not implemented; waiting for SBI's API specification and UAT access).
 
-## Status (2026-11-26)
+## Status (2026-11-26, end of day)
+
+Decisions (product): direct model; **Razorpay first** (re-enabled for new checkouts; SBI UPI later, once SBI sends
+its API specification and UAT access); a payment records the connection that created it (`Payment.connectionId`,
+additive migration `20261126100000_payment_connection`). Pending: confirmation by a payment-regulation adviser.
 
 | Item | Status |
 |---|---|
-| 1. Checkout uses the restaurant's own connection | Done (`paymentRouting.ts`, commit 7d56394) |
-| 2. Confirm / refund use the same connection | Open: needs the payment to record its connection (schema change) and an adapter that takes per-restaurant credentials |
+| 1. Checkout uses the restaurant's own connection | Done (`paymentRouting.ts`) |
+| 2. Confirm / refund / recheck use the same connection | Done: `gatewayForPayment` (verify, gateway refunds, pending-payment recheck) |
 | 3. Health check per restaurant | Done |
-| 4. Webhooks routed by merchant id only | Already implemented before this work (`webhookTenant.ts`); `tests/domain/webhook-tenant.test.ts` passes |
-| 5. Write-only credential entry | Server side done and tested (encrypted, write-only, never audited in clear). The settings screen has no credential fields for PAYMENT connections yet; they depend on the chosen provider |
+| 4. Webhooks routed by merchant id only | Already implemented (`webhookTenant.ts`); tests pass |
+| 5. Write-only credential entry | Done: Razorpay key id / key secret fields; encrypted, write-only, never audited in clear |
 | 6. App-wide setting only outside production | Done |
+| Per-restaurant credentials | Done for Razorpay: a connection's adapter uses only its own keys (`useEnvironment: false`) |
+| Guest checkout UI | Razorpay Checkout restored on the guest order pages; its hosts allowed on `/o/*` only |
 
-Decisions: direct model chosen (each restaurant settles into its own account), pending confirmation by a payment-regulation adviser. Provider not chosen: SBI UPI needs SBI's specification and UAT access; Razorpay was retired for new checkouts on 2026-10-20 (commit 2ba65ee; no reason recorded) and re-enabling it is a product decision.
+Rules enforced when a restaurant connects Razorpay: key id must be `rzp_test_…` (SANDBOX) or `rzp_live_…` (LIVE);
+a CONNECTED Razorpay connection must have its own keys **and** its own webhook secret; the account id
+(`acc_…`) binds webhooks to the restaurant.
+
+### Before production
+
+1. Move the payment commits onto the live release line (`feat/owner-signup`, live `97ceb87`). This branch
+   started from an older base and also carries unfinished Owner Dashboard commits, so it is not deployable as is.
+2. Run the full suite on the release line, plus the PostgreSQL suite (needs the test VM's PostgreSQL binaries).
+3. Razorpay test mode end to end with a real `rzp_test_` account: connect, pay from a phone, webhook, refund.
+4. Fresh verified production backup (`backup-production.mjs`), then deploy; the migration runs on start.
+5. The restaurant connects its own `rzp_live_` account (key id, key secret, account id, webhook secret) and sets
+   the webhook URL `https://<app>/api/webhooks/payment/razorpay` in its Razorpay dashboard.
 
 ## Problem
 

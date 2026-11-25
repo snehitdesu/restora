@@ -55,6 +55,8 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
   const [authToken, setAuthToken] = useState("");
   const [smsFrom, setSmsFrom] = useState("");
   const [whatsappFrom, setWhatsappFrom] = useState("");
+  const [rzpKeyId, setRzpKeyId] = useState("");
+  const [rzpKeySecret, setRzpKeySecret] = useState("");
   const tpl = (initial?.config?.templates ?? {}) as Record<string, boolean>;
   const [channel, setChannel] = useState(String(initial?.config?.channel ?? "SMS"));
   const [templates, setTemplates] = useState({ ORDER_CONFIRMED: Boolean(tpl.ORDER_CONFIRMED), ORDER_READY: Boolean(tpl.ORDER_READY), PAYMENT_RECEIVED: Boolean(tpl.PAYMENT_RECEIVED) });
@@ -71,6 +73,7 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
   const [gKey, setGKey] = useState("");
   const webhookKind = ["PAYMENT", "AGGREGATOR", "POS"].includes(kind);
   const twilio = kind === "MESSAGING" && provider === "twilio";
+  const razorpay = kind === "PAYMENT" && provider === "razorpay";
   return (
     <FormDialog open={open} onClose={onClose} title={initial ? `Edit ${humanize(initial.kind)} · ${initial.provider}` : "Connect an integration"} size="lg" submitLabel="Save"
       description="Credentials and signing secrets are encrypted and write-only: leave them empty to keep the current ones. Saving asks for your password."
@@ -80,6 +83,7 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
           kind, provider, outletId: webhookKind && kind !== "PAYMENT" ? opt(outletId) : null, externalRef: webhookKind ? opt(externalRef) : null, mode, status,
           ...(webhookSecret ? { webhookSecret } : {}),
           ...(twilio && accountSid && authToken ? { credentials: { accountSid: accountSid.trim(), authToken: authToken.trim(), ...(opt(smsFrom) ? { smsFrom: opt(smsFrom) } : {}), ...(opt(whatsappFrom) ? { whatsappFrom: opt(whatsappFrom) } : {}) } } : {}),
+          ...(razorpay && rzpKeyId && rzpKeySecret ? { credentials: { keyId: rzpKeyId.trim(), keySecret: rzpKeySecret.trim() } } : {}),
           ...(kind === "MESSAGING" ? { config: { channel, templates } } : {}),
           ...(provider === "tally_gateway" ? { config: { gatewayUrl: tallyUrl.trim(), company: tallyCompany.trim() } } : {}),
           ...(provider === "zoho_books" ? { config: { organizationId: zohoOrg.trim(), dataCenter: zohoDc }, ...(zohoClientId && zohoClientSecret && zohoRefresh ? { credentials: { clientId: zohoClientId.trim(), clientSecret: zohoClientSecret.trim(), refreshToken: zohoRefresh.trim() } } : {}) } : {}),
@@ -97,6 +101,13 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
           <Field label="Provider account / store id" name="externalRef" required hint="Webhooks are bound to your organization only through this id"><Input value={externalRef} onChange={(e) => setExternalRef(e.target.value)} maxLength={120} /></Field>
           {kind !== "PAYMENT" && <Field label="Outlet" name="outletId" required><Select value={outletId} onChange={(e) => setOutletId(e.target.value)}><option value="">Choose…</option>{outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select></Field>}
           <Field label="Webhook signing secret" name="webhookSecret" hint={initial?.hasWebhookSecret ? "A secret is set (hidden)" : "Optional; at least 16 characters"}><Input type="password" autoComplete="off" value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} /></Field>
+        </div>
+      )}
+      {razorpay && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <p className="sm:col-span-2 text-sm text-ink-500">This restaurant&apos;s own Razorpay account: guests&apos; payments settle into it directly. Account id above is the Razorpay account id (acc_…); the webhook secret is the one set on this account&apos;s Razorpay webhook. Use rzp_test_ keys with SANDBOX and rzp_live_ keys with LIVE.</p>
+          <Field label="Razorpay key id" name="keyId" hint={initial?.hasCredentials ? "Keys are set (hidden) — fill both to replace" : "rzp_test_… or rzp_live_…"}><Input autoComplete="off" value={rzpKeyId} onChange={(e) => setRzpKeyId(e.target.value)} placeholder="rzp_test_…" /></Field>
+          <Field label="Razorpay key secret" name="keySecret"><Input type="password" autoComplete="off" value={rzpKeySecret} onChange={(e) => setRzpKeySecret(e.target.value)} /></Field>
         </div>
       )}
       {twilio && (
