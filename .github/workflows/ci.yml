@@ -210,7 +210,7 @@ jobs:
           node scripts/ops/backup-drill.mjs --source restora_upgrade_drill --dir "$RUNNER_TEMP/drill-backups" \
             | tee phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
           echo "drill_seconds=$(( $(date +%s) - start ))" | tee -a phase1-evidence/backup-drill-pg${{ matrix.pg }}.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: phase1-evidence-pg${{ matrix.pg }}
@@ -244,7 +244,7 @@ jobs:
         run: npm run e2e:acceptance
       - name: Keep the acceptance evidence (order, payment, KOT and invoice ids, every step's observations, screenshots)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: acceptance-evidence-coders-cafe
           path: e2e/.evidence-acceptance
@@ -252,7 +252,7 @@ jobs:
           if-no-files-found: ignore
       - name: Keep the report and traces when a spec fails
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-e2e-failure
           path: |
@@ -306,7 +306,7 @@ jobs:
         run: npx playwright test
       - name: Keep the report and traces when a spec fails
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-e2e-postgres-failure
           path: |
@@ -371,7 +371,7 @@ jobs:
       - name: "Provenance: commit, run, toolchain, lockfile and artifact hashes (C-7)"
         shell: bash
         run: node scripts/ci/build-provenance.mjs dist-desktop/SHA256SUMS.txt > dist-desktop/build-provenance.json && cat dist-desktop/build-provenance.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: restora-windows-x64
           path: |
@@ -437,7 +437,7 @@ jobs:
         run: npm run desktop:verify
       - name: "Package: DMG"
         run: npx electron-builder --mac --publish never
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: restora-mac-${{ matrix.arch }}
           path: dist-desktop/*.dmg
