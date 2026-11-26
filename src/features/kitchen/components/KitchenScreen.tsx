@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
 import { createPoller, type Poller } from "@/lib/polling";
+import { playChime } from "@/lib/sound";
+import { SoundToggle } from "@/components/ui/SoundToggle";
 import { KDS_COLUMNS, NO_EXPECTATIONS, expectationsFrom, groupTickets, isJustIn, lateSummary, trackArrivals, type Arrivals, type KdsTicket, type PrepExpectations } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { TicketCard } from "@/features/kitchen/components/TicketCard";
@@ -21,6 +23,9 @@ const INTERVALS = [5, 10, 20, 30];
  * refreshes on return and after every action. Station filtering is applied by
  * the server (GET /api/kitchen/kots?stationId=…), which also enforces kot.view.
  */
+/** Lane top strip: burnt-orange for new tickets, amber while cooking, green when ready to serve. */
+const LANE_ACCENT: Record<"new" | "progress" | "ready", string> = { new: "bg-brand-500", progress: "bg-warn-500", ready: "bg-ok-500" };
+
 export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUpdate: boolean }) {
   const toast = useToast();
   const [stations, setStations] = useState<Station[]>([]);
@@ -35,6 +40,8 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   // Which tickets arrived while the board was open (highlighted as just in; presentation only).
   const [arrivals, setArrivals] = useState<Arrivals | null>(null);
   const poller = useRef<Poller | null>(null);
+  /** Tickets this board has already shown: a NEW ticket not in it chimes (UX fix list 2026-11-25). */
+  const seenIds = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     api<Station[]>("/api/kitchen/stations", { query: { outletId } }).then(setStations).catch(() => setStations([]));
@@ -56,11 +63,15 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   useEffect(() => {
     setTickets(null);
     setArrivals(null); // another station's board starts again: what is on it now is not "just in"
+    seenIds.current = null;
     const p = createPoller<KdsTicket[]>({
       intervalMs: intervalSec * 1000,
       // Background for everyone; the server alone grants the kitchen-display idle exemption (kitchen-only accounts).
       fetch: (signal) => api<KdsTicket[]>("/api/kitchen/kots", { query: { outletId, stationId: stationId === "all" ? undefined : stationId }, signal, headers: { [BACKGROUND_HEADER]: "1" } }),
       onData: (data) => {
+        const seen = seenIds.current;
+        if (seen && data.some((t) => t.status === "NEW" && !seen.has(t.id))) playChime("newTicket");
+        seenIds.current = new Set([...(seen ?? []), ...data.map((t) => t.id)]);
         setTickets(data);
         setArrivals((prev) => trackArrivals(prev, data, Date.now()));
         setError(null);
@@ -110,16 +121,17 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
       <div className="flex flex-wrap items-center gap-3 border-b border-ink-200 bg-paper px-3 py-2">
         <label className="flex items-center gap-2 text-sm">
           Station
-          <select id="kds-station" name="station" value={stationId} onChange={(e) => setStationId(e.target.value)} className="h-9 rounded-md border border-ink-300 bg-paper px-2 text-sm">
+          <select id="kds-station" name="station" value={stationId} onChange={(e) => setStationId(e.target.value)} className="h-10 rounded-lg border border-ink-200 bg-ink-100 px-2.5 text-sm text-ink-900 focus:bg-paper">
             <option value="all">All stations</option>
             {stations.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </select>
         </label>
+        <SoundToggle />
         <label className="flex items-center gap-2 text-sm">
           Refresh
-          <select id="kds-refresh" name="refresh" value={intervalSec} onChange={(e) => setIntervalSec(Number(e.target.value))} className="h-9 rounded-md border border-ink-300 bg-paper px-2 text-sm">
+          <select id="kds-refresh" name="refresh" value={intervalSec} onChange={(e) => setIntervalSec(Number(e.target.value))} className="h-10 rounded-lg border border-ink-200 bg-ink-100 px-2.5 text-sm text-ink-900 focus:bg-paper">
             {INTERVALS.map((s) => (
               <option key={s} value={s}>every {s}s</option>
             ))}
@@ -133,7 +145,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
           </p>
         )}
         {justIn > 0 && (
-          <p role="status" aria-live="polite" data-testid="kds-just-in" className="rounded-md bg-brand-600 px-2.5 py-1 text-sm font-bold text-white">
+          <p role="status" aria-live="polite" data-testid="kds-just-in" className="rounded-md bg-action-brand px-2.5 py-1 text-sm font-bold text-white">
             {justIn} new {justIn === 1 ? "ticket" : "tickets"} just in
           </p>
         )}
@@ -155,16 +167,18 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
       {tickets === null ? (
         error ? <ErrorState error={error} onRetry={() => void poller.current?.refresh()} /> : <LoadingState label="Loading tickets…" />
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden p-3 md:grid-cols-3">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden p-4 md:grid-cols-3">
           {KDS_COLUMNS.map((col) => (
-            <section key={col.id} aria-labelledby={`col-${col.id}`} className={`flex min-h-0 flex-col rounded-xl border bg-ink-50 ${col.id === "ready" ? "border-ok-100" : col.id === "new" ? "border-brand-100" : "border-ink-200"}`}>
-              <h2 id={`col-${col.id}`} className="flex items-center justify-between px-3 py-2 text-sm font-bold uppercase tracking-wide text-ink-700">
+            // Owner spec: three distinct vertical swimlanes. A recessed lane, a coloured top strip and a large count.
+            <section key={col.id} aria-labelledby={`col-${col.id}`} data-lane={col.id} className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-ink-100 shadow-[inset_0_1px_3px_rgba(28,22,18,0.06)]">
+              <div aria-hidden className={`h-1.5 shrink-0 ${LANE_ACCENT[col.id]}`} />
+              <h2 id={`col-${col.id}`} className="flex items-center justify-between px-4 py-3 text-base font-extrabold uppercase tracking-[0.08em] text-ink-900">
                 {col.title}
-                <span className="rounded-full bg-paper px-2 text-xs tabular-nums shadow-xs">{columns[col.id].length}</span>
+                <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-full bg-paper px-2.5 text-base font-extrabold shadow-card">{columns[col.id].length}</span>
               </h2>
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-2 pb-2">
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-3">
                 {columns[col.id].length === 0 ? (
-                  <p className="p-4 text-center text-sm text-ink-500">No tickets</p>
+                  <p className="mx-1 rounded-xl border-2 border-dashed border-ink-300 p-6 text-center text-sm font-medium text-ink-500">No tickets</p>
                 ) : (
                   columns[col.id].map((t) => <TicketCard key={t.id} ticket={t} now={now} expectations={expectations} pending={pending.has(t.id)} canUpdate={canUpdate} justIn={isJustIn(arrivals, t, now)} onAction={(to) => void act(t, to)} />)
                 )}

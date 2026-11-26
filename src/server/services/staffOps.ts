@@ -47,7 +47,7 @@ async function worksAt(tx: Tx | PrismaClient, ctx: AccessContext, userId: string
 /** Whether the person's roles at the outlet can see tasks; checklist tasks given to anyone else could never be done. */
 async function seesTasksAt(tx: Tx | PrismaClient, ctx: AccessContext, userId: string, outletId: string) {
   const ms = await tx.membership.findMany({ where: { organizationId: ctx.organizationId, userId, active: true, OR: [{ outletId }, { outletId: null }] }, select: { role: true } });
-  return permissionsForRoles(ms.map((m) => m.role)).has("task.view");
+  return permissionsForRoles(ms.map((m) => m.role), ctx.roleOverrides).has("task.view");
 }
 
 // ============================================================

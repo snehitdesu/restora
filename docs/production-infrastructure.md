@@ -42,11 +42,12 @@ risky-but-legal setting. Messages name the variable only, never its value.
 | `INTEGRATION_SECRETS_KEY` | recommended | ≥ 32 chars when set; unset → derived from `AUTH_SECRET` (warning). |
 | `ALLOW_DEMO_SEED` | no | must not be `true`. |
 | `EXPORT_DIR`, `EXPORT_RUNNER`, `EXPORT_RETENTION_HOURS` | recommended | `EXPORT_DIR` unset → warning (temp dir). |
-| `PAYMENT_PROVIDER` (online payment) | no | one of `sbi_upi` (not implemented yet: online payment reports unavailable, warning), `upi_emulator` / `mock` (refused unless `ALLOW_MOCK_PROVIDERS=true`), `razorpay` (retired for new payments: warning). Guide: `docs/payment-safety.md`, `docs/sbi-upi-integration.md`. |
+| `PAYMENT_PROVIDER` (online payment) | no | one of `sbi_upi` (not implemented yet: online payment reports unavailable, warning), `upi_emulator` / `mock` (refused unless `ALLOW_MOCK_PROVIDERS=true`), `razorpay` (non-production fallback only: production uses each restaurant's own Razorpay connection; warning). Guide: `docs/payment-safety.md`, `docs/per-restaurant-payments.md`, `docs/sbi-upi-integration.md`. |
+| `RESTORA_LIVE_PAYMENTS` | no (default off) | `enabled` allows live (real-money) payments, and only on a server classified production with no environment problems (`RESTORA_DEPLOYMENT_ENVIRONMENT` or the platform, `RESTORA_DATABASE_ENVIRONMENT`, `PRODUCTION_DATABASE_HOST`). Anything else: no live payments (`docs/per-restaurant-payments.md`). |
 | `UPI_EMULATOR_BASE`, `UPI_EMULATOR_API_KEY`, `UPI_EMULATOR_MERCHANT_ID`, `UPI_EMULATOR_WEBHOOK_SECRET` | never in production | the local test bank; each refused unless `ALLOW_MOCK_PROVIDERS=true`. |
 | `GUEST_FULFILMENT_WINDOW_MINUTES` | recommended | 1–240, default 10: a payment verified later is recorded but the order is held for staff. |
 | `PAYMENT_RECHECK_MAX_AGE_HOURS` | no | 1–168, default 26: how long pending payments are re-asked at the bank. |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | only while legacy Razorpay payments remain | when any key is set all three are required; key id `rzp_test_…` / `rzp_live_…`. Legacy settlement / refunds only (`docs/payments-razorpay.md`). |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | not needed in production | each restaurant's keys live on its own PAYMENT connection. App-wide keys: a non-production fallback, and payments made before connections were recorded. When any key is set all three are required; key id `rzp_test_…` / `rzp_live_…`. |
 | `PUBLIC_BASE_URL` | for provider callbacks, printed table QR codes, and password-reset links | must be https. Unset → the Tables screen's QR uses the address it is viewed on and warns (a desktop / localhost address is unreachable from guests' phones). Also required when Resend password-reset email is configured. |
 | `RESEND_API_KEY`, `RESEND_FROM` | together, for password-reset email | Optional. Both plus `PUBLIC_BASE_URL` must be set, or neither Resend variable. `RESEND_API_KEY` is a Resend key (`re_…`). `RESEND_FROM` is a verified sender (`Name <addr@host>` or a bare address). Unset → no reset email is sent (warning); a manager issues the link. A partial setup refuses to boot. |
 | `LOG_LEVEL` (`debug|info|warn|error`), `LOG_FORMAT` (`json|pretty`), `SLOW_REQUEST_MS` | no | validated. |
@@ -394,7 +395,7 @@ is older than `BACKUP_MAX_AGE_HOURS`, default 26):
 2. Pick the recovery point: latest backup, or (PITR) a time just **before** the bad change — take it from the audit log / incident timeline.
 3. Restore into a **new** database (never over the live one): `pg-restore.mjs --file <backup> --target <new db url>` as the owner role (PITR: provider "restore to point in time", or `pitr-drill.mjs`'s recovery steps on a new data directory).
 4. Verify: `db-verify.mjs <new db url>` (migrations, constraints, payment / ledger / invoice invariants) and compare key counts with expectations.
-5. Re-apply roles/grants: `psql -f scripts/ops/pg-roles.sql` on the new database.
+5. Re-apply roles/grants on the new database: `node scripts/ops/apply-roles.mjs` (role passwords from `ROLE_PASSWORDS_FILE` or a secret store, sent to psql on standard input; never `psql -v …_password=…`).
 6. Point `DATABASE_URL` at the new database, start the app, wait for `/api/health/ready`.
 7. `scripts/ops/smoke-test.mjs` (read-only) as a manager/owner; then reopen to staff.
 8. Reconcile the gap between the recovery point and the incident: payments taken at the gateway in that window (gateway dashboard / settlement report), printed KOTs and paper bills; re-enter or reconcile them, and record it in the incident report.

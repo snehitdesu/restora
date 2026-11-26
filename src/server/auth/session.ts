@@ -8,6 +8,7 @@
  */
 import { randomBytes, createHash } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { effectiveIdleSeconds } from "@/server/auth/signInTiming";
 
 type Client = PrismaClient | Prisma.TransactionClient;
 
@@ -21,7 +22,10 @@ export function sessionTtlSeconds(): number {
   return Number.isFinite(v) && v > 0 ? v : DEFAULT_TTL_SECONDS;
 }
 
-/** Idle timeout: a session with no meaningful activity for this long is revoked. */
+/**
+ * The deployment's idle timeout: a session with no meaningful activity for this long is revoked, unless the Owner chose
+ * another limit (Organization.sessionIdleMinutes, capped by SESSION_IDLE_MAX_SECONDS; auth/signInTiming.ts).
+ */
 export function sessionIdleTimeoutSeconds(): number {
   const v = Number(process.env.SESSION_IDLE_TIMEOUT_SECONDS);
   return Number.isInteger(v) && v > 0 ? v : DEFAULT_IDLE_TIMEOUT_SECONDS;
@@ -37,8 +41,8 @@ export function hashToken(token: string): string {
 
 export type CreatedSession = { token: string; sessionId: string; expiresAt: Date };
 
-/** How a session was opened: with the account password, or with a staff PIN at an enrolled terminal. */
-export type AuthMethod = "PASSWORD" | "PIN";
+/** How a session was opened: with the account password, or with a staff PIN at an enrolled terminal, or with Google (an existing account's verified address). */
+export type AuthMethod = "PASSWORD" | "PIN" | "GOOGLE";
 
 /** Create a session and return the RAW token (only time it exists un-hashed). */
 export async function createSession(
@@ -85,8 +89,10 @@ export async function validateSession(
   opts: { activity?: boolean; now?: Date } = {}
 ): Promise<ActiveSession | null> {
   if (!token) return null;
-  const session = await db.session.findUnique({ where: { tokenHash: hashToken(token) } });
+  // The Owner's idle choice comes with the session in the same query (auth/signInTiming.ts).
+  const session = await db.session.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: { select: { organization: { select: { sessionIdleMinutes: true } } } } } });
   if (!session || session.revokedAt) return null;
+  const idleSeconds = effectiveIdleSeconds(session.user.organization.sessionIdleMinutes, sessionIdleTimeoutSeconds());
   const now = opts.now ?? new Date();
   // Absolute expiry is observed once and the row is revoked, so a clock that later
   // steps backwards cannot revive the session (tests/auth/clock-skew.test.ts).
@@ -95,8 +101,8 @@ export async function validateSession(
     return null;
   }
   const last = (session.lastActivityAt ?? session.createdAt).getTime();
-  if (now.getTime() - last >= sessionIdleTimeoutSeconds() * 1000) {
-    await expireSession(db, session.id, session.userId, now, "idle");
+  if (now.getTime() - last >= idleSeconds * 1000) {
+    await expireSession(db, session.id, session.userId, now, "idle", idleSeconds);
     return null;
   }
   let lastActivityAt = new Date(last);
@@ -124,13 +130,13 @@ export async function recordSessionActivity(db: Client, session: Pick<ActiveSess
   await db.session.updateMany({ where: { id: session.id, revokedAt: null, OR: [{ lastActivityAt: null }, { lastActivityAt: { lte: stale } }] }, data: { lastActivityAt: now } });
 }
 
-async function expireSession(db: Client, sessionId: string, userId: string, now: Date, reason: "idle" | "absolute") {
+async function expireSession(db: Client, sessionId: string, userId: string, now: Date, reason: "idle" | "absolute", idleTimeoutSeconds?: number) {
   const res = await db.session.updateMany({ where: { id: sessionId, revokedAt: null }, data: { revokedAt: now, reauthScope: null, reauthExpiresAt: null } });
   if (res.count !== 1) return; // a concurrent request already expired it
   const user = await db.user.findUnique({ where: { id: userId }, select: { organizationId: true } });
   if (user) {
     const after = reason === "idle"
-      ? { reason, idleTimeoutSeconds: sessionIdleTimeoutSeconds() }
+      ? { reason, idleTimeoutSeconds: idleTimeoutSeconds ?? sessionIdleTimeoutSeconds() }
       : { reason };
     await db.auditLog.create({ data: { organizationId: user.organizationId, actorId: userId, action: "SESSION_EXPIRED", entityType: "Session", entityId: sessionId, after: JSON.stringify(after) } });
   }

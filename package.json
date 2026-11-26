@@ -1,6 +1,6 @@
 {
   "name": "aharos",
-  "version": "1.0.0-rc.6",
+  "version": "1.0.0-rc.8",
   "private": true,
   "description": "RESTORA — The Operating System for Restaurants",
   "scripts": {
@@ -36,7 +36,8 @@
     "desktop:dist": "node desktop/scripts/build.mjs && electron-builder --win --publish never",
     "desktop:dist:mac": "node desktop/scripts/build.mjs && electron-builder --mac --publish never",
     "desktop:verify": "tsx desktop/scripts/verify-package.ts",
-    "desktop:e2e": "playwright test -c playwright.desktop.config.ts"
+    "desktop:e2e": "playwright test -c playwright.desktop.config.ts",
+    "provision:owner": "tsx scripts/provision-owner.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -47,9 +48,11 @@
     "jose": "^5.9.6",
     "jsqr": "1.4.0",
     "next": "15.5.28",
+    "nodemailer": "10.3.1",
     "qrcode": "1.5.4",
     "react": "19.0.8",
     "react-dom": "19.0.8",
+    "recharts": "3.10.1",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -60,6 +63,7 @@
     "@testing-library/user-event": "^14.6.7",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.10.5",
+    "@types/nodemailer": "8.0.2",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.4",
     "@types/react-dom": "^19.0.2",

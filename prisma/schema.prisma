@@ -41,17 +41,21 @@ datasource db {
 // ============================================================
 
 model Organization {
-  id        String   @id @default(cuid())
-  name      String
-  legalName String?
-  gstin     String?
-  currency  String   @default("INR")
-  timezone  String   @default("Asia/Kolkata")
-  active    Boolean  @default(true)
+  id                 String   @id @default(cuid())
+  name               String
+  legalName          String?
+  gstin              String?
+  currency           String   @default("INR")
+  timezone           String   @default("Asia/Kolkata")
+  active             Boolean  @default(true)
   // Initial setup (menu import, staff config) complete?
-  setupCompleted Boolean @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  setupCompleted     Boolean  @default(false)
+  // Sign-in timing, chosen by the Owner (Settings -> Security; auth/signInTiming.ts). Null = the defaults: idle
+  // sign-out after the deployment's SESSION_IDLE_TIMEOUT_SECONDS (15 min), counters never lock by themselves.
+  sessionIdleMinutes Int?
+  autoLockMinutes    Int?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   outlets     Outlet[]
   memberships Membership[]
@@ -61,38 +65,45 @@ model Organization {
 }
 
 model Outlet {
-  id             String       @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  code           String
-  name           String
-  address        String?
-  gstin          String?
-  phone          String?
-  currency       String       @default("INR")
-  timezone       String       @default("Asia/Kolkata")
+  id                      String       @id @default(cuid())
+  organizationId          String
+  organization            Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  code                    String
+  name                    String
+  address                 String?
+  gstin                   String?
+  phone                   String?
+  currency                String       @default("INR")
+  timezone                String       @default("Asia/Kolkata")
   // Reservations: default table hold for a new booking, and minutes after the booked time before staff are told the guest is late.
-  reservationDurationMins Int @default(90)
-  reservationGraceMins    Int @default(15)
-  openTime       String? // "09:00"
-  closeTime      String? // "23:30"
+  reservationDurationMins Int          @default(90)
+  reservationGraceMins    Int          @default(15)
+  openTime                String? // "09:00"
+  closeTime               String? // "23:30"
   // Invoice number series prefix (≤ 4 chars), e.g. "HYD" -> HYD/2627/00001.
-  invoiceSeries  String?
+  invoiceSeries           String?
   // Customer order token: optional prefix (≤ 4 letters, digits or "-"), e.g. "T" -> T17. Tokens restart at 1 every
   // business day (the outlet's business-day calendar, dayRules). Changing the prefix affects tokens issued afterwards only.
-  tokenPrefix         String?
+  tokenPrefix             String?
   // Token numbering mode (docs/v6/ORDER_TOKEN_NUMBERING_SPECIFICATION.md §8). CYCLIC (default, 1–30):
   // tokenRangeMin..tokenRangeMax in a loop; a number is held while its order is live (ActiveToken) and comes round
   // again only after the cursor wraps. DAILY: 1, 2, 3 … per business day, never reused.
-  tokenMode           String       @default("CYCLIC")
-  tokenRangeMin       Int          @default(1)
-  tokenRangeMax       Int          @default(30)
+  tokenMode               String       @default("CYCLIC")
+  tokenRangeMin           Int          @default(1)
+  tokenRangeMax           Int          @default(30)
   // The restaurant's common QR (one code for every table): a random token like
   // RestaurantTable.qrToken, never derived from the outlet. Null = not issued.
-  guestQrToken   String?      @unique
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  guestQrToken            String?      @unique
+  // Kitchen display screen in use (services/kitchenDisplay.ts). false = printed kitchen tickets only: tickets are
+  // still created and printed, and are closed (SERVED) by the system when the order is paid.
+  kdsEnabled              Boolean      @default(true)
+  // Printed on bills when set (Owner request 2026-11-22): the outlet's UPI id for the "Scan to pay" QR on a proforma
+  // bill (payee VPA, e.g. cafe@okaxis) and its FSSAI licence number (14 digits).
+  upiVpa                  String?
+  fssaiNo                 String?
+  active                  Boolean      @default(true)
+  createdAt               DateTime     @default(now())
+  updatedAt               DateTime     @updatedAt
 
   departments Department[]
   floors      Floor[]
@@ -141,12 +152,12 @@ model User {
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
 
-  memberships    Membership[]
-  sessions       Session[]
-  passwordTokens PasswordToken[]
-  recoveryCodes  RecoveryCode[]
+  memberships           Membership[]
+  sessions              Session[]
+  passwordTokens        PasswordToken[]
+  recoveryCodes         RecoveryCode[]
   ownerRecoveryRequests OwnerRecoveryRequest[]
-  staffPin       StaffPin?
+  staffPin              StaffPin?
 
   @@unique([email])
   @@index([organizationId, active])
@@ -219,6 +230,41 @@ model PasswordToken {
 
   @@index([userId, usedAt])
   @@index([organizationId])
+}
+
+// A restaurant owner's request to create a new workspace from /signup (not yet a tenant: no organizationId).
+// Holds only what is needed to create the workspace once the owner proves the email address: no password (it is
+// chosen after the link is opened), and only the SHA-256 of the one-time link token. The names are cleared when the
+// link is used; housekeeping deletes rows a week after they expire (server/ops/worker.ts).
+model OwnerSignup {
+  id               String    @id @default(cuid())
+  email            String // lower-case, trimmed
+  organizationName String
+  outletName       String
+  ownerName        String
+  tokenHash        String    @unique
+  expiresAt        DateTime
+  createdAt        DateTime  @default(now())
+  usedAt           DateTime?
+
+  @@index([email])
+  @@index([expiresAt])
+}
+
+/// What a role may do in THIS organization, where the Owner changed the platform default (Owner request 2026-11-25;
+/// server/auth/roleOverrides.ts). No row = the default (rbac.ROLE_PERMISSIONS). granted = true adds the permission to
+/// the role, false removes it. Owner and Super admin are never overridden; Owner-only permissions are never granted.
+model RolePermissionOverride {
+  id             String   @id @default(cuid())
+  organizationId String
+  role           String
+  permission     String
+  granted        Boolean
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, role, permission])
 }
 
 // Owner offline recovery codes: a batch of single-use codes shown once when
@@ -434,7 +480,7 @@ model OutletMaterialCost {
 // ============================================================
 
 model Vendor {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   organizationId String
   name           String
   companyName    String?
@@ -445,24 +491,24 @@ model Vendor {
   bankAccount    String?
   bankIfsc       String?
   paymentTerms   String? // "NET15", "COD"
-  creditLimit    Decimal  @default(0)
+  creditLimit    Decimal   @default(0)
   // UPI id for vendor payments (shown masked like bank details).
   upiId          String?
   // What kind of vendor (Dairy, Produce, Packaging ...) and the GST nature of supply: GOODS | SERVICES | BOTH.
   category       String?
   natureOfSupply String?
   // Mirrors status == ACTIVE (kept for existing filters); status is authoritative.
-  active         Boolean  @default(true)
+  active         Boolean   @default(true)
   // PENDING | ACTIVE | INACTIVE | BLACKLISTED (VENDOR_STATUS_TRANSITIONS). New
   // vendors start PENDING; buying (PO / GRN / bill) needs ACTIVE.
-  status         String   @default("ACTIVE")
+  status         String    @default("ACTIVE")
   statusReason   String?
   approvedById   String?
   approvedAt     DateTime?
   notes          String?
   createdById    String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   materials VendorMaterial[]
   contacts  VendorContact[]
@@ -1120,18 +1166,18 @@ model ReservationSlot {
 }
 
 model WaitlistEntry {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   organizationId String
   outletId       String
   customerName   String
   phone          String?
-  partySize      Int      @default(2)
-  status         String   @default("WAITING") // WAITING | ARRIVED | SEATED | LEFT | CANCELLED
-  estWaitMins    Int      @default(15)
+  partySize      Int       @default(2)
+  status         String    @default("WAITING") // WAITING | ARRIVED | SEATED | LEFT | CANCELLED
+  estWaitMins    Int       @default(15)
   // When the party was last told its table is ready (message accepted by the message gate), and how many times.
   notifiedAt     DateTime?
-  notifyCount    Int      @default(0)
-  createdAt      DateTime @default(now())
+  notifyCount    Int       @default(0)
+  createdAt      DateTime  @default(now())
 
   @@index([organizationId, outletId, status])
 }
@@ -1141,56 +1187,56 @@ model WaitlistEntry {
 // ============================================================
 
 model Order {
-  id             String           @id @default(cuid())
-  organizationId String
-  outletId       String
-  channel        String           @default("DINE_IN") // DINE_IN | TAKEAWAY | DELIVERY | QR | ONLINE | AGGREGATOR
-  source         String           @default("POS") // POS | QR | ONLINE | PETPOOJA | MANUAL | ZOMATO | SWIGGY
+  id              String           @id @default(cuid())
+  organizationId  String
+  outletId        String
+  channel         String           @default("DINE_IN") // DINE_IN | TAKEAWAY | DELIVERY | QR | ONLINE | AGGREGATOR
+  source          String           @default("POS") // POS | QR | ONLINE | PETPOOJA | MANUAL | ZOMATO | SWIGGY
   // Idempotency: (outletId, source, externalRef) is unique so a re-delivered
   // POS/webhook order cannot create a duplicate. See webhook + reconciliation.
-  externalRef    String?
-  tableId        String?
-  table          RestaurantTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
-  customerId     String?
-  customer       Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  status         String           @default("OPEN") // OPEN | SENT | PREPARING | READY | SERVED | BILLED | PAID | CANCELLED | REFUNDED
-  invoiceNo      String?
+  externalRef     String?
+  tableId         String?
+  table           RestaurantTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  customerId      String?
+  customer        Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  status          String           @default("OPEN") // OPEN | SENT | PREPARING | READY | SERVED | BILLED | PAID | CANCELLED | REFUNDED
+  invoiceNo       String?
   // Customer-facing order token (domain/token.ts), issued once when the order is confirmed (first sent to the kitchen,
   // or settled without a kitchen ticket) and never changed or reused: tokenNo restarts per business day (tokenDate,
   // "YYYY-MM-DD"); token is the label as issued ("T17"), kept even if the outlet's prefix changes later. Not unique: a
   // bill split off an order keeps that order's token (orderOps.splitOrder); the counter makes each issue unique.
-  tokenNo        Int?
-  tokenDate      String?
-  token          String?
+  tokenNo         Int?
+  tokenDate       String?
+  token           String?
   // CYCLIC token mode only: the ActiveToken this order holds (split bills share one), and when it was released (order
   // done, cancelled, refunded, released by a manager or at day close). The label above is kept for receipts and reprints.
   activeTokenId   String?
   tokenReleasedAt DateTime?
-  subtotal       Decimal          @default(0)
-  discount       Decimal          @default(0)
-  tax            Decimal          @default(0)
-  total          Decimal          @default(0)
+  subtotal        Decimal          @default(0)
+  discount        Decimal          @default(0)
+  tax             Decimal          @default(0)
+  total           Decimal          @default(0)
   // Set true exactly once when the recipe explosion has depleted stock,
   // guarding against double consumption at the aggregate level.
-  stockConsumed  Boolean          @default(false)
-  covers         Int              @default(1)
-  notes          String?
+  stockConsumed   Boolean          @default(false)
+  covers          Int              @default(1)
+  notes           String?
   // A bill saved at the counter without sending it to the kitchen ("held"): the POS's named hold list is the OPEN orders
   // that carry heldAt. The label is what the cashier called it ("window table", "Ravi").
-  holdLabel      String?
-  heldAt         DateTime?
+  holdLabel       String?
+  heldAt          DateTime?
   // Client-supplied Idempotency-Key for order creation: a retry returns the
   // original order; reuse with a different request is rejected (requestHash).
-  idempotencyKey String?
-  requestHash    String?
+  idempotencyKey  String?
+  requestHash     String?
   // B2B buyer details for the tax invoice (set before the invoice is issued).
-  buyerGstin     String?
-  buyerName      String?
-  createdById    String?
-  billedAt       DateTime?
-  paidAt         DateTime?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  buyerGstin      String?
+  buyerName       String?
+  createdById     String?
+  billedAt        DateTime?
+  paidAt          DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   items    OrderItem[]
   payments Payment[]
@@ -1198,10 +1244,10 @@ model Order {
   rounds   OrderRound[]
 
   @@unique([outletId, invoiceNo])
-  @@index([outletId, tokenDate, tokenNo])
-  @@index([activeTokenId])
   @@unique([outletId, source, externalRef])
   @@unique([organizationId, idempotencyKey])
+  @@index([outletId, tokenDate, tokenNo])
+  @@index([activeTokenId])
   @@index([organizationId, outletId, createdAt])
   @@index([outletId, status])
   @@index([customerId])
@@ -1284,36 +1330,40 @@ model OrderItemModifier {
 // Append-only payment record. Refunds are separate rows; success is set
 // server-side only (never trusted from the client). See PaymentProvider.
 model Payment {
-  id             String    @id @default(cuid())
-  organizationId String
-  outletId       String
-  orderId        String
-  order          Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  method         String // CASH | UPI | CARD | WALLET | ONLINE | OTHER
-  status         String    @default("PENDING") // PENDING | SUCCESS | FAILED | REFUNDED | PARTIAL
-  amount         Decimal
-  providerRef    String?
-  provider       String? // sbi_upi | upi_emulator (tests) | mock (dev/tests) | razorpay (legacy: verification / refunds only)
-  verifiedAt     DateTime?
+  id                String    @id @default(cuid())
+  organizationId    String
+  outletId          String
+  orderId           String
+  order             Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  method            String // CASH | UPI | CARD | WALLET | ONLINE | OTHER
+  status            String    @default("PENDING") // PENDING | SUCCESS | FAILED | REFUNDED | PARTIAL
+  amount            Decimal
+  providerRef       String?
+  provider          String? // razorpay | sbi_upi | upi_emulator (tests) | mock (dev/tests)
+  /// The restaurant's payment connection (IntegrationConnection) that created this payment. Confirming,
+  /// refunding and reconciling use the same connection and its keys. NULL: a counter payment, or an online
+  /// payment made before connections were recorded (the app-wide adapter resolves it).
+  connectionId      String?
+  verifiedAt        DateTime?
   /// Public checkout data the guest's screen shows (e.g. the bank's UPI QR string and expiry), stored so a
   /// refresh shows the same QR instead of asking the bank for a second one. Never a credential.
   checkoutData      String?
   checkoutExpiresAt DateTime?
   /// Last time the pending-payment recovery job asked the bank about this payment (durable throttle + claim).
   recheckedAt       DateTime?
-  actorId        String?
+  actorId           String?
   /// Client Idempotency-Key: a retried creation returns this payment instead of a second one.
-  idempotencyKey String?
-  requestHash    String?
+  idempotencyKey    String?
+  requestHash       String?
   /// Equal-share payment (split bill): "Share shareIndex of shareCount". Null = an ordinary or custom-amount payment.
   /// The amount is worked out by the server from what is still due (domain/billSplit.ts); a label is held by one
   /// collected payment at a time (payment.ts verify).
-  shareIndex     Int?
-  shareCount     Int?
+  shareIndex        Int?
+  shareCount        Int?
   /// Cash handed over for this payment (>= amount; the difference was returned as change). Informational: the
   /// money recorded is `amount`. Null when not given (non-cash, or an earlier build).
-  tendered       Decimal?
-  createdAt      DateTime  @default(now())
+  tendered          Decimal?
+  createdAt         DateTime  @default(now())
 
   refunds Refund[]
 
@@ -1496,37 +1546,37 @@ model PurchaseIndentLine {
 }
 
 model PurchaseOrder {
-  id             String    @id @default(cuid())
-  organizationId String
-  outletId       String
-  number         String
-  vendorId       String
-  status         String    @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | ORDERED | PARTIAL | RECEIVED | BILLED | CLOSED | CANCELLED
-  expectedDate   DateTime?
-  subtotal       Decimal   @default(0)
-  tax            Decimal   @default(0)
-  total          Decimal   @default(0)
-  notes          String?
+  id                String    @id @default(cuid())
+  organizationId    String
+  outletId          String
+  number            String
+  vendorId          String
+  status            String    @default("DRAFT") // DRAFT | SUBMITTED | APPROVED | ORDERED | PARTIAL | RECEIVED | BILLED | CLOSED | CANCELLED
+  expectedDate      DateTime?
+  subtotal          Decimal   @default(0)
+  tax               Decimal   @default(0)
+  total             Decimal   @default(0)
+  notes             String?
   // Client Idempotency-Key for creation: a retry with the same key + request
   // returns the original document; reuse for a different request is refused.
-  idempotencyKey String?
-  requestHash    String?
+  idempotencyKey    String?
+  requestHash       String?
   // The approved indent this PO was raised from (raising the PO closes it).
-  indentId       String?
+  indentId          String?
   // "REORDER" when raised from the reorder screen, "RFQ" from an awarded request for quotation; null = made by hand.
-  source         String?
+  source            String?
   // The request for quotation whose award this PO carries out (one PO per awarded supplier).
-  rfqId          String?
-  createdById    String?
-  approvedById   String?
-  approvedAt     DateTime?
+  rfqId             String?
+  createdById       String?
+  approvedById      String?
+  approvedAt        DateTime?
   // Two-person approval (ProcurementSettings.dualApprovalAtOrAbove): the first approver, kept until a different second one approves.
   firstApprovedById String?
   firstApprovedAt   DateTime?
   // Approved by the small-order rule at submission (nobody approved it by hand).
-  autoApproved   Boolean   @default(false)
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  autoApproved      Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   lines    PurchaseOrderLine[]
   receipts GoodsReceipt[]
@@ -1815,13 +1865,13 @@ model InventoryIssueLine {
 }
 
 model Wastage {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   organizationId String
   outletId       String
   departmentId   String?
   number         String
-  reason         String   @default("SPOILAGE") // SPOILAGE | SPILLAGE | PREP_LOSS | EXPIRED | DAMAGED | STAFF_MEAL | OVERPRODUCTION | OTHER
-  status         String   @default("POSTED") // DRAFT | POSTED | CANCELLED (posting writes the ledger)
+  reason         String    @default("SPOILAGE") // SPOILAGE | SPILLAGE | PREP_LOSS | EXPIRED | DAMAGED | STAFF_MEAL | OVERPRODUCTION | OTHER
+  status         String    @default("POSTED") // DRAFT | POSTED | CANCELLED (posting writes the ledger)
   // Dish-level wastage ("3 pizzas"): the lines are the dish's recipe exploded
   // to raw materials; these record what was wasted as the guest would name it.
   menuItemId     String?
@@ -1835,7 +1885,7 @@ model Wastage {
   idempotencyKey String?
   requestHash    String?
   createdById    String?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime  @default(now())
 
   lines WastageLine[]
 
@@ -2623,18 +2673,18 @@ model TaxInvoice {
 }
 
 model TaxInvoiceLine {
-  id             String     @id @default(cuid())
-  organizationId String
-  invoiceId      String
-  invoice        TaxInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  ratePct        Decimal
-  hsnSac         String?
-  taxableValue   Decimal
-  cgst           Decimal    @default(0)
-  sgst           Decimal    @default(0)
-  igst           Decimal    @default(0)
+  id              String     @id @default(cuid())
+  organizationId  String
+  invoiceId       String
+  invoice         TaxInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  ratePct         Decimal
+  hsnSac          String?
+  taxableValue    Decimal
+  cgst            Decimal    @default(0)
+  sgst            Decimal    @default(0)
+  igst            Decimal    @default(0)
   /// This rate's tax charged without a seller GSTIN (see TaxInvoice.unclassifiedTax).
-  unclassifiedTax Decimal   @default(0)
+  unclassifiedTax Decimal    @default(0)
 
   @@index([invoiceId])
 }
@@ -2647,41 +2697,44 @@ model TaxInvoiceLine {
 /// over TCP to a LAN printer (IP literal in a private range); SIMULATED = no
 /// hardware (jobs are rendered and kept, never reported as printed on paper).
 model Printer {
-  id             String    @id @default(cuid())
-  organizationId String
-  outletId       String
-  name           String
+  id                 String    @id @default(cuid())
+  organizationId     String
+  outletId           String
+  name               String
   /// RECEIPT | KOT | BOTH (one physical printer for receipts and kitchen tickets)
-  role           String    @default("RECEIPT")
+  role               String    @default("RECEIPT")
   /// KOT / BOTH printers: the kitchen station they print tickets for (null = every station).
-  station        String?
+  station            String?
   /// NETWORK_ESCPOS | WINDOWS (a printer installed in Windows, e.g. USB; RESTORA Desktop only) | SIMULATED
-  transport      String    @default("SIMULATED")
-  host           String?
-  port           Int       @default(9100)
+  transport          String    @default("SIMULATED")
+  host               String?
+  port               Int       @default(9100)
   /// Characters per line (58 mm = 32, 80 mm = 42/48).
-  width          Int       @default(42)
+  width              Int       @default(42)
   /// A cash drawer is wired to this printer's kick port.
-  cashDrawer     Boolean   @default(false)
+  cashDrawer         Boolean   @default(false)
   /// KOT / BOTH printers: print new tickets automatically.
-  autoPrint      Boolean   @default(true)
-  active         Boolean   @default(true)
+  autoPrint          Boolean   @default(true)
+  active             Boolean   @default(true)
   /// ONLINE | OFFLINE | UNKNOWN (last probe / job)
-  lastStatus     String    @default("UNKNOWN")
-  lastError      String?
-  lastSeenAt     DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  lastStatus         String    @default("UNKNOWN")
+  lastError          String?
+  lastSeenAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
   /// WINDOWS: the printer's name in Windows (as Windows lists it).
   windowsPrinterName String?
   /// Paper roll width in mm: 58 | 80.
-  paperWidthMm   Int       @default(80)
+  paperWidthMm       Int       @default(80)
   /// KOT / BOTH printers: kitchen tickets print item lines, table and token in double size (half the columns). Off for
   /// a narrow roll where double size leaves too few characters per line. Customer documents ignore it (V6 3c).
-  kotDoubleSize  Boolean   @default(true)
+  kotDoubleSize      Boolean   @default(true)
   /// RECEIPT / BOTH printers: print the receipt automatically once the order is fully paid (opt-in; `autoPrint`
   /// is the kitchen-ticket switch and was always on for receipt printers, where it did nothing).
-  autoReceipt    Boolean   @default(false)
+  autoReceipt        Boolean   @default(false)
+  // Print the (proforma) bill with the kitchen ticket when the order is sent to the kitchen ("KOT & Print";
+  // printing.autoPrintBillOnSend). Owner request 2026-11-22.
+  autoBill           Boolean   @default(false)
 
   jobs PrintJob[]
 
@@ -2794,6 +2847,7 @@ model SheetSyncRow {
   rowKey         String
   syncedHash     String
   syncedAt       DateTime
+
   @@unique([organizationId, dataset, rowKey])
 }
 
@@ -2810,6 +2864,7 @@ model SheetSyncConflict {
   detectedAt     DateTime  @default(now())
   resolvedById   String?
   resolvedAt     DateTime?
+
   @@index([organizationId, status])
 }
 
@@ -2833,6 +2888,7 @@ model AggregatorStatementLine {
   netPayout       Decimal  @default(0)
   importedById    String?
   importedAt      DateTime @default(now())
+
   @@unique([aggregatorId, statementRef, externalId])
   @@index([organizationId, outletId, settledAt])
 }
@@ -2858,6 +2914,7 @@ model AggregatorCharge {
   voidReason     String?
   idempotencyKey String?
   requestHash    String?
+
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, outletId, chargedOn])
 }
@@ -2876,6 +2933,7 @@ model JobRun {
   finishedAt DateTime?
   /// Secret-free JSON summary or error.
   detail     String?
+
   @@unique([name, scopeKey, runDate])
 }
 
@@ -2906,39 +2964,39 @@ model CustomerConsent {
 
 /// One row per organization: every rule of the growth programme in one place.
 model GrowthSettings {
-  organizationId        String   @id
-  referralEnabled       Boolean  @default(false)
-  referrerPoints        Int      @default(100)
-  refereePoints         Int      @default(50)
-  referralMinOrderValue Decimal  @default(0)
-  referralMonthlyCap    Int      @default(20)
-  birthdayCouponId      String?
-  anniversaryCouponId   String?
-  winbackCouponId       String?
+  organizationId         String   @id
+  referralEnabled        Boolean  @default(false)
+  referrerPoints         Int      @default(100)
+  refereePoints          Int      @default(50)
+  referralMinOrderValue  Decimal  @default(0)
+  referralMonthlyCap     Int      @default(20)
+  birthdayCouponId       String?
+  anniversaryCouponId    String?
+  winbackCouponId        String?
   /// Guests whose last paid order is older than this many days get the win-back message (proposal: 45).
-  winbackAfterDays      Int      @default(45)
+  winbackAfterDays       Int      @default(45)
   /// ...and are not asked again for this many days.
-  winbackCooldownDays   Int      @default(90)
-  feedbackEnabled       Boolean  @default(false)
-  feedbackDelayMinutes  Int      @default(120)
+  winbackCooldownDays    Int      @default(90)
+  feedbackEnabled        Boolean  @default(false)
+  feedbackDelayMinutes   Int      @default(120)
   /// Shown only to guests who rated 4 or 5 (https only).
-  googleReviewUrl       String?
+  googleReviewUrl        String?
   /// A rating at or below this reaches the manager privately and is never sent to a public site.
-  lowRatingMax          Int      @default(3)
+  lowRatingMax           Int      @default(3)
   /// Marketing is never sent in the guest's night: hours in the outlet's time zone (start inclusive, end exclusive).
-  quietHoursStart       Int      @default(21)
-  quietHoursEnd         Int      @default(9)
+  quietHoursStart        Int      @default(21)
+  quietHoursEnd          Int      @default(9)
   /// At most this many marketing messages per guest in any 7 days.
-  marketingWeeklyCap    Int      @default(2)
+  marketingWeeklyCap     Int      @default(2)
   /// Booking confirmation and a reminder before the table (off until the owner turns it on).
-  bookingMessagesEnabled Boolean @default(false)
-  bookingReminderHours  Int      @default(2)
-  digestEnabled         Boolean  @default(false)
-  digestHour            Int      @default(9)
+  bookingMessagesEnabled Boolean  @default(false)
+  bookingReminderHours   Int      @default(2)
+  digestEnabled          Boolean  @default(false)
+  digestHour             Int      @default(9)
   /// Where the 9 AM summary goes besides the in-app notification (E.164, optional).
-  digestPhone           String?
-  updatedById           String?
-  updatedAt             DateTime @updatedAt
+  digestPhone            String?
+  updatedById            String?
+  updatedAt              DateTime @updatedAt
 }
 
 /// Tiers with perks (proposal p. 17). Without any row the legacy lifetime-points thresholds apply.
@@ -3367,4 +3425,55 @@ model ForecastSnapshot {
 
   @@unique([outletId, materialId, startDate, horizon])
   @@index([organizationId, outletId, evaluatedAt])
+}
+
+/// Owner Dashboard Slice 1B (operating calendar, approved engineering proposal 2026-11-22): a business day an outlet
+/// plans to be closed (holiday, renovation, weekly off). The owner view leaves these days out of its comparisons and
+/// says why. One row per outlet and business date (businessDate = the date's UTC midnight, as DayClose).
+model OutletClosure {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  businessDate   DateTime
+  reason         String
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  @@unique([outletId, businessDate])
+  @@index([organizationId, outletId, businessDate])
+}
+
+/// Owner Dashboard Slice 1C (daily sales targets, approved engineering proposal 2026-11-22): a net-sales target
+/// (ex-tax, the owner view's H1 basis) per outlet. key = "dow:0".."dow:6" (weekday of the business date, Sunday = 0)
+/// or "date:YYYY-MM-DD" (an override for one business day, which wins over the weekday).
+model OutletSalesTarget {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  key            String
+  amount         Decimal
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([outletId, key])
+  @@index([organizationId, outletId])
+}
+
+/// Print station (cloud-hosted restaurants, Option A): a counter PC's credential to print the Windows-printer jobs of ONE
+/// outlet. The token is shown once when the Owner creates the station; only its SHA-256 hash is stored. Revoked = revokedAt
+/// set (refused from the next request). Used only when the server runs with PRINT_STATIONS_ENABLED=1.
+model PrintStation {
+  id             String    @id @default(cuid())
+  organizationId String
+  outletId       String
+  name           String
+  tokenHash      String    @unique
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime?
+  revokedAt      DateTime?
+
+  @@unique([outletId, name])
+  @@index([organizationId, outletId])
 }

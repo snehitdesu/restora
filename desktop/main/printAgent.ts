@@ -33,11 +33,26 @@ export const PRINT_AGENT_INTERVAL_MS = 1_500;
 export class PrintAgent {
   private timer: NodeJS.Timeout | null = null;
   private busy: Promise<void> | null = null;
-  private recovered = false;
+  private recovered: boolean;
   private unsent: AgentReport[] = [];
   private lastProblem = "";
+  private lastContactAt: Date | null = null;
+  private lastPrintAt: Date | null = null;
+  private printed = 0;
 
-  constructor(private readonly deps: PrintAgentDeps) {}
+  /**
+   * recoverOnStart: true for the local desktop (its own server). A print station of a cloud restaurant passes false:
+   * "recover" would touch the whole outlet's jobs; the hosted server's maintenance sweep fails jobs claimed and never
+   * reported instead (ops/worker.ts, failInterruptedWindowsJobs with a cutoff).
+   */
+  constructor(private readonly deps: PrintAgentDeps, opts: { recoverOnStart?: boolean } = {}) {
+    this.recovered = opts.recoverOnStart === false;
+  }
+
+  /** For the "Printing Status" dialog: last successful contact with the server, last print, last problem. */
+  status(): { lastContactAt: Date | null; lastPrintAt: Date | null; printed: number; problem: string | null } {
+    return { lastContactAt: this.lastContactAt, lastPrintAt: this.lastPrintAt, printed: this.printed, problem: this.lastProblem || null };
+  }
 
   start(intervalMs = PRINT_AGENT_INTERVAL_MS): void {
     if (this.timer) return;
@@ -67,6 +82,8 @@ export class PrintAgent {
       await this.flush();
       if (this.unsent.length) return; // the server is not taking reports: do not take more work
       const claimed = (await this.deps.call({ action: "claim" })) as { jobs?: AgentJob[] } | null;
+      this.lastContactAt = new Date();
+      this.lastProblem = "";
       const jobs = claimed?.jobs ?? [];
       if (!jobs.length) return;
       let names: string[] | null = null;
@@ -82,6 +99,10 @@ export class PrintAgent {
         }
         this.deps.log.info(`Print agent: ${job.kind} job ${job.id} → ${outcome.ok ? (outcome.simulated ? "simulated" : "spooled to Windows") : `failed (${outcome.retryable ? "will retry" : "not retried"}): ${outcome.error}`}`);
         this.unsent.push({ jobId: job.id, ...outcome });
+        if (outcome.ok) {
+          this.printed += 1;
+          this.lastPrintAt = new Date();
+        }
         // Every claimed job is printed even if a report cannot be delivered now (it is kept and sent next pass).
         await this.flush().catch(() => undefined);
       }

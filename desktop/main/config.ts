@@ -67,6 +67,11 @@ export type DesktopConfig = {
    */
   mode?: "local" | "cloud";
   cloudOrigin?: string;
+  /**
+   * Cloud mode only, a printing counter: the print-station token for the hosted site (Option A), encrypted like the
+   * install secret ("dpapi") when the OS key store is available. Never sent to the window; used by the print agent only.
+   */
+  printStation?: { enc: "dpapi" | "plain"; value: string };
 };
 
 export type SecretCodec = {
@@ -155,4 +160,21 @@ export function prismaEngineFile(platform: NodeJS.Platform, arch: string): strin
   if (platform === "win32") return "query_engine-windows.dll.node";
   if (platform === "darwin") return arch === "arm64" ? "libquery_engine-darwin-arm64.dylib.node" : "libquery_engine-darwin.dylib.node";
   return null; // Linux engines depend on the OpenSSL version: let Prisma find its own.
+}
+
+/** Encrypt a print-station token for config.json (OS key store when available, as the install secret). */
+export function sealPrintStationToken(token: string, codec: SecretCodec): { enc: "dpapi" | "plain"; value: string } {
+  return codec.available ? { enc: "dpapi", value: codec.encrypt(token) } : { enc: "plain", value: token };
+}
+
+/** The stored print-station token, or null when there is none or it cannot be decrypted by this Windows user. */
+export function openPrintStationToken(config: Pick<DesktopConfig, "printStation">, codec: SecretCodec): string | null {
+  const s = config.printStation;
+  if (!s || typeof s.value !== "string") return null;
+  try {
+    const t = s.enc === "dpapi" ? (codec.available ? codec.decrypt(s.value) : null) : s.value;
+    return t && /^[0-9a-f]{64}$/.test(t) ? t : null;
+  } catch {
+    return null;
+  }
 }

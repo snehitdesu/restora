@@ -94,10 +94,10 @@ describe("downloads", () => {
     expect(r.targetStatus("windows").available).toBe(false);
   });
 
-  it("the offered installer is the recorded rc.5 build (size and SHA-256)", async () => {
+  it("the offered installer is the recorded rc.8 build (size and SHA-256)", async () => {
     const r = await load();
-    expect(r.release.version).toBe("1.0.0-rc.5");
-    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.5.exe", bytes: 138371933, sha256: "b4d93952842ef1ebc1e55f12722dd07c3f2291bd9f0f84a9af078c2cc2c8d94f" });
+    expect(r.release.version).toBe("1.0.0-rc.8");
+    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.8.exe", bytes: 139921387, sha256: "913ad57ad401628e0827f617c0842dfb6ca72d9b18a187a3df2f3e2facfb4976" });
   });
 
   it("offers nothing to download until a release host is configured, even when verified", async () => {
@@ -172,10 +172,10 @@ describe("downloads", () => {
     const r = await load();
     const now = new Date("2026-11-02T10:00:00Z");
     const url = new URL(r.signedArtifactUrl("windows", now)!);
-    expect(`${url.origin}${url.pathname}`).toBe("https://storage.example.net/app.restora-download/releases/1.0.0-rc.5/RESTORA-Setup-1.0.0-rc.5.exe");
+    expect(`${url.origin}${url.pathname}`).toBe("https://storage.example.net/app.restora-download/releases/1.0.0-rc.8/RESTORA-Setup-1.0.0-rc.8.exe");
     expect(url.searchParams.get("X-Amz-Expires")).toBe(String(r.SIGNED_LINK_SECONDS));
     expect(r.SIGNED_LINK_SECONDS).toBeLessThanOrEqual(900);
-    expect(url.searchParams.get("response-content-disposition")).toBe('attachment; filename="RESTORA-Setup-1.0.0-rc.5.exe"');
+    expect(url.searchParams.get("response-content-disposition")).toBe('attachment; filename="RESTORA-Setup-1.0.0-rc.8.exe"');
     expect(url.href).not.toContain("test-secret-never-in-a-link");
     expect(r.signedArtifactUrl("windows-portable", now)).toBeNull();
     expect(r.targetStatus("windows").available).toBe(true);

@@ -29,7 +29,8 @@ export const metadata: Metadata = {
 
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className={`site ${siteSans.variable}`}>
+    // The public website stays in daylight whatever theme a staff member chose for the app on this device.
+    <div data-theme="light" className={`site ${siteSans.variable}`}>
       <a href="#main" className="s-skip">
         Skip to content
       </a>

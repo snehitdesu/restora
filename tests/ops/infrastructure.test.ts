@@ -136,7 +136,11 @@ describe("structured logging", () => {
 
 describe("production configuration (Phase 9)", () => {
   // A PostgreSQL production server must share its rate limits (AUTH-03), so the valid baseline selects the database store.
-  const base = { NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789", RATE_LIMIT_STORE: "database" } as NodeJS.ProcessEnv;
+  // With no platform variable it must also declare its environment (Phase 2 WS-A3, tests/config/env-validation.test.ts).
+  const base = {
+    NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789", RATE_LIMIT_STORE: "database",
+    RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: "db",
+  } as NodeJS.ProcessEnv;
   const fails = (over: Record<string, string>, re: RegExp) => expect(() => validateProductionEnv({ ...base, ...over })).toThrow(re);
 
   it("refuses development placeholder webhook secrets and mock providers unless mocks are explicitly allowed", () => {
@@ -163,7 +167,7 @@ describe("production configuration (Phase 9)", () => {
     expect(() => validateProductionEnv({ ...base, PUBLIC_BASE_URL: "https://pos.example.com", ALERT_WEBHOOK_URL: "https://hooks.example.com/x", METRICS_TOKEN: "m".repeat(32), LOG_LEVEL: "warn" })).not.toThrow();
   });
 
-  it("legacy Razorpay keys must be complete; test keys are flagged; live keys are refused on mock / demo deployments", () => {
+  it("app-wide Razorpay keys must be complete; test keys are flagged; live keys are refused on mock / demo deployments", () => {
     const rzp = { PAYMENT_PROVIDER: "razorpay", RAZORPAY_KEY_ID: "rzp_live_AbC123", RAZORPAY_KEY_SECRET: "live-secret-value", RAZORPAY_WEBHOOK_SECRET: "webhook-secret-value" };
     expect(() => validateProductionEnv({ ...base, ...rzp })).not.toThrow();
     fails({ ...rzp, RAZORPAY_KEY_ID: "" }, /RAZORPAY_KEY_ID must be a Razorpay key id/);
@@ -205,9 +209,9 @@ describe("production configuration (Phase 9)", () => {
     // SBI is selectable (it boots) but reports itself as not implemented: online payment stays unavailable.
     expect(() => validateProductionEnv({ ...base, PAYMENT_PROVIDER: "sbi_upi" })).not.toThrow();
     expect(productionEnvWarnings({ ...base, PAYMENT_PROVIDER: "sbi_upi" }).join("\n")).toMatch(/SBI UPI adapter is not implemented yet/);
-    // Razorpay boots (legacy settlement / refunds) but is announced as retired for new payments.
-    expect(productionEnvWarnings({ ...base, PAYMENT_PROVIDER: "razorpay", RAZORPAY_KEY_ID: "rzp_live_AbC123", RAZORPAY_KEY_SECRET: "s", RAZORPAY_WEBHOOK_SECRET: "w" }).join("\n")).toMatch(/Razorpay is retired for new online payments/);
-    // Legacy keys, when present, must be complete whatever the provider.
+    // Razorpay boots; the warning says production uses each restaurant's own connection, not the app-wide keys.
+    expect(productionEnvWarnings({ ...base, PAYMENT_PROVIDER: "razorpay", RAZORPAY_KEY_ID: "rzp_live_AbC123", RAZORPAY_KEY_SECRET: "s", RAZORPAY_WEBHOOK_SECRET: "w" }).join("\n")).toMatch(/each restaurant's own Razorpay connection/);
+    // App-wide keys, when present, must be complete whatever the provider.
     fails({ PAYMENT_PROVIDER: "sbi_upi", RAZORPAY_KEY_ID: "rzp_live_AbC123" }, /RAZORPAY_KEY_SECRET is required with RAZORPAY_KEY_ID/);
     // The fulfilment window and the recheck window are bounded.
     fails({ GUEST_FULFILMENT_WINDOW_MINUTES: "0" }, /GUEST_FULFILMENT_WINDOW_MINUTES/);

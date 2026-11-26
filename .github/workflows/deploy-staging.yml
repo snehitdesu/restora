@@ -1,0 +1,57 @@
+# Staging acceptance (V6 release C-4 / Phase H). Railway builds and deploys staging itself from the connected GitHub
+# branch (railway.json, deploy/railway/Dockerfile; the Railway GitHub App must be installed on the repository owner).
+# This workflow does not hold a Railway credential and does not deploy: it checks, from outside, the deployment that
+# Railway reports for the expected commit, after Railway has finished.
+#
+# Manual only, in the GitHub environment `staging` (variable STAGING_URL). Read-only: readiness, the public health
+# endpoints and the anonymous smoke test (deploy/railway/smoke.mjs: GETs plus two sign-ins that must FAIL).
+name: deploy-staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit, branch or tag Railway staging should be running (for the record)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    name: Staging acceptance for ${{ inputs.ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: "Readiness: database up, this build's migrations applied"
+        env:
+          URL: ${{ vars.STAGING_URL }}
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            body="$(curl -fsS --max-time 20 "$URL/api/health/ready" || true)"
+            if echo "$body" | grep -q '"database":"up"' && echo "$body" | grep -q '"migrations":"ok"'; then echo "ready"; exit 0; fi
+            sleep 30
+          done
+          echo "staging readiness not confirmed"; exit 1
+      - name: "Smoke: public pages, health, protected routes, failed sign-ins (read-only)"
+        run: node deploy/railway/smoke.mjs "${{ vars.STAGING_URL }}" --json | tee staging-smoke.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: staging-acceptance-${{ github.run_id }}
+          path: staging-smoke.json
+          retention-days: 90
+          if-no-files-found: warn

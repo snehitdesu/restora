@@ -1,0 +1,10 @@
+# C-6: the workflows pin every action to a commit SHA; Dependabot proposes SHA updates as pull requests (CI runs on
+# them; nothing merges by itself). npm updates are not automated: dependency changes need owner approval.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, ci]

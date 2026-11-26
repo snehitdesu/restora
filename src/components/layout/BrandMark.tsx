@@ -20,7 +20,7 @@ export function BrandMark({ className = "h-8 w-8", decorative = false }: { class
 
 /** The RESTORA wordmark (display serif, spaced capitals). `tone` picks ink on paper or ivory on espresso. */
 export function Wordmark({ className = "", tone = "ink" }: { className?: string; tone?: "ink" | "ivory" }) {
-  return <span className={`font-display font-bold tracking-[0.12em] ${tone === "ivory" ? "text-paper" : "text-ink-900"} ${className}`}>RESTORA</span>;
+  return <span className={`font-display font-bold tracking-[0.12em] ${tone === "ivory" ? "text-chrome" : "text-ink-900"} ${className}`}>RESTORA</span>;
 }
 
 export const TAGLINE = "The Operating System for Restaurants";

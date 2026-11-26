@@ -53,25 +53,54 @@ export function resolveDesktopMode(config: { mode?: unknown; cloudOrigin?: unkno
 }
 
 /**
- * Ask "local or cloud?" before anything is created: only on a brand-new install (config.json was just created) that has
- * no restaurant database yet. An existing install, or one whose database already exists, is never asked again here.
+ * Ask "local or cloud?" before anything is created: whenever no mode has been chosen yet and there is no restaurant
+ * database. config.json is written before the question, so a first run closed, killed or crashed on the mode page leaves
+ * a config without a mode; the next start asks again instead of silently becoming a local restaurant. An install with a
+ * restaurant database (every install made before Cloud Mode has one and no mode: it stays local) is never asked here.
  */
-export function needsModeChoice(configCreated: boolean, databaseExists: boolean): boolean {
-  return configCreated && !databaseExists;
+export function needsModeChoice(config: { mode?: unknown }, databaseExists: boolean): boolean {
+  return config.mode === undefined && !databaseExists;
 }
 
-export type ModeChoice = { mode: "local" } | { mode: "cloud"; origin: string };
+/**
+ * Print station (Option A): a counter PC of a cloud restaurant prints that outlet's bills and kitchen tickets on its own
+ * Windows printer with the token the Owner created on the hosted site (shown there once). Optional: a PC that does not
+ * print (the owner's laptop) has none.
+ */
+export const PRINT_STATION_TOKEN = /^[0-9a-f]{64}$/;
 
-/** The mode page's answer at the IPC boundary: exactly { mode } or { mode: "cloud", cloudOrigin }. */
+export type ModeChoice = { mode: "local" } | { mode: "cloud"; origin: string; printStationToken?: string };
+
+/** The mode page's answer at the IPC boundary: exactly { mode } or { mode: "cloud", cloudOrigin, printStationToken? }. */
 export function validateModeChoice(raw: unknown, opts: { allowLoopbackHttp?: boolean } = {}): { ok: true; value: ModeChoice } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "Expected an object" };
   const o = raw as Record<string, unknown>;
-  const extra = Object.keys(o).filter((k) => k !== "mode" && k !== "cloudOrigin");
+  const extra = Object.keys(o).filter((k) => k !== "mode" && k !== "cloudOrigin" && k !== "printStationToken");
   if (extra.length) return { ok: false, error: `Unexpected field: ${extra[0].slice(0, 40)}` };
-  if (o.mode === "local") return o.cloudOrigin === undefined ? { ok: true, value: { mode: "local" } } : { ok: false, error: "A local restaurant has no cloud address" };
+  const token = typeof o.printStationToken === "string" ? o.printStationToken.trim().toLowerCase() : o.printStationToken;
+  if (o.mode === "local") {
+    if (token !== undefined && token !== "") return { ok: false, error: "A local restaurant prints by itself; it takes no print station token" };
+    return o.cloudOrigin === undefined ? { ok: true, value: { mode: "local" } } : { ok: false, error: "A local restaurant has no cloud address" };
+  }
   if (o.mode !== "cloud") return { ok: false, error: "Choose local or cloud" };
+  if (token !== undefined && token !== "" && (typeof token !== "string" || !PRINT_STATION_TOKEN.test(token))) {
+    return { ok: false, error: "A print station token is 64 characters (0-9 and a-f), exactly as shown when the Owner created it" };
+  }
   const v = validateCloudOrigin(o.cloudOrigin, opts);
-  return v.ok ? { ok: true, value: { mode: "cloud", origin: v.origin } } : { ok: false, error: v.error };
+  if (!v.ok) return { ok: false, error: v.error };
+  return { ok: true, value: token ? { mode: "cloud", origin: v.origin, printStationToken: token as string } : { mode: "cloud", origin: v.origin } };
+}
+
+/**
+ * What happens to this PC's stored print-station token after a mode choice:
+ *  - a new token was given: "set";
+ *  - local mode, or a different cloud address (the token belongs to the other site): "clear";
+ *  - otherwise "keep" (re-confirming the same address does not lose the token).
+ */
+export function nextPrintStation(previousOrigin: string | undefined, choice: ModeChoice): "set" | "clear" | "keep" {
+  if (choice.mode === "local") return "clear";
+  if (choice.printStationToken) return "set";
+  return previousOrigin === choice.origin ? "keep" : "clear";
 }
 
 /** The first page a cloud-mode window opens. */

@@ -13,7 +13,7 @@ import Link from "next/link";
 import { apiDownload, saveBlob, api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell, useOutletId } from "@/lib/shellContext";
-import { formatDate, formatDateTime, formatMoney, formatPct, formatQty, formatPrecise, isoDay } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, formatPct, formatQty, formatPrecise, isoDay, formatKpiMoney } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
@@ -82,8 +82,9 @@ export type MenuEngineeringResult = {
 const CLASS_TONE: Record<MenuClass, "ok" | "info" | "accent" | "neutral"> = { STAR: "ok", PLOWHORSE: "accent", PUZZLE: "info", DOG: "neutral" };
 const CLASS_NAME: Record<MenuClass, string> = { STAR: "Stars", PLOWHORSE: "Plow-horses", PUZZLE: "Puzzles", DOG: "Dogs" };
 // One series (dishes) in a cool hue, the reserved warning amber only as the "re-cost" ring (validated: CVD dE 20.9, normal 24.4, both >= 3:1 on paper).
-const DOT = "#3a6ea5";
-const RECOST_RING = "#b4741a";
+// Theme colours (daylight / evening counter): a dish dot in the info hue, the re-cost ring in the warning hue.
+const DOT = "rgb(var(--c-info-500))";
+const RECOST_RING = "rgb(var(--c-warn-500))";
 
 function niceMax(v: number) {
   if (v <= 0) return 1;
@@ -321,8 +322,8 @@ export function StockMatrixScreen() {
         <div className="flex flex-col gap-4">
           {d.showValue && d.valueByCategory && (
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="Stock value" value={formatMoney(d.totalValue ?? 0)} hint="quantity × weighted average cost" />
-              {d.valueByCategory.slice(0, 3).map((c) => <Stat key={c.category} label={c.category} value={formatMoney(c.value)} />)}
+              <Stat label="Stock value" value={formatKpiMoney(d.totalValue ?? 0)} hint="quantity × weighted average cost" />
+              {d.valueByCategory.slice(0, 3).map((c) => <Stat key={c.category} label={c.category} value={formatKpiMoney(c.value)} />)}
             </div>
           )}
           <DataTable label="Stock by department" rows={rows} rowKey={(r) => r.materialId} empty={search ? "No material matches" : "No stock recorded yet"}

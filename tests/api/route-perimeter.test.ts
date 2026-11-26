@@ -55,7 +55,12 @@ const rel = (abs: string) => path.relative(API, abs).split(path.sep).join("/");
  */
 type HandwrittenAccess = "public" | "signed-in" | "machine";
 const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = {
-  "auth/login/route.ts": { access: "public", how: "email + password (rate limited); creates the session" },
+  "auth/login/route.ts": { access: "public", how: "email or mobile number + password (rate limited); creates the session" },
+  "auth/google/start/route.ts": { access: "public", how: "Sign in with Google step 1: redirects to Google with state / nonce / PKCE (rate limited; off unless configured, never on desktop)" },
+  "auth/google/desktop/start/route.ts": { access: "public", how: "desktop exe only: creates a Google sign-in flow on the loopback origin (rate limited; off unless the desktop client is configured)" },
+  "auth/google/desktop/callback/route.ts": { access: "public", how: "desktop exe only: the system browser returns the Google code; the session is held for the app window to collect (state single use, 10 min)" },
+  "auth/google/desktop/status/route.ts": { access: "public", how: "desktop exe only: the app window collects its session with the state it started with (once)" },
+  "auth/google/callback/route.ts": { access: "public", how: "Sign in with Google step 2: state check, code exchange, ID-token verification; opens a session for an existing active user only (rate limited)" },
   "auth/logout/route.ts": { access: "public", how: "revokes whatever session the cookie names; same-origin" },
   "auth/me/route.ts": { access: "signed-in", how: "requireContext(): the caller's own profile and effective permissions" },
   "auth/reauth/route.ts": { access: "signed-in", how: "session cookie + the caller's password; grants step-up on that session" },
@@ -68,6 +73,9 @@ const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = 
   "auth/password/complete/route.ts": { access: "public", how: "one-time password-link token" },
   "auth/password/change/route.ts": { access: "signed-in", how: "session cookie + current password" },
   "auth/email/verify/route.ts": { access: "public", how: "one-time email-verification token" },
+  "auth/signup/request/route.ts": { access: "public", how: "new-restaurant sign-up: emails a one-time link; closed unless RESTORA_SIGNUP_ENABLED; same answer for any email (rate limited per IP and email)" },
+  "auth/signup/check/route.ts": { access: "public", how: "state of a one-time sign-up link token; changes nothing (rate limited)" },
+  "auth/signup/complete/route.ts": { access: "public", how: "one-time sign-up link token + new password: creates a new organization and its owner, opens that session (rate limited)" },
   "auth/email/verify-request/route.ts": { access: "signed-in", how: "session cookie; the caller's own address" },
   "health/route.ts": { access: "public", how: "liveness / readiness; no tenant data" },
   "health/live/route.ts": { access: "public", how: "liveness; no tenant data" },
@@ -169,7 +177,7 @@ describe("route files", () => {
       }
     }
     expect(problems).toEqual([]);
-    expect(PERMISSIONS.length).toBe(64); // V6 increment 8 added settings.receipts
+    expect(PERMISSIONS.length).toBe(65); // V6 increment 8 added settings.receipts; Owner Dashboard Slice 1A added dashboard.owner (S-2)
     expect(counts.routes).toBe(counts.permission + counts.signedIn + counts.public + counts.guest);
   });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { PrintBillNow } from "@/features/billing/PrintBillNow";
 import type { CartAction, CartState } from "@/features/pos/cart";
 import { POS_ORDER_TYPES } from "@/features/pos/cart";
 import { estimateTotals } from "@/features/pos/estimate";
@@ -24,6 +25,8 @@ type Props = {
   canUseCustomers: boolean;
   /** Managers (order.cancel) may take a kitchen-voided item off the bill; everyone else only sees it flagged. */
   canRemoveVoided?: boolean;
+  /** Keyboard shortcuts shown on the empty cart (the POS screen implements them). */
+  shortcuts?: Array<{ key: string; label: string }>;
   onRemoveVoided?: (item: OrderDTO["items"][number]) => void;
 };
 
@@ -48,7 +51,7 @@ function Row({ label, value, strong = false }: { label: string; value: string; s
   );
 }
 
-export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided }: Props) {
+export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided, shortcuts = [] }: Props) {
   const table = tables.find((t) => t.id === state.tableId);
   const voided = voidedLineIds(running);
   const estimate = estimateTotals(state.lines);
@@ -76,7 +79,7 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
               aria-checked={state.orderType === t.value}
               disabled={locked}
               onClick={() => dispatch({ type: "setOrderType", orderType: t.value })}
-              className={`h-9 rounded text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed ${state.orderType === t.value ? "bg-paper text-ink-900 shadow-xs" : "text-ink-500 hover:text-ink-800"}`}
+              className={`h-11 rounded text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed ${state.orderType === t.value ? "bg-paper text-ink-900 shadow-xs" : "text-ink-500 hover:text-ink-800"}`}
             >
               {t.label}
             </button>
@@ -109,7 +112,11 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
             {running.source === "QR" && <Badge tone={running.status === "OPEN" ? "warn" : "neutral"}>{running.status === "OPEN" ? "QR · awaiting acceptance" : "QR"}</Badge>}
             {running.sync?.state === "QUEUED" && <Badge tone="warn">Waiting for cloud</Badge>}
             {running.sync?.state === "CONFLICT" && <Badge tone="bad">Cloud conflict</Badge>}
-            <a href={`/pos/bill/${running.id}`} className="ml-auto font-medium text-brand-700 hover:underline">Bill</a>
+            <span className="ml-auto inline-flex items-center gap-2">
+              {/* Silent print on the receipt printer (Owner 2026-11-22: no preview page, no Windows dialog). */}
+              <PrintBillNow orderId={running.id} size="sm" />
+              <a href={`/pos/bill/${running.id}`} className="font-medium text-brand-700 hover:underline">View</a>
+            </span>
           </p>
         )}
         {running && running.kots && running.kots.length > 0 && (
@@ -156,13 +163,28 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
         )}
 
         {state.lines.length === 0 ? (
-          <p className="p-6 text-center text-sm text-ink-500">{running ? "Add items to send another round." : "Tap menu items to start an order."}</p>
+          <div className="flex flex-col items-center px-6 py-8 text-center" data-testid="cart-empty">
+            <span aria-hidden className="mb-3 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-ink-100 text-ink-400">
+              <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="M6 6h15l-1.5 9h-12z" /><path d="M6 6L5 3H2" /><circle cx="9" cy="20" r="1.4" /><circle cx="18" cy="20" r="1.4" /></svg>
+            </span>
+            <p className="text-sm font-semibold text-ink-700">{running ? "Add items to send another round." : "Tap menu items to start an order."}</p>
+            {shortcuts.length > 0 && (
+              <ul aria-label="Keyboard shortcuts" className="mt-4 w-full max-w-[15rem] space-y-1.5">
+                {shortcuts.map((k) => (
+                  <li key={k.key} className="flex items-center justify-between gap-3 text-sm text-ink-600">
+                    <span>{k.label}</span>
+                    <kbd className="min-w-9 rounded-md border border-ink-300 bg-paper px-1.5 py-0.5 text-center font-mono text-xs font-bold text-ink-900 shadow-[0_1px_0_rgba(28,22,18,0.12)]">{k.key}</kbd>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ) : (
           <ul aria-label="New items" className="divide-y divide-ink-100">
             {state.lines.map((l) => {
               const selected = state.selectedKey === l.key;
               return (
-                <li key={l.key} className={`px-3 py-2 ${selected ? "bg-brand-50" : ""}`} onClick={() => dispatch({ type: "select", key: l.key })}>
+                <li key={l.key} className={`animate-slide-up px-3 py-2 ${selected ? "bg-brand-50" : ""}`} onClick={() => dispatch({ type: "select", key: l.key })}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-ink-900">{l.name}</p>

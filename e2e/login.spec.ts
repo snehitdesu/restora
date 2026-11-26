@@ -4,9 +4,10 @@ import { PASSWORD, ROLES, appAlert } from "./helpers";
 test.describe("authentication", () => {
   test("LOGIN-001 manager signs in and reaches dashboard, POS and KDS", async ({ page }) => {
     await page.goto("/login");
-    await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
     await expect(page.getByLabel("RESTORA")).toBeVisible();
     await page.getByLabel("Email").fill(ROLES.manager);
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
 
@@ -40,6 +41,7 @@ test.describe("authentication", () => {
   test("LOGIN-002 wrong password stays signed out with a clear error", async ({ page }) => {
     await page.goto("/login");
     await page.getByLabel("Email").fill(ROLES.manager);
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password").fill("not-the-password");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(appAlert(page)).toHaveText("Invalid email or password");
@@ -58,16 +60,18 @@ test.describe("authentication", () => {
     });
     await page.goto("/login?next=%2Fpos", { waitUntil: "commit" });
     await page.getByLabel("Email").fill(ROLES.manager);
-    await page.getByLabel("Password").fill(PASSWORD);
     await page.waitForLoadState("load");
     await page.unroute("**/_next/static/**/*.js");
-    // After hydration the typed text is still there and signing in uses it.
+    // After hydration the typed address is still there, and the two steps use it.
     await expect(page.getByLabel("Email")).toHaveValue(ROLES.manager);
     await page.waitForFunction(() => typeof (window as unknown as { next?: unknown }).next === "object");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByLabel("Email address or mobile number")).toHaveValue(ROLES.manager);
+    await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/pos$/);
 
-    // Submitting before hydration: the browser posts the form; nothing sensitive reaches the address bar.
+    // Submitting before hydration: the browser posts the form; nothing typed reaches the address bar.
     await page.context().clearCookies();
     await page.route("**/_next/static/**/*.js", async (route) => {
       await new Promise((r) => setTimeout(r, 1500));
@@ -75,10 +79,10 @@ test.describe("authentication", () => {
     });
     await page.goto("/login", { waitUntil: "commit" });
     await page.getByLabel("Email").fill(ROLES.manager);
-    await page.getByLabel("Password").fill(PASSWORD);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.waitForLoadState("load");
-    expect(page.url()).not.toContain(PASSWORD);
+    expect(page.url()).not.toContain(encodeURIComponent(ROLES.manager));
+    expect(page.url()).not.toContain("email=");
     expect(page.url()).not.toContain("password=");
     expect(new URL(page.url()).search).toBe("");
   });
@@ -86,7 +90,8 @@ test.describe("authentication", () => {
   test("LOGIN-003 signed-out /pos redirects to login", async ({ page }) => {
     await page.goto("/pos");
     await expect(page).toHaveURL(/\/login\?next=%2Fpos$/);
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByLabel("Email address or mobile number")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Continue" })).toBeVisible();
   });
 
   test("LOGIN-004 signed-out /kitchen redirects to login", async ({ page }) => {
@@ -97,6 +102,7 @@ test.describe("authentication", () => {
   test("LOGIN-005 after login the user returns to the page they asked for", async ({ page }) => {
     await page.goto("/kitchen");
     await page.getByLabel("Email").fill(ROLES.kitchen);
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/kitchen$/);

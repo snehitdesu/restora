@@ -6,7 +6,7 @@
 import type { Role as RoleT } from "@/constants/enums";
 import { Role } from "@/constants/enums";
 import { type AccessContext, assertOutletAccess, ForbiddenError } from "@/server/db/scope";
-import { assertCan, ROLE_PERMISSIONS, PERMISSIONS } from "@/server/auth/rbac";
+import { assertCan, PERMISSIONS, rolePermissions } from "@/server/auth/rbac";
 import { ORG_WIDE_ROLES, ORG_ONLY_ROLES, OUTLET_ROLES, isValidMembershipShape } from "@/server/auth/context";
 import { ALL_PERMISSION_INFO } from "@/server/auth/permissionInfo";
 
@@ -70,7 +70,8 @@ export function roleScopes(role: RoleT): AssignmentScope[] {
  *  - permissionInfo: each permission's label, scope class, sensitivity and condition;
  *  - per role: its permissions, the scopes it may be assigned at, and where THIS actor may grant it (organization-wide,
  *    and which of the actor's outlets), computed with the rules the assignment services enforce.
- * Roles are fixed by the platform. Every hint is re-checked when an assignment is made.
+ * The roles are fixed by the platform; what each may do is the default plus the Owner's changes (Roles & permissions).
+ * Every hint is re-checked when an assignment is made.
  */
 export function buildRoleMatrix(ctx: AccessContext) {
   const roles = Role.values.filter((r) => r !== "SUPER_ADMIN" && r !== "CUSTOMER");
@@ -82,7 +83,8 @@ export function buildRoleMatrix(ctx: AccessContext) {
       const scopes = roleScopes(r);
       const organization = scopes.includes("organization") && mayGrant(ctx, r, null);
       const outletIds = scopes.includes("outlet") ? outlets.filter((o) => mayGrant(ctx, r, o)) : [];
-      return { role: r, rank: ROLE_RANK[r], permissions: ROLE_PERMISSIONS[r], scopes, grantableAt: { organization, outletIds }, grantable: organization || outletIds.length > 0 };
+      // What the role can do in THIS organization (the Owner's changes included: auth/roleOverrides.ts).
+      return { role: r, rank: ROLE_RANK[r], permissions: [...rolePermissions(r, ctx.roleOverrides)], scopes, grantableAt: { organization, outletIds }, grantable: organization || outletIds.length > 0 };
     }),
   };
 }

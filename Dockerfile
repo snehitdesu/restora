@@ -8,12 +8,19 @@ RUN apt-get update \
 
 WORKDIR /app
 
+# Non-root (Phase 2 WS-A1): everything from here on, install, build, migrate-on-start and the server, runs as the
+# image's unprivileged `node` user (uid 1000), which owns /app. That keeps every path the server and Prisma write at
+# run time writable (Next's .next/cache, Prisma's cache under $HOME, cwd-relative output) without a root process.
+# Exports default to the OS temp directory (/tmp, writable by every user). $PORT must be 1024 or above.
+RUN chown node:node /app
+USER node
+
 # Electron is a devDependency for the desktop build only; skip its binary download.
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     PRISMA_CLIENT=postgresql
 
-COPY package.json package-lock.json ./
+COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 # NEXT_PUBLIC_* values are compiled into the build (canonical links, sitemap, robots, Open Graph, same-origin checks).
@@ -21,7 +28,7 @@ RUN npm ci --no-audit --no-fund
 ARG NEXT_PUBLIC_SITE_URL=https://restora-download.antideploy.app
 ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 
-COPY . .
+COPY --chown=node:node . .
 RUN npm run build
 
 ENV NODE_ENV=production

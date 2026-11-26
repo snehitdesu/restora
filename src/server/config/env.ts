@@ -19,6 +19,7 @@
  */
 
 import { resendPasswordProblems } from "@/server/auth/passwordResetMail";
+import { databaseEnvironmentProblems, hostedDeployment as sharedHostedDeployment } from "./database-environment.mjs";
 
 /** Public, well-known development placeholder for AUTH_SECRET (safe to reference). */
 export const DEV_AUTH_SECRET_PLACEHOLDER = "dev-only-insecure-secret-change-me-please-32chars-min";
@@ -33,7 +34,7 @@ const MIN_AUTH_SECRET_LENGTH = 32;
 export const DEV_SECRET_PLACEHOLDERS = ["dev-webhook-secret", "dev-cron-secret", "changeme", "change-me", "secret"];
 const WEBHOOK_SECRET_VARS = ["PAYMENT_WEBHOOK_SECRET", "AGGREGATOR_WEBHOOK_SECRET", "PETPOOJA_WEBHOOK_SECRET", "RAZORPAY_WEBHOOK_SECRET", "CRON_SECRET"] as const;
 const PROVIDER_VARS = ["PAYMENT_PROVIDER", "POS_PROVIDER", "WHATSAPP_PROVIDER", "EMAIL_PROVIDER", "GOOGLE_SHEETS_PROVIDER"] as const;
-/** integrations/payment getPaymentProvider: sbi_upi (not implemented yet), upi_emulator / mock (tests), razorpay (legacy only). */
+/** integrations/payment getPaymentProvider: sbi_upi (not implemented yet), upi_emulator / mock (tests), razorpay (each restaurant's own connection; app-wide keys only as a non-production fallback and for older payments). */
 const PAYMENT_PROVIDER_NAMES = ["sbi_upi", "upi_emulator", "mock", "razorpay"];
 const LOG_LEVELS = ["debug", "info", "warn", "error"];
 
@@ -65,34 +66,16 @@ export class EnvValidationError extends Error {
   }
 }
 
-const hostOf = (url: string | undefined): string | null => {
-  try {
-    return url ? new URL(url).hostname.toLowerCase() : null;
-  } catch {
-    return null;
-  }
-};
-
 /**
  * The hosted platform environment this server runs in, when the platform says so:
  *  - Vercel: VERCEL=1 with VERCEL_ENV "production" (→ production) or "preview" (→ staging);
  *  - Railway: RAILWAY_ENVIRONMENT_NAME, which Railway sets on every deployment. Only the environment named exactly
  *    "production" is production; every other Railway environment (staging, a PR environment) is staging.
  * null for the desktop app, local runs and hosts that set neither (Antideploy).
+ * Implemented in ./database-environment.mjs, which scripts/hosted-migrate.mjs shares.
  */
 export type HostedDeployment = { tier: "production" | "staging"; label: string; stagingLabel: string };
-export function hostedDeployment(env: NodeJS.ProcessEnv = process.env): HostedDeployment | null {
-  const vercelEnv = env.VERCEL_ENV;
-  if (env.VERCEL === "1" && (vercelEnv === "production" || vercelEnv === "preview")) {
-    return { tier: vercelEnv === "production" ? "production" : "staging", label: `Vercel ${vercelEnv}`, stagingLabel: "Preview (staging)" };
-  }
-  const railwayEnv = env.RAILWAY_ENVIRONMENT_NAME?.trim();
-  if (railwayEnv) {
-    const tier = railwayEnv.toLowerCase() === "production" ? "production" : "staging";
-    return { tier, label: `Railway ${tier}`, stagingLabel: "Railway non-production (staging)" };
-  }
-  return null;
-}
+export const hostedDeployment: (env?: NodeJS.ProcessEnv) => HostedDeployment | null = sharedHostedDeployment;
 
 /**
  * AUTH-03: where sign-in, recovery and the other limits must be shared by every instance (RATE_LIMIT_STORE=database)
@@ -111,33 +94,15 @@ export function sharedRateLimitDeployment(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * A hosted (Vercel, Railway) deployment must say which database it was given, and a staging deployment must
- * never reach the production database (docs/production-isolation-and-backup-evidence.md):
- *  - RESTORA_DATABASE_ENVIRONMENT ("production" | "staging") is set next to each DATABASE_URL record and must
- *    match the deployment (Vercel Production / Railway "production" → production; Vercel Preview / any other
- *    Railway environment → staging);
- *  - PRODUCTION_DATABASE_HOST (the production database's host name — a label, not a secret; set it for all
- *    environments) makes any non-production deployment whose DATABASE_URL points at that host refuse to start.
- * The desktop app (neither platform) is not affected. Messages name variables only, never values.
+ * A production server must say which environment it is and which database it was given, and a staging server must
+ * never reach the production database (docs/production-isolation-and-backup-evidence.md). Rules, fail-closed
+ * classification and messages: ./database-environment.mjs (also run by scripts/hosted-migrate.mjs BEFORE migrating).
+ *  - Vercel / Railway: the platform states the environment; RESTORA_DATABASE_ENVIRONMENT must match it.
+ *  - Any other PostgreSQL production server (Antideploy, self-hosted): RESTORA_DEPLOYMENT_ENVIRONMENT,
+ *    RESTORA_DATABASE_ENVIRONMENT and PRODUCTION_DATABASE_HOST are all required and must agree. Missing → refused.
+ * The desktop app and development / test runs are not affected. Messages name variables only, never values.
  */
-export function databaseIsolationProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const hosted = hostedDeployment(env);
-  if (!hosted) return [];
-  const problems: string[] = [];
-  const expected = hosted.tier;
-  const declared = env.RESTORA_DATABASE_ENVIRONMENT?.trim().toLowerCase();
-  if (!declared) problems.push(`RESTORA_DATABASE_ENVIRONMENT is required on a hosted deployment (expected "${expected}" for ${hosted.label})`);
-  else if (declared !== expected) problems.push(`RESTORA_DATABASE_ENVIRONMENT does not match this ${hosted.label} deployment (expected "${expected}"): the database records are assigned to the wrong environment`);
-  const prodHost = env.PRODUCTION_DATABASE_HOST?.trim().toLowerCase();
-  const dbHost = hostOf(env.DATABASE_URL);
-  if (hosted.tier === "staging" && prodHost && dbHost && dbHost === prodHost) {
-    problems.push(`DATABASE_URL points at PRODUCTION_DATABASE_HOST on a ${hosted.stagingLabel} deployment: staging must use its own database or branch`);
-  }
-  if (hosted.tier === "production" && prodHost && dbHost && dbHost !== prodHost) {
-    problems.push("DATABASE_URL does not point at PRODUCTION_DATABASE_HOST on the Production deployment");
-  }
-  return problems;
-}
+export const databaseIsolationProblems: (env?: NodeJS.ProcessEnv) => string[] = databaseEnvironmentProblems;
 
 /**
  * Validate the environment for production. No-op outside production.
@@ -163,7 +128,7 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
     problems.push(`AUTH_SECRET must be at least ${MIN_AUTH_SECRET_LENGTH} characters in production`);
   }
 
-  // --- Staging / production database isolation (hosted deployments) ---
+  // --- Server / database environment classification and isolation (fail-closed; database-environment.mjs) ---
   for (const p of databaseIsolationProblems(env)) problems.push(p);
 
   // --- Rate limiting must stay enabled in production ---
@@ -221,11 +186,12 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
     if (mocksAllowed) problems.push("ALLOW_MOCK_PROVIDERS must not be true on a Railway production deployment (mock and test-bank adapters approve payments without a bank)");
     if (paymentProvider === "upi_emulator" || paymentProvider === "mock") problems.push(`PAYMENT_PROVIDER=${paymentProvider} is a test adapter and is refused on a Railway production deployment`);
   }
-  // --- Razorpay (LEGACY ONLY: settles / refunds payments made before it was retired). Keys, when present, must be complete. ---
+  // --- App-wide Razorpay keys (a non-production fallback, and payments made before per-restaurant connections were recorded).
+  //     Restaurants' own keys live on their PAYMENT connections. Keys, when present, must be complete. ---
   if (isSet(env.RAZORPAY_KEY_ID) || isSet(env.RAZORPAY_KEY_SECRET)) {
-    if (!isSet(env.RAZORPAY_KEY_ID) || !/^rzp_(test|live)_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID.trim())) problems.push("RAZORPAY_KEY_ID must be a Razorpay key id (rzp_test_… or rzp_live_…) when Razorpay keys are configured for legacy payments");
-    if (!isSet(env.RAZORPAY_KEY_SECRET)) problems.push("RAZORPAY_KEY_SECRET is required with RAZORPAY_KEY_ID (legacy Razorpay payments are verified and refunded with it)");
-    if (!isSet(env.RAZORPAY_WEBHOOK_SECRET)) problems.push("RAZORPAY_WEBHOOK_SECRET is required with RAZORPAY_KEY_ID (legacy Razorpay webhooks are verified with it)");
+    if (!isSet(env.RAZORPAY_KEY_ID) || !/^rzp_(test|live)_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID.trim())) problems.push("RAZORPAY_KEY_ID must be a Razorpay key id (rzp_test_… or rzp_live_…) when app-wide Razorpay keys are configured");
+    if (!isSet(env.RAZORPAY_KEY_SECRET)) problems.push("RAZORPAY_KEY_SECRET is required with RAZORPAY_KEY_ID (payments made with the app-wide keys are verified and refunded with it)");
+    if (!isSet(env.RAZORPAY_WEBHOOK_SECRET)) problems.push("RAZORPAY_WEBHOOK_SECRET is required with RAZORPAY_KEY_ID (webhooks for payments made with the app-wide keys are verified with it)");
   }
   // A public demo must not enable mock adapters: they approve any payment and
   // relax webhook-secret checks.
@@ -251,7 +217,7 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
   // --- The demo seed wipes data and creates public-password accounts ---
   if (env.ALLOW_DEMO_SEED === "true") problems.push("ALLOW_DEMO_SEED must not be 'true' in production");
 
-  // Password-reset email is optional. A partial Resend setup must not boot:
+  // Account email is optional. A partial Resend / relay setup must not boot:
   // it would look configured while no message can be accepted.
   for (const p of resendPasswordProblems(env)) problems.push(p);
 
@@ -293,6 +259,7 @@ export function validateProductionEnv(env: NodeJS.ProcessEnv = process.env): voi
     intProblem(env, "SHUTDOWN_REFUSE_GRACE_MS", 0, 60_000),
     intProblem(env, "OUTBOX_WORKER_INTERVAL_MS", 1000, 3_600_000),
     intProblem(env, "SESSION_IDLE_TIMEOUT_SECONDS", 1),
+    intProblem(env, "SESSION_IDLE_MAX_SECONDS", 1),
     intProblem(env, "BACKUP_MAX_AGE_HOURS", 1),
     intProblem(env, "GUEST_MAX_UNPAID_ORDERS_PER_TABLE", 1, 50),
     intProblem(env, "ALERT_THROTTLE_SECONDS", 1),
@@ -321,10 +288,10 @@ export function productionEnvWarnings(env: NodeJS.ProcessEnv = process.env): str
     }
   }
   const paymentProvider = env.PAYMENT_PROVIDER?.trim().toLowerCase();
-  if (paymentProvider === "razorpay") w.push("PAYMENT_PROVIDER=razorpay: Razorpay is retired for new online payments, so guest QR ordering reports online payment as unavailable (Razorpay keys still settle and refund older Razorpay payments). Set PAYMENT_PROVIDER=sbi_upi once SBI is live");
+  if (paymentProvider === "razorpay") w.push("PAYMENT_PROVIDER=razorpay: in production guests pay through each restaurant's own Razorpay connection, never the app-wide RAZORPAY_* keys; PAYMENT_PROVIDER=razorpay is only a fallback on non-production deployments without a restaurant connection. Live payments also need RESTORA_LIVE_PAYMENTS=enabled on an approved production deployment");
   if (paymentProvider === "sbi_upi") w.push("PAYMENT_PROVIDER=sbi_upi: the SBI UPI adapter is not implemented yet (waiting for SBI's API specification and UAT), so guest QR ordering reports online payment as unavailable");
   if (paymentProvider === "upi_emulator") w.push("PAYMENT_PROVIDER=upi_emulator: online payments go to the local TEST bank emulator, no real money (tests only)");
-  if (isSet(env.RAZORPAY_KEY_ID) && env.RAZORPAY_KEY_ID.trim().startsWith("rzp_test_")) w.push("RAZORPAY_KEY_ID is a TEST key: legacy Razorpay payments on this deployment are test-mode payments");
+  if (isSet(env.RAZORPAY_KEY_ID) && env.RAZORPAY_KEY_ID.trim().startsWith("rzp_test_")) w.push("RAZORPAY_KEY_ID is a TEST key: payments made with the app-wide Razorpay keys on this deployment are test-mode payments");
   const db = env.DATABASE_URL ?? "";
   if (db.startsWith("file:") && env.AHAROS_DESKTOP !== "1") w.push("DATABASE_URL is SQLite: the server deployment target is PostgreSQL (docs/production-infrastructure.md)");
   if (env.AHAROS_DESKTOP !== "1") {
@@ -338,6 +305,10 @@ export function productionEnvWarnings(env: NodeJS.ProcessEnv = process.env): str
     if (!isSet(env.ALERT_WEBHOOK_URL)) w.push("ALERT_WEBHOOK_URL is unset: alerts are written to the log only");
     if (!isSet(env.PUBLIC_BASE_URL)) w.push("PUBLIC_BASE_URL is unset: table QR codes use the address the Tables screen is viewed on, which guests' phones may not reach");
     if (!isSet(env.RESEND_API_KEY)) w.push("RESEND_API_KEY is unset: password-reset emails are not sent; a manager issues the link");
+    const signupOn = ["true", "1"].includes(env.RESTORA_SIGNUP_ENABLED?.trim().toLowerCase() ?? "");
+    if (signupOn && !(isSet(env.RESEND_API_KEY) && (isSet(env.RESEND_FROM) || isSet(env.EMAIL_FROM)) && isSet(env.PUBLIC_BASE_URL))) {
+      w.push("RESTORA_SIGNUP_ENABLED is on but RESEND_API_KEY, RESEND_FROM / EMAIL_FROM or PUBLIC_BASE_URL is unset: /signup reports itself temporarily unavailable until email is configured");
+    }
     if (!isSet(env.NEXT_PUBLIC_SITE_URL)) w.push("NEXT_PUBLIC_SITE_URL is unset (it must be set when building the website too): the website's canonical links, sitemap and Open Graph URLs point at http://localhost:3000");
     if (db.startsWith("postgres") && (env.RATE_LIMIT_STORE ?? "memory").trim().toLowerCase() !== "database") w.push("RATE_LIMIT_STORE is not \"database\": login and other limits are counted per process, so each additional instance multiplies them (set RATE_LIMIT_STORE=database when running more than one instance)");
     if (!isSet(env.INTEGRATION_SECRETS_KEY)) w.push("INTEGRATION_SECRETS_KEY is unset: integration secrets are encrypted with a key derived from AUTH_SECRET (rotating AUTH_SECRET then makes them unreadable)");

@@ -37,6 +37,8 @@
     <form id="cloud-form" novalidate hidden>
       <label>Cloud restaurant address<input name="cloudOrigin" id="cloud-origin" type="url" maxlength="200" placeholder="https://your-restaurant.example.com" autocomplete="url" required></label>
       <p class="hint">The address you use to sign in from a browser. Only https:// addresses are accepted.</p>
+      <label>Print station token (only on a counter PC that prints)<input name="printStationToken" id="print-station-token" type="password" maxlength="64" autocomplete="off" spellcheck="false" inputmode="latin"></label>
+      <p class="hint" id="print-station-hint">Leave empty on a computer that does not print, such as the owner's laptop. The Owner creates the token on the RESTORA website: Settings → Terminals → Print stations.</p>
       <button type="submit" class="primary">Connect</button>
     </form>
     <p class="hint" id="text-switching"></p>

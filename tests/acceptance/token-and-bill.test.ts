@@ -96,7 +96,7 @@ describe("token (KOT) numbers", () => {
     expect((await prisma.printJob.findUniqueOrThrow({ where: { id: first.id } })).content).not.toMatch(/REPRINT/);
     const [again] = await printKot(sys, kot.id, { reprint: true, reason: "Ticket fell in the sink" });
     const content = (await prisma.printJob.findUniqueOrThrow({ where: { id: again.id } })).content;
-    expect(content).toContain(`KOT ${kot.number}`);
+    expect(content).toContain(`KOT #: ${kot.number}`);
     expect(content).toMatch(/\*\*\* REPRINT \*\*\*/);
     expect(await prisma.kot.count({ where: { organizationId: orgId } })).toBe(kotsBefore);
   });
@@ -182,12 +182,13 @@ describe("bill / receipt", () => {
       await payInFull(o.id, method);
       const bill = await getOrderBill(prisma, sys, o.id);
       for (const width of [32, 48]) {
-        const text = plain(receiptDoc(bill, width, { timeLabel: "13 Nov 2026, 10:00" }));
+        const text = plain(receiptDoc(bill, width, { at: { date: "19/11/2026", time: "08:40 PM" } }));
         for (const line of text.split("\n")) expect(line.length, `"${line}" on ${width}`).toBeLessThanOrEqual(width);
-        expect(text).toContain(`Paid ${method}`);
-        expect(text).toContain(`-Rs.${bill.discount}`);
-        expect(text).toMatch(/CGST 2\.5%/);
-        expect(text).toMatch(/SGST 9%/);
+        // Owner sample 2026-11-22: the payment box ("Mode: Cash"); a round discount carries its percentage.
+        expect(text.replace(/\s+/g, " ")).toContain(`Mode: ${({ CASH: "Cash", CARD: "Card", UPI: "UPI" } as Record<string, string>)[method] ?? method}`);
+        expect(text).toMatch(new RegExp(`^Discount( \\(\\d+(\\.\\d)?%\\))?\\s+-${bill.discount}$`, "m"));
+        expect(text).toMatch(/CGST \(2\.5%\)/);
+        expect(text).toMatch(/SGST \(9%\)/);
         expect(text).toContain(bill.invoice!.number);
       }
     }
@@ -205,12 +206,12 @@ describe("bill / receipt", () => {
       ],
     };
     for (const width of [32, 48]) {
-      const doc = receiptDoc(long, width, { timeLabel: "13 Nov 2026, 10:00" });
+      const doc = receiptDoc(long, width, { at: { date: "19/11/2026", time: "08:40 PM" } });
       // Double-size lines take two columns per character.
       for (const l of doc) expect((l.text ?? "").length * (l.big ? 2 : 1), `"${l.text}" on ${width}`).toBeLessThanOrEqual(width);
       const text = plain(doc).replace(/\s+/g, " ");
       for (const words of ["Extraordinarily Long Restaurant Name Private Limited", "Banjara Hills Road Number Twelve Outlet", "Jeera Rice Combo", "no onion please", "the rice"]) expect(text).toContain(words);
-      expect(text).toContain(`Rs.${long.lines[0].lineTotal}`);
+      expect(text).toContain(long.lines[0].lineTotal);
 
       const kot = kotDoc({ number: 7, station: "KITCHEN", table: "T1", channel: "DINE_IN", orderRef: "ABC123", createdAt: "13/11/26, 10:00", items: [{ name: long.lines[0].name, qty: 1, modifiers: [long.lines[0].modifiers[0].name], notes: long.lines[0].notes }] }, width, {});
       for (const l of kot) expect((l.text ?? "").length * (l.big ? 2 : 1), `KOT "${l.text}" on ${width}`).toBeLessThanOrEqual(width);

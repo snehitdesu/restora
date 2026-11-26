@@ -1,12 +1,13 @@
 /**
  * Razorpay adapter contract (no network): recorded Razorpay response shapes
- * served by a fake fetch. Razorpay is LEGACY ONLY (retired for new checkouts
- * 2026-10-20): it can no longer create or reopen a checkout, but it still
- * verifies older payments (checkout signature + capture, order status),
- * webhooks, refunds and settlements — with retries / timeout / malformed
- * responses classified, SANDBOX vs LIVE, and no credential ever in an error.
+ * served by a fake fetch. Retired 2026-10-20 and re-enabled 2026-11-26 for
+ * per-restaurant checkout: it creates and reopens a checkout with a restaurant's
+ * OWN keys (never the app-wide ones), verifies payments (checkout signature +
+ * capture, order status), webhooks, refunds and settlements — with retries /
+ * timeout / malformed responses classified, SANDBOX vs LIVE, and no credential
+ * ever in an error.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import { RazorpayPaymentProvider } from "@/integrations/payment";
 import { IntegrationError, safeMessage } from "@/integrations/http";
@@ -47,12 +48,41 @@ describe("razorpay adapter", () => {
     await expect(none.verify({ orderId: "o1", amount: 10, providerRef: "order_A" })).rejects.toBeInstanceOf(ProviderUnavailableError);
   });
 
-  it("legacy only: cannot create or reopen a checkout; legacy lookups are authenticated with the key", async () => {
-    const { p, calls } = provider({ "GET /orders/order_9A": () => ({ json: { id: "order_9A", amount: 108150, amount_paid: 108150, status: "paid" } }) });
-    expect((p as { createCheckout?: unknown }).createCheckout).toBeUndefined();
-    expect((p as { resumeCheckout?: unknown }).resumeCheckout).toBeUndefined();
+  it("creates a checkout for the server's amount, reopens it, and authenticates with the given key", async () => {
+    const { p, calls } = provider({
+      "POST /orders": (c) => ({ json: { id: "order_NEW1", amount: JSON.parse(c.body!).amount, status: "created" } }),
+      "GET /orders/order_9A": () => ({ json: { id: "order_9A", amount: 108150, amount_paid: 108150, status: "paid" } }),
+    });
+    const s1 = await p.createCheckout!({ paymentId: "pay_local_1", orderId: "ord_local_1", amount: 1081.5, currency: "INR" });
+    expect(s1.providerRef).toBe("order_NEW1");
+    // Public data only: the key id (never the secret), the gateway order and the amount in paise.
+    expect(s1.checkout).toEqual({ provider: "razorpay", mode: "SANDBOX", keyId: KEY_ID, orderId: "order_NEW1", amount: 108150, currency: "INR" });
+    expect(JSON.stringify(s1)).not.toContain(SECRET);
+    expect(JSON.parse(calls[0].body!)).toMatchObject({ amount: 108150, currency: "INR", notes: { aharos_payment: "pay_local_1", aharos_order: "ord_local_1" } });
+    expect(p.resumeCheckout!({ providerRef: "order_NEW1", amount: 1081.5, currency: "INR" })).toEqual({ provider: "razorpay", mode: "SANDBOX", keyId: KEY_ID, orderId: "order_NEW1", amount: 108150, currency: "INR" });
     expect(await p.verify({ orderId: "ord_local_1", amount: 1081.5, providerRef: "order_9A" })).toEqual({ verified: true, providerRef: "order_9A" });
-    expect(calls[0].auth).toBe(`Basic ${Buffer.from(`${KEY_ID}:${SECRET}`).toString("base64")}`);
+    for (const c of calls) expect(c.auth).toBe(`Basic ${Buffer.from(`${KEY_ID}:${SECRET}`).toString("base64")}`);
+  });
+
+  it("a gateway order for a different amount is refused", async () => {
+    const { p } = provider({ "POST /orders": () => ({ json: { id: "order_X", amount: 1, status: "created" } }) });
+    await expect(p.createCheckout!({ paymentId: "p1", orderId: "o1", amount: 500, currency: "INR" })).rejects.toBeInstanceOf(IntegrationError);
+  });
+
+  it("a restaurant connection (useEnvironment=false) never borrows the app-wide RAZORPAY_* keys", async () => {
+    vi.stubEnv("RAZORPAY_KEY_ID", "rzp_live_APPWIDE999");
+    vi.stubEnv("RAZORPAY_KEY_SECRET", "app-wide-secret-must-not-be-used");
+    try {
+      const own = new RazorpayPaymentProvider({ keyId: KEY_ID, keySecret: SECRET, useEnvironment: false });
+      expect(own.mode).toBe("SANDBOX");
+      const missing = new RazorpayPaymentProvider({ useEnvironment: false });
+      expect(missing.configured).toBe(false);
+      await expect(missing.createCheckout!({ paymentId: "p1", orderId: "o1", amount: 10, currency: "INR" })).rejects.toBeInstanceOf(ProviderUnavailableError);
+      // Only the app-wide (non-production / older payments) adapter reads them.
+      expect(new RazorpayPaymentProvider().mode).toBe("LIVE");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("verifies the checkout signature, the payment's order, our order id, the amount and capture", async () => {

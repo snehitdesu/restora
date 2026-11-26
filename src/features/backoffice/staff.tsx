@@ -285,6 +285,11 @@ export function NewStaffDialog({ open, onClose, onDone, matrix, options }: { ope
       <PermissionSummary matrix={matrix} role={role} scope={scope} />
       <Checkbox label="E-mail them the invitation (needs an e-mail provider under Integrations)" checked={emailInvite && !emailOff} onChange={setEmailInvite} name="emailInvite" disabled={emailOff} />
       {emailOff && <p className="mt-1 text-xs text-ink-500" data-testid="invite-email-unavailable">Invitation e-mail is not available: {sentence(options?.email.reason)} You still get a one-time setup link to copy.</p>}
+      {!emailOff && options?.linkLocalOnly && (
+        <p className="mt-1 text-xs text-ink-500" data-testid="invite-email-local">
+          RESTORA runs on this computer, so the e-mail carries a link that opens here and a one-time setup code. The person opens it on this computer, or opens RESTORA here, chooses Forgot password, then Enter a reset code, and pastes the code.
+        </p>
+      )}
     </FormDialog>
   );
 }

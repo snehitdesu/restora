@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
-import { cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine } from "@/features/pos/cart";
+import { useChimeOnIncrease } from "@/lib/sound";
+import { POS_DEFAULT_ORDER_TYPE, cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine } from "@/features/pos/cart";
 import { needsConfiguration } from "@/features/pos/modifiers";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
 import type { MenuItemDTO, OrderDTO, TableDTO } from "@/features/pos/types";
@@ -26,6 +27,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { LoadingState, ErrorState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { withToken } from "@/domain/token";
+import { CounterAutoLock } from "@/features/pos/components/CounterAutoLock";
 
 /** `coupons`: the edition serves Growth (lib/edition.ts); RESTORA Desktop offers the manual discount only. */
 /** `modify`: split / merge running bills (order.modify). */
@@ -39,10 +41,40 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [menu, setMenu] = useState<MenuItemDTO[] | null>(null);
   const [tables, setTables] = useState<TableDTO[]>([]);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [cart, dispatch] = useReducer(cartReducer, emptyCart("DINE_IN"));
+  const [cart, dispatch] = useReducer(cartReducer, emptyCart(POS_DEFAULT_ORDER_TYPE));
   const [running, setRunning] = useState<OrderDTO | null>(null);
   const [configuring, setConfiguring] = useState<MenuItemDTO | null>(null);
-  const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | "split" | "merge" | null>(null);
+  const [dialog, setDialog] = useState<"table" | "customer" | "orders" | "cancel" | "discount" | "split" | "merge" | "keys" | null>(null);
+  // The order being built (not yet sent) is kept for this browser tab, so a sign-out, an expired session or a reload
+  // brings it back instead of losing it (UX fix list 2026-11-25). Only new lines, never a running order; cleared when
+  // the cart is empty. sessionStorage: nothing outlives the tab.
+  const draftKey = `restora.pos.draft.${outletId}`;
+  const draftRestored = useRef(false);
+  useEffect(() => {
+    if (draftRestored.current) return;
+    draftRestored.current = true;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(draftKey) ?? "null") as { lines?: CartLine[] } | null;
+      if (saved?.lines?.length) {
+        for (const l of saved.lines) { const { key: _key, ...line } = l; dispatch({ type: "add", line }); }
+        toast.show("Brought back the order you had not sent yet", "ok");
+      }
+    } catch {
+      /* nothing to bring back */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the POS opens
+  }, []);
+  useEffect(() => {
+    if (!draftRestored.current) return;
+    try {
+      if (cart.lines.length && !running) sessionStorage.setItem(draftKey, JSON.stringify({ lines: cart.lines }));
+      else sessionStorage.removeItem(draftKey);
+    } catch {
+      /* private window: no draft kept */
+    }
+  }, [cart.lines, running, draftKey]);
+  /** Digits typed outside any field: the quantity of the next dish tapped ("3" then Masala Dosa = 3 dosas). */
+  const [pendingQty, setPendingQty] = useState("");
   const [voidedItem, setVoidedItem] = useState<OrderDTO["items"][number] | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
   const [payMode, setPayMode] = useState<PaymentMode>("amount");
@@ -51,6 +83,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const guard = useRef(createSubmitGuard());
   const searchRef = useRef<HTMLInputElement>(null);
   const [incoming, setIncoming] = useState(0);
+  // A new guest QR order chimes at the counter (UX fix list 2026-11-25).
+  useChimeOnIncrease(incoming, "newOrder");
   const [held, setHeld] = useState(0);
   const [holdName, setHoldName] = useState("");
 
@@ -94,17 +128,32 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     return o;
   }, []);
 
-  // Keyboard: "/" focuses search (when not typing); Ctrl/Cmd+Enter sends to kitchen.
+  // Keyboard: "/" or F1 focuses search; Ctrl/Cmd+Enter or F2 sends to the kitchen; F4 sends and pays.
+  // F2 / F4 obey exactly the rules of their buttons (shortcutRef is refreshed every render): no permission, nothing
+  // to send or an action already running → the key does nothing. Nothing fires while a dialog is open.
   const sendRef = useRef<() => void>(() => undefined);
+  const shortcutRef = useRef<{ send: (() => void) | null; pay: (() => void) | null }>({ send: null, pay: null });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest("input, textarea, select, [role=dialog]");
       if (e.key === "/" && !typing) {
         e.preventDefault();
         searchRef.current?.focus();
+      } else if (e.key === "?" && !typing) {
+        e.preventDefault();
+        setDialog("keys");
+      } else if (/^[0-9]$/.test(e.key) && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setPendingQty((p) => (p + e.key).replace(/^0+/, "").slice(-2));
+      } else if (e.key === "Escape" && !typing) {
+        setPendingQty("");
       } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         sendRef.current();
+      } else if (e.key === "F1" || e.key === "F2" || e.key === "F4") {
+        e.preventDefault(); // F1 would otherwise open the browser's help page
+        if (document.querySelector('[role="dialog"]')) return;
+        if (e.key === "F1") searchRef.current?.focus();
+        else (e.key === "F2" ? shortcutRef.current.send : shortcutRef.current.pay)?.();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -112,7 +161,9 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   }, []);
 
   function addLine(line: Omit<CartLine, "key">) {
-    dispatch({ type: "add", line });
+    const typed = Number(pendingQty);
+    dispatch({ type: "add", line: typed > 0 && line.qty === 1 ? { ...line, qty: Math.min(99, typed) } : line });
+    setPendingQty("");
     setConfiguring(null);
   }
 
@@ -247,7 +298,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
       setRunning(null);
       setDialog(null);
       setReason("");
-      dispatch({ type: "clear" });
+      dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
       void loadTables();
     } catch (e) {
       failure(e);
@@ -261,11 +312,17 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
 
   const tableCode = (id: string | null) => tables.find((t) => t.id === id)?.code ?? null;
   const hasLines = cart.lines.length > 0;
+  shortcutRef.current = {
+    send: (hasLines || running?.status === "OPEN") && busy === null ? () => void send() : null,
+    pay: perms.pay && (hasLines || running) && busy === null ? () => { setPayMode("amount"); void pay(); } : null,
+  };
   const waiting = [incoming ? `${incoming} new QR ${incoming === 1 ? "order" : "orders"}` : "", held ? `${held} held` : ""].filter(Boolean);
   const openOrdersLabel = waiting.length ? `Open orders, ${waiting.join(", ")}` : "Open orders";
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_22rem] lg:grid-cols-[1fr_26rem]">
+      {/* Enrolled counters lock after the Owner's auto-lock time, never mid-bill: unsent lines live only here. */}
+      <CounterAutoLock busy={cart.lines.length > 0 || payingOrderId !== null || dialog !== null || configuring !== null || busy !== null} />
       <MenuPanel ref={searchRef} items={menu} onPick={pick} />
 
       <div className="flex min-h-0 flex-col border-l border-ink-200">
@@ -279,6 +336,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           canUseCustomers={perms.customerView}
           canRemoveVoided={perms.cancel}
           onRemoveVoided={setVoidedItem}
+          shortcuts={[{ key: "F1 or /", label: "Search menu" }, { key: "F2 or Ctrl+Enter", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : []), { key: "?", label: "All shortcuts" }]}
         />
         <UpsellStrip
           outletId={outletId}
@@ -303,10 +361,10 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
         <div className="grid grid-cols-3 gap-2 border-t border-ink-200 bg-ink-50 p-2" role="toolbar" aria-label="Order actions">
           <Button size="lg" onClick={() => setDialog("orders")} aria-label={openOrdersLabel}>
             Open orders
-            {incoming > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-warn-500 px-2 text-xs font-bold text-white tabular-nums">{incoming}</span>}
+            {incoming > 0 && <span aria-hidden className="ml-1.5 inline-block min-w-[1.5rem] rounded-full bg-warn-500 px-2 text-center text-xs font-bold text-white tabular-nums">{incoming}</span>}
             {held > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-ink-200 px-2 text-xs font-semibold text-ink-700 tabular-nums">{held} held</span>}
           </Button>
-          <Button size="lg" onClick={() => (running ? (setRunning(null), dispatch({ type: "clear" })) : dispatch({ type: "clear" }))} disabled={!hasLines && !running}>
+          <Button size="lg" onClick={() => (running ? (setRunning(null), dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE })) : dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE }))} disabled={!hasLines && !running}>
             {running ? "Close" : "Clear"}
           </Button>
           {running ? (
@@ -319,18 +377,46 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           {running && perms.discount && (
             <Button size="xl" onClick={() => setDialog("discount")}>Discount</Button>
           )}
-          <Button size="xl" variant="primary" className={running && perms.discount ? "col-span-2" : "col-span-3"} onClick={() => void send()} loading={busy === "send"} disabled={(!hasLines && running?.status !== "OPEN") || busy !== null}>
+          {/* Takeaway is usually paid at once: "Send & pay" is then the one primary action and this one steps back. */}
+          <Button size="xl" variant={!running && cart.orderType === "TAKEAWAY" && perms.pay ? "secondary" : "primary"} className={`${running && perms.discount ? "col-span-2" : "col-span-3"} text-lg font-bold`} onClick={() => void send()} loading={busy === "send"} disabled={(!hasLines && running?.status !== "OPEN") || busy !== null}>
             Send to kitchen
+            <kbd aria-hidden className="rounded border border-current px-1.5 text-xs font-semibold opacity-80">F2</kbd>
           </Button>
           {perms.pay && (
-            <Button size="xl" variant="success" className="col-span-3" onClick={() => { setPayMode("amount"); void pay(); }} loading={busy === "pay"} disabled={(!hasLines && !running) || busy !== null}>
+            // Owner spec: rich emerald #16A34A. White on it is 3.3:1, so the label is LARGE BOLD (≥ 18.66 px bold: WCAG large text, 3:1).
+            <Button size="xl" variant="success" className="col-span-3 !bg-pay text-[1.2rem] font-extrabold hover:!bg-pay-hover active:!bg-pay-hover disabled:!bg-pay/40" onClick={() => { setPayMode("amount"); void pay(); }} loading={busy === "pay"} disabled={(!hasLines && !running) || busy !== null}>
               {running ? "Pay" : "Send & pay"}
+              <kbd aria-hidden className="rounded border border-white/40 px-1.5 text-xs font-semibold">F4</kbd>
             </Button>
           )}
         </div>
       </div>
 
       {configuring && <ModifierDialog item={configuring} onClose={() => setConfiguring(null)} onAdd={addLine} />}
+      {pendingQty && (
+        <div role="status" className="fixed bottom-4 left-4 z-40 rounded-lg bg-espresso px-3 py-2 text-sm font-semibold text-white shadow-pop">
+          ×{pendingQty}: tap a dish to add {pendingQty} · Esc cancels
+        </div>
+      )}
+      {dialog === "keys" && (
+        <Dialog open onClose={() => setDialog(null)} title="Keyboard shortcuts" size="sm">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            {[
+              ["F1 or /", "Search the menu"],
+              ["3 then a dish", "Add 3 of that dish (any number up to 99)"],
+              ["F2 or Ctrl+Enter", "Send to kitchen"],
+              ...(perms.pay ? [["F4", "Send & pay (Pay on a running order)"]] : []),
+              ["Esc", "Cancel a typed quantity, close a window"],
+              ["?", "This list"],
+            ].map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt><kbd className="rounded border border-ink-300 bg-ink-50 px-1.5 py-0.5 font-mono text-xs">{k}</kbd></dt>
+                <dd className="text-ink-700">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </Dialog>
+      )}
       {dialog === "table" && <TablePicker tables={tables} selectedId={cart.tableId} onSelect={chooseTable} onClose={() => setDialog(null)} />}
       {dialog === "customer" && (
         <CustomerPicker current={cart.customer} canCreate={perms.customerManage} onSelect={(c) => { dispatch({ type: "setCustomer", customer: c }); setDialog(null); }} onClose={() => setDialog(null)} />
@@ -377,7 +463,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           onClose={() => { setPayingOrderId(null); setPayMode("amount"); if (running) void refreshRunning(running.id).catch(() => undefined); }}
           onSettled={() => {
             setRunning(null);
-            dispatch({ type: "clear" });
+            dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
             void loadTables();
             toast.show("Payment complete", "ok");
           }}

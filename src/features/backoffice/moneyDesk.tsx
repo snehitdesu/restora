@@ -384,6 +384,8 @@ export function MoneyDeskScreen() {
           <div className="flex flex-wrap gap-2 print:hidden">
             {(can("order.create") || can("inventory.produce")) && d.status !== "CLOSED" && day <= today && <Button onClick={() => setSelling(true)}><Icon name="note" /> Log dish sales</Button>}
             <Button onClick={() => window.print()}><Icon name="receipt" /> Print day report</Button>
+            {/* The day's sales summary on the receipt printer (Owner 2026-11-22). */}
+            {can("reports.view") && <a href="/reports/day-summary" className="inline-flex h-10 items-center gap-1.5 rounded-md border border-ink-300 bg-paper px-3 text-sm font-medium text-ink-800 hover:bg-ink-50"><Icon name="receipt" /> Day summary (receipt printer)</a>}
             {canWrite && d.status === "CLOSED" && <Button variant="danger" onClick={() => setReopening(true)}>Reopen day</Button>}
           </div>
         )} />

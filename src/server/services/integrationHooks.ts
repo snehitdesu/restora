@@ -5,13 +5,15 @@
  * swallows its own errors (they are recorded on PrintJob / IntegrationDelivery).
  */
 import type { AccessContext } from "@/server/db/scope";
-import { autoPrintKots, autoPrintReceipt, kickDrawerAfter, printKotVoids } from "@/server/services/printing";
-import { queueOrderMessage } from "@/server/services/messaging";
+import { autoPrintBillOnSend, autoPrintKots, autoPrintReceipt, kickDrawerAfter, printKotVoids } from "@/server/services/printing";
+import { queueBillEmail, queueOrderMessage } from "@/server/services/messaging";
+import { log } from "@/server/observability/log";
 import { isFeatureEnabled } from "@/server/config/edition";
 
-/** New kitchen tickets: auto-print them; tell the guest the order is confirmed (if enabled). */
+/** New kitchen tickets: auto-print them, then the bill on printers set to "KOT & Print"; tell the guest (if enabled). */
 export async function afterKotsCreated(ctx: AccessContext, orderId: string) {
   await autoPrintKots(ctx, orderId);
+  await autoPrintBillOnSend(ctx, orderId);
   await queueOrderMessage(ctx, { template: "ORDER_CONFIRMED", orderId, auto: true });
 }
 
@@ -25,6 +27,8 @@ export async function afterPaymentSettled(ctx: AccessContext, p: { orderId: stri
   await autoPrintKots(ctx, p.orderId);
   await autoPrintReceipt(ctx, p.orderId);
   await queueOrderMessage(ctx, { template: "PAYMENT_RECEIVED", orderId: p.orderId, auto: true });
+  // The bill by e-mail (only when ticked on the e-mail connection and the guest has an address); never fails the sale.
+  await queueBillEmail(ctx, { orderId: p.orderId, auto: true }).catch((e) => log.warn("bill e-mail not queued", { event: "integration_failed", kind: "BILL_EMAIL", orderId: p.orderId, error: e }));
   if (p.method === "CASH") await kickDrawerAfter(ctx, p.outletId, "Cash sale");
 }
 

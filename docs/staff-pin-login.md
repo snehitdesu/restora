@@ -32,6 +32,25 @@ On an enrolled till:
 
 The order on screen is not tied to the person: the next cashier sees the same open bill. Payments, discounts and voids still use **that person's** permissions.
 
+## Sign-in timing: idle sign-out and counter auto-lock (2026-11-22)
+
+The Owner sets both under **Settings → Organization → Sign-in and counter lock** (password step-up; audited as
+`OrganizationSignInTiming`). Code: `src/server/auth/signInTiming.ts`, `src/server/services/signInTimingSettings.ts`.
+
+- **Sign out after no use for**: Standard (the deployment's `SESSION_IDLE_TIMEOUT_SECONDS`, 15 minutes by default),
+  15 or 30 minutes, 1, 4, 8 or 12 hours. There is no "never". Enforced on the server on every request
+  (`session.validateSession`); a change applies to sessions already open. The deployment may cap it with
+  `SESSION_IDLE_MAX_SECONDS` (default 12 hours); a capped choice is labelled on the screen.
+- **Lock counters after no use for**: Never (default), 2, 5, 10 or 30 minutes. Only on the POS of a browser enrolled
+  as a terminal. It uses the Lock button's path (session ended on the server, PIN screen shown), so it adds no new way
+  in. It never locks while a bill is being entered or paid: unsent cart lines exist only in the browser. Sent and held
+  orders are on the server and survive a lock.
+- **Where an ended session lands**: on an enrolled terminal where at least one person can use a PIN, `/login`
+  forwards to the PIN lock screen (`staffPin.counterLockPath`), keeping the return path; "Sign in with a password
+  instead" adds `?password=1`. Any other browser keeps the password form.
+- **Unchanged**: refunds, voids, staff and settings changes still need the account password (`auth/reauth.ts`); a PIN
+  never satisfies them.
+
 ## A PIN session is weaker than a password session
 
 | Action | PIN session | Password session |

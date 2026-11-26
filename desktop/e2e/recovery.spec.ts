@@ -115,6 +115,7 @@ async function createRestaurant(app: ElectronApplication, dataDir: string): Prom
 }
 async function signIn(page: Page, password: string) {
   await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }

@@ -143,9 +143,9 @@ describe("reorder screen", () => {
     expect(within(t).getByRole("link", { name: /Set levels/ })).toHaveAttribute("href", "/master/materials/m-oil");
   });
 
-  it("nav: Reorder is the first Purchasing entry, gated by purchase.view", () => {
+  it("nav: Reorder is the first Buying entry, gated by purchase.view", () => {
     expect(navFor("/procurement/reorder")).toMatchObject({ permission: "purchase.view" });
-    expect(NAV_ITEMS.filter((i) => i.section === "Purchasing")[0].href).toBe("/procurement/reorder");
+    expect(NAV_ITEMS.filter((i) => i.section === "Buying")[0].href).toBe("/procurement/reorder");
   });
 });
 

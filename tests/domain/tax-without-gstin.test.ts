@@ -120,8 +120,8 @@ describe("F2: 5 % charged by an outlet with no GSTIN (the audit case: 2 × ₹21
     // Bill on screen and printed receipt: "Tax 5%" (no CGST / SGST without a GSTIN), the same ₹21.
     const bill = await getOrderBill(prisma, owner, sale.orderId);
     expect(bill.taxes).toEqual([{ ratePct: "5", taxable: "420.00", amount: "21.00" }]);
-    const text = receiptDoc(bill, 32, { timeLabel: "now" }).map((l) => l.text ?? "");
-    expect(text.some((t) => /^Tax 5%\s+Rs\.21\.00$/.test(t))).toBe(true);
+    const text = receiptDoc(bill, 32, { at: { date: "19/11/2026", time: "08:40 PM" } }).map((l) => l.text ?? "");
+    expect(text.some((t) => /^Tax \(5%\)\s+21\.00$/.test(t))).toBe(true);
     expect(text.some((t) => /CGST|SGST|IGST/.test(t))).toBe(false);
   });
 

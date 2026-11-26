@@ -265,16 +265,21 @@ describe("integration connections (binding management)", () => {
 
   it("secrets are encrypted at rest, write-only, and never audited in clear", async () => {
     const secret = `write-only-secret-${RUN}-abcdef`;
-    const view = await upsertIntegration(asOwner(orgA), { kind: "PAYMENT", provider: "razorpay", externalRef: `rzp-${RUN}`, webhookSecret: secret });
-    expect(view).toMatchObject({ hasWebhookSecret: true });
+    const keySecret = `rzp-key-secret-${RUN}-xyz`;
+    const view = await upsertIntegration(asOwner(orgA), { kind: "PAYMENT", provider: "razorpay", externalRef: `rzp-${RUN}`, webhookSecret: secret, credentials: { keyId: "rzp_test_WriteOnly1", keySecret } });
+    expect(view).toMatchObject({ hasWebhookSecret: true, hasCredentials: true });
     expect(JSON.stringify(view)).not.toContain(secret);
+    expect(JSON.stringify(view)).not.toContain(keySecret);
     const row = await prisma.integrationConnection.findUniqueOrThrow({ where: { id: view.id } });
     expect(row.webhookSecretEnc).not.toContain(secret);
     expect(decryptSecret(row.webhookSecretEnc!)).toBe(secret);
+    expect(row.credentialsEnc).not.toContain(keySecret);
     expect(JSON.stringify(await listIntegrations(prisma, asOwner(orgA)))).not.toContain(secret);
+    expect(JSON.stringify(await listIntegrations(prisma, asOwner(orgA)))).not.toContain(keySecret);
     const audits = await prisma.auditLog.findMany({ where: { entityType: "IntegrationConnection", entityId: view.id } });
     expect(audits.length).toBeGreaterThan(0);
     for (const a of audits) expect(`${a.before ?? ""}${a.after ?? ""}`).not.toContain(secret);
+    for (const a of audits) expect(`${a.before ?? ""}${a.after ?? ""}`).not.toContain(keySecret);
     // A tampered ciphertext is refused, never silently accepted with a fallback secret.
     await prisma.integrationConnection.update({ where: { id: view.id }, data: { webhookSecretEnc: row.webhookSecretEnc!.slice(0, -2) + "AA" } });
     const tampered = (await prisma.integrationConnection.findUniqueOrThrow({ where: { id: view.id } })).webhookSecretEnc!;

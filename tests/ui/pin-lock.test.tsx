@@ -35,7 +35,7 @@ describe("lock screen", () => {
     state.routes["GET /api/auth/pin/terminal"] = () => ({ terminal: null });
     render(<PinLockScreen next="/pos" />);
     expect(await screen.findByRole("alert")).toHaveTextContent(/not set up as a till/);
-    expect(screen.getByRole("link", { name: "Sign in with your password" })).toHaveAttribute("href", "/login?next=%2Fpos");
+    expect(screen.getByRole("link", { name: "Sign in with your password" })).toHaveAttribute("href", "/login?password=1&next=%2Fpos");
     expect(state.calls.map((c) => c.path)).toEqual(["/api/auth/pin/terminal"]);
   });
 

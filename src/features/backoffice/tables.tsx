@@ -12,7 +12,7 @@
  * grouping rows by table.
  */
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
@@ -28,7 +28,9 @@ import { PageHeader, Stat, StatusBadge } from "@/components/ui/Page";
 import { FilterBar, SelectFilter, rangeToQuery } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
 import { QrCode, qrSvgDocument } from "@/components/ui/QrCode";
+import { whatsAppJoinLink } from "@/domain/receiptTemplate";
 import type { DesktopGuestQr } from "@/lib/sync/wire";
+import { TABLE_BAND_LABEL, tableActivity, tableBand, type TableBand } from "@/features/backoffice/tableBand";
 
 export type FloorRow = { id: string; outletId: string; name: string; sortOrder: number; tableCount: number };
 export type TableRow = { id: string; outletId: string; floorId: string | null; code: string; capacity: number; status: string; qrToken: string | null; floor: { name: string } | null; guestUrl?: string | null };
@@ -37,17 +39,38 @@ type Booking = { id: string; tableId: string | null; partySize: number; reserved
 
 const UPCOMING = new Set(["BOOKED", "CONFIRMED", "ARRIVED", "SEATED"]);
 
-const FLOOR_TILE: Record<string, string> = {
-  AVAILABLE: "border-ok-200 bg-ok-50 text-ok-800",
-  OCCUPIED: "border-brand-200 bg-brand-50 text-brand-800",
-  ORDERING: "border-brand-200 bg-brand-50 text-brand-800",
-  PREPARING: "border-brand-200 bg-brand-50 text-brand-800",
-  READY: "border-ok-200 bg-ok-50 text-ok-800",
-  BILL_REQUESTED: "border-warn-100 bg-warn-50 text-warn-700",
-  BILLED: "border-warn-100 bg-warn-50 text-warn-700",
-  RESERVED: "border-vanilla-300 bg-vanilla-100 text-ink-800",
-  CLEANING: "border-ink-200 bg-ink-100 text-ink-500",
+// Floor-plan tiles (Owner spec): green available, amber occupied, red bill printed. Text pairs are contrast-tested.
+const BAND_TILE: Record<TableBand, string> = {
+  available: "border-ok-500 bg-ok-50",
+  occupied: "border-warn-500 bg-warn-50",
+  billed: "border-bad-500 bg-bad-50",
+  reserved: "border-info-500 bg-info-50",
+  cleaning: "border-ink-300 bg-ink-100",
 };
+const BAND_TEXT: Record<TableBand, string> = {
+  available: "text-ok-700",
+  occupied: "text-warn-700",
+  billed: "text-bad-700",
+  reserved: "text-info-700",
+  cleaning: "text-ink-700",
+};
+const BAND_DOT: Record<TableBand, string> = {
+  available: "bg-ok-500",
+  occupied: "bg-warn-500",
+  billed: "bg-bad-500",
+  reserved: "bg-info-500",
+  cleaning: "bg-ink-400",
+};
+// Timer chip: the same colour pairs as the KDS wait timers.
+const BAND_TIMER: Record<TableBand, string> = {
+  available: "bg-ok-500 text-white dark:text-ink-50",
+  occupied: "bg-vanilla-400 text-ink-900 dark:bg-warn-500 dark:text-ink-50",
+  billed: "bg-bad-500 text-white dark:text-ink-50",
+  reserved: "bg-paper text-info-700",
+  cleaning: "bg-paper text-ink-700",
+};
+const LEGEND: TableBand[] = ["available", "occupied", "billed", "reserved", "cleaning"];
+const LIVE_REFRESH_MS = 30_000;
 
 function FloorDialog({ floor, outletId, onClose, onDone }: { floor?: FloorRow; outletId: string; onClose: () => void; onDone: () => void }) {
   const [name, setName] = useState(floor?.name ?? "");
@@ -132,6 +155,38 @@ function useHostedQr(outletId: string) {
 }
 
 const HOSTED_NOTE = "Guests order on the hosted restaurant, so this code is the hosted one: rotate or disable it on the hosted POS (Floors & tables), then reopen this screen.";
+
+/**
+ * "Join us on WhatsApp" table tent (Owner request 2026-11-24): the same chat link as the bill's QR (the WhatsApp number
+ * saved in Receipt templates), to print on a card for each table so guests can join before the bill arrives.
+ */
+function WhatsAppJoinTentCard({ outletId }: { outletId: string }) {
+  const { outlet, can } = useShell();
+  const templates = useQuery<Array<{ config: { whatsappNumber?: string } }>>(can("settings.receipts") ? "/api/print/templates" : null, { outletId });
+  const number = templates.data?.map((t) => t.config.whatsappNumber).find(Boolean) ?? "";
+  const name = outlet?.name ?? "us";
+  const link = number ? whatsAppJoinLink(number, name) : null;
+  if (!can("settings.receipts")) return null;
+  return (
+    <section aria-label="Join us on WhatsApp" className="mb-4 rounded-xl border border-ink-200 bg-paper p-4 shadow-card">
+      <h2 className="text-sm font-semibold text-ink-900">Join us on WhatsApp (table card)</h2>
+      <p className="mt-1 text-xs text-ink-600">Print it on a card for each table. Guests who scan it message your WhatsApp asking for offers; add them with Campaigns &gt; Guest messaged us.</p>
+      {link ? (
+        <div className="mt-3 flex flex-wrap items-start gap-4">
+          <QrCode value={link} label={`WhatsApp join QR code for ${name}`} className="h-40 w-40 rounded-md border border-ink-200 bg-white p-1" />
+          <div className="space-y-2">
+            <p className="text-sm text-ink-700">Opens a chat with {number}.</p>
+            <Button onClick={() => downloadQr(qrSvgDocument(link, "Scan for offers on WhatsApp"), "whatsapp-join-qr.svg")}>Download QR (SVG)</Button>
+          </div>
+        </div>
+      ) : (
+        <p role="note" className="mt-3 rounded-md border border-ink-200 bg-ink-50 px-3 py-2 text-xs text-ink-700">
+          {templates.loading ? "Loading…" : <>Save your WhatsApp number in <Link className="text-brand-700 underline" href="/settings/receipts">Receipt templates</Link> first.</>}
+        </p>
+      )}
+    </section>
+  );
+}
 
 function downloadQr(svg: string, filename: string) {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
@@ -251,6 +306,20 @@ export function TablesScreen() {
   const [floorFilter, setFloorFilter] = useState("");
   const [status, setStatus] = useState("");
   const [dialog, setDialog] = useState<null | { kind: "floor"; floor?: FloorRow } | { kind: "table"; table?: TableRow } | { kind: "status" | "qr"; table: TableRow }>(null);
+  // Live floor: timers tick and tables / running bills refresh every 30 s while this screen is visible.
+  const [now, setNow] = useState(() => Date.now());
+  const reloadTables = tables.reload;
+  const reloadOrders = orders.reload;
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNow(Date.now());
+      if (document.visibilityState === "visible") {
+        reloadTables();
+        reloadOrders();
+      }
+    }, LIVE_REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [reloadTables, reloadOrders]);
 
   // Floors: the managed list when readable, otherwise the floors the tables name.
   const floorOptions = useMemo(() => {
@@ -306,6 +375,7 @@ export function TablesScreen() {
       )}
 
       {guestQr && manage && outletId && <CommonQrCard outletId={outletId} />}
+      {manage && outletId && <WhatsAppJoinTentCard outletId={outletId} />}
 
       <FilterBar>
         <SelectFilter label="Floor" value={floorFilter} onChange={setFloorFilter} options={[...floorOptions.map((f) => ({ value: f.id, label: f.name })), { value: "none", label: "No floor" }]} />
@@ -314,26 +384,59 @@ export function TablesScreen() {
 
       {rows.length > 0 && (
         <section aria-label="Floor plan" className="mb-4 space-y-4">
+          <ul aria-label="Table colours" className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs font-medium text-ink-700">
+            {LEGEND.map((b) => (
+              <li key={b} className="inline-flex items-center gap-1.5">
+                <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${BAND_DOT[b]}`} />
+                {TABLE_BAND_LABEL[b]}
+              </li>
+            ))}
+          </ul>
           {(floorFilter ? floorOptions.filter((f) => f.id === floorFilter) : [...floorOptions, { id: "", name: "No floor" }]).map((floor) => {
             const tiles = rows.filter((t) => (floor.id ? t.floorId === floor.id : !t.floorId));
             if (!tiles.length && floorFilter !== "none") return null;
             if (!tiles.length) return null;
             return (
-              <div key={floor.id || "none"} className="rounded-xl border border-ink-200 bg-paper p-4 shadow-card">
-                <h2 className="mb-3 text-sm font-semibold text-ink-900">{floor.name}</h2>
-                <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+              <div key={floor.id || "none"} className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
+                <div className="mb-3 flex items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-ink-900">{floor.name}</h2>
+                  <span className="text-xs tabular-nums text-ink-500">{tiles.filter((t) => tableBand(t.status) === "available").length} of {tiles.length} free</span>
+                </div>
+                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
                   {tiles.map((t) => {
+                    const band = tableBand(t.status);
                     const running = orderByTable.get(t.id) ?? [];
+                    const { bill, since } = tableActivity(running);
+                    const elapsed = since ? formatElapsed(since, now) : null;
+                    // The stage under the colour word ("Preparing", "Bill requested"); never a repeat of it ("Bill printed" / "Billed").
+                    const detail = t.status === "BILLED" ? TABLE_BAND_LABEL[band] : humanize(t.status);
                     return (
                       <li key={t.id}>
                         <button
                           type="button"
+                          data-band={band}
                           onClick={() => canStatus && setDialog({ kind: "status", table: t })}
-                          className={`flex min-h-[4.5rem] w-full flex-col items-start justify-between rounded-lg border px-2.5 py-2 text-left ${FLOOR_TILE[t.status] ?? "border-ink-200 bg-paper"}`}
+                          aria-label={`Table ${t.code}, ${TABLE_BAND_LABEL[band]}${detail !== TABLE_BAND_LABEL[band] ? ` (${detail})` : ""}, ${t.capacity} seats${elapsed ? `, seated ${elapsed}, bill ${formatMoney(bill)}` : ""}`}
+                          className={`flex h-full min-h-[7.5rem] w-full flex-col rounded-xl border-2 p-3 text-left shadow-card transition-[box-shadow,transform] ${BAND_TILE[band]} ${canStatus ? "hover:-translate-y-px hover:shadow-raised" : "cursor-default"}`}
                         >
-                          <span className="text-sm font-semibold">{t.code}</span>
-                          <span className="text-[11px] font-medium uppercase tracking-wide">{humanize(t.status)}</span>
-                          <span className="text-[11px] text-ink-600">{t.capacity} seats{running.length ? ` · ${running.length} order · ${formatElapsed(running[0].createdAt)}` : ""}</span>
+                          <span className="flex w-full items-start justify-between gap-2">
+                            <span className="text-xl font-extrabold leading-6 text-ink-900">{t.code}</span>
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-700">
+                              <Icon name="users" className="h-3.5 w-3.5" />
+                              {t.capacity}
+                            </span>
+                          </span>
+                          <span className={`mt-1 text-[11px] font-bold uppercase tracking-wide ${BAND_TEXT[band]}`}>{TABLE_BAND_LABEL[band]}</span>
+                          {detail !== TABLE_BAND_LABEL[band] && <span className="text-xs text-ink-700">{detail}</span>}
+                          {elapsed && (
+                            <span className="mt-auto flex w-full items-end justify-between gap-2 pt-2">
+                              <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-bold tabular-nums ${BAND_TIMER[band]}`}>
+                                <Icon name="clock" className="h-3.5 w-3.5" />
+                                {elapsed}
+                              </span>
+                              <span className="text-base font-extrabold tabular-nums text-ink-900">{formatMoney(bill)}</span>
+                            </span>
+                          )}
                         </button>
                       </li>
                     );

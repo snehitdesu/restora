@@ -18,10 +18,21 @@ export function Skeleton({ className = "h-4 w-full" }: { className?: string }) {
   return <span aria-hidden className={`skeleton block rounded-md ${className}`} />;
 }
 
+/**
+ * A page or panel loading: grey placeholder lines in the shape of a heading and a few rows (UX fix list 2026-11-25),
+ * so the screen does not jump when the content arrives. The label is read out to screen readers.
+ */
 export function LoadingState({ label = "Loading…" }: { label?: string }) {
   return (
-    <div className="flex h-full min-h-32 items-center justify-center p-6">
-      <Spinner label={label} />
+    <div role="status" aria-live="polite" className="flex h-full min-h-32 w-full flex-col gap-3 p-6">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="h-6 w-1/3" />
+      <Skeleton className="h-4 w-2/3" />
+      <div className="mt-2 grid gap-2">
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-5/6" />
+      </div>
     </div>
   );
 }
@@ -35,7 +46,7 @@ export function EmptyState({ title, hint, action, icon }: { title: string; hint?
         </span>
       )}
       <p className="font-display text-[1.05rem] font-semibold text-ink-800">{title}</p>
-      {hint && <p className="max-w-sm text-sm text-ink-500">{hint}</p>}
+      {hint && <p className="max-w-sm text-sm text-ink-600">{hint}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );
@@ -85,12 +96,15 @@ export function NotFoundState() {
 export function ForbiddenPage({ title, reason }: { title: string; reason: string }) {
   return (
     <main className="flex min-h-[60vh] items-center justify-center p-6">
-      <div role="alert" className="max-w-md rounded-lg border border-ink-900 bg-paper p-6 text-center shadow-print">
+      <div role="alert" className="max-w-md rounded-xl border border-ink-200 bg-paper p-6 text-center shadow-pop">
         <h1 className="text-[1.3rem] font-semibold">{title}</h1>
         <p className="mt-2 text-sm text-ink-500">{reason}</p>
-        <a href="/dashboard" className="mt-4 inline-block text-sm font-medium text-brand-600 underline">
-          Back to dashboard
-        </a>
+        {/* Not a dead end (UX fix list 2026-11-25): who can change it, and a way on. */}
+        <p className="mt-2 text-sm text-ink-600">If you need this, ask the Owner: they can allow it for your role in Settings › Roles &amp; permissions.</p>
+        <div className="mt-4 flex flex-wrap justify-center gap-3">
+          <a href="/dashboard" className="inline-flex min-h-11 items-center text-sm font-medium text-brand-600 underline">Back to dashboard</a>
+          <a href="/pos" className="inline-flex min-h-11 items-center text-sm font-medium text-brand-600 underline">Go to the POS</a>
+        </div>
       </div>
     </main>
   );

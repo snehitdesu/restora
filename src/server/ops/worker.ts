@@ -45,6 +45,7 @@ import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { purgeExpiredSessions } from "@/server/auth/session";
+import { purgeOwnerSignups } from "@/server/auth/ownerSignup";
 import { deliverMessage } from "@/server/services/messaging";
 import { pushAggregatorStatus } from "@/server/services/aggregatorSync";
 import { deliverItemAvailability } from "@/server/services/aggregatorMenu";
@@ -73,7 +74,7 @@ const HOUSEKEEPING_MS = 60 * 60_000;
 const BATCH = 50;
 
 export const INTERRUPTED_MESSAGE = "Interrupted before the outcome was recorded (server restart?); check the provider before retrying";
-export const INTERRUPTED_PRINT = "Interrupted before printing (server restart?); print again from the print queue if still needed";
+export const INTERRUPTED_PRINT = "Not printed: RESTORA restarted before it could print. Print again from the print queue if it is still needed";
 
 export type TickResult = { retried: number; sent: number; givenUp: number; stuckDeliveries: number; stuckPrints: number; staleExports: number; stuckWebhooks: number; housekeeping?: { sessions: number; passwordTokens: number }; paymentRecheck?: RecheckResult };
 
@@ -154,17 +155,21 @@ export async function recoverStuckWork(db: PrismaClient = prisma, now = new Date
   return { stuckDeliveries, stuckPrints: prints.count, staleExports, stuckWebhooks };
 }
 
-/** 3a. Delete expired sessions, long-expired password links and ended rate-limit windows. */
+/** 3a. Delete expired sessions, long-expired password links and sign-up requests, and ended rate-limit windows. */
 export async function housekeeping(db: PrismaClient = prisma, now = new Date()) {
   const sessions = await purgeExpiredSessions(db);
   const tokens = await db.passwordToken.deleteMany({ where: { expiresAt: { lt: new Date(now.getTime() - 7 * 24 * 3600_000) } } });
+  const signups = await purgeOwnerSignups(db, now).catch((e) => {
+    log.warn("sign-up requests were not purged", { event: "housekeeping_signup_skipped", error: e instanceof Error ? e.name : "Error" });
+    return 0;
+  });
   // The table only matters with RATE_LIMIT_STORE=database; a database that has not
   // applied its migration yet must not stop the rest of housekeeping.
   const rateLimitWindows = await sweepRateLimitWindows(db, now.getTime()).catch((e) => {
     log.warn("rate-limit windows were not swept", { event: "housekeeping_rate_limit_skipped", error: e instanceof Error ? e.name : "Error" });
     return 0;
   });
-  if (sessions || tokens.count || rateLimitWindows) log.info("housekeeping", { event: "housekeeping", sessions, passwordTokens: tokens.count, rateLimitWindows });
+  if (sessions || tokens.count || signups || rateLimitWindows) log.info("housekeeping", { event: "housekeeping", sessions, passwordTokens: tokens.count, ownerSignups: signups, rateLimitWindows });
   return { sessions, passwordTokens: tokens.count };
 }
 

@@ -273,7 +273,8 @@ describe("surfaces", () => {
     await createPrinter(ctx, { outletId: at, name: `Pass ${RUN}`, role: "BOTH", transport: "SIMULATED" });
     const kot = await prisma.kot.findFirstOrThrow({ where: { orderId: order.id } });
     const [job] = await printKot(ctx, kot.id);
-    expect((await prisma.printJob.findUniqueOrThrow({ where: { id: job.id } })).content).toContain(`TOKEN ${token}`);
+    // The token in its box (Owner sample 2026-11-22): "TOKEN #12" for a number, "TOKEN S1" with a prefix.
+    expect((await prisma.printJob.findUniqueOrThrow({ where: { id: job.id } })).content).toContain(/^\d+$/.test(token) ? `TOKEN #${token}` : `TOKEN ${token}`);
   });
 
   it("guest tracking and the sync wire show the token as issued; an order without one sends no token field", async () => {

@@ -24,7 +24,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "restora-setup-backfill-"));
 let db: PrismaClient;
 
 const org = async (name: string, opts: { menuItems?: number; setupCompleted?: boolean } = {}) => {
-  const o = await db.organization.create({ data: { name, ...(opts.setupCompleted !== undefined ? { setupCompleted: opts.setupCompleted } : {}) } });
+  // select: only columns that exist at every schema this test steps through (later Organization columns do not, yet).
+  const o = await db.organization.create({ data: { name, ...(opts.setupCompleted !== undefined ? { setupCompleted: opts.setupCompleted } : {}) }, select: { id: true } });
   for (let i = 0; i < (opts.menuItems ?? 0); i++) await db.menuItem.create({ data: { organizationId: o.id, name: `${name} dish ${i}` } });
   return o.id;
 };

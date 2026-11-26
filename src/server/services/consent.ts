@@ -21,7 +21,8 @@ import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { MESSAGE_CHANNELS, type MessageChannel } from "@/integrations/messaging";
 
 export type Purpose = "MARKETING" | "TRANSACTIONAL";
-export const CONSENT_SOURCES = ["STAFF", "GUEST_QR", "IMPORT", "GUEST_REPLY"] as const;
+/** GUEST_WHATSAPP: the guest messaged the restaurant's WhatsApp asking for offers (whatsappJoin.ts). */
+export const CONSENT_SOURCES = ["STAFF", "GUEST_QR", "IMPORT", "GUEST_REPLY", "GUEST_WHATSAPP"] as const;
 export type ConsentSource = (typeof CONSENT_SOURCES)[number];
 export type ConsentView = { channel: MessageChannel; marketing: boolean; transactional: boolean; source: string | null; updatedAt: Date | null };
 

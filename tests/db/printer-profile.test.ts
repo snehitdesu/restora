@@ -16,6 +16,7 @@ import type { AccessContext } from "@/server/db/scope";
 import { ValidationError } from "@/server/db/scope";
 import { placeOrder } from "@/server/services/orders";
 import { autoPrintKots, createPrinter, updatePrinter } from "@/server/services/printing";
+import { kotItemList } from "../support/kotItems";
 
 const RUN = Date.now().toString(36);
 let org: string, sys: AccessContext;
@@ -55,7 +56,8 @@ describe("one ticket, two roll widths (§8.2)", () => {
     const at = await outlet();
     const narrow = await printer(at, "Pass 58", { width: 32 });
     const wide = await printer(at, "Pass 80", { width: 48, paperWidthMm: 80 });
-    expect(narrow).toMatchObject({ paperWidthMm: 58, width: 32, kotDoubleSize: true });
+    // Owner format (2026-11-19): Large print is off unless the owner turns it on.
+    expect(narrow).toMatchObject({ paperWidthMm: 58, width: 32, kotDoubleSize: false });
     expect(wide).toMatchObject({ paperWidthMm: 80, width: 48 });
     await send(at, [{ menuItemId: biryani, qty: 2 }]);
     const [n] = await jobsOf(narrow.id);
@@ -63,10 +65,11 @@ describe("one ticket, two roll widths (§8.2)", () => {
     expect(n.sourceId).toBe(w.sourceId); // the same ticket
     for (const l of lines(n.content)) expect(l.length, l).toBeLessThanOrEqual(32);
     for (const l of lines(w.content)) expect(l.length, l).toBeLessThanOrEqual(48);
-    expect(lines(n.content).some((l) => l === "=".repeat(32))).toBe(true);
-    expect(lines(w.content).some((l) => l === "=".repeat(48))).toBe(true);
-    expect(n.content.replace(/\s+/g, " ")).toContain("2 x Hyderabadi Dum Biryani Special Family Pack");
-    expect(w.content.replace(/\s+/g, " ")).toContain("2 x Hyderabadi Dum Biryani Special Family Pack");
+    // Kitchen tickets use the printer's standard columns: 32 on 58 mm, at most 42 on 80 mm (profile.ts kotColumns).
+    expect(lines(n.content).some((l) => l === "-".repeat(32))).toBe(true);
+    expect(lines(w.content).some((l) => l === "-".repeat(42))).toBe(true);
+    expect(kotItemList(n.content)).toEqual(["2 Hyderabadi Dum Biryani Special Family Pack"]);
+    expect(kotItemList(w.content)).toEqual(["2 Hyderabadi Dum Biryani Special Family Pack"]);
   });
 
   it("double size off: full-width item lines; the setting is stored, returned and can be changed", async () => {
@@ -75,7 +78,7 @@ describe("one ticket, two roll widths (§8.2)", () => {
     expect(p.kotDoubleSize).toBe(false);
     await send(at, [{ menuItemId: biryani, qty: 1 }]);
     const [job] = await jobsOf(p.id);
-    const item = lines(job.content).find((l) => /^1 x /.test(l))!;
+    const item = lines(job.content).find((l) => /^1x /.test(l))!;
     // Double size would allow 16 characters; normal size uses the 32 columns.
     expect(item.length).toBeGreaterThan(16);
     expect(item.length).toBeLessThanOrEqual(32);
@@ -99,12 +102,12 @@ describe("KOT-D6: tickets follow the station the send used", () => {
     expect(barJobs).toHaveLength(1);
     expect(kitchenJobs).toHaveLength(1);
     expect(allJobs).toHaveLength(2);
-    expect(barJobs[0].content).toContain("2 x Filter Coffee");
+    expect(kotItemList(barJobs[0].content)).toEqual(["2 Filter Coffee"]);
     expect(barJobs[0].content).not.toContain("Biryani");
-    expect(lines(barJobs[0].content).map((l) => l.trim())).toContain("BAR");
+    expect(lines(barJobs[0].content).map((l) => l.trim())).toContain("Station: BAR");
     expect(kitchenJobs[0].content).toContain("Biryani");
     expect(kitchenJobs[0].content).not.toContain("Filter Coffee");
-    expect(lines(kitchenJobs[0].content).map((l) => l.trim())).toContain("KITCHEN");
+    expect(lines(kitchenJobs[0].content).map((l) => l.trim())).toContain("Station: KITCHEN");
   });
 });
 
@@ -142,7 +145,8 @@ describe("the Windows page follows the profile", () => {
       expect(job.status).toBe("QUEUED");
       expect(job.html).toContain('data-paper="58"');
       expect(job.html).toContain('data-chars="32"');
-      expect(job.html).toContain("width:48mm");
+      // A kitchen ticket is a centred block 2 mm inside each side of the 48 mm printable width (html.ts KITCHEN_INSET_MM).
+      expect(job.html).toContain("width:44mm");
     } finally {
       if (before === undefined) delete process.env.AHAROS_DESKTOP;
       else process.env.AHAROS_DESKTOP = before;

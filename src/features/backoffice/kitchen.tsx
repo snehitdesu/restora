@@ -343,7 +343,7 @@ function CountTrendCard({ range, departmentId }: { range: DateRange; departmentI
               { key: "dep", header: "Counted", cell: (r) => `${r.department} · ${r.itemsCounted} items` },
               { key: "l", header: "Loss found", numeric: true, cell: (r) => (
                 <span className="inline-flex items-center justify-end gap-2">
-                  <span aria-hidden className="inline-block h-2 rounded-sm bg-[#3a6ea5]" style={{ width: `${Math.max(2, (r.loss / max) * 96)}px` }} />
+                  <span aria-hidden className="inline-block h-2 rounded-sm bg-info-500" style={{ width: `${Math.max(2, (r.loss / max) * 96)}px` }} />
                   <span className={r.loss > 0 ? "font-medium text-bad-700" : undefined}>{formatMoney(r.loss)}</span>
                 </span>
               ) },

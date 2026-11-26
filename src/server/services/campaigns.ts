@@ -24,12 +24,16 @@ import { unsubscribeToken } from "@/server/services/consent";
 import { segmentFor, type Segment } from "@/server/services/crm";
 import { MESSAGE_CHANNELS, normalizeEmail, normalizePhone, type MessageChannel } from "@/integrations/messaging";
 import { D, money } from "@/domain/money";
+import { getOrCreateReferralCode } from "@/server/services/referrals";
+import { getGrowthSettings } from "@/server/services/growthSettings";
 
 export const CAMPAIGN_KINDS = ["MANUAL", "BIRTHDAY", "ANNIVERSARY", "WINBACK"] as const;
 export const AUDIENCE_LIMIT = 20000;
 /** Recipients sent per worker tick: a big campaign progresses over several ticks instead of one long request. */
 export const CAMPAIGN_BATCH = 200;
-export const PLACEHOLDERS = ["name", "code", "restaurant"] as const;
+/** {referral}: the guest's own referral code (created on first use), when referrals are on (Owner request 2026-11-24). */
+export const PLACEHOLDERS = ["name", "code", "restaurant", "referral"] as const;
+export const usesReferral = (body: string) => /\{referral\}/.test(body);
 
 const audienceSchema = z.object({
   segment: z.enum(["NEW", "RETURNING", "VIP", "INACTIVE"]).optional(),
@@ -103,8 +107,13 @@ export async function resolveAudience(db: PrismaClient, organizationId: string, 
 }
 
 /** The first name, then the rest of the template. */
-export function renderBody(body: string, v: { name: string; code?: string | null; restaurant: string }): string {
-  return body.replace(/\{(\w+)\}/g, (_m, k: string) => (k === "name" ? v.name.split(" ")[0] || "there" : k === "code" ? v.code ?? "" : k === "restaurant" ? v.restaurant : ""));
+export function renderBody(body: string, v: { name: string; code?: string | null; restaurant: string; referral?: string | null }): string {
+  return body.replace(/\{(\w+)\}/g, (_m, k: string) => (k === "name" ? v.name.split(" ")[0] || "there" : k === "code" ? v.code ?? "" : k === "restaurant" ? v.restaurant : k === "referral" ? v.referral ?? "" : ""));
+}
+
+/** The guest's referral code for a {referral} message: their existing one, or a new one. */
+export async function referralCodeFor(db: Client, organizationId: string, customerId: string): Promise<string> {
+  return (await getOrCreateReferralCode(systemContext(organizationId), customerId, db)).code;
 }
 
 /** What every marketing message ends with: the one-click unsubscribe link. Throws without a public base URL. */
@@ -121,6 +130,9 @@ async function checkCampaign(db: PrismaClient | Prisma.TransactionClient, ctx: A
     const c = await db.coupon.findUnique({ where: { id: d.couponId }, select: { organizationId: true, active: true } });
     if (!c || c.organizationId !== ctx.organizationId || !c.active) throw new ValidationError("Choose an active coupon of this restaurant", { fieldErrors: { couponId: ["Unknown or inactive coupon"] } });
   } else if (/\{code\}/.test(d.body)) throw new ValidationError("The message uses {code} but no coupon is chosen", { fieldErrors: { couponId: ["Choose the coupon whose code to send"] } });
+  if (usesReferral(d.body) && !(await getGrowthSettings(db as unknown as PrismaClient, ctx.organizationId)).referralEnabled) {
+    throw new ValidationError("The message uses {referral} but referrals are turned off (Growth settings)", { fieldErrors: { body: ["Turn referrals on first, or remove {referral}"] } });
+  }
   if (d.audience.tier && !(await db.loyaltyTier.findFirst({ where: { organizationId: ctx.organizationId, code: d.audience.tier } }))) throw new ValidationError("That tier does not exist", { fieldErrors: { audience: ["Unknown tier"] } });
 }
 
@@ -183,7 +195,8 @@ export async function cancelCampaign(ctx: AccessContext, id: string, db: Client 
   return runInTx(db, async (tx) => {
     const c = await tx.campaign.findUnique({ where: { id } });
     if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Campaign not found");
-    if (!["DRAFT", "SCHEDULED", "SENDING"].includes(c.status)) throw new ConflictError(`A ${c.status.toLowerCase()} campaign cannot be cancelled`);
+    // HAND_SENDING: a WhatsApp campaign the owner sends from his own WhatsApp (campaignHandSend.ts).
+    if (!["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING"].includes(c.status)) throw new ConflictError(`A ${c.status.toLowerCase()} campaign cannot be cancelled`);
     // Whoever is still QUEUED is dropped; what was already sent stays sent.
     await tx.campaignRecipient.updateMany({ where: { campaignId: id, status: "QUEUED" }, data: { status: "SKIPPED", skipReason: "Campaign cancelled" } });
     const row = await tx.campaign.update({ where: { id }, data: { status: "CANCELLED", completedAt: new Date() } });
@@ -210,7 +223,51 @@ export async function campaignDetail(db: PrismaClient, ctx: AccessContext, id: s
     recipients: Object.fromEntries(g.map((x) => [x.status, x._count._all])),
     skippedBecause: skips.map((x) => ({ reason: x.skipReason ?? "", count: x._count._all })),
     deliveries: Object.fromEntries(delivered.map((x) => [x.status, x._count._all])),
+    results: await campaignResults(db, ctx.organizationId, c),
   };
+}
+
+/** Days after a guest's message in which a paid visit counts towards the campaign. */
+export const RESULT_WINDOW_DAYS = 14;
+
+export type CampaignResults = { windowDays: number; messaged: number; cameBack: number; revenue: number; couponUses: number; couponDiscount: number; measuring: boolean };
+
+/**
+ * Did it work? (Owner request 2026-11-24.) Of the guests a message reached (SENT / DELIVERED, by a provider or by hand),
+ * how many came back for a PAID order within RESULT_WINDOW_DAYS of their own message, what those orders came to, and
+ * how many of them used the campaign's coupon. Counted from bills, so it is exact for guests whose bills carry their
+ * name; a guest who came back without giving their number at the counter is not counted.
+ */
+export async function campaignResults(db: PrismaClient, organizationId: string, c: { id: string; couponId: string | null }, now = new Date()): Promise<CampaignResults> {
+  const sent = await db.integrationDelivery.findMany({ where: { organizationId, kind: "MESSAGE", batchId: c.id, sourceType: "Marketing", status: { in: ["SENT", "DELIVERED"] } }, select: { sourceId: true, sentAt: true, createdAt: true }, take: AUDIENCE_LIMIT });
+  const firstSent = new Map<string, Date>();
+  for (const d of sent) if (d.sourceId) {
+    const at = d.sentAt ?? d.createdAt;
+    const prev = firstSent.get(d.sourceId);
+    if (!prev || at < prev) firstSent.set(d.sourceId, at);
+  }
+  const ids = [...firstSent.keys()];
+  const window = RESULT_WINDOW_DAYS * 86400_000;
+  let cameBack = 0, revenue = 0, couponUses = 0, couponDiscount = 0;
+  for (let i = 0; i < ids.length; i += 500) {
+    const slice = ids.slice(i, i + 500);
+    const earliest = new Date(Math.min(...slice.map((id) => firstSent.get(id)!.getTime())));
+    const orders = await db.order.findMany({ where: { organizationId, status: "PAID", customerId: { in: slice }, paidAt: { gt: earliest } }, select: { id: true, customerId: true, paidAt: true, total: true } });
+    const counted = orders.filter((o) => {
+      const at = firstSent.get(o.customerId as string)!.getTime();
+      const paid = o.paidAt!.getTime();
+      return paid > at && paid <= at + window;
+    });
+    cameBack += new Set(counted.map((o) => o.customerId)).size;
+    revenue += counted.reduce((a, o) => a + money(D(o.total)).toNumber(), 0);
+    if (c.couponId && counted.length) {
+      const uses = await db.couponRedemption.findMany({ where: { organizationId, couponId: c.couponId, status: "APPLIED", orderId: { in: counted.map((o) => o.id) } }, select: { amount: true } });
+      couponUses += uses.length;
+      couponDiscount += uses.reduce((a, u) => a + money(D(u.amount)).toNumber(), 0);
+    }
+  }
+  const lastSent = ids.length ? Math.max(...ids.map((id) => firstSent.get(id)!.getTime())) : 0;
+  return { windowDays: RESULT_WINDOW_DAYS, messaged: ids.length, cameBack, revenue: Math.round(revenue * 100) / 100, couponUses, couponDiscount: Math.round(couponDiscount * 100) / 100, measuring: ids.length > 0 && now.getTime() < lastSent + window };
 }
 
 // ---------------------------------------------------------------- sending (scheduled job)
@@ -240,7 +297,8 @@ export async function runCampaigns(db: PrismaClient = prisma, now = new Date(), 
       const cust = await db.customer.findUnique({ where: { id: r.customerId }, select: { name: true } });
       let body: string;
       try {
-        body = renderBody(c.body, { name: cust?.name ?? "", code: coupon?.active ? coupon.code : "", restaurant: org?.name ?? "" }) + marketingFooter(r.customerId, c.channel as MessageChannel);
+        const referral = usesReferral(c.body) ? await referralCodeFor(db, c.organizationId, r.customerId) : null;
+        body = renderBody(c.body, { name: cust?.name ?? "", code: coupon?.active ? coupon.code : "", restaurant: org?.name ?? "", referral }) + marketingFooter(r.customerId, c.channel as MessageChannel);
       } catch (e) {
         await db.campaignRecipient.update({ where: { id: r.id }, data: { status: "SKIPPED", skipReason: e instanceof Error ? e.message : "Could not build the message" } });
         res.skipped++;

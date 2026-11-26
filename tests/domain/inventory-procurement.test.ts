@@ -349,7 +349,11 @@ describe("opening stock", () => {
     expect(await qty(B, onion)).toBe(3);
     await expect(recordOpeningStock(storeB, { outletId: B, lines: [{ materialId: onion, qty: 4, rate: 30 }] })).rejects.toThrow(/different values/);
     await expect(recordOpeningStock(storeB, { outletId: B, lines: [{ materialId: rice, qty: 4, rate: 30 }] })).rejects.toThrow(/already has stock movements/);
-    await expect(recordOpeningStock(storeB, { outletId: B, lines: [{ materialId: foreignMaterial, qty: 1, rate: 1 }] })).rejects.toThrow(/not found/);
+    // Another organization's material is refused in words, never by its database id (71df8c5).
+    const foreignErr = await recordOpeningStock(storeB, { outletId: B, lines: [{ materialId: foreignMaterial, qty: 1, rate: 1 }] }).catch((e: Error) => e);
+    expect(foreignErr).toBeInstanceOf(ValidationError);
+    expect((foreignErr as Error).message).toMatch(/not in your materials list/);
+    expect((foreignErr as Error).message).not.toContain(foreignMaterial);
     await expect(recordOpeningStock(storeB, { outletId: B, lines: [{ materialId: onion, qty: 1, rate: 1 }, { materialId: onion, qty: 1, rate: 1 }] })).rejects.toThrow(/only once/);
     expect(await prisma.auditLog.count({ where: { entityType: "OpeningStock", entityId: B, organizationId: orgId } })).toBe(1);
   });
@@ -471,7 +475,9 @@ describe("recipe consumption: variants and stock-consuming modifiers", () => {
     await expect(addModifierOption(sys, { groupId, name: "Bad1", materialQty: 5 })).rejects.toThrow(/needs a material/);
     await expect(addModifierOption(sys, { groupId, name: "Bad2", materialId: cheese })).rejects.toThrow(/quantity/);
     await expect(addModifierOption(sys, { groupId, name: "Bad3", materialId: cheese, materialQty: 1, unitId: pc })).rejects.toThrow(/cannot be converted/);
-    await expect(addModifierOption(sys, { groupId, name: "Bad4", materialId: foreignMaterial, materialQty: 1 })).rejects.toThrow(/not found/);
+    const bad4 = await addModifierOption(sys, { groupId, name: "Bad4", materialId: foreignMaterial, materialQty: 1 }).catch((e: Error) => e);
+    expect((bad4 as Error).message).toMatch(/not in your materials list/);
+    expect((bad4 as Error).message).not.toContain(foreignMaterial);
     await expect(addVariant(sys, { menuItemId: bowl, name: "Zero", priceDelta: 0, consumptionFactor: 0 })).rejects.toBeInstanceOf(ZodError);
     const cleared = await updateModifierOption(sys, plain, { materialId: null });
     expect(cleared.materialId).toBeNull();
@@ -531,9 +537,13 @@ describe("tenant and outlet isolation", () => {
     await expect(postGRN(foreign, grn.id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(postGRN(storeB, grn.id)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(createGRN(foreign, { outletId: foreignOutlet, vendorId: vendor, lines: [{ materialId: rice, qty: 1, rate: 1 }] })).rejects.toThrow(/Vendor not found/);
-    await expect(createIssue(foreign, { outletId: foreignOutlet, lines: [{ materialId: rice, qty: 1 }] })).rejects.toThrow(/not found/);
+    const issueErr = await createIssue(foreign, { outletId: foreignOutlet, lines: [{ materialId: rice, qty: 1 }] }).catch((e: Error) => e);
+    expect((issueErr as Error).message).toMatch(/not in your materials list/);
+    expect((issueErr as Error).message).not.toContain(rice);
     await expect(adjustStock(storeB, { outletId: A, materialId: rice, qty: 1, reason: "FOUND", note: "nope" }, key())).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(adjustStock(foreign, { outletId: foreignOutlet, materialId: rice, qty: 1, reason: "FOUND", note: "nope" }, key())).rejects.toThrow(/not found/);
+    const adjustErr = await adjustStock(foreign, { outletId: foreignOutlet, materialId: rice, qty: 1, reason: "FOUND", note: "nope" }, key()).catch((e: Error) => e);
+    expect((adjustErr as Error).message).toMatch(/not in your materials list/);
+    expect((adjustErr as Error).message).not.toContain(rice);
     await expect(getReport(prisma, storeB, "STOCK_COUNT_VARIANCE", { outletId: A })).rejects.toBeInstanceOf(ForbiddenError);
   });
 });

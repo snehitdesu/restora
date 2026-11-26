@@ -19,13 +19,15 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
-import { isFeatureEnabled } from "@/server/config/edition";
+import { currentEdition, isFeatureEnabled } from "@/server/config/edition";
 import { writeAudit } from "@/server/audit/log";
 import { decryptSecret, encryptSecret } from "@/server/integrations/secrets";
-import { getCheckoutProvider, getPaymentProvider, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
+import { CHECKOUT_PROVIDERS, getCheckoutProvider, razorpayCredentialsSchema, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
+import { testPaymentConnection } from "@/server/services/paymentRouting";
+import { livePaymentsStatus } from "@/server/config/livePayments";
 import { getAggregatorProvider } from "@/integrations/aggregator";
 import { getPOSProvider } from "@/integrations/pos";
-import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
+import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, smtpCredentialsSchema, SmtpEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
 import { safeMessage } from "@/integrations/http";
 import { mockProvidersAllowed } from "@/integrations/policy";
 import { ACCOUNTING_FILE_PROVIDERS, ACCOUNTING_SYNC_PROVIDERS, isSyncProvider, validateSyncConnection } from "@/server/integrations/accountingConfig";
@@ -45,6 +47,8 @@ export const messagingConfigSchema = z.object({
   /** Channel of order messages (confirmed / ready / paid); other messages name their own channel. */
   channel: z.enum(["SMS", "WHATSAPP"]).default("SMS"),
   templates: z.object({ ORDER_CONFIRMED: z.boolean().default(false), ORDER_READY: z.boolean().default(false), PAYMENT_RECEIVED: z.boolean().default(false) }).default({}),
+  /** E-mail connections: e-mail the guest their bill when it is paid (Owner, 2026-11-19). Off unless ticked. */
+  emailBill: z.boolean().default(false),
 }).strict();
 export type MessagingConfig = z.output<typeof messagingConfigSchema>;
 
@@ -86,7 +90,7 @@ function validateFor(d: z.output<typeof upsertSchema>) {
   if (WEBHOOK_KINDS.has(d.kind) && !d.externalRef) throw new ValidationError("This integration needs the provider's account / store id", { fieldErrors: { externalRef: ["Required"] } });
   if (d.kind !== "PAYMENT" && WEBHOOK_KINDS.has(d.kind) && !d.outletId) throw new ValidationError("POS and aggregator connections must be bound to an outlet", { fieldErrors: { outletId: ["Choose the outlet these orders belong to"] } });
   if ((d.kind === "MESSAGING" || d.kind === "ACCOUNTING" || d.kind === "SHEETS") && d.outletId) throw new ValidationError("Messaging, accounting and spreadsheet connections are organization-wide");
-  if (d.kind === "MESSAGING" && !["mock", "twilio", "resend"].includes(d.provider)) throw new ValidationError(`Unsupported messaging provider "${d.provider}" (mock, twilio for SMS / WhatsApp, resend for e-mail)`);
+  if (d.kind === "MESSAGING" && !["mock", "twilio", "resend", "smtp"].includes(d.provider)) throw new ValidationError(`Unsupported messaging provider "${d.provider}" (mock, twilio for SMS / WhatsApp, smtp or resend for e-mail)`);
   if (d.kind === "ACCOUNTING" && ![...ACCOUNTING_FILE_PROVIDERS, ...ACCOUNTING_SYNC_PROVIDERS].includes(d.provider as never)) throw new ValidationError(`Unsupported accounting provider "${d.provider}" (${[...ACCOUNTING_FILE_PROVIDERS, ...ACCOUNTING_SYNC_PROVIDERS].join(", ")})`);
   if (d.kind === "ACCOUNTING" && isSyncProvider(d.provider)) validateSyncConnection(d.provider, d.config, d.credentials);
   if (d.kind === "SHEETS") {
@@ -94,6 +98,22 @@ function validateFor(d: z.output<typeof upsertSchema>) {
     validateSheetsConnection(d.provider, d.config, d.credentials);
   }
   if (MOCK_PROVIDERS.has(d.provider) && d.mode === "LIVE") throw new ValidationError("A mock provider cannot be LIVE");
+  if (d.kind === "PAYMENT" && !CHECKOUT_PROVIDERS.has(d.provider)) throw new ValidationError(`Unsupported payment provider "${d.provider}" (${[...CHECKOUT_PROVIDERS].join(", ")})`);
+  if (d.kind === "PAYMENT") {
+    // B2: live (real-money) payment connections only on an explicitly approved production deployment.
+    const liveKey = typeof d.credentials?.keyId === "string" && d.credentials.keyId.trim().startsWith("rzp_live_");
+    const live = livePaymentsStatus();
+    if ((d.mode === "LIVE" || liveKey) && !live.allowed) throw new ValidationError(`Live payment connections are not allowed on this deployment: ${live.reason}`, { fieldErrors: { mode: ["Use SANDBOX (test keys) here"] } });
+  }
+  if (d.kind === "PAYMENT" && d.provider === "razorpay") {
+    // Each restaurant uses ITS OWN Razorpay account: its keys and its webhook secret (never the app-wide ones).
+    if (d.webhookSecret === null) throw new ValidationError("A Razorpay connection needs its own webhook secret", { fieldErrors: { webhookSecret: ["Required"] } });
+    if (d.credentials) {
+      const r = razorpayCredentialsSchema.safeParse(d.credentials);
+      if (!r.success) throw new ValidationError("Invalid Razorpay keys", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
+      assertRazorpayKeyMatchesMode(r.data.keyId, d.mode);
+    }
+  }
   if (d.credentials && d.kind === "MESSAGING" && d.provider === "twilio") {
     const r = twilioCredentialsSchema.safeParse(d.credentials);
     if (!r.success) throw new ValidationError("Invalid Twilio credentials", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
@@ -101,6 +121,10 @@ function validateFor(d: z.output<typeof upsertSchema>) {
   if (d.credentials && d.kind === "MESSAGING" && d.provider === "resend") {
     const r = resendCredentialsSchema.safeParse(d.credentials);
     if (!r.success) throw new ValidationError("Invalid Resend credentials", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
+  }
+  if (d.credentials && d.kind === "MESSAGING" && d.provider === "smtp") {
+    const r = smtpCredentialsSchema.safeParse(d.credentials);
+    if (!r.success) throw new ValidationError("Invalid mail server settings", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
   }
   if (d.kind === "MESSAGING" && d.config) messagingConfigSchema.parse(d.config);
 }
@@ -116,7 +140,7 @@ export function deploymentProviders() {
   const name = (process.env.PAYMENT_PROVIDER ?? "mock").toLowerCase();
   let payment: { provider: string; mode: IntegrationMode | "UNAVAILABLE"; configured: boolean; note?: string };
   try {
-    // The provider NEW guest checkouts use: Razorpay is refused here (legacy only), so it shows as unavailable.
+    // The APP-WIDE provider: a non-production fallback only; production uses each restaurant's own connection.
     const p = getCheckoutProvider();
     const implemented = (p as { implemented?: boolean }).implemented !== false;
     const configured = p.name === "mock" ? true : implemented && (p as { configured?: boolean }).configured !== false;
@@ -146,6 +170,11 @@ export async function upsertIntegration(ctx: AccessContext, input: z.input<typeo
   }
 }
 
+/** LIVE takes real money: only rzp_live_ keys. SANDBOX: only rzp_test_ keys. */
+function assertRazorpayKeyMatchesMode(keyId: string, mode: "SANDBOX" | "LIVE") {
+  if (keyId.startsWith("rzp_live_") !== (mode === "LIVE")) throw new ValidationError(mode === "LIVE" ? "LIVE needs rzp_live_ keys" : "SANDBOX needs rzp_test_ keys", { fieldErrors: { keyId: ["Key does not match the mode"] } });
+}
+
 async function save(ctx: AccessContext, d: z.output<typeof upsertSchema>, outletId: string | null, db: PrismaClient) {
   return db.$transaction(async (tx) => {
     // One provider account belongs to exactly one tenant. The message never reveals which.
@@ -156,6 +185,15 @@ async function save(ctx: AccessContext, d: z.output<typeof upsertSchema>, outlet
     const creds = d.credentials === undefined ? {} : { credentialsEnc: d.credentials === null ? null : encryptSecret(JSON.stringify(d.credentials)) };
     const config = d.config === undefined ? {} : { config: d.config === null ? null : JSON.stringify(d.kind === "MESSAGING" ? messagingConfigSchema.parse(d.config) : d.config) };
     const data = { outletId, externalRef: d.externalRef ?? null, status: d.status, mode: d.mode, ...secret, ...creds, ...config };
+    if (d.kind === "PAYMENT" && d.provider === "razorpay" && d.status === "CONNECTED") {
+      // A connected Razorpay account must carry its own keys and webhook secret (kept or newly entered).
+      const credsEnc = "credentialsEnc" in creds ? creds.credentialsEnc : existing?.credentialsEnc ?? null;
+      const secretEnc = "webhookSecretEnc" in secret ? secret.webhookSecretEnc : existing?.webhookSecretEnc ?? null;
+      if (!credsEnc) throw new ValidationError("Enter this restaurant's Razorpay key id and key secret", { fieldErrors: { keyId: ["Required"] } });
+      if (!secretEnc) throw new ValidationError("Enter this restaurant's Razorpay webhook secret", { fieldErrors: { webhookSecret: ["Required"] } });
+      // Kept keys must still match a changed mode.
+      if (!("credentialsEnc" in creds)) assertRazorpayKeyMatchesMode(razorpayCredentialsSchema.parse(connectionCredentials({ credentialsEnc: credsEnc })).keyId, d.mode);
+    }
     const row = existing
       ? await tx.integrationConnection.update({ where: { id: existing.id }, data })
       : await tx.integrationConnection.create({ data: { organizationId: ctx.organizationId, kind: d.kind, provider: d.provider, ...data } });
@@ -209,6 +247,12 @@ export function messagingProviderFor(c: ConnectionRow): MessagingHandle | null {
     if (!creds) return null;
     return { connection: c, provider: new ResendEmailProvider(resendCredentialsSchema.parse(creds), effectiveMode(c)), config };
   }
+  if (c.provider === "smtp") {
+    const creds = connectionCredentials(c);
+    if (!creds) return null;
+    // Desktop: one restaurant on its own network may use a LAN mail server; a shared deployment may not.
+    return { connection: c, provider: new SmtpEmailProvider(smtpCredentialsSchema.parse(creds), effectiveMode(c), { allowInternal: currentEdition() === "desktop" }), config };
+  }
   return null;
 }
 
@@ -227,6 +271,37 @@ export async function messagingFor(db: PrismaClient, organizationId: string, cha
   return null;
 }
 
+/**
+ * Send a real test e-mail through an e-mail connection (Owner, 2026-11-19): the only proof that mail actually
+ * leaves. Records the connection's health and an audit row with the masked address; never throws a provider error.
+ */
+export async function sendTestEmail(ctx: AccessContext, id: string, to: string, db: PrismaClient = prisma): Promise<{ ok: boolean; error: string | null; target: string }> {
+  assertCan(ctx, "integration.manage");
+  const { normalizeEmail, maskEmail } = await import("@/integrations/messaging");
+  const address = normalizeEmail(to);
+  if (!address) throw new ValidationError("Enter the e-mail address to send the test to", { fieldErrors: { to: ["Not a valid e-mail address"] } });
+  const c = await loadConnection(db, ctx, id);
+  if (c.kind !== "MESSAGING") throw new ValidationError("Only e-mail connections can send a test e-mail");
+  const m = messagingProviderFor(c);
+  if (!m) throw new ValidationError("This connection has no saved credentials yet");
+  if (!m.provider.supports("EMAIL")) throw new ValidationError("This provider does not send e-mail");
+  let error: string | null = null;
+  try {
+    await m.provider.send({
+      channel: "EMAIL",
+      to: address,
+      subject: "RESTORA test e-mail",
+      body: "This is a test from RESTORA. If you can read it, your restaurant's e-mail works: password resets, address confirmations, campaigns and e-mailed bills will be sent through this connection.",
+    });
+    await recordHealth(db, c.id, true);
+  } catch (e) {
+    error = safeMessage(e);
+    await recordHealth(db, c.id, false, e);
+  }
+  await db.$transaction((tx) => writeAudit(tx, ctx, { action: "INTEGRATION_SYNC", entityType: "IntegrationConnection", entityId: c.id, after: { testEmail: error ? "failed" : "sent", to: maskEmail(address), error } }));
+  return { ok: !error, error, target: maskEmail(address) };
+}
+
 /** Ask the provider whether the connection works. Records the outcome; never throws a provider error to the caller. */
 export async function testConnection(ctx: AccessContext, id: string, db: PrismaClient = prisma) {
   assertCan(ctx, "integration.manage");
@@ -234,7 +309,12 @@ export async function testConnection(ctx: AccessContext, id: string, db: PrismaC
   let ok = false;
   let error: unknown;
   try {
-    if (c.kind === "PAYMENT") ok = await getPaymentProvider(c.provider).healthCheck();
+    if (c.kind === "PAYMENT") {
+      // The restaurant's OWN credentials (B1), never the app-wide ones.
+      const r = await testPaymentConnection(c);
+      ok = r.ok;
+      if (!r.ok) error = r.error;
+    }
     else if (c.kind === "AGGREGATOR") ok = await getAggregatorProvider(c.provider).healthCheck();
     else if (c.kind === "POS") ok = await getPOSProvider(c.provider).healthCheck();
     else if (c.kind === "MESSAGING") {

@@ -40,6 +40,9 @@ export type CartState = {
   selectedKey: string | null;
 };
 
+/** What a new POS order starts as (Owner request 2026-11-24: Takeaway; choosing a table makes it Dine-in). */
+export const POS_DEFAULT_ORDER_TYPE: OrderType = "TAKEAWAY";
+
 export const emptyCart = (orderType: OrderType = "DINE_IN"): CartState => ({ lines: [], orderType, tableId: null, customer: null, covers: 1, notes: "", selectedKey: null });
 
 export type CartAction =
@@ -52,7 +55,8 @@ export type CartAction =
   | { type: "setCustomer"; customer: CartCustomer | null }
   | { type: "setCovers"; covers: number }
   | { type: "setNotes"; notes: string }
-  | { type: "clear" }
+  /** `orderType`: start the next order as this type (the POS goes back to its default, Takeaway); else keep it. */
+  | { type: "clear"; orderType?: OrderType }
   /** Restore type/table/customer/covers from a saved order (clears draft lines). */
   | { type: "restoreContext"; orderType: OrderType; tableId: string | null; covers: number; customer: CartCustomer | null };
 
@@ -105,7 +109,8 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
     case "setOrderType":
       return { ...state, orderType: action.orderType, tableId: action.orderType === "DINE_IN" ? state.tableId : null };
     case "setTable":
-      return { ...state, tableId: action.tableId };
+      // A table is a dine-in order: choosing one (e.g. from the floor plan) switches a takeaway cart to dine-in.
+      return action.tableId ? { ...state, tableId: action.tableId, orderType: "DINE_IN" } : { ...state, tableId: null };
     case "setCustomer":
       return { ...state, customer: action.customer };
     case "setCovers":
@@ -113,7 +118,7 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
     case "setNotes":
       return { ...state, notes: action.notes.slice(0, 500) };
     case "clear":
-      return emptyCart(state.orderType);
+      return emptyCart(action.orderType ?? state.orderType);
     case "restoreContext":
       return {
         ...emptyCart(action.orderType),

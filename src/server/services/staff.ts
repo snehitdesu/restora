@@ -89,7 +89,7 @@ async function assertOutletInOrg(tx: Tx, ctx: AccessContext, outletId: string) {
  */
 async function userHoldsAt(tx: Tx, ctx: AccessContext, userId: string, outletId: string, permission: Parameters<typeof can>[1]) {
   const ms = await tx.membership.findMany({ where: { organizationId: ctx.organizationId, userId, active: true, OR: [{ outletId }, { outletId: null }] }, select: { role: true } });
-  return permissionsForRoles(ms.map((m) => m.role)).has(permission);
+  return permissionsForRoles(ms.map((m) => m.role), ctx.roleOverrides).has(permission);
 }
 
 async function userCanWorkAt(tx: Tx, ctx: AccessContext, userId: string, outletId: string) {

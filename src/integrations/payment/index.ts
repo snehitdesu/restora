@@ -88,7 +88,17 @@ const RAZORPAY_API = "https://api.razorpay.com/v1";
 const paise = (rupees: number) => Math.round(rupees * 100);
 const rupees = (p: number) => Math.round(p) / 100;
 
-export type RazorpayConfig = { keyId?: string; keySecret?: string; webhookSecret?: string; fetch?: FetchLike; timeoutMs?: number; backoffMs?: number };
+/** A restaurant's own Razorpay API keys (stored encrypted on its PAYMENT connection; write-only). */
+export const razorpayCredentialsSchema = z.object({
+  keyId: z.string().trim().regex(/^rzp_(test|live)_[A-Za-z0-9]+$/, "A Razorpay key id starts with rzp_test_ or rzp_live_"),
+  keySecret: z.string().trim().min(8, "Enter the key secret").max(200),
+}).strict();
+
+/**
+ * useEnvironment=false: a RESTAURANT'S connection. Only the keys given here are used; a missing key is never taken
+ * from the app-wide RAZORPAY_* variables (that would send one restaurant's money to another account).
+ */
+export type RazorpayConfig = { keyId?: string; keySecret?: string; webhookSecret?: string; fetch?: FetchLike; timeoutMs?: number; backoffMs?: number; useEnvironment?: boolean };
 
 const rzpPayment = z.object({ id: z.string(), amount: z.number(), currency: z.string().optional(), status: z.string(), order_id: z.string().nullish(), notes: z.union([z.record(z.unknown()), z.array(z.unknown()).max(50)]).nullish(), created_at: z.number().optional() });
 const rzpOrder = z.object({ id: z.string(), amount: z.number(), amount_paid: z.number().default(0), currency: z.string().optional(), status: z.string() });
@@ -111,18 +121,14 @@ function hexEquals(a: string, b: string): boolean {
 }
 
 /**
- * Razorpay adapter over its REST API — LEGACY ONLY (retired 2026-10-20 for new
- * online checkouts; docs/payments-razorpay.md). It can no longer create or
- * reopen a checkout (no createCheckout / resumeCheckout) and getCheckoutProvider
- * refuses it, so it is never selected for, or fallen back to by, a new
- * payment. What remains resolves payments created before the switch: capture
- * verification (verify / getPaymentStatus, used by the guest's status check,
- * the pending-payment recovery job and signed webhooks), refunds, and
- * settlement reports for reconciliation. Server-side only: capture is
- * confirmed by asking Razorpay — the browser's word is never enough. Credentials come from the
- * environment (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET)
- * and never appear in errors or responses. Contract-tested against recorded
- * Razorpay response shapes; it has not been run against a live account here.
+ * Razorpay adapter over its REST API. Retired 2026-10-20, re-enabled 2026-11-26 for per-restaurant checkout
+ * (docs/per-restaurant-payments.md): a restaurant's connection builds this adapter with ITS OWN keys and
+ * useEnvironment=false, so a missing key is never filled from the app-wide RAZORPAY_* variables. Those variables
+ * remain only for non-production deployments and for older payments created before per-restaurant connections.
+ * Checkout (createCheckout / resumeCheckout), capture verification, webhooks, refunds and settlement reports.
+ * Server-side only: capture is confirmed by asking Razorpay — the browser's word is never enough. Credentials
+ * never appear in errors or responses. Contract-tested against recorded Razorpay response shapes; it has not
+ * been run against a live account here.
  */
 export class RazorpayPaymentProvider implements PaymentProvider {
   readonly name = "razorpay";
@@ -137,9 +143,10 @@ export class RazorpayPaymentProvider implements PaymentProvider {
   constructor(cfg: RazorpayConfig = {}) {
     this.timeoutMs = cfg.timeoutMs ?? 8000;
     this.backoffMs = cfg.backoffMs ?? 250;
-    this.keyId = cfg.keyId ?? process.env.RAZORPAY_KEY_ID;
-    this.keySecret = cfg.keySecret ?? process.env.RAZORPAY_KEY_SECRET;
-    this.webhookSecret = cfg.webhookSecret ?? process.env.RAZORPAY_WEBHOOK_SECRET ?? process.env.PAYMENT_WEBHOOK_SECRET;
+    const env = cfg.useEnvironment !== false;
+    this.keyId = cfg.keyId ?? (env ? process.env.RAZORPAY_KEY_ID : undefined);
+    this.keySecret = cfg.keySecret ?? (env ? process.env.RAZORPAY_KEY_SECRET : undefined);
+    this.webhookSecret = cfg.webhookSecret ?? (env ? (process.env.RAZORPAY_WEBHOOK_SECRET ?? process.env.PAYMENT_WEBHOOK_SECRET) : undefined);
     this.fetchImpl = cfg.fetch ?? ((url, init) => fetch(url, init));
   }
 
@@ -150,8 +157,23 @@ export class RazorpayPaymentProvider implements PaymentProvider {
     return Boolean(this.keyId && this.keySecret);
   }
 
+  /** Create a Razorpay order for the server's amount; the guest's browser opens Checkout for it. */
+  async createCheckout(input: CheckoutRequest): Promise<CheckoutSession> {
+    const body = JSON.stringify({ amount: paise(input.amount), currency: input.currency, receipt: input.paymentId.slice(0, 40), notes: { aharos_payment: input.paymentId, aharos_order: input.orderId } });
+    const raw = await requestJson<unknown>(this.fetchImpl, `${this.api}/orders`, { method: "POST", headers: this.auth(), body, attempts: 1, timeoutMs: this.timeoutMs });
+    const order = rzpOrder.safeParse(raw);
+    if (!order.success || order.data.amount !== paise(input.amount)) throw new IntegrationError("MALFORMED", "Razorpay returned an unexpected order", false);
+    return { providerRef: order.data.id, checkout: { provider: "razorpay", mode: this.mode, keyId: this.keyId!, orderId: order.data.id, amount: order.data.amount, currency: input.currency } };
+  }
+
+  /** Reopen Checkout for an existing Razorpay order (public data only: key id, order id, amount). */
+  resumeCheckout(input: { providerRef: string; amount: number; currency: string }): Record<string, string | number> {
+    if (!this.keyId) throw new ProviderUnavailableError("Razorpay is not configured");
+    return { provider: "razorpay", mode: this.mode, keyId: this.keyId, orderId: input.providerRef, amount: paise(input.amount), currency: input.currency };
+  }
+
   private auth() {
-    if (!this.keyId || !this.keySecret) throw new ProviderUnavailableError("Razorpay is not configured (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET)");
+    if (!this.keyId || !this.keySecret) throw new ProviderUnavailableError("Razorpay is not configured (key id / key secret)");
     return { Authorization: basicAuth(this.keyId, this.keySecret), "Content-Type": "application/json" };
   }
   private get<T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>) {
@@ -276,11 +298,13 @@ export class RazorpayPaymentProvider implements PaymentProvider {
 
 /** Providers that hold customer money: verified with the provider, and refunded through it. */
 export const GATEWAY_PROVIDERS = new Set(["mock", "upi_emulator", "sbi_upi", "razorpay"]);
-/** Providers a NEW guest checkout may use. Razorpay is not one of them (legacy only), and is never a fallback. */
-export const CHECKOUT_PROVIDERS = new Set(["sbi_upi", "upi_emulator", "mock"]);
-/** Retired for new checkouts; kept only to resolve payments created before the switch. */
-export const LEGACY_PROVIDERS = new Set(["razorpay"]);
-export const RAZORPAY_RETIRED = "Razorpay is retired for new online payments; RESTORA keeps it only to settle and refund older Razorpay payments";
+/**
+ * Providers a NEW guest checkout may use. Razorpay was retired on 2026-10-20 and re-enabled on 2026-11-26 for
+ * per-restaurant checkout (docs/per-restaurant-payments.md): each restaurant uses its OWN Razorpay account.
+ */
+export const CHECKOUT_PROVIDERS = new Set(["razorpay", "sbi_upi", "upi_emulator", "mock"]);
+/** Providers kept only to resolve older payments. None at present. */
+export const LEGACY_PROVIDERS = new Set<string>();
 
 /** The adapter for a payment's provider, by name (verification, webhooks, refunds, reconciliation, recovery). */
 export function getPaymentProvider(name?: string): PaymentProvider {
@@ -308,13 +332,14 @@ function emulatorTimeoutMs(): number | undefined {
 }
 
 /**
- * The provider for a NEW guest checkout (PAYMENT_PROVIDER). Refuses Razorpay (legacy only) and,
- * through getPaymentProvider, mocks in production; there is no fallback. An unimplemented provider
+ * The APP-WIDE provider for a new guest checkout (PAYMENT_PROVIDER): only a fallback on non-production deployments
+ * without a restaurant connection (paymentRouting.resolveCheckoutGateway). Refuses providers kept only for older
+ * payments and, through getPaymentProvider, mocks in production; there is no further fallback. An unimplemented provider
  * (sbi_upi today) is returned and reports itself unhealthy, so online payment shows as unavailable.
  */
 export function getCheckoutProvider(): PaymentProvider {
   const provider = (process.env.PAYMENT_PROVIDER ?? "mock").trim().toLowerCase();
-  if (LEGACY_PROVIDERS.has(provider)) throw new ProviderUnavailableError(RAZORPAY_RETIRED);
+  if (LEGACY_PROVIDERS.has(provider)) throw new ProviderUnavailableError(`${provider} is kept only for older payments`);
   if (!CHECKOUT_PROVIDERS.has(provider)) return unknownProvider("payment", provider);
   return getPaymentProvider(provider);
 }

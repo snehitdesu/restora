@@ -293,6 +293,11 @@ export const AuditAction = makeEnum([
   "EXPORT",
   "IMPORT",
   "BOOTSTRAP",
+  // a new restaurant workspace created from the website sign-up (server/auth/ownerSignup.ts); actor = the new owner
+  "SIGNUP",
+  // an additional restaurant workspace created by an operator (services/bootstrap.ts provisionOwner,
+  // scripts/provision-owner.ts); actor = none (operator command); `after` = { outletId, outletCode, ownerId, ownerEmail, source }
+  "OWNER_PROVISION",
   "PASSWORD_LINK",
   "PASSWORD_LINK_REVOKED",
   "PASSWORD_SET",
@@ -389,10 +394,16 @@ export const KOT_TRANSITIONS: Record<KOTStatus, KOTStatus[]> = {
   NEW: ["ACCEPTED", "CANCELLED"],
   ACCEPTED: ["PREPARING", "CANCELLED"],
   PREPARING: ["READY", "CANCELLED"],
-  READY: ["SERVED"],
+  // READY -> PREPARING is the kitchen's recall: "Ready" tapped on the wrong ticket, or a dish sent back before it
+  // left the pass. It is the only backward move; SERVED food cannot be recalled (a correction after service is an
+  // order change at the POS).
+  READY: ["SERVED", "PREPARING"],
   SERVED: [],
   CANCELLED: [],
 };
+
+/** The kitchen's recall of a ticket marked ready by mistake (the only backward KOT move). */
+export const isKotRecall = (from: KOTStatus | string, to: KOTStatus | string): boolean => from === "READY" && to === "PREPARING";
 
 export const RfqStatus = makeEnum(["DRAFT", "ISSUED", "QUOTING", "AWARDED", "CLOSED", "CANCELLED"] as const);
 export type RfqStatus = (typeof RfqStatus.values)[number];

@@ -78,6 +78,14 @@ nsis:
   artifactName: RESTORA-Setup-${version}.${ext}
 portable:
   artifactName: RESTORA-Portable-${version}.${ext}
+  # DEF-01: every launch extracts into its OWN folder ($PLUGINSDIR\app, unique per launcher process, removed when that
+  # launcher exits). Without this, electron-builder 26 uses one fixed $TEMP\<build id> for every launch, and each
+  # launcher runs `RMDir /r` on it before extracting and after its app exits: a second launch (which exits at once on
+  # the single-instance lock) deleted the running copy's server files (MODULE_NOT_FOUND on the routes not yet loaded).
+  # Must be the boolean `true`: a string is used as the shared folder name, and `false` / unset mean the shared
+  # build id (app-builder-lib NsisTarget; checked by tests/desktop/portable-unpack.test.ts). The data folder
+  # (<appData>/Aharos) is unaffected.
+  unpackDirName: true
 # macOS. No `arch` list on purpose: electron-builder then targets the arch of the
 # Mac it runs on, which is the arch of the server payload's native modules
 # (Prisma engine, sharp). Apple Silicon and Intel DMGs are built on an arm64 and

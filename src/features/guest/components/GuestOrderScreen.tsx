@@ -18,6 +18,7 @@ import { LogoMark } from "@/features/guest/components/Chrome";
 import { Alert, Spinner } from "@/features/guest/components/Bits";
 import { RateTheMeal } from "@/features/guest/components/GuestOffers";
 import { UpiQrPayment, upiQrCheckout, type UpiQrCheckout } from "@/features/guest/components/UpiQrPayment";
+import { openRazorpayCheckout, type RazorpaySuccess } from "@/features/guest/razorpay";
 import { SfIcon, type SfIconName } from "@/features/guest/components/SfIcon";
 
 type Checkout = { paymentId: string; amount: string; testMode: boolean; share?: { parts: number; remainingParts: number; last: boolean } };
@@ -130,6 +131,29 @@ export function GuestOrderScreen({ orderId }: { orderId: string }) {
     return res;
   }
 
+  /** Razorpay Checkout: the signed response (or the closed window) goes to the server, which asks Razorpay. */
+  async function payWithRazorpay(started: StartedPayment, current: GuestOrderView | null) {
+    const c = started.checkout ?? {};
+    let declined: string | undefined;
+    if (typeof c.keyId !== "string" || typeof c.orderId !== "string" || !c.orderId) throw new Error("Online payment could not be started. Please pay at the counter.");
+    const outcome = await openRazorpayCheckout({
+      keyId: c.keyId,
+      orderId: c.orderId,
+      amountPaise: Number(c.amount),
+      currency: String(c.currency ?? "INR"),
+      restaurantName: current?.bill.restaurant.name ?? "Restaurant",
+      description: "Order payment",
+      onAttemptFailed: (text) => {
+        declined = text;
+        setMessage({ tone: "bad", text: `${text} You can try again in the payment window.` });
+      },
+    });
+    setBusy(true);
+    if (outcome.kind === "success") await confirm(started.paymentId, outcome.response as RazorpaySuccess & Record<string, string>);
+    // Closed: ask the server (it asks Razorpay). A decline seen in the window stays on screen.
+    else await confirm(started.paymentId, undefined, true, declined);
+  }
+
   /**
    * One check while the bank's QR is on screen: the server asks the bank. Still pending: the QR stays and the
    * view refreshes. Decided (paid, declined, expired): settle() shows the server's verdict and removes the QR.
@@ -171,7 +195,12 @@ export function GuestOrderScreen({ orderId }: { orderId: string }) {
       // A bank's transaction-specific UPI QR, or (development / tests) the simulated gateway.
       const qr = upiQrCheckout(res);
       if (qr) setUpi(qr);
-      else setCheckout(res);
+      else if (res.provider === "razorpay") {
+        // The restaurant's own Razorpay account: Checkout opens over the page; the server verifies the outcome.
+        setBusy(false);
+        setMessage(null);
+        await payWithRazorpay(res, current);
+      } else setCheckout(res);
     } catch (e) {
       // 409: the payment changed while it was being started (decided elsewhere); the next attempt is a new payment.
       if (e instanceof ApiError && e.status === 409) {

@@ -14,7 +14,8 @@
 //   4. DESTROY the source database (DROP ... WITH (FORCE)) and recreate it empty
 //   5. restore the backup into it (single transaction) + integrity checks
 //   6. fingerprint again: every table's count and md5 must equal step 1
-//   7. optionally re-apply the role/grant script (restores use --no-owner/--no-privileges)
+//   7. optionally re-apply the role/grant script (restores use --no-owner/--no-privileges). Role passwords come from
+//      DRILL_ROLE_PASSWORDS_FILE or DRILL_<ROLE>_PASSWORD and reach psql on stdin only (scripts/ops/role-passwords.mjs)
 // Exit 0 only if every step passed. Refuses database names that do not contain
 // "drill", "test", "load" or "verify" (it DROPS the source).
 import fs from "node:fs";
@@ -24,9 +25,11 @@ import { encryptionKey, parseArgs, psql, redactUrl, run } from "./pg-common.mjs"
 import { verifyDatabase } from "./db-verify.mjs";
 import { backup } from "./pg-backup.mjs";
 import { restore } from "./pg-restore.mjs";
+import { credentialArgumentProblems, redactPasswords, rolePasswords, rolePasswordScript, rolesPsqlArgs } from "./role-passwords.mjs";
 
 const args = parseArgs(process.argv.slice(2));
-// The admin URL carries a password: prefer DRILL_ADMIN_URL (environment) over --admin (visible in the process list).
+// The admin URL carries a password: it comes from DRILL_ADMIN_URL (environment). --admin is accepted only WITHOUT a
+// password (the process list and shell history would show it); password-like options are refused (main()).
 const admin = process.env.DRILL_ADMIN_URL ?? args.admin;
 const source = args.source;
 const dir = path.resolve(args.dir ?? "drill-backups");
@@ -43,7 +46,9 @@ const urlFor = (db) => {
 };
 
 async function main() {
-  if (!admin || !source) throw new Error("usage: backup-drill.mjs --admin postgresql://... --source <disposable db>");
+  const credentialProblems = credentialArgumentProblems(args);
+  if (credentialProblems.length) throw new Error(`refusing: ${credentialProblems.join("; ")}`);
+  if (!admin || !source) throw new Error("usage: DRILL_ADMIN_URL=postgresql://... backup-drill.mjs --source <disposable db>");
   if (!/drill|test|load|verify/i.test(source)) throw new Error(`refusing: "${source}" does not look like a disposable database (name must contain drill/test/load/verify)`);
   const key = encryptionKey();
   if (!key) throw new Error("set BACKUP_ENCRYPTION_KEY for the drill (encrypted backups are what production uses)");
@@ -102,10 +107,14 @@ async function main() {
   step("every table identical to the pre-backup fingerprint (count + md5)", diffs.length === 0, diffs.length ? `differs: ${diffs.join(", ")}` : `${Object.keys(after.info.tables).length} tables match`);
   step("business invariants identical", JSON.stringify(before.info.invariants) === JSON.stringify(after.info.invariants), JSON.stringify(after.info.invariants));
 
-  // 7. re-apply roles / grants
+  // 7. re-apply roles / grants. The role passwords go to psql on STANDARD INPUT, never on its command line
+  //    (scripts/ops/role-passwords.mjs), and are removed from any error message.
   if (args["roles-file"]) {
-    const vars = ["owner", "app", "backup"].flatMap((r) => ["-v", `${r}_password='${process.env[`DRILL_${r.toUpperCase()}_PASSWORD`] ?? `${r}-pw-local-test`}'`]);
-    await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", ...vars, "-f", args["roles-file"], "-d", source], { url: src });
+    const { passwords, source: pwSource } = rolePasswords();
+    console.log(`      role passwords from: ${pwSource}`);
+    await run("psql", rolesPsqlArgs(args["roles-file"], source), { url: src, input: rolePasswordScript(passwords) }).catch((e) => {
+      throw new Error(redactPasswords(e.message, passwords));
+    });
     const denied = await psql(src, `SELECT has_table_privilege('restora_app', '"AuditLog"', 'UPDATE')`);
     step("roles and grants re-applied (app cannot update AuditLog)", denied[0][0] === "f");
   }

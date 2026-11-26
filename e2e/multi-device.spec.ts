@@ -34,6 +34,7 @@ async function newDevice(browser: Browser, kind: "pc" | "phone" | "tablet"): Pro
 async function signInOn(d: Device, email: string, password: string) {
   await d.page.goto("/login");
   await d.page.getByLabel("Email").fill(email);
+  await d.page.getByRole("button", { name: "Continue" }).click();
   await d.page.getByLabel("Password").fill(password);
   await d.page.getByRole("button", { name: "Sign in" }).click();
   await expect(d.page).not.toHaveURL(/\/login/);
@@ -216,6 +217,7 @@ test.describe.serial("one restaurant on many devices", () => {
       await expect(d.page).toHaveURL(/\/login/);
     }
     await staffPhone.page.getByLabel("Email").fill(STAFF.email);
+    await staffPhone.page.getByRole("button", { name: "Continue" }).click();
     await staffPhone.page.getByLabel("Password").fill(STAFF.password);
     await staffPhone.page.getByRole("button", { name: "Sign in" }).click();
     await expect(appAlert(staffPhone.page)).toBeVisible();

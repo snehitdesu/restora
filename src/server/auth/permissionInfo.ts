@@ -63,6 +63,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   "growth.manage": "Run coupons, campaigns, loyalty tiers and growth settings",
   "reservation.manage": "Take bookings, walk-ins and the waitlist",
   "reports.view": "See sales, cost and operations reports",
+  "dashboard.owner": "See the Owner Dashboard headlines (net sales, order value, recipe coverage, collected against billed)",
   "anomaly.view": "See detected anomalies",
   "anomaly.resolve": "Acknowledge and resolve anomalies",
   "task.view": "See tasks and checklists",

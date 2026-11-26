@@ -39,6 +39,7 @@ async function signedIn(browser: Browser, email: string) {
   const page = await context.newPage();
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).not.toHaveURL(/\/login/);

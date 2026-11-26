@@ -31,6 +31,7 @@ import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { authorizedOutletIds } from "@/server/services/analytics";
 import { D, dMul, dDiv, money, moneyAmount, num, qty as roundQty, type Decimalish } from "@/domain/money";
 import { type Client, type Tx, runInTx, assertTransition, nextNumber } from "@/server/services/_workflow";
+import { materialName } from "@/server/services/displayNames";
 import { approvalPlan, getProcurementRules } from "@/server/services/procurementRules";
 import { notify } from "@/server/services/notifications";
 
@@ -356,9 +357,9 @@ async function assertReceivableAgainstPo(tx: Tx, ctx: AccessContext, poId: strin
   if (!RECEIVABLE_PO.has(po.status)) throw new ValidationError(`Goods cannot be received against a ${po.status} purchase order`);
   const open = await poOutstandingBase(tx, ctx, po);
   for (const [materialId, good] of goodByMaterial) {
-    if (!po.lines.some((l) => isActiveLine(l) && l.materialId === materialId)) throw new ValidationError(`Material ${materialId} is not on purchase order ${po.number}`);
+    if (!po.lines.some((l) => isActiveLine(l) && l.materialId === materialId)) throw new ValidationError(`${await materialName(tx, ctx, materialId)} is not on purchase order ${po.number}`);
     const left = open.get(materialId) ?? D(0);
-    if (good.gt(left)) throw new ValidationError(`Receiving ${roundQty(good).toString()} of material ${materialId} exceeds the ${roundQty(left).toString()} still open on ${po.number} (base units)`);
+    if (good.gt(left)) throw new ValidationError(`Receiving ${roundQty(good).toString()} of ${await materialName(tx, ctx, materialId)} exceeds the ${roundQty(left).toString()} still open on ${po.number} (base units)`);
   }
   return po;
 }
@@ -367,7 +368,7 @@ export async function createGRN(ctx: AccessContext, input: z.input<typeof grnSch
   const data = grnSchema.parse(input);
   assertOutletAccess(ctx, data.outletId);
   assertCan(ctx, "grn.create", data.outletId);
-  for (const l of data.lines) if ((l.damagedQty ?? 0) > l.qty) throw new ValidationError(`Rejected/damaged quantity cannot exceed the delivered quantity (material ${l.materialId})`);
+  for (const l of data.lines) if ((l.damagedQty ?? 0) > l.qty) throw new ValidationError(`Rejected/damaged quantity cannot exceed the delivered quantity (${await materialName(db, ctx, l.materialId)})`);
   return idempotentCreate({
     key: idempotencyKey,
     hash: requestHashOf(ctx, "grn", data),
@@ -503,10 +504,10 @@ async function assertBillableAgainstGrn(tx: Tx, ctx: AccessContext, grnId: strin
   const asked = new Map<string, Prisma.Decimal>();
   for (const l of bill.lines) asked.set(l.materialId, (asked.get(l.materialId) ?? D(0)).plus(D(l.qty)));
   for (const [materialId, qty] of asked) {
-    if (!accepted.has(materialId)) throw new ValidationError(`Material ${materialId} was not received on GRN ${grn.number}`);
-    if ((units.get(materialId)?.size ?? 0) > 1) throw new ValidationError(`Material ${materialId} was received in several units on GRN ${grn.number}; bill it from separate GRNs`);
+    if (!accepted.has(materialId)) throw new ValidationError(`${await materialName(tx, ctx, materialId)} was not received on GRN ${grn.number}`);
+    if ((units.get(materialId)?.size ?? 0) > 1) throw new ValidationError(`${await materialName(tx, ctx, materialId)} was received in several units on GRN ${grn.number}; bill it from separate GRNs`);
     const open = accepted.get(materialId)!.minus(already.get(materialId) ?? D(0));
-    if (qty.gt(open)) throw new ValidationError(`Billing ${qty.toString()} of material ${materialId} exceeds the ${open.lt(0) ? "0" : open.toString()} received and not yet billed on GRN ${grn.number}`);
+    if (qty.gt(open)) throw new ValidationError(`Billing ${qty.toString()} of ${await materialName(tx, ctx, materialId)} exceeds the ${open.lt(0) ? "0" : open.toString()} received and not yet billed on GRN ${grn.number}`);
   }
   return grn;
 }

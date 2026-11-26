@@ -50,13 +50,14 @@ import { createPayment, verifyPayment } from "@/server/services/payment";
 import { isAwaitingOnlinePayment, isPastFulfilmentWindow, verifiedOnlineTotalTx } from "@/server/services/kitchenGate";
 import { buildBill, billOrderInclude, loadBillVenue, orderRef, type Bill } from "@/server/services/bill";
 import { getOrderInvoices } from "@/server/services/invoicing";
-import { getCheckoutProvider, type IntegrationMode, type PaymentProvider } from "@/integrations/payment";
+import { type IntegrationMode, type PaymentProvider } from "@/integrations/payment";
+import { healthCacheKey, resolveCheckoutGateway } from "@/server/services/paymentRouting";
 import { IntegrationError } from "@/integrations/http";
 import { ProviderUnavailableError } from "@/integrations/policy";
 import { enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
 import { D, money, num } from "@/domain/money";
 import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, splitShare } from "@/domain/billSplit";
-import { FULFILMENT_LABEL, GUEST_AWAITING_PAYMENT_LABEL, GUEST_HELD_FOR_REVIEW_LABEL } from "@/domain/orderProgress";
+import { GUEST_AWAITING_PAYMENT_LABEL, GUEST_HELD_FOR_REVIEW_LABEL, guestFulfilmentLabel } from "@/domain/orderProgress";
 
 // ---------------- access keys ----------------
 
@@ -144,9 +145,9 @@ export async function resolveTable(token: string, db: PrismaClient = prisma): Pr
 // ---------------- payment availability ----------------
 
 /**
- * online: a checkout provider (getCheckoutProvider: SBI UPI, or the emulator /
- * mock outside production — never Razorpay, which is legacy-only) is configured
- * and reachable. testMode: the in-process development gateway (MOCK — no
+ * online: the order's restaurant has a usable checkout gateway (paymentRouting:
+ * its own connection — Razorpay or SBI UPI — or, outside production only, the
+ * app-wide emulator / mock) that is reachable. testMode: the in-process development gateway (MOCK — no
  * gateway at all). mode: MOCK = emulator / simulator, SANDBOX = the bank's test
  * environment (no real money), LIVE = real money.
  */
@@ -155,26 +156,26 @@ export type GuestPaymentOptions = { online: boolean; testMode: boolean; mode: In
 const OFFLINE: GuestPaymentOptions = { online: false, testMode: false, mode: null };
 /** A real gateway's health check is a network call: every menu load and order poll would otherwise make one. */
 const HEALTH_TTL_MS = 30_000;
-let health: { key: string; at: number; ok: boolean } | null = null;
+/** One health result per restaurant and connection (paymentRouting.healthCacheKey), so restaurants never share it. */
+const healthByKey = new Map<string, { at: number; ok: boolean }>();
 
 /**
  * Online payment is offered only when a gateway is configured and usable.
  * Menu loads and order polls use a recent health result; starting a payment
  * (`fresh`) always asks the gateway, so a payment is never begun while it is down.
  */
-export async function guestPaymentOptions(opts: { fresh?: boolean } = {}): Promise<GuestPaymentOptions> {
-  let gw: PaymentProvider;
-  try {
-    gw = getCheckoutProvider();
-  } catch {
-    return OFFLINE;
-  }
-  const key = `${gw.name}:${gw.mode}`;
+export async function guestPaymentOptions(organizationId: string, opts: { fresh?: boolean; db?: PrismaClient } = {}): Promise<GuestPaymentOptions> {
+  // The ORDER'S restaurant's own gateway (paymentRouting.ts): never another restaurant's, never the app-wide one in production.
+  const resolved = await resolveCheckoutGateway(organizationId, opts.db ?? prisma);
+  if (!resolved) return OFFLINE;
+  const gw = resolved.gateway;
+  const key = healthCacheKey(organizationId, resolved.connectionId, gw.name, gw.mode);
+  const cached = healthByKey.get(key);
   let ok: boolean;
-  if (!opts.fresh && gw.name !== "mock" && health?.key === key && Date.now() - health.at < HEALTH_TTL_MS) ok = health.ok;
+  if (!opts.fresh && gw.name !== "mock" && cached && Date.now() - cached.at < HEALTH_TTL_MS) ok = cached.ok;
   else {
     ok = await gw.healthCheck().catch(() => false);
-    if (gw.name !== "mock") health = { key, at: Date.now(), ok };
+    if (gw.name !== "mock") healthByKey.set(key, { at: Date.now(), ok });
   }
   return ok ? { online: true, testMode: gw.name === "mock", mode: gw.mode } : OFFLINE;
 }
@@ -225,7 +226,7 @@ export async function guestMenuFor(t: GuestTable, db: PrismaClient = prisma) {
     table: t.table ? { code: t.table.code } : null,
     ordering: orderingStatus(t),
     menu,
-    payment: await guestPaymentOptions(),
+    payment: await guestPaymentOptions(t.ctx.organizationId),
   };
 }
 
@@ -507,7 +508,7 @@ export async function placeGuestOrder(token: string, input: unknown, idempotency
     ]);
     // The order can only ever be paid online: without a usable gateway it would wait forever. A recent
     // "down" answer is asked again before refusing (the gateway may be back); a recent "up" one is trusted.
-    if (!(await guestPaymentOptions()).online && !(await guestPaymentOptions({ fresh: true })).online) throw new ValidationError(ONLINE_PAYMENT_UNAVAILABLE);
+    if (!(await guestPaymentOptions(t.ctx.organizationId, { db })).online && !(await guestPaymentOptions(t.ctx.organizationId, { fresh: true, db })).online) throw new ValidationError(ONLINE_PAYMENT_UNAVAILABLE);
     if (waiting >= MAX_WAITING_GUEST_ORDERS) throw new ValidationError(TABLE_WAITING_FULL);
     const unpaidCap = maxUnpaidGuestOrders();
     if (unpaid >= unpaidCap) throw new ValidationError(tableUnpaidFull(unpaidCap));
@@ -666,7 +667,9 @@ export type GuestReorderLine = {
 
 async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: PrismaClient): Promise<GuestOrderView> {
   const bill = buildBill(order, await loadBillVenue(db, order.organizationId, order.outletId), await getOrderInvoices(db, order.id));
-  const payment = await guestPaymentOptions();
+  // Outlets without a kitchen display: the tracker stops at "received" (orderProgress.guestTracker).
+  const kitchenDisplay = (await db.outlet.findFirst({ where: { id: order.outletId, organizationId: order.organizationId }, select: { kdsEnabled: true } }))?.kdsEnabled ?? true;
+  const payment = await guestPaymentOptions(order.organizationId, { db });
   const pending = order.payments.filter((p) => p.status === "PENDING" && p.method === "ONLINE" && !p.actorId).at(-1);
   // Not yet in the kitchen: a guest order waits for its online payment, not for the restaurant (kitchenGate.ts).
   const waitingForPayment = isAwaitingOnlinePayment(order);
@@ -693,8 +696,8 @@ async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: Pri
     token: bill.token ?? null,
     status: order.status,
     fulfilment: bill.fulfilment,
-    fulfilmentLabel: heldForReview ? GUEST_HELD_FOR_REVIEW_LABEL : awaitingPayment ? GUEST_AWAITING_PAYMENT_LABEL : FULFILMENT_LABEL[bill.fulfilment],
-    tracker: guestTracker(order),
+    fulfilmentLabel: heldForReview ? GUEST_HELD_FOR_REVIEW_LABEL : awaitingPayment ? GUEST_AWAITING_PAYMENT_LABEL : guestFulfilmentLabel(bill.fulfilment, kitchenDisplay),
+    tracker: guestTracker(order, kitchenDisplay),
     bill,
     canPay: payment.online && !expired && !["PAID", "CANCELLED", "REFUNDED"].includes(order.status) && D(bill.balanceDue).gt(0),
     payment,
@@ -733,9 +736,12 @@ export async function startGuestPayment(orderId: string, key: string | null | un
   const { parts } = startPaymentSchema.parse(input ?? {});
   const order = await loadGuestOrder(orderId, key, db);
   if (["PAID", "CANCELLED", "REFUNDED"].includes(order.status)) throw new ValidationError(`This order is already ${order.status.toLowerCase()}`);
-  const options = await guestPaymentOptions({ fresh: true });
+  const options = await guestPaymentOptions(order.organizationId, { fresh: true, db });
   if (!options.online) throw new ValidationError(isAwaitingOnlinePayment(order) ? ONLINE_PAYMENT_UNAVAILABLE : "Online payment is not available here. Please pay at the counter.");
-  const gateway = getCheckoutProvider();
+  // The same restaurant's gateway that was just checked (never another restaurant's, never the app-wide one in production).
+  const resolved = await resolveCheckoutGateway(order.organizationId, db);
+  if (!resolved) throw new ValidationError(ONLINE_PAYMENT_UNAVAILABLE);
+  const gateway = resolved.gateway;
   const collected = order.payments.filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL").reduce((a, p) => a.plus(D(p.amount)), D(0));
   const outstanding = money(D(order.total).minus(collected));
   if (outstanding.lte(0)) throw new ValidationError("Nothing is due on this order");
@@ -745,11 +751,11 @@ export async function startGuestPayment(orderId: string, key: string | null | un
   const ctx = systemContext(order.organizationId, [order.outletId]);
   // A refresh resumes the guest's own open payment. Whole-bill payments share one open payment for the same amount; a part
   // belongs to the phone that asked for it (its Idempotency-Key), so two guests never end up on the same checkout.
-  const resumable = share ? undefined : order.payments.find((p) => p.status === "PENDING" && p.method === "ONLINE" && p.provider === gateway.name && !p.actorId && D(p.amount).eq(outstanding));
+  const resumable = share ? undefined : order.payments.find((p) => p.status === "PENDING" && p.method === "ONLINE" && p.provider === gateway.name && (p.connectionId ?? null) === resolved.connectionId && !p.actorId && D(p.amount).eq(outstanding));
   // An order the kitchen would no longer receive automatically is not charged again (a new QR / payment);
   // an open checkout can still finish (it is then held for staff, never lost).
   if (!resumable && isAwaitingOnlinePayment(order) && isPastFulfilmentWindow(order)) throw new ValidationError(ORDER_TOO_OLD_TO_PAY);
-  const payment = resumable ?? (await createPayment(ctx, order.id, { method: "ONLINE", amount: num(amount), provider: gateway.name, idempotencyKey: `qrpay:${order.id.slice(-12)}:${idem}` }, db));
+  const payment = resumable ?? (await createPayment(ctx, order.id, { method: "ONLINE", amount: num(amount), provider: gateway.name, idempotencyKey: `qrpay:${order.id.slice(-12)}:${idem}` }, db, { connectionId: resolved.connectionId }));
   // Gateway-side checkout for the SERVER's amount (the Payment row), created outside any DB
   // transaction. A failure leaves the payment PENDING without a reference; the next attempt
   // resumes it. A payment that already has its checkout keeps it (no second gateway order).

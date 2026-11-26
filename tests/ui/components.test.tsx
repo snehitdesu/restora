@@ -7,7 +7,7 @@
  */
 import "@testing-library/jest-dom/vitest";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, within, waitFor, act } from "@testing-library/react";
+import { render, screen, cleanup, within, waitFor, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PosScreen } from "@/features/pos/components/PosScreen";
 import { ModifierDialog } from "@/features/pos/components/ModifierDialog";
@@ -34,6 +34,7 @@ const ok = (data: unknown) => ({ data });
 
 beforeEach(() => {
   calls = [];
+  sessionStorage.clear(); // each test is a fresh counter tab (the POS keeps an unsent order per tab)
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const c: Call = { url, method: init.method ?? "GET", headers: (init.headers ?? {}) as Record<string, string>, body: init.body ? JSON.parse(init.body as string) : undefined };
     calls.push(c);
@@ -110,6 +111,43 @@ describe("POS", () => {
     expect(posts[0].body).toMatchObject({ outletId: "out1", channel: "TAKEAWAY", submit: true, items: [{ menuItemId: "i-dosa", qty: 2 }] });
   });
 
+  it("keyboard shortcuts: badges on the empty cart; F1 searches; F2 and F4 obey their buttons' rules", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    renderPos();
+    const dosa = await screen.findByRole("button", { name: /Masala Dosa/ });
+
+    // The empty cart lists exactly the keys the screen implements.
+    const keys = within(screen.getByTestId("cart-empty")).getByRole("list", { name: "Keyboard shortcuts" });
+    expect(within(keys).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Search menuF1 or /", "Send to kitchenF2 or Ctrl+Enter", "Send & payF4", "All shortcuts?"]);
+    // The key badges inside the buttons are not part of their accessible names.
+    expect(screen.getByRole("button", { name: "Send to kitchen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send & pay" })).toBeInTheDocument();
+
+    await user.keyboard("{F1}");
+    expect(screen.getByRole("searchbox", { name: "Search menu" })).toHaveFocus();
+
+    // Nothing to send yet: F2 does what the disabled button would do, nothing.
+    await user.keyboard("{F2}");
+    expect(calls.filter((c) => c.method === "POST" && c.url === "/api/orders")).toHaveLength(0);
+
+    await user.click(dosa);
+    await user.click(screen.getByRole("radio", { name: "Takeaway" }));
+    await user.keyboard("{F2}");
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url === "/api/orders")).toHaveLength(1));
+    expect(calls.find((c) => c.method === "POST" && c.url === "/api/orders")!.body).toMatchObject({ submit: true, items: [{ menuItemId: "i-dosa", qty: 1 }] });
+  });
+
+  it("without payment permission there is no F4 badge and F4 does nothing", async () => {
+    handler = posBackend();
+    render(<ToastProvider><PosScreen outletId="out1" perms={{ ...perms, pay: false }} /></ToastProvider>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+    expect(screen.queryByRole("button", { name: "Send & pay" })).toBeNull();
+    await user.keyboard("{F4}");
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
   it("keeps the cart on a network failure and retries with the same idempotency key", async () => {
     const user = userEvent.setup();
     let attempt = 0;
@@ -118,7 +156,7 @@ describe("POS", () => {
     await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
     await user.click(screen.getByRole("radio", { name: "Takeaway" }));
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Network error/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Can.t reach RESTORA/);
     expect(screen.getByRole("list", { name: "New items" })).toBeInTheDocument(); // not cleared
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "New items" })).toBeNull());
@@ -156,12 +194,115 @@ describe("POS", () => {
     handler = posBackend({ "POST /api/orders": () => ({ status: 422, error: { code: "ValidationError", message: "Masala Dosa is sold out at this outlet" } }) });
     renderPos();
     await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+    // A new order starts as Takeaway (Owner request 2026-11-24); dine-in still needs a table.
+    expect(screen.getByRole("radio", { name: "Takeaway" })).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("radio", { name: "Dine-in" }));
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose a table for dine-in");
     expect(calls.some((c) => c.method === "POST")).toBe(false);
     await user.click(screen.getByRole("radio", { name: "Takeaway" }));
     await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
     expect(await screen.findByText("Masala Dosa is sold out at this outlet")).toBeInTheDocument();
+  });
+
+  it("a new guest is saved with name, date of birth, anniversary and the offers they agreed to (Owner request 2026-11-24)", async () => {
+    const user = userEvent.setup();
+    handler = posBackend({
+      "GET /api/customers": () => ok([]),
+      "POST /api/customers": () => ok({ id: "c-new", name: "Asha Rao", phone: "9812345678", email: null }),
+    });
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: "Customer" }));
+    const dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "98123 45678");
+    await user.click(within(dlg).getByRole("button", { name: "Find" }));
+    await user.type(await within(dlg).findByLabelText(/^Name/), "Asha Rao");
+    await user.type(within(dlg).getByLabelText("Date of birth"), "1995-03-14");
+    await user.type(within(dlg).getByLabelText("Anniversary"), "2020-12-01");
+    // E-mail offers need an e-mail address; nothing is ticked for the guest.
+    expect(within(dlg).getByRole("checkbox", { name: "E-mail" })).toBeDisabled();
+    for (const ch of ["WhatsApp", "SMS"]) expect(within(dlg).getByRole("checkbox", { name: ch })).not.toBeChecked();
+    await user.click(within(dlg).getByRole("checkbox", { name: "WhatsApp" }));
+    await user.click(within(dlg).getByRole("button", { name: "Add customer" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/customers")).toBe(true));
+    expect(calls.find((c) => c.method === "POST" && c.url === "/api/customers")!.body).toEqual({
+      name: "Asha Rao", phone: "9812345678", birthday: "1995-03-14", anniversary: "2020-12-01", consent: { WHATSAPP: true, SMS: false, EMAIL: false },
+    });
+    expect(await screen.findByRole("button", { name: "Asha Rao" })).toBeInTheDocument();
+  });
+
+  it("a full mobile number looks the guest up by itself, also typed with +91 (UX fix list 2026-11-25)", async () => {
+    const user = userEvent.setup();
+    handler = posBackend({ "GET /api/customers": () => ok([{ id: "c-asha", name: "Asha Rao", phone: "9812345678", email: null }]) });
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: "Customer" }));
+    const dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "+91 98123 4567");
+    expect(calls.some((c) => c.url.startsWith("/api/customers"))).toBe(false); // not complete yet
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "8");
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url.startsWith("/api/customers"))).toHaveLength(1));
+    expect(calls.find((c) => c.url.startsWith("/api/customers"))!.url).toContain("phone=9812345678");
+    expect(await within(dlg).findByText("Asha Rao")).toBeInTheDocument();
+  });
+
+  it("for takeaway, Send & pay is the one primary action; dine-in keeps Send to kitchen primary", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+    const send = screen.getByRole("button", { name: /Send to kitchen/ });
+    expect(send.className).not.toContain("bg-action-brand");
+    expect(screen.getByRole("button", { name: /Send & pay/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Dine-in" }));
+    expect(screen.getByRole("button", { name: /Send to kitchen/ }).className).toContain("bg-action-brand");
+  });
+
+  it("typing a number before tapping a dish adds that many; Esc cancels; ? lists every shortcut (UX fix list 2026-11-25)", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    renderPos();
+    const dosa = await screen.findByRole("button", { name: /Masala Dosa/ });
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "1" });
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(screen.getByText("×12: tap a dish to add 12 · Esc cancels")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByText(/tap a dish to add/)).toBeNull();
+    fireEvent.keyDown(document.body, { key: "3" });
+    await user.click(dosa);
+    await user.click(screen.getByRole("button", { name: "Send to kitchen" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/orders")).toBe(true));
+    expect(calls.find((c) => c.method === "POST" && c.url === "/api/orders")!.body).toMatchObject({ items: [{ menuItemId: "i-dosa", qty: 3 }] });
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "?" });
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toHaveTextContent("Add 3 of that dish");
+  });
+
+  it("an order not yet sent comes back after a reload or sign-out in the same tab; an empty cart leaves nothing behind", async () => {
+    const user = userEvent.setup();
+    handler = posBackend();
+    sessionStorage.setItem("restora.pos.draft.out1", JSON.stringify({ lines: [{ key: "k", menuItemId: "i-dosa", name: "Masala Dosa", modifierOptionIds: [], modifierLabels: [], unitPrice: 120, modifiersPerUnit: 0, taxPct: 5, qty: 2 }] }));
+    renderPos();
+    expect(await screen.findByText("Brought back the order you had not sent yet")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "New items" })).getByText("Masala Dosa")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(sessionStorage.getItem("restora.pos.draft.out1")).toBeNull());
+    sessionStorage.clear();
+  });
+
+  it("guests picked at this counter are offered again as one-tap chips", async () => {
+    const user = userEvent.setup();
+    handler = posBackend({ "GET /api/customers": () => ok([{ id: "c-asha", name: "Asha Rao", phone: "9812345678", email: null }]) });
+    renderPos();
+    await user.click(await screen.findByRole("button", { name: "Customer" }));
+    let dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.type(within(dlg).getByPlaceholderText("Phone number"), "9812345678");
+    await user.click(await within(dlg).findByRole("button", { name: /Asha Rao/ }));
+    await user.click(await screen.findByRole("button", { name: "Asha Rao" }));
+    dlg = await screen.findByRole("dialog", { name: "Customer" });
+    await user.clear(within(dlg).getByPlaceholderText("Phone number"));
+    expect(within(dlg).getByText("Recent at this counter")).toBeInTheDocument();
+    sessionStorage.clear();
   });
 
   it("shows an error state (with retry) when the menu cannot load", async () => {
@@ -337,6 +478,23 @@ describe("KDS", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("a ticket marked ready by mistake can be taken back with one tap; other columns offer no recall", async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    const { unmount } = render(<TicketCard ticket={ticket({ status: "READY" })} now={Date.now()} pending={false} canUpdate onAction={onAction} />);
+    expect(screen.getByRole("button", { name: "Served" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void" })).toBeNull(); // ready food is not voided from the KDS
+    await user.click(screen.getByRole("button", { name: "Not ready" }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith("PREPARING");
+    unmount();
+    for (const status of ["NEW", "ACCEPTED", "PREPARING"] as const) {
+      const r = render(<TicketCard ticket={ticket({ status })} now={Date.now()} pending={false} canUpdate onAction={onAction} />);
+      expect(screen.queryByRole("button", { name: "Not ready" })).toBeNull();
+      r.unmount();
+    }
+  });
+
   it("polls tickets into columns and refreshes from the server after an action", async () => {
     const user = userEvent.setup();
     let status: KdsTicket["status"] = "NEW";
@@ -369,11 +527,20 @@ describe("KDS", () => {
 });
 
 describe("login", () => {
+  // Two steps like the leading POS products: "Email address or mobile number" → Continue → Password → Sign in.
+  const identify = () => screen.getByLabelText("Email address or mobile number");
+  async function toPassword(user: ReturnType<typeof userEvent.setup>, id: string) {
+    await user.type(identify(), id);
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+  }
+
   it("shows the server's error and never redirects off-site", async () => {
     const user = userEvent.setup();
     handler = () => ({ status: 401, error: { code: "UnauthorizedError", message: "Invalid email or password" } });
     render(<LoginForm next="//evil.example" />);
-    await user.type(screen.getByLabelText("Email"), "a@b.co");
+    await toPassword(user, "a@b.co");
+    expect(calls).toHaveLength(0); // the first step never asks the server (no account enumeration)
     await user.type(screen.getByLabelText("Password"), "wrong");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     // Bad credentials must read as bad credentials, not "session ended" (found in browser E2E LOGIN-002).
@@ -394,7 +561,7 @@ describe("login", () => {
     router.replace.mockClear();
     handler = (c) => (c.url === "/api/auth/me" ? { status: 401, error: { code: "UnauthorizedError", message: "Authentication required" } } : ok({ user: {} }));
     render(<LoginForm />);
-    await user.type(screen.getByLabelText("Email"), "a@b.co");
+    await toPassword(user, "a@b.co");
     await user.type(screen.getByLabelText("Password"), "secret");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("did not keep the sign-in cookie");
@@ -402,12 +569,16 @@ describe("login", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
   });
 
-  it("signs in with what is in the fields even if typing happened before React attached its handlers", async () => {
+  it("uses what is in the fields even if typing happened before React attached its handlers", async () => {
     handler = () => ok({ user: {} });
     router.replace.mockClear();
     const { container } = render(<LoginForm />);
     // Pre-hydration typing: the DOM holds the text but no change event reached React.
-    (screen.getByLabelText("Email") as HTMLInputElement).value = "early@b.co";
+    (identify() as HTMLInputElement).value = "early@b.co";
+    await act(async () => {
+      screen.getByRole("button", { name: "Continue" }).click();
+    });
+    expect(calls).toHaveLength(0);
     (screen.getByLabelText("Password") as HTMLInputElement).value = "early-secret";
     await act(async () => {
       screen.getByRole("button", { name: "Sign in" }).click();
@@ -418,22 +589,54 @@ describe("login", () => {
     expect(container.querySelector("form")).toHaveAttribute("method", "post");
   });
 
-  it("keeps Sign in actionable and explains empty fields without calling the API", async () => {
+  it("a password manager that fills both fields on the first screen signs in straight away", async () => {
+    handler = () => ok({ user: {} });
+    router.replace.mockClear();
+    const { container } = render(<LoginForm />);
+    (identify() as HTMLInputElement).value = "saved@b.co";
+    (container.querySelector('input[name="password"]') as HTMLInputElement).value = "saved-secret";
+    await act(async () => {
+      screen.getByRole("button", { name: "Continue" }).click();
+    });
+    expect(calls[0]?.body).toEqual({ email: "saved@b.co", password: "saved-secret" });
+    expect(router.replace).toHaveBeenCalled();
+  });
+
+  it("explains empty or malformed input without calling the API; a mobile number is accepted; Change goes back", async () => {
     const user = userEvent.setup();
     handler = () => ok({ user: {} });
     render(<LoginForm />);
-    const signIn = screen.getByRole("button", { name: "Sign in" });
-    expect(signIn).toBeEnabled();
-    await user.click(signIn);
-    expect(screen.getByText("Enter your email address.")).toBeInTheDocument();
+    const cont = screen.getByRole("button", { name: "Continue" });
+    expect(cont).toBeEnabled();
+    await user.click(cont);
+    expect(screen.getByText("Enter your email address or mobile number.")).toBeInTheDocument();
+    expect(identify()).toHaveAttribute("aria-invalid", "true");
+    await user.type(identify(), "not an address");
+    await user.click(cont);
+    expect(screen.getByText(/doesn't look like an email address or a 10-digit mobile number/)).toBeInTheDocument();
+    await user.clear(identify());
+    await user.type(identify(), "+91 98765 43210");
+    await user.click(cont);
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+    expect(identify()).toHaveValue("+91 98765 43210");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(screen.getByText("Enter your password.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Email")).toHaveAttribute("aria-invalid", "true");
     expect(calls).toHaveLength(0);
-    await user.type(screen.getByLabelText("Email"), "a@b.co");
-    expect(screen.queryByText("Enter your email address.")).toBeNull();
     await user.type(screen.getByLabelText("Password"), "secret");
     await user.click(screen.getByRole("button", { name: "Show" }));
     expect(screen.getByLabelText("Password")).toHaveAttribute("type", "text");
     expect(screen.getByRole("link", { name: "Forgot password?" })).toHaveAttribute("href", "/forgot-password");
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    expect(identify()).toHaveValue("+91 98765 43210");
+  });
+
+  it("offers Sign in with Google only when it is set up, keeps the return path, and shows a Google error", () => {
+    const { unmount } = render(<LoginForm />);
+    expect(screen.queryByRole("link", { name: "Sign in with Google" })).toBeNull();
+    unmount();
+    render(<LoginForm google next="/pos" notice="No RESTORA account uses this Google address." />);
+    expect(screen.getByRole("link", { name: "Sign in with Google" })).toHaveAttribute("href", "/api/auth/google/start?next=%2Fpos");
+    expect(screen.getByRole("alert")).toHaveTextContent("No RESTORA account uses this Google address.");
   });
 });

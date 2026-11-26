@@ -1,9 +1,10 @@
 /**
  * KDS board logic, derived from the backend's KOT lifecycle (KOT_TRANSITIONS):
  *   NEW -> ACCEPTED -> PREPARING -> READY -> SERVED   (any pre-READY state -> CANCELLED)
+ *   READY -> PREPARING is the recall of a ticket marked ready by mistake.
  * Columns group live statuses; SERVED/CANCELLED tickets leave the board.
  */
-import { KOT_TRANSITIONS, canTransition, type KOTStatus } from "@/constants/enums";
+import { KOT_TRANSITIONS, canTransition, isKotRecall, type KOTStatus } from "@/constants/enums";
 
 export type KdsTicket = {
   id: string;
@@ -15,6 +16,22 @@ export type KdsTicket = {
   order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; table: { code: string } | null; token?: string | null } | null;
   items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }> } | null }>;
 };
+
+/**
+ * How long a ticket has waited since it was sent, as the colour of its top header (Owner spec): green under 5 minutes,
+ * amber from 5 up to 10, red after 10. Independent of the per-dish prep expectations (ticketLateness), which still
+ * flag "Running late"; this band is the at-a-glance signal across the kitchen. Each band also has a word, so it is
+ * never told by colour alone.
+ */
+export type WaitBand = "fresh" | "waiting" | "overdue";
+export const WAIT_BAND_MINUTES = { amberFrom: 5, redFrom: 10 } as const;
+export const WAIT_BAND_LABEL: Record<WaitBand, string> = { fresh: "On time", waiting: "Waiting", overdue: "Overdue" };
+
+export function waitBand(createdAt: string | Date, now: number): WaitBand {
+  const minutes = (now - new Date(createdAt).getTime()) / 60_000;
+  if (!(minutes >= WAIT_BAND_MINUTES.amberFrom)) return "fresh"; // also covers clock skew (a ticket "from the future")
+  return minutes >= WAIT_BAND_MINUTES.redFrom ? "overdue" : "waiting";
+}
 
 export const KDS_COLUMNS: Array<{ id: "new" | "progress" | "ready"; title: string; statuses: KOTStatus[] }> = [
   { id: "new", title: "New", statuses: ["NEW"] },
@@ -45,6 +62,12 @@ export function primaryAction(status: KOTStatus): { to: KOTStatus; label: string
 
 export function canCancel(status: KOTStatus): boolean {
   return canTransition(KOT_TRANSITIONS, status, "CANCELLED");
+}
+
+/** "Not ready": take back a ticket that was marked ready by mistake (only if the backend allows that move). */
+export const RECALL_ACTION = { to: "PREPARING", label: "Not ready" } as const satisfies { to: KOTStatus; label: string };
+export function canRecall(status: KOTStatus): boolean {
+  return isKotRecall(status, RECALL_ACTION.to) && canTransition(KOT_TRANSITIONS, status, RECALL_ACTION.to);
 }
 
 /** Visual urgency by ticket age (minutes). */

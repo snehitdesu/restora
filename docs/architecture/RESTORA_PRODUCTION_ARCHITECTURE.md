@@ -28,7 +28,7 @@ separate accounts and databases.
 | POS, KOT/KDS, tables, reservations, billing (split, tenders), inventory, recipes, procurement / RFQ, reports, exports, staff, PIN terminals, Owner recovery | Yes | Yes |
 | Printing to local USB / network printers | Yes (print agent) | Network printers reachable from the server only |
 | Guest QR ordering | **Deferred** (edition flag) | Built; **not launchable** (needs an active online payment provider; SBI UPI not implemented) |
-| Online payment gateways | Deferred | Not active (Razorpay retired; SBI UPI out of scope) |
+| Online payment gateways | Built, off by default | Razorpay per restaurant (each restaurant's own account); live only with `RESTORA_LIVE_PAYMENTS` on approved production; SBI UPI not implemented |
 | Aggregators (Zomato / Swiggy) | Deferred | Mock adapters only |
 | Growth / campaigns, phone apps | Deferred | Built (growth); availability per `feature-availability.md` |
 | **Cloud Sync** | **Off.** Built code: one-way mirror of *online orders* from hosted to a linked desktop, plus three staff actions back. Disabled in the desktop edition | Hosted side of the same, unused |

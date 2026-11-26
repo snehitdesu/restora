@@ -61,7 +61,13 @@ function startServer(extraEnv = {}) {
     env: {
       ...process.env, NODE_ENV: "production", DATABASE_URL: DB_URL, AUTH_SECRET: "verify-runtime-auth-secret-not-real-0123456789",
       ALLOW_MOCK_PROVIDERS: "true", LOG_LEVEL: "info", LOG_FORMAT: "json", METRICS_TOKEN, EXPORT_DIR: path.join(tmp, "exports"),
-      OUTBOX_WORKER_INTERVAL_MS: "2000", OUTBOX_STUCK_SECONDS: "30", EXPORT_STALE_MINUTES: "1", SHUTDOWN_TIMEOUT_MS: "20000", ...extraEnv,
+      OUTBOX_WORKER_INTERVAL_MS: "2000", OUTBOX_STUCK_SECONDS: "30", EXPORT_STALE_MINUTES: "1", SHUTDOWN_TIMEOUT_MS: "20000",
+      // A production-mode PostgreSQL server with no platform variable must declare itself (database-environment.mjs):
+      // this disposable server is non-production; the production host label is a reserved .invalid name.
+      RESTORA_DEPLOYMENT_ENVIRONMENT: "staging", RESTORA_DATABASE_ENVIRONMENT: "staging", PRODUCTION_DATABASE_HOST: "production-database.invalid",
+      // AUTH-03: on PostgreSQL such a server must share its rate limits through the database, or it refuses to start
+      // (P2-R21). SQLite keeps the default per-process store.
+      ...(pgUrl ? { RATE_LIMIT_STORE: "database" } : {}), ...extraEnv,
     },
     stdio: ["pipe", "pipe", "pipe"],
   });

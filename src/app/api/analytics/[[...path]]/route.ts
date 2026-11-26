@@ -11,6 +11,8 @@ import { countVarianceTrend } from "@/server/services/inventoryInsights";
 import { NotFoundError, ValidationError } from "@/server/db/scope";
 import { normalizeDates } from "@/server/services/reports";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
+import { daySalesSummary } from "@/server/services/daySummary";
+import { ownerDashboardHeadlines } from "@/server/services/ownerDashboard";
 
 export const runtime = "nodejs";
 
@@ -77,7 +79,29 @@ async function parseFilter(ctx: Parameters<typeof normalizeDates>[1], query: Rec
 
 // GET /api/analytics/:metric?outletId&from&to  (every metric enforces its permission + outlet scope)
 // GET /api/analytics/insights?outletId          (deterministic business rules; per-rule permissions)
+// GET /api/analytics/owner-headlines?outletId   (Owner Dashboard Slice 1A: today's headlines at one outlet)
 export const { GET } = createRouter([
+  {
+    // Day sales summary (Owner 2026-11-22): one outlet, one business day; the figures the printed summary carries.
+    method: "GET",
+    path: "day-summary", permission: "reports.view",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64), businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "businessDate is YYYY-MM-DD").optional() }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid day summary filters", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return daySalesSummary(prisma, ctx, q.data);
+    },
+  },
+  {
+    method: "GET",
+    path: "owner-headlines", permission: "dashboard.owner",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64) }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid dashboard filters", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return ownerDashboardHeadlines(prisma, ctx, { outletId: q.data.outletId });
+    },
+  },
   {
     method: "GET",
     path: "insights", permission: ["reports.view", "inventory.view", "purchase.view", "finance.view"],

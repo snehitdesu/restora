@@ -212,7 +212,7 @@ describe("ReauthProvider: protected action → password dialog", () => {
     expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", expect.stringMatching(/^\/login\?next=/));
     await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(await screen.findByText("Your session has ended. Please sign in again.")).toBeInTheDocument();
+    expect(await screen.findByText("You've been signed out. Sign in again to carry on.")).toBeInTheDocument();
     expect(performed).toBe(0);
     expect(refundCalls()).toHaveLength(1);
   });

@@ -93,6 +93,38 @@ describe("I. invitation e-mail", () => {
     expect(await prisma.integrationDelivery.count({ where: { organizationId: lone.orgId } })).toBe(0);
   });
 
+  it("I6 the installed desktop app (no public address): the e-mail carries the link on this computer AND the setup code to paste", async () => {
+    vi.stubEnv("PUBLIC_BASE_URL", "");
+    vi.stubEnv("AHAROS_DESKTOP", "1");
+    vi.stubEnv("PORT", "37310");
+    await connectMock(env.orgId);
+    expect(await inviteOptions(env.owner)).toEqual({ linkBase: null, linkLocalOnly: true, email: { available: true } });
+    const spy = vi.spyOn(MockMessagingProvider.prototype, "send");
+    const to = email("Kiran");
+    const created = await createStaff(env.owner, { email: to, name: "Kiran", role: "CASHIER", outletId: env.outletA });
+    const outcome = await emailPasswordLink(env.owner, { userId: created.id, email: created.email, name: created.name, ...created.setup });
+    expect(outcome).toMatchObject({ sent: true, status: "SENT" });
+    const mail = spy.mock.calls[0][0] as { to: string; subject?: string; body: string; html?: string };
+    expect(mail.to).toBe(to);
+    expect(mail.body).toContain(`http://localhost:37310/set-password#token=${encodeURIComponent(created.setup.token)}`);
+    expect(mail.body).toContain("Setup code");
+    expect(mail.body).toContain(created.setup.token); // to paste in RESTORA: Forgot password > Enter a reset code
+    expect(mail.body).toMatch(/Enter a reset code/);
+    expect(mail.html).toContain(created.setup.token);
+    // The code works where it is pasted.
+    expect(await usable(created.setup.token)).toBe(true);
+    // Still never written to the outbox or the audit trail.
+    const everything = JSON.stringify([await invites(created.id), await prisma.auditLog.findMany({ where: { organizationId: env.orgId, entityId: created.id } })]);
+    expect(everything).not.toContain(created.setup.token);
+  });
+
+  it("I7 a shared (hosted) deployment without a public address still refuses: no link it could build would work", async () => {
+    vi.stubEnv("PUBLIC_BASE_URL", "");
+    vi.stubEnv("AHAROS_DESKTOP", "");
+    await connectMock(env.orgId);
+    expect((await inviteOptions(env.owner)).email).toEqual({ available: false, reason: expect.stringMatching(/PUBLIC_BASE_URL/) });
+  });
+
   it("I5 the same link is never e-mailed twice", async () => {
     vi.stubEnv("PUBLIC_BASE_URL", "https://app.restora.test");
     await connectMock(env.orgId);

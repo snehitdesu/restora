@@ -3,12 +3,12 @@
  * submit guard, payment math, KDS lifecycle, navigation, formatting.
  */
 import { describe, it, expect } from "vitest";
-import { cartReducer, emptyCart, cartBlocker, toOrderItems, cartFingerprint, cartContextFromOrder, lineKey, type CartLine } from "@/features/pos/cart";
+import { POS_DEFAULT_ORDER_TYPE, cartReducer, emptyCart, cartBlocker, toOrderItems, cartFingerprint, cartContextFromOrder, lineKey, type CartLine } from "@/features/pos/cart";
 import { toggleOption, validateSelection, summarizeSelection, needsConfiguration, activeGroups, groupRule } from "@/features/pos/modifiers";
 import { estimateTotals } from "@/features/pos/estimate";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
 import { planPayment, amountDue } from "@/features/pos/paymentMath";
-import { groupTickets, primaryAction, canCancel, urgency, ticketLabel, type KdsTicket } from "@/features/kitchen/kds";
+import { groupTickets, primaryAction, canCancel, canRecall, RECALL_ACTION, urgency, ticketLabel, type KdsTicket } from "@/features/kitchen/kds";
 import { visibleNav, navFor, NAV_ITEMS } from "@/lib/nav";
 import { permissionsForRoles } from "@/server/auth/rbac";
 import { calculateOrderTotals } from "@/server/services/orders";
@@ -68,6 +68,11 @@ describe("cart", () => {
     s = cartReducer(s, { type: "setOrderType", orderType: "DELIVERY" });
     expect(cartBlocker(s)).toBe("Attach a customer for delivery");
     expect(cartReducer(s, { type: "clear" }).orderType).toBe("DELIVERY");
+    // The POS clears back to its default (Takeaway); choosing a table makes a takeaway cart dine-in.
+    const fresh = cartReducer(s, { type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
+    expect(fresh.orderType).toBe("TAKEAWAY");
+    expect(cartReducer(fresh, { type: "setTable", tableId: "t9" })).toMatchObject({ orderType: "DINE_IN", tableId: "t9" });
+    expect(cartReducer(fresh, { type: "setTable", tableId: null })).toMatchObject({ orderType: "TAKEAWAY", tableId: null });
   });
 
   it("restoreContext hydrates customer, type and table from a saved order", () => {
@@ -199,6 +204,9 @@ describe("KDS lifecycle", () => {
     expect(primaryAction("SERVED")).toBeNull();
     expect(canCancel("PREPARING")).toBe(true);
     expect(canCancel("READY")).toBe(false);
+    // Recall: only a READY ticket can be taken back, and only to PREPARING.
+    expect(RECALL_ACTION).toEqual({ to: "PREPARING", label: "Not ready" });
+    expect((["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] as const).filter(canRecall)).toEqual(["READY"]);
     const t0 = Date.parse("2026-01-01T10:00:00Z");
     expect(urgency("2026-01-01T10:00:00Z", t0 + 9 * 60000)).toBe("normal");
     expect(urgency("2026-01-01T10:00:00Z", t0 + 12 * 60000)).toBe("warn");

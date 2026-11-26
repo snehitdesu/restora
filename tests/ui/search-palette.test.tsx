@@ -85,6 +85,6 @@ describe("SearchPalette", () => {
 
     state.routes = { "GET /api/search": () => fail(429, "RateLimitError", "Too many requests") };
     await userEvent.type(within(dlg).getByRole("combobox"), "x");
-    expect(await within(dlg).findByRole("alert")).toHaveTextContent(/Too many requests/);
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent(/Too many tries in a short time/);
   });
 });

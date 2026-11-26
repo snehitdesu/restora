@@ -19,6 +19,7 @@
  * change once stock has moved; SKU / codes stay unique. Every mutation audits.
  */
 import { TOKEN_PREFIX_RE } from "@/domain/token";
+import { closeStaleTicketsTx } from "@/server/services/kitchenDisplay";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { gstinSchema } from "@/domain/gst";
@@ -408,6 +409,9 @@ export async function getVendor(db: PrismaClient, ctx: AccessContext, vendorId: 
 
 const tz = z.string().refine(isValidTimeZone, "Unknown IANA timezone");
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
+/** A UPI payee address: name@handle (NPCI VPA format). */
+export const UPI_VPA_RE = /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9]{1,63}$/;
+
 const outletSchema = z.object({
   code: z.string().trim().min(1).max(20),
   name: z.string().trim().min(1).max(120),
@@ -430,6 +434,14 @@ const outletSchema = z.object({
   businessDayStartsAt: hhmm.optional(),
   /** Optional business date ("YYYY-MM-DD") from which a business-day / timezone change applies; default: earliest valid. */
   businessDayEffectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Effective date must be YYYY-MM-DD").optional(),
+  /** Kitchen display screen in use (services/kitchenDisplay.ts); false = printed kitchen tickets only. */
+  kdsEnabled: z.boolean().optional(),
+  /** UPI id for the "Scan to pay" QR on proforma bills (payee VPA, e.g. cafe@okaxis); empty / null = no QR. */
+  upiVpa: z.union([z.literal(""), z.string().trim().regex(UPI_VPA_RE, "UPI ID looks like name@bank (letters, digits, . - _ before the @)")]).nullable().optional()
+    .transform((v) => (v === undefined ? undefined : v ? v : null)),
+  /** FSSAI licence / registration number (14 digits), printed on bills; empty / null = not printed. */
+  fssaiNo: z.union([z.literal(""), z.string().trim().regex(/^\d{14}$/, "FSSAI number is 14 digits")]).nullable().optional()
+    .transform((v) => (v === undefined ? undefined : v ? v : null)),
 });
 
 export async function createOutlet(ctx: AccessContext, input: z.input<typeof outletSchema>, db: Client = prisma) {
@@ -459,7 +471,9 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.
-  const structural = data.code !== undefined || data.timezone !== undefined || data.active !== undefined || data.currency !== undefined || data.gstin !== undefined || data.invoiceSeries !== undefined || businessDayStartsAt !== undefined || businessDayEffectiveFrom !== undefined;
+  // The UPI id decides whose account a guest's "Scan to pay" pays into, and the FSSAI number is a legal identity like the
+  // GSTIN: both are structural (Owner / Admin), never a Manager's quiet change.
+  const structural = data.code !== undefined || data.timezone !== undefined || data.active !== undefined || data.currency !== undefined || data.gstin !== undefined || data.invoiceSeries !== undefined || businessDayStartsAt !== undefined || businessDayEffectiveFrom !== undefined || data.upiVpa !== undefined || data.fssaiNo !== undefined;
   if (structural) assertCan(ctx, "outlet.structure", outletId);
   return runInTx(db, async (tx) => {
     const o = await loadOrg(await tx.outlet.findUnique({ where: { id: outletId } }), ctx, "Outlet");
@@ -468,8 +482,10 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
       ? await scheduleDayRuleTx(tx, ctx, outletId, { startsAt: businessDayStartsAt, timezone: data.timezone !== o.timezone ? data.timezone : undefined }, { effectiveFrom: businessDayEffectiveFrom })
       : null;
     const updated = await unique(() => tx.outlet.update({ where: { id: outletId }, data }), `Outlet code "${data.code}" already exists`);
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix }, after: data });
-    return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange };
+    // Kitchen display turned off: paid orders' open tickets are closed now, so no token stays held (kitchenDisplay.ts).
+    const ticketsClosedForOrders = o.kdsEnabled && data.kdsEnabled === false ? await closeStaleTicketsTx(tx, ctx, outletId) : 0;
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, kdsEnabled: o.kdsEnabled, upiVpa: o.upiVpa, fssaiNo: o.fssaiNo }, after: { ...data, ...(ticketsClosedForOrders ? { ticketsClosedForOrders } : {}) } });
+    return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange, ticketsClosedForOrders };
   });
 }
 

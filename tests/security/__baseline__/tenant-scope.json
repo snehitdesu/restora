@@ -58,7 +58,6 @@
   "src/server/services/orderDiscountPolicy.ts": 2,
   "src/server/services/orderOps.ts": 24,
   "src/server/services/orders.ts": 24,
-  "src/server/services/orderToken.ts": 3,
   "src/server/services/payment.ts": 30,
   "src/server/services/paymentRecovery.ts": 1,
   "src/server/services/pos.ts": 4,

@@ -49,7 +49,16 @@ export type TxOptions = {
    * churn only: isolation and retries are unchanged.
    */
   lockKey?: string;
+  /**
+   * How long the interactive transaction may stay open (ms). Default DEFAULT_TX_TIMEOUT_MS. Only an operator command
+   * run from outside the hosting region (scripts/import-coders-cafe.ts, many round trips to a remote database) raises
+   * it; no request path does.
+   */
+  timeoutMs?: number;
 };
+
+/** The interactive-transaction time limit every request path uses. */
+export const DEFAULT_TX_TIMEOUT_MS = 20_000;
 
 const retryDelay = (attempt: number) => new Promise((r) => setTimeout(r, Math.random() * Math.min(400, 20 * 2 ** (attempt - 1)) + 5));
 
@@ -72,7 +81,7 @@ export async function runInTx<T>(db: Client, fn: (tx: Tx) => Promise<T>, opts: T
   const run = async () => {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await (db as PrismaClient).$transaction(fn, { isolationLevel, maxWait: 10_000, timeout: 20_000 });
+        return await (db as PrismaClient).$transaction(fn, { isolationLevel, maxWait: 10_000, timeout: opts.timeoutMs ?? DEFAULT_TX_TIMEOUT_MS });
       } catch (e) {
         // A concurrent post of the same stock movement (PostgreSQL only; SQLite has one writer) is retried too.
         if ((isSerializationConflict(e) || (pg && isLedgerKeyRace(e))) && attempt < MAX_TX_ATTEMPTS) {

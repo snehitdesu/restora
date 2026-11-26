@@ -62,6 +62,8 @@ export function PinLockScreen({ next }: { next?: string }) {
   const [who, setWho] = useState<PinProfile | null>(null);
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** Counts refusals: each one replays the shake (UX fix list 2026-11-25). */
+  const [refusals, setRefusals] = useState(0);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -92,7 +94,7 @@ export function PinLockScreen({ next }: { next?: string }) {
     } catch (e) {
       setBusy(false);
       if (e instanceof ApiError && e.status === 429) setError(`Too many attempts at this terminal. Try again in ${e.retryAfterSeconds ?? 60}s.`);
-      else if (e instanceof ApiError && e.status === 401) setError(e.message || "PIN incorrect");
+      else if (e instanceof ApiError && e.status === 401) { setError(e.message || "PIN incorrect"); setRefusals((n) => n + 1); }
       else setError(describeError(e));
       void load(); // a lock may have just been applied: refresh who is shown as locked
     }
@@ -105,7 +107,7 @@ export function PinLockScreen({ next }: { next?: string }) {
         <p role="alert" className="rounded-lg border border-info-100 bg-info-50 px-3.5 py-2.5 text-sm text-info-700">
           {loadError ?? "This device is not set up as a till. A PIN only works on a device the owner or manager has enrolled under Settings → Terminals."}
         </p>
-        <a href={`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`} className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-brand-600 px-3 text-[15px] font-medium text-white hover:bg-brand-700">Sign in with your password</a>
+        <a href={`/login?password=1${next ? `&next=${encodeURIComponent(next)}` : ""}`} className="inline-flex h-12 w-full items-center justify-center rounded-lg bg-action-brand px-3 text-[15px] font-medium text-white hover:bg-action-brand-hover">Sign in with your password</a>
       </div>
     );
   }
@@ -131,7 +133,7 @@ export function PinLockScreen({ next }: { next?: string }) {
             ))}
           </ul>
         )}
-        <a href={`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`} className="block text-center text-[13.5px] font-medium text-brand-700 hover:underline">Sign in with a password instead</a>
+        <a href={`/login?password=1${next ? `&next=${encodeURIComponent(next)}` : ""}`} className="block text-center text-[13.5px] font-medium text-brand-700 hover:underline">Sign in with a password instead</a>
       </div>
     );
   }
@@ -143,7 +145,9 @@ export function PinLockScreen({ next }: { next?: string }) {
         <button type="button" className="text-[13.5px] font-medium text-brand-700 hover:underline" onClick={() => { setWho(null); setPin(""); setError(null); }}>Not you?</button>
       </div>
       {who.locked && <p className="rounded-lg border border-warn-100 bg-warn-50 px-3.5 py-2.5 text-sm text-warn-700">This PIN is locked after too many wrong tries. Wait 15 minutes, or ask a manager to reset it.</p>}
-      <PinPad value={pin} onChange={setPin} onSubmit={() => void unlock()} busy={busy} />
+      <div key={refusals} className={refusals ? "animate-shake" : undefined}>
+        <PinPad value={pin} onChange={setPin} onSubmit={() => void unlock()} busy={busy} />
+      </div>
       {error && (
         <p role="alert" className="flex items-start gap-2 rounded-lg border border-bad-100 bg-bad-50 px-3.5 py-2.5 text-sm text-bad-700">
           <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />

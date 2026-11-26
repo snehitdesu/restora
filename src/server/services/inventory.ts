@@ -22,6 +22,7 @@ import {
 } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { runInTx } from "@/server/services/_workflow";
+import { materialName } from "@/server/services/displayNames";
 import { type AccessContext, assertOutletAccess, ConflictError, ValidationError } from "@/server/db/scope";
 import { idempotencyKeySchema } from "@/server/services/idempotency";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
@@ -178,12 +179,15 @@ async function updateWeightedAverageCost(
  */
 export async function resolveUnit(db: Client, ctx: AccessContext, materialId: string, unitId?: string | null): Promise<{ factor: Prisma.Decimal; baseUnitId: string }> {
   const material = await db.material.findUnique({ where: { id: materialId }, select: { organizationId: true, baseUnitId: true } });
-  if (!material || material.organizationId !== ctx.organizationId) throw new ValidationError(`Material ${materialId} not found`);
+  if (!material || material.organizationId !== ctx.organizationId) throw new ValidationError(`A material on this entry is not in your materials list (it may have been removed); reload and try again`);
   if (!unitId || unitId === material.baseUnitId) return { factor: D(1), baseUnitId: material.baseUnitId };
   const conv =
     (await db.unitConversion.findFirst({ where: { organizationId: ctx.organizationId, fromUnitId: unitId, toUnitId: material.baseUnitId, materialId } })) ??
     (await db.unitConversion.findFirst({ where: { organizationId: ctx.organizationId, fromUnitId: unitId, toUnitId: material.baseUnitId, materialId: null } }));
-  if (!conv || D(conv.factor).lte(0)) throw new ValidationError(`Unit ${unitId} cannot be converted to the base unit of material ${materialId}`);
+  if (!conv || D(conv.factor).lte(0)) {
+    const unit = await db.unit.findFirst({ where: { id: unitId, organizationId: ctx.organizationId }, select: { code: true } });
+    throw new ValidationError(`The unit ${unit ? `"${unit.code}"` : "chosen"} cannot be converted to the base unit of ${await materialName(db, ctx, materialId)}: add a unit conversion for it, or enter the quantity in its base unit`);
+  }
   return { factor: D(conv.factor), baseUnitId: material.baseUnitId };
 }
 
@@ -474,7 +478,7 @@ const openingSchema = z.object({
  * a no-op, a different quantity/rate/batch number for an already-opened material is refused.
  * Quantity and rate may be given in a purchase unit; they are posted in the base unit.
  */
-export async function recordOpeningStock(ctx: AccessContext, input: z.input<typeof openingSchema>, db: Client = prisma) {
+export async function recordOpeningStock(ctx: AccessContext, input: z.input<typeof openingSchema>, db: Client = prisma, txOptions: { timeoutMs?: number } = {}) {
   const data = openingSchema.parse(input);
   requirePermission(ctx, "inventory.adjust", data.outletId);
   const ids = data.lines.map((l) => l.materialId);
@@ -487,12 +491,12 @@ export async function recordOpeningStock(ctx: AccessContext, input: z.input<type
       const sourceRef = `opening:${data.outletId}:${l.materialId}`;
       const prior = await tx.inventoryLedger.findUnique({ where: { sourceRef } });
       if (prior) {
-        if (!D(prior.qty).eq(base.qty) || !money(prior.rate).eq(money(base.rate!)) || (prior.batchNo ?? null) !== (l.batchNo ?? null)) throw new ValidationError(`Opening stock for material ${l.materialId} was already posted with different values; use a stock adjustment`);
+        if (!D(prior.qty).eq(base.qty) || !money(prior.rate).eq(money(base.rate!)) || (prior.batchNo ?? null) !== (l.batchNo ?? null)) throw new ValidationError(`Opening stock for ${await materialName(tx, ctx, l.materialId)} was already posted with different values; use a stock adjustment`);
         posted.push({ materialId: l.materialId, qty: prior.qty.toString(), rate: prior.rate.toString(), replayed: true });
         continue;
       }
       const moved = await tx.inventoryLedger.count({ where: { organizationId: ctx.organizationId, outletId: data.outletId, materialId: l.materialId } });
-      if (moved > 0) throw new ValidationError(`Material ${l.materialId} already has stock movements at this outlet; use a stock adjustment or a stock count`);
+      if (moved > 0) throw new ValidationError(`${await materialName(tx, ctx, l.materialId)} already has stock movements at this outlet; use a stock adjustment or a stock count`);
       const row = await appendLedger(tx, ctx, {
         outletId: data.outletId, materialId: l.materialId, unitId: base.baseUnitId, magnitude: base.qty, rate: base.rate,
         txnType: "OPENING_BALANCE", sourceType: "MANUAL", sourceRef, batchNo: l.batchNo, note: data.note ?? "Opening stock",
@@ -502,7 +506,7 @@ export async function recordOpeningStock(ctx: AccessContext, input: z.input<type
     const fresh = posted.filter((p) => !p.replayed);
     if (fresh.length) await writeAudit(tx, ctx, { action: "STOCK_ADJUSTMENT", entityType: "OpeningStock", entityId: data.outletId, outletId: data.outletId, after: { lines: fresh, note: data.note } });
     return { lines: posted };
-  });
+  }, txOptions);
 }
 
 // ------------------------------------------------------------

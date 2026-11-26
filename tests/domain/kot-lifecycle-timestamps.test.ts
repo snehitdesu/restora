@@ -13,6 +13,7 @@ import { type AccessContext, ConflictError, ForbiddenError, NotFoundError, Valid
 import { createMenuItem } from "@/server/services/menu";
 import { placeOrder } from "@/server/services/orders";
 import { updateKOTStatus, KOT_STAMP } from "@/server/services/kot";
+import { fulfilmentStage } from "@/domain/orderProgress";
 
 const RUN = `kts${Date.now().toString(36)}`;
 let orgId: string, outletId: string, otherOutletId: string;
@@ -340,5 +341,87 @@ describe("KOT lifecycle timestamps", () => {
     const last = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "Kot", entityId: k.id }, orderBy: { createdAt: "desc" } });
     expect(last.actorId).toBe(captain.userId);
     expect(JSON.parse(last.after!)).toEqual({ status: "SERVED" });
+  });
+});
+
+// The kitchen tapped "Ready" on the wrong ticket (or a dish came back before it left the pass). Before this, READY
+// could only go to SERVED, so the mistake could not be corrected and the ticket's prep time was recorded wrong.
+describe("recall: a ticket marked ready by mistake goes back to PREPARING", () => {
+  it("READY -> PREPARING clears readyAt, keeps the earlier stamps, moves the items, and is audited with the discarded stamp", async () => {
+    const [k] = await freshKots();
+    for (const to of ["ACCEPTED", "PREPARING", "READY"] as const) await updateKOTStatus(kitchen, k.id, to);
+    const ready = await stamps(k.id);
+    expect(ready.readyAt).not.toBeNull();
+
+    const recalled = await updateKOTStatus(kitchen, k.id, "PREPARING");
+    expect(recalled.status).toBe("PREPARING");
+    expect(recalled.readyAt).toBeNull();
+    const s = await stamps(k.id);
+    expect(s).toMatchObject({ status: "PREPARING", readyAt: null, servedAt: null });
+    expect(s.acceptedAt!.getTime()).toBe(ready.acceptedAt!.getTime());
+    expect(s.startedAt!.getTime()).toBe(ready.startedAt!.getTime()); // cooking began when it began
+    expect((await prisma.kotItem.findMany({ where: { kotId: k.id } })).every((i) => i.status === "PREPARING")).toBe(true);
+
+    const last = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "Kot", entityId: k.id }, orderBy: { createdAt: "desc" } });
+    expect(last.actorId).toBe(kitchen.userId);
+    expect(JSON.parse(last.before!)).toEqual({ status: "READY", readyAt: ready.readyAt!.toISOString() });
+    expect(JSON.parse(last.after!)).toEqual({ status: "PREPARING", recalled: true });
+    expect(await audits(k.id)).toBe(4);
+
+    // Repeating the recall is a no-op: no further audit row.
+    await updateKOTStatus(kitchen, k.id, "PREPARING");
+    expect(await audits(k.id)).toBe(4);
+  });
+
+  it("the next READY stamps the real moment, and the ticket can then be served as usual", async () => {
+    const [k] = await freshKots();
+    for (const to of ["ACCEPTED", "PREPARING", "READY"] as const) await updateKOTStatus(kitchen, k.id, to);
+    const first = (await stamps(k.id)).readyAt!;
+    await updateKOTStatus(kitchen, k.id, "PREPARING");
+    await new Promise((r) => setTimeout(r, 15));
+    const again = await updateKOTStatus(kitchen, k.id, "READY");
+    expect(again.readyAt!.getTime()).toBeGreaterThan(first.getTime());
+    await updateKOTStatus(captain, k.id, "SERVED");
+    const s = await stamps(k.id);
+    expect(s.status).toBe("SERVED");
+    expect(s.readyAt!.getTime()).toBeLessThanOrEqual(s.servedAt!.getTime());
+  });
+
+  it("only the kitchen may recall: floor staff and the cashier are refused and nothing changes", async () => {
+    const [k] = await freshKots();
+    for (const to of ["ACCEPTED", "PREPARING", "READY"] as const) await updateKOTStatus(kitchen, k.id, to);
+    const before = await stamps(k.id);
+    const auditsBefore = await audits(k.id);
+    await expect(updateKOTStatus(captain, k.id, "PREPARING")).rejects.toBeInstanceOf(ForbiddenError); // kot.serve only serves
+    await expect(updateKOTStatus(cashier, k.id, "PREPARING")).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(updateKOTStatus(otherKitchen, k.id, "PREPARING")).rejects.toBeInstanceOf(ForbiddenError); // other outlet
+    await expect(updateKOTStatus(foreignKitchen, k.id, "PREPARING")).rejects.toBeInstanceOf(NotFoundError); // other organization
+    expect(await stamps(k.id)).toEqual(before);
+    expect(await audits(k.id)).toBe(auditsBefore);
+  });
+
+  it("served food cannot be recalled, and READY cannot go further back than PREPARING", async () => {
+    const [k] = await freshKots();
+    for (const to of ["ACCEPTED", "PREPARING", "READY"] as const) await updateKOTStatus(kitchen, k.id, to);
+    await expect(updateKOTStatus(kitchen, k.id, "ACCEPTED")).rejects.toBeInstanceOf(ValidationError);
+    await expect(updateKOTStatus(kitchen, k.id, "NEW")).rejects.toBeInstanceOf(ValidationError);
+    await expect(updateKOTStatus(kitchen, k.id, "CANCELLED")).rejects.toBeInstanceOf(ValidationError); // ready food is not voided from the KDS
+    await updateKOTStatus(kitchen, k.id, "SERVED");
+    const served = await stamps(k.id);
+    await expect(updateKOTStatus(kitchen, k.id, "PREPARING")).rejects.toBeInstanceOf(ValidationError);
+    await expect(updateKOTStatus(kitchen, k.id, "READY")).rejects.toBeInstanceOf(ValidationError);
+    expect(await stamps(k.id)).toEqual(served);
+  });
+
+  it("an order with two stations is no longer 'ready' once one ticket is recalled, and is ready again after it", async () => {
+    const kots = await freshKots([{ menuItemId: dosa, qty: 1 }, { menuItemId: cola, qty: 1 }]);
+    expect(kots).toHaveLength(2);
+    for (const k of kots) for (const to of ["ACCEPTED", "PREPARING", "READY"] as const) await updateKOTStatus(kitchen, k.id, to);
+    const stage = async () => fulfilmentStage(await prisma.order.findUniqueOrThrow({ where: { id: kots[0].orderId }, select: { status: true, kots: { select: { status: true } } } }));
+    expect(await stage()).toBe("READY");
+    await updateKOTStatus(kitchen, kots[0].id, "PREPARING");
+    expect(await stage()).toBe("PREPARING");
+    await updateKOTStatus(kitchen, kots[0].id, "READY");
+    expect(await stage()).toBe("READY");
   });
 });
