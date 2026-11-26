@@ -1,72 +1,70 @@
 # RESTORA — The Operating System for Restaurants
 
-RESTORA runs a restaurant end to end: POS, QR ordering, kitchen tickets (KOT) and
-kitchen display (KDS), captain and manager phone apps, payments and refunds with
-GST invoices and credit notes, recipe-based inventory, procurement, finance,
-analytics and reports, integrations (payment gateway, receipt/KOT printers,
-customer messaging, accounting export), as a web application (PostgreSQL) and a
-Windows desktop application (embedded SQLite).
+RESTORA runs a small restaurant or café: table QR ordering, counter POS with GST billing, kitchen tickets (KOT),
+recipe-based stock, customers with consent, and an owner dashboard.
 
-> The repository and some internal identifiers still use the working name
-> **Aharos** (package name, desktop app id, data folder, `AHAROS_*` variables).
-> They are kept stable on purpose so existing installations upgrade in place.
+It ships as two applications from one code base:
+
+- **Web application** — Next.js on PostgreSQL in production (SQLite in development), hosted on Antideploy.
+- **Windows desktop application** — Electron with an embedded SQLite database, so the counter keeps working without internet.
+
+Users: café and restaurant owners, managers, cashiers, kitchen staff and procurement staff.
 
 ## Status
-V1 release candidate (1.0.0-rc.1) plus the master program, Groups 1-9: integrity, reorder, kitchen production and money desk,
-menu engineering and costing, integrations, growth / CRM, floor / mobile / kitchen operations, purchasing, expiry and
-staff operations, and production hardening (database-enforced append-only history, shared rate limits, accessibility,
-load). **Everything that can be proven without an outside party is covered by automated tests on SQLite and PostgreSQL 16, browser
-E2E on both, and desktop builds on Windows and macOS (all in CI).** Everything that needs an outside party is built against
-mocks or emulators and labelled `NOT EXTERNALLY VERIFIED`: no real payment gateway, POS, aggregator, WhatsApp / SMS / e-mail
-provider, accounting system, spreadsheet, printer, hosting or code-signing certificate has been used. Multi-outlet inside one
-organization works; multi-restaurant tenancy (and PostgreSQL row-level security) is **intentionally deferred**.
 
-Of the 187 rows of the feature audit: 130 IMPLEMENTED + VERIFIED, 25 IMPLEMENTED + NOT EXTERNALLY VERIFIED, 9 PARTIAL,
-20 NOT BUILT (later-phase items: native apps, e-invoice, event / catering modules, own ordering website ...), 3 deferred.
+- Live at one café (Coders' Cafe) on the hosted web application.
+- Automated tests: a reduced qualification run passed (3,585 tests). The full suite and the PostgreSQL suite are not yet complete.
+- Online payment into each restaurant's own Razorpay account is deployed but **switched off** (`RESTORA_LIVE_PAYMENTS` not set)
+  until one real test payment and a legal review are complete.
+- Multi-restaurant tenancy with PostgreSQL row-level security is intentionally deferred.
+- Features that need an outside party (payment gateways, WhatsApp/SMS/e-mail, POS, accounting) are tested against mocks
+  and are labelled `NOT EXTERNALLY VERIFIED` in [`docs/master-feature-audit.md`](docs/master-feature-audit.md).
 
-Start here: `PROJECT_STATUS.md` (state), `docs/master-feature-audit.md` (feature by feature, source of truth),
-`docs/stabilization-report.md` (evidence and the external-dependency list), `docs/group-delivery-map.md` (where each group lives).
+## Requirements
 
-## Quick start (development, SQLite — no external services)
+- Node.js 22 (as used by CI and the Docker image) and npm
+- Windows only for the desktop build
+
+## Web application: run locally (SQLite, no external services)
+
 ```bash
 npm ci
-cp .env.example .env            # development defaults
-npm run setup                    # prisma generate + db push (dev.db) + demo seed
-npm run dev                      # http://localhost:3000
-# demo sign-in: owner@demo.local … cashier@demo.local / Demo@12345 (dev only)
+cp .env.example .env          # Windows: copy .env.example .env
+npm run setup                 # prisma generate, create dev.db, load demo data
+npm run dev                   # http://localhost:3000
 ```
 
-## Checks
+Demo data is for development only. Never run `npm run setup`, `db:push` or `migrate reset` against a real database.
+
+## Tests
+
 ```bash
-npm run typecheck && npm run lint
-npm test                         # full suite on SQLite
-TEST_DATABASE_URL=postgresql://…/fresh_db npm run test:pg   # same suite on PostgreSQL
-npm run e2e                      # production build + browser E2E (Playwright), one seeded SQLite database
-npm run e2e:acceptance           # Coders' Cafe 30-step customer / investor acceptance on a fresh database (after a build)
-E2E_DATABASE_URL=postgresql://…/fresh_empty_db npm run e2e:test   # the same specs on PostgreSQL (build with `npx next build` after generating the PostgreSQL client)
-npm run desktop:build && npm run desktop:e2e                # desktop app
+npm run typecheck
+npm test                      # SQLite suite
+npm run e2e                   # browser tests (Playwright); builds the app first
 ```
-Details: `TESTING.md`.
 
-## Production
-- Web: PostgreSQL 16 + `npm run db:pg:deploy` (migrations, never `db push`),
-  one app instance behind HTTPS — `docs/production-infrastructure.md`,
-  `docs/production-runbook.md`.
-- Desktop: `npm run desktop:dist` → signed NSIS installer — `docs/desktop-release.md`.
-- Never run the demo seed, `migrate reset` or `db push` against a real database.
+PostgreSQL suite: `TEST_DATABASE_URL=postgresql://…/fresh_db npm run test:pg`. Details: [`TESTING.md`](TESTING.md).
 
-## Documentation map
-| Topic | Document |
-|---|---|
-| Architecture | `ARCHITECTURE.md`, `docs/desktop-architecture.md` |
-| Database | `DATABASE.md`, `docs/postgres.md`, `docs/postgres-rls.md` |
-| Production infrastructure, load results, backup / DR | `docs/production-infrastructure.md` |
-| Operations runbook | `docs/production-runbook.md` |
-| Customer website (table QR ordering) | `docs/customer-web.md` |
-| Security | `docs/security.md` |
-| Compliance readiness (GST etc.) | `docs/compliance-readiness.md` |
-| Release checklist / notes | `docs/release-checklist.md`, `docs/release-notes.md` |
-| Phase reports | `docs/phase*-*.md`, `docs/RESTORA-V1-FINAL-REPORT.md` |
-| Growth / CRM (consent, messaging, campaigns) | `docs/growth.md` |
-| Where each group lives (code, screens, migrations, tests) | `docs/group-delivery-map.md` |
-| Stabilization evidence, feature audit | `docs/stabilization-report.md`, `docs/master-feature-audit.md` |
+## Web application: production
+
+- PostgreSQL 16, migrations with `npm run db:pg:deploy` (never `db push`).
+- One app instance behind HTTPS. See [`docs/production-infrastructure.md`](docs/production-infrastructure.md) and
+  [`docs/production-runbook.md`](docs/production-runbook.md).
+
+## Desktop application (Windows)
+
+```bash
+npm ci
+npm run desktop:build         # builds the desktop bundle
+npm run desktop:start         # runs it from the built output
+npm run desktop:dist          # signed installer (see docs/desktop-release.md)
+```
+
+## Documentation
+
+- Project presentation (8 slides): [`docs/RESTORA_PROJECT_PRESENTATION.pptx`](docs/RESTORA_PROJECT_PRESENTATION.pptx)
+- Problem statement and field evidence: [`docs/RESTORA_PROBLEM_STATEMENT_AND_FIELD_EVIDENCE.docx`](docs/RESTORA_PROBLEM_STATEMENT_AND_FIELD_EVIDENCE.docx)
+- Unbuilt features and engineering decisions: [`docs/RESTORA_UNBUILT_FEATURES_AND_ENGINEERING_DECISIONS.docx`](docs/RESTORA_UNBUILT_FEATURES_AND_ENGINEERING_DECISIONS.docx)
+- Architecture: [`ARCHITECTURE.md`](ARCHITECTURE.md) · Database: [`DATABASE.md`](DATABASE.md) · Security: [`docs/security.md`](docs/security.md)
+- Feature audit (source of truth): [`docs/master-feature-audit.md`](docs/master-feature-audit.md)
