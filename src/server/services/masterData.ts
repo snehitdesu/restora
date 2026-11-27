@@ -454,8 +454,8 @@ export async function createOutlet(ctx: AccessContext, input: z.input<typeof out
  * (Outlet.timezone, clocks and labels), but business days follow it only from the effective date, so past days, day
  * closes, tokens and reports keep their dates.
  */
-export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean }, db: Client = prisma) {
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean; onlineOrderingPaused?: boolean }, db: Client = prisma) {
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional(), onlineOrderingPaused: z.boolean().optional() }).parse(patch);
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.
@@ -468,7 +468,7 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
       ? await scheduleDayRuleTx(tx, ctx, outletId, { startsAt: businessDayStartsAt, timezone: data.timezone !== o.timezone ? data.timezone : undefined }, { effectiveFrom: businessDayEffectiveFrom })
       : null;
     const updated = await unique(() => tx.outlet.update({ where: { id: outletId }, data }), `Outlet code "${data.code}" already exists`);
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix }, after: data });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, onlineOrderingPaused: o.onlineOrderingPaused }, after: data });
     return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange };
   });
 }

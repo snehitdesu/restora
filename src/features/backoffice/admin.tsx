@@ -27,7 +27,7 @@ import { tokenRangeProblem } from "@/domain/token";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
-type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null };
+type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null; onlineOrderingPaused?: boolean };
 type Department = { id: string; outletId: string; name: string; kind: string; active: boolean };
 
 // ============================================================
@@ -196,12 +196,16 @@ export function OutletsScreen() {
           { key: "t", header: "Timezone", cell: (r) => r.timezone },
           { key: "h", header: "Hours", cell: (r) => (r.openTime && r.closeTime ? `${r.openTime}–${r.closeTime}` : "—") },
           { key: "g", header: "GSTIN", cell: (r) => r.gstin ?? "—" },
-          { key: "s", header: "Status", cell: (r) => <ActiveBadge active={r.active} /> },
+          { key: "s", header: "Status", cell: (r) => <span className="flex flex-wrap gap-1"><ActiveBadge active={r.active} />{r.onlineOrderingPaused && <Badge tone="warn">Online ordering paused</Badge>}</span> },
           {
             key: "a", header: "", cell: (r) => (
               <div className="flex justify-end gap-1">
                 {can("outlet.manage") && <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>}
                 {can("outlet.manage") && <Button size="sm" onClick={() => setTokens(r)}>Tokens</Button>}
+                {can("outlet.manage") && r.active && (
+                  <ActionButton size="sm" variant={r.onlineOrderingPaused ? "success" : "secondary"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { onlineOrderingPaused: !r.onlineOrderingPaused } })}
+                    success={r.onlineOrderingPaused ? "Online ordering resumed" : "Online ordering paused"} onDone={list.reload}>{r.onlineOrderingPaused ? "Resume online ordering" : "Pause online ordering"}</ActionButton>
+                )}
                 {can("outlet.structure") && (
                   <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "The outlet disappears from outlet pickers; its history is kept.", danger: true, confirmLabel: "Deactivate" } : undefined}

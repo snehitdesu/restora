@@ -91,6 +91,8 @@ model Outlet {
   // RestaurantTable.qrToken, never derived from the outlet. Null = not issued.
   guestQrToken   String?      @unique
   active         Boolean      @default(true)
+  // Owner's switch: stop guests ordering or paying online at this outlet right now (staff ordering is unaffected).
+  onlineOrderingPaused Boolean @default(false)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
