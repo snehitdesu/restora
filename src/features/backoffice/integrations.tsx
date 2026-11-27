@@ -22,6 +22,7 @@ import { Checkbox, Field, FormAlert, FormDialog, Input, Select, Textarea, formEr
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { AccountingMappingCard, AccountingSyncCard, SheetsPanel } from "@/features/backoffice/integrationsSync";
+import { razorpayReadiness, type RazorpayReadinessInput } from "@/features/backoffice/razorpayReadiness";
 import type { Feature } from "@/lib/edition";
 
 type Mode = "MOCK" | "SANDBOX" | "LIVE" | "UNAVAILABLE";
@@ -40,6 +41,24 @@ export function ModeBadge({ mode }: { mode: Mode | string }) {
 const PROVIDERS: Record<string, string[]> = { PAYMENT: ["sbi_upi", "razorpay", "upi_emulator", "mock"], AGGREGATOR: ["zomato", "swiggy", "mock"], POS: ["petpooja", "mock"], MESSAGING: ["twilio", "mock"], ACCOUNTING: ["generic", "tally", "zoho", "tally_gateway", "zoho_books"], SHEETS: ["google_sheets", "mock"] };
 /** Connection types that belong to a deferred feature (lib/edition.ts): not offered where the edition does not serve it. */
 const KIND_FEATURE: Partial<Record<string, Feature>> = { PAYMENT: "onlinePayments", AGGREGATOR: "aggregators", POS: "aggregators" };
+
+/** Go-live checklist for a restaurant's own Razorpay account. Automatic items follow the form; manual items stay open until confirmed outside the app. */
+function RazorpayChecklist({ input }: { input: RazorpayReadinessInput }) {
+  const r = razorpayReadiness(input);
+  return (
+    <div className="sm:col-span-2 rounded-md border border-ink-200 p-3" data-testid="razorpay-readiness">
+      <p className="mb-2 text-sm font-medium">Go-live checklist {r.automaticReady ? <Badge tone="ok">Details complete</Badge> : <Badge tone="warn">Details incomplete</Badge>}</p>
+      <ul className="space-y-1 text-sm">
+        {r.items.map((i) => (
+          <li key={i.id} className="flex gap-2" data-done={i.done}>
+            <span aria-hidden="true" className={i.done ? "text-ok-600" : "text-ink-400"}>{i.done ? "✓" : i.manual ? "○" : "✗"}</span>
+            <span><span className="font-medium">{i.label}</span>{i.manual && <span className="text-ink-500"> (confirm yourself)</span>}<span className="block text-xs text-ink-500">{i.note}</span></span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; onClose: () => void; onDone: () => void; initial?: Connection }) {
   const { outlets, feature } = useShell();
@@ -108,6 +127,7 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
           <p className="sm:col-span-2 text-sm text-ink-500">This restaurant&apos;s own Razorpay account: guests&apos; payments settle into it directly. Account id above is the Razorpay account id (acc_…); the webhook secret is the one set on this account&apos;s Razorpay webhook. Use rzp_test_ keys with SANDBOX and rzp_live_ keys with LIVE.</p>
           <Field label="Razorpay key id" name="keyId" hint={initial?.hasCredentials ? "Keys are set (hidden) — fill both to replace" : "rzp_test_… or rzp_live_…"}><Input autoComplete="off" value={rzpKeyId} onChange={(e) => setRzpKeyId(e.target.value)} placeholder="rzp_test_…" /></Field>
           <Field label="Razorpay key secret" name="keySecret"><Input type="password" autoComplete="off" value={rzpKeySecret} onChange={(e) => setRzpKeySecret(e.target.value)} /></Field>
+          <RazorpayChecklist input={{ mode: mode as "SANDBOX" | "LIVE", typedKeyId: rzpKeyId, typedKeySecret: rzpKeySecret, keysStored: Boolean(initial?.hasCredentials), accountId: externalRef, typedWebhookSecret: webhookSecret, webhookSecretStored: Boolean(initial?.hasWebhookSecret), lastSuccessAt: initial?.lastSuccessAt ?? null }} />
         </div>
       )}
       {twilio && (

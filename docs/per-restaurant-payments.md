@@ -92,7 +92,8 @@ would send every other restaurant's money to it.
   restaurant can collect directly into its own account through the provider, or whether RESTORA would
   need a licensed payment aggregator arrangement. Do not launch online payments until this is settled.
 - **Provider.** SBI UPI is not implemented (`SBI_UPI_IMPLEMENTED = false`). Needs SBI's API
-  specification and UAT access. Razorpay is retired for new payments.
+  specification and UAT access. Razorpay is the provider for new per-restaurant checkouts (decision of
+  2026-11-26; see Status above). Legacy Razorpay payments are kept only for their webhooks and refunds.
 - **Refunds and disputes.** Who handles them for each restaurant, and how refunds are recorded.
 - **Staff-ordering fallback.** Confirm that staff ordering remains available when online payment is
   down.
