@@ -466,8 +466,8 @@ export async function createOutlet(ctx: AccessContext, input: z.input<typeof out
  * (Outlet.timezone, clocks and labels), but business days follow it only from the effective date, so past days, day
  * closes, tokens and reports keep their dates.
  */
-export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean }, db: Client = prisma) {
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean; onlineOrderingPaused?: boolean }, db: Client = prisma) {
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional(), onlineOrderingPaused: z.boolean().optional() }).parse(patch);
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.
@@ -484,7 +484,7 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
     const updated = await unique(() => tx.outlet.update({ where: { id: outletId }, data }), `Outlet code "${data.code}" already exists`);
     // Kitchen display turned off: paid orders' open tickets are closed now, so no token stays held (kitchenDisplay.ts).
     const ticketsClosedForOrders = o.kdsEnabled && data.kdsEnabled === false ? await closeStaleTicketsTx(tx, ctx, outletId) : 0;
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, kdsEnabled: o.kdsEnabled, upiVpa: o.upiVpa, fssaiNo: o.fssaiNo }, after: { ...data, ...(ticketsClosedForOrders ? { ticketsClosedForOrders } : {}) } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, onlineOrderingPaused: o.onlineOrderingPaused, kdsEnabled: o.kdsEnabled, upiVpa: o.upiVpa, fssaiNo: o.fssaiNo }, after: { ...data, ...(ticketsClosedForOrders ? { ticketsClosedForOrders } : {}) } });
     return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange, ticketsClosedForOrders };
   });
 }

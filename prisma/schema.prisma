@@ -102,6 +102,8 @@ model Outlet {
   upiVpa                  String?
   fssaiNo                 String?
   active                  Boolean      @default(true)
+  // Owner's switch: stop guests ordering or paying online at this outlet right now (staff ordering is unaffected).
+  onlineOrderingPaused    Boolean      @default(false)
   createdAt               DateTime     @default(now())
   updatedAt               DateTime     @updatedAt
 
