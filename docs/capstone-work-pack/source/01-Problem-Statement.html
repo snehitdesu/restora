@@ -1,0 +1,50 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Problem statement</title><style>
+@page { size: A4; margin: 16mm 15mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; color:#1d2330; font-size:10.5pt; line-height:1.45; }
+h1 { font-size:20pt; margin:0 0 2px; color:#243b2a; }
+h2 { font-size:13pt; margin:18px 0 6px; color:#243b2a; border-bottom:2px solid #6b6b2a; padding-bottom:2px; page-break-after:avoid; }
+h3 { font-size:11pt; margin:12px 0 4px; page-break-after:avoid; }
+.meta { color:#555; font-size:9.5pt; margin-bottom:10px; }
+.note { border-left:4px solid #6b6b2a; background:#f6f4e4; padding:6px 10px; margin:8px 0; }
+.todo { border-left:4px solid #b26a00; background:#fff6e5; padding:6px 10px; margin:8px 0; }
+.ok { border-left:4px solid #2d6a2d; background:#e9f4e9; padding:6px 10px; margin:8px 0; }
+table { border-collapse:collapse; width:100%; font-size:9.5pt; margin:6px 0; }
+th,td { border:1px solid #c9c9b0; padding:4px 6px; text-align:left; vertical-align:top; }
+th { background:#eceed8; }
+td.blank { height:34px; }
+.box { display:inline-block; width:11px; height:11px; border:1.5px solid #333; margin-right:6px; vertical-align:-1px; }
+ul { margin:3px 0 3px 18px; padding:0; } li { margin:2px 0; }
+.arch { display:grid; grid-template-columns: repeat(3,1fr); gap:8px; margin:8px 0; }
+.arch div { border:1.5px solid #243b2a; border-radius:5px; padding:6px 8px; font-size:9.5pt; background:#fbfbf3; }
+.arch b { display:block; color:#243b2a; margin-bottom:2px; }
+.arrow { text-align:center; font-size:14pt; color:#6b6b2a; margin:0; }
+.foot { margin-top:18px; font-size:8.5pt; color:#777; border-top:1px solid #ccc; padding-top:4px; }
+</style></head><body>
+<h1>Problem statement</h1><div class="meta">Plan step 2 &middot; Lead: CEO &middot; Done when both founders give the same one-line statement<br>Restova (V-14) &middot; product: RESTORA &middot; Founders: Desu Snehit (CEO) and Dokku Prashanth (CTO)<br>Working document. Draft dated 2026-11-27. Not an official university record.</div>
+
+<div class="todo"><b>How to use:</b> each founder writes their own version in the two boxes at the bottom <i>without looking at the other's</i>. Then compare, agree one final line, and copy it into the "Agreed version" box.</div>
+
+<h2>Draft to start from</h2>
+<p><b>Who has the problem:</b> owners and managers of small independent cafes and restaurants in India, with one to a few outlets and 5&ndash;30 staff.</p>
+<p><b>When it happens:</b> during service (orders passed between the counter, captains and kitchen), at billing and tax time, and at day end when the owner wants to know how the day went.</p>
+<p><b>What it costs them (to measure at Coders Cafe, do not guess):</b></p>
+<table>
+<tr><th style="width:36%">Cost</th><th>How to measure it</th><th style="width:20%">Number (TO FILL)</th></tr>
+<tr><td>Orders re-keyed or lost between counter and kitchen</td><td>Count voids and cancelled KOTs for one week from the Audit log</td><td class="blank"></td></tr>
+<tr><td>Time from order to bill</td><td>Order-to-bill report (logic is built; run it on a week of orders)</td><td class="blank"></td></tr>
+<tr><td>Stock that ran out without warning</td><td>Count sold-out items marked mid-service for a week</td><td class="blank"></td></tr>
+<tr><td>Hours the owner spends on day-end totals</td><td>Ask the owner to time the closing routine for 5 days</td><td class="blank"></td></tr>
+<tr><td>Discounts given without a recorded reason</td><td>Compare discount totals to reasons recorded (reason field is a backlog item)</td><td class="blank"></td></tr>
+</table>
+
+<h2>One-line statement (draft)</h2>
+<div class="note">Owners of small cafes and restaurants lose orders, stock and money between the counter, the kitchen and the bill, because they run service on paper, chat and memory, and they only see the day's numbers after closing.</div>
+
+<h2>Founder versions (write separately)</h2>
+<table><tr><th>Dokku Prashanth (CTO)</th></tr><tr><td class="blank" style="height:80px"></td></tr></table>
+<table><tr><th>Desu Snehit (CEO)</th></tr><tr><td class="blank" style="height:80px"></td></tr></table>
+<h2>Agreed version</h2>
+<table><tr><td class="blank" style="height:80px"></td></tr></table>
+
+<div class="foot">Prepared from the RESTORA codebase and project notes. Items marked TO FILL need facts only the founders have. Nothing here is invented evidence.</div>
+</body></html>

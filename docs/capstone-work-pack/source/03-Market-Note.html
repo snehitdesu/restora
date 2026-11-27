@@ -1,0 +1,47 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Market note: how people solve this today</title><style>
+@page { size: A4; margin: 16mm 15mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; color:#1d2330; font-size:10.5pt; line-height:1.45; }
+h1 { font-size:20pt; margin:0 0 2px; color:#243b2a; }
+h2 { font-size:13pt; margin:18px 0 6px; color:#243b2a; border-bottom:2px solid #6b6b2a; padding-bottom:2px; page-break-after:avoid; }
+h3 { font-size:11pt; margin:12px 0 4px; page-break-after:avoid; }
+.meta { color:#555; font-size:9.5pt; margin-bottom:10px; }
+.note { border-left:4px solid #6b6b2a; background:#f6f4e4; padding:6px 10px; margin:8px 0; }
+.todo { border-left:4px solid #b26a00; background:#fff6e5; padding:6px 10px; margin:8px 0; }
+.ok { border-left:4px solid #2d6a2d; background:#e9f4e9; padding:6px 10px; margin:8px 0; }
+table { border-collapse:collapse; width:100%; font-size:9.5pt; margin:6px 0; }
+th,td { border:1px solid #c9c9b0; padding:4px 6px; text-align:left; vertical-align:top; }
+th { background:#eceed8; }
+td.blank { height:34px; }
+.box { display:inline-block; width:11px; height:11px; border:1.5px solid #333; margin-right:6px; vertical-align:-1px; }
+ul { margin:3px 0 3px 18px; padding:0; } li { margin:2px 0; }
+.arch { display:grid; grid-template-columns: repeat(3,1fr); gap:8px; margin:8px 0; }
+.arch div { border:1.5px solid #243b2a; border-radius:5px; padding:6px 8px; font-size:9.5pt; background:#fbfbf3; }
+.arch b { display:block; color:#243b2a; margin-bottom:2px; }
+.arrow { text-align:center; font-size:14pt; color:#6b6b2a; margin:0; }
+.foot { margin-top:18px; font-size:8.5pt; color:#777; border-top:1px solid #ccc; padding-top:4px; }
+</style></head><body>
+<h1>Market note: how people solve this today</h1><div class="meta">Plan step 4 &middot; Lead: CEO &middot; Done when the note names at least three alternatives<br>Restova (V-14) &middot; product: RESTORA &middot; Founders: Desu Snehit (CEO) and Dokku Prashanth (CTO)<br>Working document. Draft dated 2026-11-27. Not an official university record.</div>
+
+<div class="todo"><b>Costs and "why they would switch" must come from interviews and price pages, not from this draft.</b> The columns marked TO FILL are the work. Keep exact words from interviewees in quotes.</div>
+
+<h2>Alternatives people use today</h2>
+<table>
+<tr><th style="width:18%">Alternative</th><th style="width:22%">What it does for them</th><th style="width:20%">What it costs them (TO FILL)</th><th>Where it falls short (hypothesis to test)</th><th style="width:16%">Source</th></tr>
+<tr><td>Paper slips, calculator, chat group</td><td>Orders on slips, bill by hand, stock in memory.</td><td>Time and errors, no licence fee.</td><td>Lost slips, no sold-out signal, no history, tax records by hand.</td><td>Field interviews</td></tr>
+<tr><td>Full restaurant billing software (for example Petpooja-style POS suites)</td><td>Billing, inventory, online ordering, reports, KDS add-ons, loyalty, feedback.</td><td class="blank"></td><td>Heavier setup; owner may not use most modules. See our gap list in <code>docs/petpooja-gap-matrix.md</code> (based on the vendor's own site, not a demo).</td><td>Vendor site; interviews</td></tr>
+<tr><td>Generic billing or accounting app plus marketplace partner tools</td><td>GST bills, separate order screens for each delivery platform.</td><td class="blank"></td><td>Orders in several places; stock and kitchen not connected.</td><td>Interviews</td></tr>
+<tr><td>Ask at interviews: anything else they named</td><td class="blank"></td><td class="blank"></td><td class="blank"></td><td class="blank"></td></tr>
+</table>
+
+<h2>Why would they switch to RESTORA? (hypotheses, each needs a quote)</h2>
+<table><tr><th style="width:5%">#</th><th>Hypothesis</th><th>Supporting quote from an interview (TO FILL)</th></tr>
+<tr><td>1</td><td>One system for counter, captain, kitchen and guest QR ordering, so orders are not copied between tools.</td><td class="blank"></td></tr>
+<tr><td>2</td><td>Owner sees the day's sales, open orders and low stock without waiting for closing.</td><td class="blank"></td></tr>
+<tr><td>3</td><td>Online payments go straight into the restaurant's own account, not through RESTORA.</td><td class="blank"></td></tr>
+<tr><td>4</td><td>Works at the counter even when the internet drops (desktop edition).</td><td class="blank"></td></tr>
+</table>
+<h2>What we already know from live use</h2>
+<div class="note">RESTORA is in real use at Coders Cafe (real menu of about 150 items, real staff accounts). That is one restaurant. It is evidence the product works for one cafe; it is not yet evidence that other owners will switch. The eight interviews are what test that.</div>
+
+<div class="foot">Prepared from the RESTORA codebase and project notes. Items marked TO FILL need facts only the founders have. Nothing here is invented evidence.</div>
+</body></html>

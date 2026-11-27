@@ -1,0 +1,34 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>CTO self-study path: tracker</title><style>
+@page { size: A4; margin: 16mm 15mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; color:#1d2330; font-size:10.5pt; line-height:1.45; }
+h1 { font-size:20pt; margin:0 0 2px; color:#243b2a; }
+h2 { font-size:13pt; margin:18px 0 6px; color:#243b2a; border-bottom:2px solid #6b6b2a; padding-bottom:2px; page-break-after:avoid; }
+h3 { font-size:11pt; margin:12px 0 4px; page-break-after:avoid; }
+.meta { color:#555; font-size:9.5pt; margin-bottom:10px; }
+.note { border-left:4px solid #6b6b2a; background:#f6f4e4; padding:6px 10px; margin:8px 0; }
+.todo { border-left:4px solid #b26a00; background:#fff6e5; padding:6px 10px; margin:8px 0; }
+.ok { border-left:4px solid #2d6a2d; background:#e9f4e9; padding:6px 10px; margin:8px 0; }
+table { border-collapse:collapse; width:100%; font-size:9.5pt; margin:6px 0; }
+th,td { border:1px solid #c9c9b0; padding:4px 6px; text-align:left; vertical-align:top; }
+th { background:#eceed8; }
+td.blank { height:34px; }
+.box { display:inline-block; width:11px; height:11px; border:1.5px solid #333; margin-right:6px; vertical-align:-1px; }
+ul { margin:3px 0 3px 18px; padding:0; } li { margin:2px 0; }
+.arch { display:grid; grid-template-columns: repeat(3,1fr); gap:8px; margin:8px 0; }
+.arch div { border:1.5px solid #243b2a; border-radius:5px; padding:6px 8px; font-size:9.5pt; background:#fbfbf3; }
+.arch b { display:block; color:#243b2a; margin-bottom:2px; }
+.arrow { text-align:center; font-size:14pt; color:#6b6b2a; margin:0; }
+.foot { margin-top:18px; font-size:8.5pt; color:#777; border-top:1px solid #ccc; padding-top:4px; }
+</style></head><body>
+<h1>CTO self-study path: tracker</h1><div class="meta">Tick each box when done. Each stage ends with a proof you can show.<br>Restova (V-14) &middot; product: RESTORA &middot; Founders: Desu Snehit (CEO) and Dokku Prashanth (CTO)<br>Working document. Draft dated 2026-11-27. Not an official university record.</div>
+
+<h2>Stage 1: Understand every part of your own build</h2><ul><li><span class="box"></span>Revise the basics behind your build: how screens, backend, database and APIs work together.</li><li><span class="box"></span>Design the data model for your hospitality product (menus, orders, tables, customers) and build it in a database.</li><li><span class="box"></span>Learn how to connect your screens to real data through APIs and test each API.</li></ul><div class="ok"><b>Proof you are ready:</b> You can draw the architecture from memory and explain each part to your CEO in plain words. (Use document 02.)</div><p class="meta">Date finished: ____________</p><h2>Stage 2: Strengthen your technical fundamentals</h2><ul><li><span class="box"></span>Learn how HTTP, REST APIs and status codes work, using MDN Web Docs.</li><li><span class="box"></span>Practise database design and SQL: tables, keys, joins and simple queries.</li><li><span class="box"></span>Use Git properly: small commits, clear messages and a branch for each feature.</li></ul><div class="ok"><b>Proof you are ready:</b> You can build a small API with a database and login from scratch, writing the code yourself.</div><p class="meta">Date finished: ____________</p><h2>Stage 3: Finish one complete user flow</h2><ul><li><span class="box"></span>Choose the one task your user most needs to get done in the product.</li><li><span class="box"></span>Build that flow end to end with real data, from the first screen to the saved result.</li><li><span class="box"></span>Ask five people outside the team to complete the task while you watch quietly, and note where they get stuck.</li></ul><div class="ok"><b>Proof you are ready:</b> A new user finishes the core task without your help. (Use document 05.)</div><p class="meta">Date finished: ____________</p><h2>Stage 4: Hear the user yourself</h2><ul><li><span class="box"></span>Lead at least 3 of the field interviews yourself, as the program expects from the CTO.</li><li><span class="box"></span>Watch users try the prototype and write down every point where they hesitate.</li><li><span class="box"></span>Turn what you heard into a short list of fixes and discuss it with your CEO.</li></ul><div class="ok"><b>Proof you are ready:</b> You can name the three biggest user problems in your product from your own notes. (Use documents 04 and 05.)</div><p class="meta">Date finished: ____________</p>
+<h2>Where to learn</h2>
+<table><tr><td>freeCodeCamp (free)</td><td>Hands-on courses on web development, APIs and databases.</td></tr>
+<tr><td>MDN Web Docs: HTTP and client-server overview</td><td>How a web product talks to a server. Free.</td></tr>
+<tr><td>CS50 Web Programming (Harvard, free online)</td><td>Lessons on HTTP, SQL, APIs and building web apps.</td></tr>
+<tr><td>roadmap.sh backend and full-stack roadmaps (free)</td><td>A clear order of topics to learn for building products.</td></tr></table>
+<h2>Self-check before your next review</h2>
+<ul><li><span class="box"></span>I can explain every part of our product, including the backend and database.</li><li><span class="box"></span>The core flow works end to end for a new user, on real data.</li><li><span class="box"></span>Inputs are checked, errors are handled and no secret sits in the code.</li><li><span class="box"></span>I have heard users directly, in interviews or validation sessions.</li><li><span class="box"></span>My CEO and I give the same answer about what we are building next.</li><li><span class="box"></span>The carry-forward register has our technical decisions and open items. (Document 06.)</li></ul>
+<div class="foot">Prepared from the RESTORA codebase and project notes. Items marked TO FILL need facts only the founders have. Nothing here is invented evidence.</div>
+</body></html>

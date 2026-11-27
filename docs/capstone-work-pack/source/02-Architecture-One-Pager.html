@@ -1,0 +1,62 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Architecture of RESTORA, one page</title><style>
+@page { size: A4; margin: 16mm 15mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; color:#1d2330; font-size:10.5pt; line-height:1.45; }
+h1 { font-size:20pt; margin:0 0 2px; color:#243b2a; }
+h2 { font-size:13pt; margin:18px 0 6px; color:#243b2a; border-bottom:2px solid #6b6b2a; padding-bottom:2px; page-break-after:avoid; }
+h3 { font-size:11pt; margin:12px 0 4px; page-break-after:avoid; }
+.meta { color:#555; font-size:9.5pt; margin-bottom:10px; }
+.note { border-left:4px solid #6b6b2a; background:#f6f4e4; padding:6px 10px; margin:8px 0; }
+.todo { border-left:4px solid #b26a00; background:#fff6e5; padding:6px 10px; margin:8px 0; }
+.ok { border-left:4px solid #2d6a2d; background:#e9f4e9; padding:6px 10px; margin:8px 0; }
+table { border-collapse:collapse; width:100%; font-size:9.5pt; margin:6px 0; }
+th,td { border:1px solid #c9c9b0; padding:4px 6px; text-align:left; vertical-align:top; }
+th { background:#eceed8; }
+td.blank { height:34px; }
+.box { display:inline-block; width:11px; height:11px; border:1.5px solid #333; margin-right:6px; vertical-align:-1px; }
+ul { margin:3px 0 3px 18px; padding:0; } li { margin:2px 0; }
+.arch { display:grid; grid-template-columns: repeat(3,1fr); gap:8px; margin:8px 0; }
+.arch div { border:1.5px solid #243b2a; border-radius:5px; padding:6px 8px; font-size:9.5pt; background:#fbfbf3; }
+.arch b { display:block; color:#243b2a; margin-bottom:2px; }
+.arrow { text-align:center; font-size:14pt; color:#6b6b2a; margin:0; }
+.foot { margin-top:18px; font-size:8.5pt; color:#777; border-top:1px solid #ccc; padding-top:4px; }
+</style></head><body>
+<h1>Architecture of RESTORA, one page</h1><div class="meta">Plan step 5 &middot; Lead: CTO &middot; Done when either founder can explain any box on the diagram<br>Restova (V-14) &middot; product: RESTORA &middot; Founders: Desu Snehit (CEO) and Dokku Prashanth (CTO)<br>Working document. Draft dated 2026-11-27. Not an official university record.</div>
+
+<div class="ok"><b>Test of this page:</b> draw it again from memory (CTO study task, stage 1). Mark every box you could not explain.</div>
+
+<h2>The diagram</h2>
+<div class="arch">
+  <div><b>Screens (what people use)</b>POS counter &middot; Captain (phone) &middot; Kitchen display (KDS) &middot; Guest QR ordering website &middot; Back office &middot; Owner dashboard</div>
+  <div><b>Desktop app</b>Windows app for the cafe counter. Works offline. Keeps its own local database. Syncs to the cloud when connected.</div>
+  <div><b>Public website</b>Product site, download page, demo, privacy and terms (draft).</div>
+</div>
+<p class="arrow">&darr; every screen talks to the server through APIs &darr;</p>
+<div class="arch" style="grid-template-columns:1fr;">
+  <div><b>RESTORA server (Next.js, TypeScript)</b>Routes check who you are and what you may do (roles and permissions), then call <i>services</i> that hold the business rules: orders, menu, kitchen tickets, billing, payments, inventory, recipes, customers, reports. Every change to money or orders writes an audit row.</div>
+</div>
+<p class="arrow">&darr; the server reads and writes &darr;</p>
+<div class="arch">
+  <div><b>Database</b>Prisma ORM. Hosted version: PostgreSQL. Desktop version: SQLite. Two migration histories are kept in step.</div>
+  <div><b>Outside services</b>Razorpay (online payments, each restaurant's own account) &middot; E-mail (SMTP or Resend) &middot; SMS / WhatsApp (Twilio) &middot; Accounting export (Tally, Zoho) &middot; Google Sheets</div>
+  <div><b>Printing</b>Kitchen and bill printers via Windows or a print agent on the cafe computer. Raw ESC/POS over the network for some printers.</div>
+</div>
+
+<h2>Each box in plain words</h2>
+<table>
+<tr><th style="width:22%">Part</th><th>What it does</th><th style="width:30%">If it fails</th></tr>
+<tr><td>Guest QR website</td><td>Guest scans, sees the menu, orders, and pays online if the restaurant connected Razorpay.</td><td>Guest is told to order with staff. Owner can pause it with the pause switch.</td></tr>
+<tr><td>POS and captain</td><td>Staff place orders, send them to the kitchen, bill and take payment.</td><td>Desktop POS keeps working offline. Captain web app does not queue offline yet (backlog #26).</td></tr>
+<tr><td>Kitchen display and printers</td><td>Tickets appear on screen or print per station.</td><td>Printed tickets are the fallback. Failure alerts to the owner are not built yet (backlog #99).</td></tr>
+<tr><td>Server services</td><td>Rules: sold out items cannot be ordered, discounts need permission, totals cannot fall below payments taken.</td><td>Health check reports not ready if the database migration is behind.</td></tr>
+<tr><td>Database</td><td>One source of truth per restaurant, separated by organization and outlet.</td><td>Backups exist; a tested restore script does not yet (carry-forward item).</td></tr>
+<tr><td>Razorpay</td><td>Collects guest payments into the restaurant's own account; webhooks confirm payment.</td><td>Orders fall back to pay at counter. Live payments are off until the legal and test steps are done.</td></tr>
+<tr><td>E-mail, SMS, WhatsApp</td><td>Staff invites, bills by e-mail, consented marketing messages.</td><td>Messages queue and retry; nothing blocks billing.</td></tr>
+</table>
+
+<h2>AI and outside services: cost and failure (TO CONFIRM)</h2>
+<div class="todo">The codebase lists the services above. Confirm with the CTO whether any AI feature is used inside RESTORA. If yes, fill the table. If no, write "No AI inside the product" here and keep the answer for the review.</div>
+<table><tr><th>Tool or service</th><th>What it is used for</th><th>Monthly cost (TO FILL)</th><th>What happens if it fails</th></tr>
+<tr><td class="blank"></td><td></td><td></td><td></td></tr><tr><td class="blank"></td><td></td><td></td><td></td></tr></table>
+
+<div class="foot">Prepared from the RESTORA codebase and project notes. Items marked TO FILL need facts only the founders have. Nothing here is invented evidence.</div>
+</body></html>

@@ -1,0 +1,52 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Carry-forward register</title><style>
+@page { size: A4; margin: 16mm 15mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; color:#1d2330; font-size:10.5pt; line-height:1.45; }
+h1 { font-size:20pt; margin:0 0 2px; color:#243b2a; }
+h2 { font-size:13pt; margin:18px 0 6px; color:#243b2a; border-bottom:2px solid #6b6b2a; padding-bottom:2px; page-break-after:avoid; }
+h3 { font-size:11pt; margin:12px 0 4px; page-break-after:avoid; }
+.meta { color:#555; font-size:9.5pt; margin-bottom:10px; }
+.note { border-left:4px solid #6b6b2a; background:#f6f4e4; padding:6px 10px; margin:8px 0; }
+.todo { border-left:4px solid #b26a00; background:#fff6e5; padding:6px 10px; margin:8px 0; }
+.ok { border-left:4px solid #2d6a2d; background:#e9f4e9; padding:6px 10px; margin:8px 0; }
+table { border-collapse:collapse; width:100%; font-size:9.5pt; margin:6px 0; }
+th,td { border:1px solid #c9c9b0; padding:4px 6px; text-align:left; vertical-align:top; }
+th { background:#eceed8; }
+td.blank { height:34px; }
+.box { display:inline-block; width:11px; height:11px; border:1.5px solid #333; margin-right:6px; vertical-align:-1px; }
+ul { margin:3px 0 3px 18px; padding:0; } li { margin:2px 0; }
+.arch { display:grid; grid-template-columns: repeat(3,1fr); gap:8px; margin:8px 0; }
+.arch div { border:1.5px solid #243b2a; border-radius:5px; padding:6px 8px; font-size:9.5pt; background:#fbfbf3; }
+.arch b { display:block; color:#243b2a; margin-bottom:2px; }
+.arrow { text-align:center; font-size:14pt; color:#6b6b2a; margin:0; }
+.foot { margin-top:18px; font-size:8.5pt; color:#777; border-top:1px solid #ccc; padding-top:4px; }
+</style></head><body>
+<h1>Carry-forward register</h1><div class="meta">Plan step 8 &middot; Lead: CEO &middot; Done when Semester 4 can start from where Semester 3 stopped<br>Restova (V-14) &middot; product: RESTORA &middot; Founders: Desu Snehit (CEO) and Dokku Prashanth (CTO)<br>Working document. Draft dated 2026-11-27. Not an official university record.</div>
+
+<div class="note">Technical decisions and open items as of 2026-11-27, taken from the RESTORA repository and project notes. Add the business decisions (pricing, first customers) in the last section.</div>
+<h2>Decisions made</h2>
+<table><tr><th style="width:24%">Decision</th><th>What we chose</th><th style="width:30%">Why</th></tr>
+<tr><td>Two editions</td><td>Windows desktop app (SQLite, works offline) and a hosted web edition (PostgreSQL).</td><td>Cafes need to keep billing when the internet drops.</td></tr>
+<tr><td>Online payments</td><td>Each restaurant connects its own Razorpay account; money goes to the restaurant, not to RESTORA.</td><td>Avoids RESTORA holding restaurant money (payment-regulation risk).</td></tr>
+<tr><td>Live payments</td><td>Switched off until the Coders Cafe Razorpay test and the adviser's confirmation are done.</td><td>Safety.</td></tr>
+<tr><td>Authentication</td><td>Keep RESTORA's own sign-in; a third-party auth library was tried and removed.</td><td>Owner preference after testing.</td></tr>
+<tr><td>Order tokens</td><td>Cyclic numbering 1&ndash;30 by default, daily numbering optional.</td><td>Counter staff call tokens aloud.</td></tr>
+<tr><td>Releases</td><td>Deploy only from the live release line, after a verified backup, with migrations registered in both histories.</td><td>Real restaurant data is live.</td></tr>
+<tr><td>Owner pause switch</td><td>Per-outlet switch stops online ordering and guest payments; staff ordering is unaffected.</td><td>Stop guest orders during a rush or outage.</td></tr>
+</table>
+<h2>Open items</h2>
+<table><tr><th style="width:5%">#</th><th>Item</th><th style="width:14%">Owner</th><th style="width:16%">Status</th></tr>
+<tr><td>1</td><td>Razorpay test with Coders Cafe's own test account (pay from a phone, webhook, refund)</td><td>CTO</td><td>Waiting on cafe owner's keys</td></tr>
+<tr><td>2</td><td>Deploy <code>release/live-improvements</code> after a verified production backup</td><td>CTO</td><td>Built and tested locally; not deployed</td></tr>
+<tr><td>3</td><td>Backup restore script and a monthly restore drill</td><td>CTO</td><td>Not built</td></tr>
+<tr><td>4</td><td>Legal readiness checklist (terms, privacy notice, erasure workflow, DLT, GST review)</td><td>CEO</td><td>Checklist written; items open</td></tr>
+<tr><td>5</td><td>Remove a sent line before cooking starts (manager rule to decide)</td><td>Both</td><td>Needs decision</td></tr>
+<tr><td>6</td><td>Offline captain ordering</td><td>CTO</td><td>Not built</td></tr>
+<tr><td>7</td><td>Wire the built logic into screens: kitchen ticket colours, wait-time report, reconciliation, setup checklist</td><td>CTO</td><td>Logic done, screens pending</td></tr>
+<tr><td>8</td><td>Owner dashboard slices 1B and 1C, and average-order-value fix</td><td>CTO</td><td>Not started</td></tr>
+</table>
+<h2>Business decisions and evidence (TO FILL)</h2>
+<table><tr><th>Item</th><th>Where we stand</th></tr>
+<tr><td>Pricing model and first price to test</td><td class="blank"></td></tr><tr><td>Customers beyond Coders Cafe</td><td class="blank"></td></tr><tr><td>Number we track to know the venture is moving</td><td class="blank"></td></tr></table>
+
+<div class="foot">Prepared from the RESTORA codebase and project notes. Items marked TO FILL need facts only the founders have. Nothing here is invented evidence.</div>
+</body></html>
