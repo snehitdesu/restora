@@ -3,7 +3,7 @@ import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
 import { DISCOUNT_REASON_CODES, discountReasonProblem } from "@/domain/discountReasons";
 import { discountReport } from "@/server/services/discountReport";
-import { createOrder, placeOrder, addOrderItem, updateOrderItem, applyDiscount, submitOrder, fireOrderItems, cancelOrder, getOrder, listOrders, addOrderRound, removeOrderItem, removeVoidedItem, requestBill } from "@/server/services/orders";
+import { createOrder, placeOrder, addOrderItem, updateOrderItem, applyDiscount, submitOrder, fireOrderItems, cancelOrder, getOrder, listOrders, addOrderRound, removeOrderItem, removeVoidedItem, cancelSentItem, requestBill } from "@/server/services/orders";
 import { transferOrderTable, setOrderTable, listQrOrdersForTables, mergeOrders, splitOrder } from "@/server/services/orderOps";
 import { getOrderBill } from "@/server/services/bill";
 import { releaseOrderToken } from "@/server/services/orderToken";
@@ -58,6 +58,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: ":id/rounds", permission: "order.modify", handler: ({ ctx, params, body, req }) => addOrderRound(ctx, params.id, body as never, req.headers.get("idempotency-key") ?? undefined).then((r) => (r.round.fired && !r.round.replayed ? kotsCreated(ctx, params.id, r) : r)) },
   // Remove a line that was never sent to the kitchen.
   { method: "DELETE", path: "items/:itemId", permission: "order.modify", handler: ({ ctx, params }) => removeOrderItem(ctx, params.itemId) },
+  // An item sent to the kitchen but not started: a manager removes it with a reason, or the till asks a manager's PIN (orders.ts cancelSentItem).
+  { method: "POST", path: "items/:itemId/cancel-sent", permission: "order.modify", handler: ({ ctx, params, body }) => { const b = z.object({ reason: z.string(), approvalToken: z.string().min(1).max(200).optional() }).parse(body); return cancelSentItem(ctx, params.itemId, { reason: b.reason }, undefined, { approvalToken: b.approvalToken }); } },
   // A line the kitchen voided comes off the bill only with a manager's fresh password (billing rule 2026-10-25, orders.ts removeVoidedItem).
   { method: "POST", path: "items/:itemId/remove-voided", permission: "order.cancel", reauth: "order.void_item", handler: ({ ctx, params, body }) => removeVoidedItem(ctx, params.itemId, body as never) },
   { method: "POST", path: ":id/token/release", permission: "order.cancel", handler: ({ ctx, params, body }) => releaseOrderToken(ctx, params.id, (body ?? {}) as never) },

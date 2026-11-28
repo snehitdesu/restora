@@ -19,9 +19,10 @@ import { prisma } from "@/server/db/client";
 import { lockInTx, runInTx } from "@/server/services/_workflow";
 import { upsertCustomerByPhone } from "@/server/services/crm";
 import { createHash, randomUUID } from "node:crypto";
-import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError, ConflictError } from "@/server/db/scope";
+import { type AccessContext, assertOutletAccess, ValidationError, NotFoundError, ConflictError, ForbiddenError } from "@/server/db/scope";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
-import { assertCan } from "@/server/auth/rbac";
+import { assertCan, can } from "@/server/auth/rbac";
+import { consumePinApprovalTx } from "@/server/auth/staffPin";
 import { repriceAppliedCoupon } from "@/server/services/couponPricing";
 import { writeAudit } from "@/server/audit/log";
 import { releaseOrderTokenTx } from "@/server/services/orderToken";
@@ -720,6 +721,84 @@ export async function removeVoidedItem(ctx: AccessContext, orderItemId: string, 
     });
     return { order: updated, wastageId };
   });
+}
+
+const cancelSentSchema = z.object({ reason: z.string().trim().min(3, "Say why the item is being removed").max(500) });
+
+/** The caller may not remove a sent item alone: the client may offer the in-place manager PIN approval. */
+export class SentItemApprovalError extends ForbiddenError {
+  details: { code: "APPROVAL_REQUIRED"; approvalScope: "order.cancel_sent"; targetId: string };
+  constructor(orderItemId: string) {
+    super("Removing an item that was sent to the kitchen needs a manager. Ask a manager to approve it with their PIN, or to remove it themselves.");
+    this.name = "SentItemApprovalError";
+    this.details = { code: "APPROVAL_REQUIRED", approvalScope: "order.cancel_sent", targetId: orderItemId };
+  }
+}
+
+const NOT_STARTED = ["NEW", "ACCEPTED"];
+
+/**
+ * Remove an item that was SENT to the kitchen but not STARTED (owner decision 2026-11-28). Allowed while every ticket the
+ * item is on is NEW or ACCEPTED, never once cooking has started (then the kitchen voids it and a manager removes it
+ * from the bill, removeVoidedItem). A reason is required. Who: a manager (order.cancel) directly, or the person at the
+ * till with a manager's PIN approval for exactly this item (scope order.cancel_sent), audited under both names.
+ *
+ *  - the item's kitchen lines are cancelled; a ticket left with no live line is cancelled too;
+ *  - the line is deleted from the bill and the totals recomputed (never below what the guest already paid; the
+ *    discount limits still apply to the new bill);
+ *  - nothing was cooked, so no stock moves and nothing is written off;
+ *  - after the commit, a VOID slip listing just the cancelled item prints on the kitchen printers that printed the
+ *    ticket (printKotLineVoid). A retry finds the line gone (404): nothing is removed twice.
+ */
+export async function cancelSentItem(ctx: AccessContext, orderItemId: string, input: z.input<typeof cancelSentSchema>, db: Client = prisma, opts: { approvalToken?: string } = {}) {
+  const data = cancelSentSchema.parse(input);
+  const head = await db.orderItem.findUnique({ where: { id: orderItemId }, select: { orderId: true, organizationId: true } });
+  if (!head || head.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+  const done = await orderTx(db, head.orderId, async (tx) => {
+    const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, kotItems: { include: { kot: { select: { id: true, number: true, status: true } } } } } });
+    if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+    assertOutletAccess(ctx, item.outletId);
+    assertCan(ctx, "order.modify", item.outletId);
+    let approvedBy: { id: string; viaApprovalId: string | null } = { id: ctx.userId, viaApprovalId: null };
+    if (!can(ctx, "order.cancel", item.outletId)) {
+      if (!opts.approvalToken) throw new SentItemApprovalError(item.id);
+      const grant = await consumePinApprovalTx(tx, { token: opts.approvalToken, scope: "order.cancel_sent", targetId: item.id, outletId: item.outletId, requester: ctx });
+      assertCan(grant.approverCtx, "order.cancel", item.outletId); // the approver's authority is re-read now
+      approvedBy = { id: grant.approverId, viaApprovalId: grant.approvalId };
+    }
+    if (CLOSED_STATUSES.includes(item.order.status)) throw new ValidationError(`This order is ${item.order.status}: its bill can no longer change. Refund the item instead.`);
+    if (!item.kotItems.length) throw new ValidationError("This item was never sent to the kitchen. Remove it from the order instead.");
+    if (item.kotItems.some((k) => !NOT_STARTED.includes(k.kot.status) || !NOT_STARTED.includes(k.status))) {
+      throw new ValidationError("The kitchen has already started or finished this item. Ask the kitchen to void it, then a manager removes it from the bill.");
+    }
+    const guard = await discountGuardTx(tx, ctx, item.orderId, item.outletId);
+    const kotItemIds = item.kotItems.map((k) => k.id);
+    const moved = await tx.kotItem.updateMany({ where: { id: { in: kotItemIds }, status: { in: NOT_STARTED } }, data: { status: "CANCELLED" } });
+    if (moved.count !== kotItemIds.length) throw new ConflictError("The kitchen changed this item while you were removing it; refresh and try again");
+    const byKot = new Map<string, number>();
+    for (const k of item.kotItems) byKot.set(k.kot.id, k.kot.number);
+    const ticketsCancelled: number[] = [];
+    for (const [kotId, number] of byKot) {
+      if ((await tx.kotItem.count({ where: { kotId, status: { not: "CANCELLED" } } })) > 0) continue;
+      const c = await tx.kot.updateMany({ where: { id: kotId, status: { in: NOT_STARTED } }, data: { status: "CANCELLED" } });
+      if (c.count === 1) {
+        ticketsCancelled.push(number);
+        await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: item.outletId, before: { status: "NEW_OR_ACCEPTED" }, after: { status: "CANCELLED", because: "its only item was removed before cooking" } });
+      }
+    }
+    await tx.orderItem.delete({ where: { id: orderItemId } });
+    const updated = await recomputeTotals(tx, item.orderId);
+    await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
+    const policy = await guard.check();
+    await writeAudit(tx, ctx, {
+      action: "VOID", entityType: "OrderItem", entityId: orderItemId, outletId: item.outletId,
+      before: { orderId: item.orderId, name: item.name, qty: D(item.qty).toString(), lineTotal: money(item.lineTotal).toFixed(2), kots: [...byKot.values()] },
+      after: { removedBeforeCooking: true, reason: data.reason, requestedById: ctx.userId, approvedById: approvedBy.id, ...(approvedBy.viaApprovalId ? { pinApprovalId: approvedBy.viaApprovalId } : {}), ticketsCancelled, newTotal: money(updated.total).toFixed(2), ...(policy ? { policy } : {}) },
+    });
+    return { order: updated, tickets: [...byKot.keys()].map((kotId) => ({ kotId, kotItemIds: item.kotItems.filter((k) => k.kot.id === kotId).map((k) => k.id) })) };
+  });
+  if (isRootClient(db)) for (const t of done.tickets) runAfterCommit("kot-line-cancelled", async () => (await import("@/server/services/integrationHooks")).afterKotLineCancelled(ctx, t.kotId, t.kotItemIds));
+  return done.order;
 }
 
 /**

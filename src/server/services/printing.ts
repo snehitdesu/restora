@@ -373,7 +373,7 @@ export async function printPaymentAck(ctx: AccessContext, paymentId: string, inp
  * its position among the order's tickets at the same station. `voided`: the VOID slip shows the ticket's lines as they
  * were sent, cancelled ones included; otherwise only live lines print.
  */
-async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts: { voided?: boolean } = {}) {
+async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts: { voided?: boolean; onlyKotItemIds?: string[] } = {}) {
   const kot = await db.kot.findUnique({
     where: { id: kotId },
     include: {
@@ -396,7 +396,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   const before = siblings.filter((k) => stationOf(k) === here && (k.createdAt < kot.createdAt || (k.createdAt.getTime() === kot.createdAt.getTime() && k.number < kot.number)));
   // Lines in the order they were added to the order.
   const lines = kot.items
-    .filter((i) => opts.voided || i.status !== "CANCELLED")
+    .filter((i) => (opts.onlyKotItemIds ? opts.onlyKotItemIds.includes(i.id) : opts.voided || i.status !== "CANCELLED"))
     .sort((a, b) => (a.orderItem?.createdAt?.getTime() ?? 0) - (b.orderItem?.createdAt?.getTime() ?? 0));
   // "Waiter": whoever entered the order (Owner format); none for guest QR / platform orders.
   const waiter = kot.order.createdById ? (await db.user.findFirst({ where: { id: kot.order.createdById, organizationId: ctx.organizationId }, select: { name: true } }))?.name ?? null : null;
@@ -505,6 +505,40 @@ export async function printKotVoids(ctx: AccessContext, orderId: string, db: Pri
   } catch (e) {
     log.error("KOT void print failed", { event: "print_failed", orderId, error: e });
     return 0;
+  }
+}
+
+/**
+ * VOID slip for ONE or more lines cancelled on a ticket that is still being made (owner decision 2026-11-28: a manager
+ * may remove an item until the kitchen starts it). The slip lists only the cancelled lines, on the printers that already
+ * printed the ticket (dedupe key kotline:<ticket>:<lines>:<printer>, so a repeat never prints twice). If the ticket's
+ * first print never reached a printer (a Windows job still queued, or a failed job waiting for its retry), that job
+ * is stopped, because it still holds the old text, and `reprintNeeded` is true: reprint the ticket (the cancelled line
+ * is left off a reprint). Called AFTER the cancelling transaction committed; never throws.
+ */
+export async function printKotLineVoid(ctx: AccessContext, kotId: string, kotItemIds: string[], db: PrismaClient = prisma): Promise<{ slips: number; reprintNeeded: boolean }> {
+  try {
+    const firsts = await db.printJob.findMany({ where: { organizationId: ctx.organizationId, kind: "KOT", sourceType: "Kot", sourceId: kotId, reprintOfId: null, dedupeKey: { startsWith: `kot:${kotId}:` } }, select: { id: true } });
+    if (!firsts.length) return { slips: 0, reprintNeeded: false };
+    const ids = firsts.map((j) => j.id);
+    await db.printJob.updateMany({ where: { id: { in: ids }, status: { in: ["QUEUED", "FAILED"] } }, data: { status: "FAILED", lastError: "Ticket changed before it printed", nextAttemptAt: null } });
+    const reached = await db.printJob.findMany({ where: { id: { in: ids }, status: { in: REACHED_PRINTER } }, select: { printerId: true } });
+    const stopped = ids.length > 0 && (await db.printJob.count({ where: { id: { in: ids }, status: "FAILED", lastError: "Ticket changed before it printed" } })) > 0;
+    let slips = 0;
+    if (reached.length) {
+      const v = await kotData(db, ctx, kotId, { voided: true, onlyKotItemIds: kotItemIds });
+      const key = [...kotItemIds].sort().join("+");
+      for (const printerId of new Set(reached.map((j) => j.printerId))) {
+        const printer = await db.printer.findUnique({ where: { id: printerId } });
+        if (!printer || printer.organizationId !== ctx.organizationId || !printer.active) continue;
+        const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kotline:${kotId}:${key}:${printerId}`, doc: kotVoidDoc(v.data, kotColumns(printer), { cancelledAt: timeLabel(new Date(), v.timezone), doubleSize: printer.kotDoubleSize }), sourceType: "KotVoid", sourceId: kotId, reason: "Item cancelled before cooking" });
+        if (!r.duplicate) slips++;
+      }
+    }
+    return { slips, reprintNeeded: stopped };
+  } catch (e) {
+    log.error("KOT line void print failed", { event: "print_failed", kotId, error: e });
+    return { slips: 0, reprintNeeded: false };
   }
 }
 

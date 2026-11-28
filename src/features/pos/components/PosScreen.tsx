@@ -18,6 +18,7 @@ import { SplitBillDialog } from "@/features/pos/components/SplitBillDialog";
 import { MergeBillsDialog } from "@/features/pos/components/MergeBillsDialog";
 import { DiscountDialog } from "@/features/pos/components/DiscountDialog";
 import { VoidedItemDialog } from "@/features/pos/components/VoidedItemDialog";
+import { SentItemDialog } from "@/features/pos/components/SentItemDialog";
 import { UpsellStrip } from "@/features/pos/components/UpsellStrip";
 import { OpenOrdersDialog, isIncomingQr, isHeld, isPaidLateQr, type OpenOrder } from "@/features/pos/components/OpenOrdersDialog";
 import { createPoller } from "@/lib/polling";
@@ -76,6 +77,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   /** Digits typed outside any field: the quantity of the next dish tapped ("3" then Masala Dosa = 3 dosas). */
   const [pendingQty, setPendingQty] = useState("");
   const [voidedItem, setVoidedItem] = useState<OrderDTO["items"][number] | null>(null);
+  const [sentItem, setSentItem] = useState<OrderDTO["items"][number] | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
   const [payMode, setPayMode] = useState<PaymentMode>("amount");
   const [busy, setBusy] = useState<Action>(null);
@@ -336,6 +338,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           canUseCustomers={perms.customerView}
           canRemoveVoided={perms.cancel}
           onRemoveVoided={setVoidedItem}
+          onRemoveSent={perms.modify ? setSentItem : undefined}
           shortcuts={[{ key: "F1 or /", label: "Search menu" }, { key: "F2 or Ctrl+Enter", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : []), { key: "?", label: "All shortcuts" }]}
         />
         <UpsellStrip
@@ -437,6 +440,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           </label>
         </Dialog>
       )}
+      {sentItem && running && <SentItemDialog item={sentItem} onClose={() => setSentItem(null)} onChanged={() => refreshRunning(running.id)} />}
       {voidedItem && running && <VoidedItemDialog item={voidedItem} onClose={() => setVoidedItem(null)} onChanged={() => refreshRunning(running.id)} />}
       {dialog === "split" && running && (
         <SplitBillDialog

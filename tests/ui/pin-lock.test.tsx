@@ -13,6 +13,7 @@ import { installFetch, teardown, state, fail, posts, renderAs } from "./harness"
 import { PinLockScreen } from "@/features/pos/components/PinLockScreen";
 import { LockTerminalButton } from "@/features/pos/components/LockTerminalButton";
 import { DiscountDialog } from "@/features/pos/components/DiscountDialog";
+import { SentItemDialog } from "@/features/pos/components/SentItemDialog";
 import { TerminalsScreen } from "@/features/backoffice/terminals";
 import { ToastProvider } from "@/components/ui/Toast";
 import type { OrderDTO } from "@/features/pos/types";
@@ -138,6 +139,7 @@ describe("discount above the cashier's limit", () => {
     const { onClose } = discountDialog();
     await userEvent.clear(screen.getByLabelText("Discount amount (₹)"));
     await userEvent.type(screen.getByLabelText("Discount amount (₹)"), "100");
+    await userEvent.selectOptions(screen.getByLabelText(/Why/), "CUSTOMER_COMPLAINT"); // a reason is required on every discount
     await userEvent.click(screen.getByRole("button", { name: "Apply" }));
     const notice = await screen.findByTestId("discount-limit");
     expect(notice).toHaveTextContent("10.0% is above your limit of 5%");
@@ -157,6 +159,7 @@ describe("discount above the cashier's limit", () => {
     const { onChanged, onClose } = discountDialog();
     await userEvent.clear(screen.getByLabelText("Discount amount (₹)"));
     await userEvent.type(screen.getByLabelText("Discount amount (₹)"), "100");
+    await userEvent.selectOptions(screen.getByLabelText(/Why/), "CUSTOMER_COMPLAINT"); // a reason is required on every discount
     await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     const panel = await screen.findByTestId("discount-approval");
@@ -168,7 +171,7 @@ describe("discount above the cashier's limit", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const approve = posts().find((c) => c.path === "/api/auth/pin/approve");
     expect(approve?.body).toEqual({ approverId: "u-meera", pin: "7391", scope: "order.discount", targetId: "o-1" });
-    expect(discountCalls).toEqual([{ amount: 100 }, { amount: 100, approvalToken: "tok-1" }]);
+    expect(discountCalls).toEqual([{ amount: 100, reason: "CUSTOMER_COMPLAINT" }, { amount: 100, reason: "CUSTOMER_COMPLAINT", approvalToken: "tok-1" }]);
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
@@ -179,6 +182,7 @@ describe("discount above the cashier's limit", () => {
     const { onChanged, onClose } = discountDialog();
     await userEvent.clear(screen.getByLabelText("Discount amount (₹)"));
     await userEvent.type(screen.getByLabelText("Discount amount (₹)"), "100");
+    await userEvent.selectOptions(screen.getByLabelText(/Why/), "CUSTOMER_COMPLAINT"); // a reason is required on every discount
     await userEvent.click(screen.getByRole("button", { name: "Apply" }));
     await userEvent.click(within(await screen.findByTestId("discount-approval")).getByRole("button", { name: /Meera/ }));
     await userEvent.type(screen.getByLabelText("Meera's PIN"), "0000{enter}");
@@ -214,5 +218,68 @@ describe("Settings → Terminals", () => {
     renderAs(<TerminalsScreen />, ["payment.take"]);
     expect(await screen.findByText(/not a terminal/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Enrol this device/ })).not.toBeInTheDocument();
+  });
+});
+
+const sentItem = { id: "it-1", name: "Paneer Tikka", qty: "1", unitPrice: "260", lineTotal: "260", discount: "0", notes: null, modifiers: [] } as unknown as OrderDTO["items"][number];
+const NEED = { code: "APPROVAL_REQUIRED", approvalScope: "order.cancel_sent", targetId: "it-1" };
+
+function sentDialog(onChanged = vi.fn(async () => undefined), onClose = vi.fn()) {
+  render(<ToastProvider><SentItemDialog item={sentItem} onClose={onClose} onChanged={onChanged} /></ToastProvider>);
+  return { onChanged, onClose };
+}
+
+describe("remove an item before cooking", () => {
+  it("a manager gives a reason and it is removed in one request", async () => {
+    state.routes["POST /api/orders/items/it-1/cancel-sent"] = () => ({ id: "o-1" });
+    const { onChanged, onClose } = sentDialog();
+    const remove = screen.getByRole("button", { name: "Remove item" });
+    expect(remove).toBeDisabled(); // no reason yet
+    await userEvent.type(screen.getByLabelText(/Reason/), "Guest changed their mind");
+    await userEvent.click(remove);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(posts().filter((c) => c.path === "/api/orders/items/it-1/cancel-sent").map((c) => c.body)).toEqual([{ reason: "Guest changed their mind" }]);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("at the till the server asks for a manager: the PIN approval is used once and the request is retried with the token", async () => {
+    const calls: unknown[] = [];
+    state.routes["POST /api/orders/items/it-1/cancel-sent"] = (c) => {
+      calls.push(c.body);
+      return c.body.approvalToken === "tok-9" ? { id: "o-1" } : fail(403, "ForbiddenError", "Removing an item that was sent to the kitchen needs a manager.", NEED);
+    };
+    state.routes["GET /api/auth/pin/profiles"] = () => ({ terminal: TERMINAL, profiles: PROFILES });
+    state.routes["POST /api/auth/pin/approve"] = () => ({ token: "tok-9", scope: "order.cancel_sent", targetId: "it-1", approver: { id: "u-meera", name: "Meera" }, expiresAt: new Date().toISOString() });
+    const { onChanged, onClose } = sentDialog();
+    await userEvent.type(screen.getByLabelText(/Reason/), "Guest left");
+    await userEvent.click(screen.getByRole("button", { name: "Remove item" }));
+    const panel = await screen.findByTestId("sent-item-approval");
+    await userEvent.click(within(panel).getByRole("button", { name: /Meera/ }));
+    await userEvent.type(screen.getByLabelText("Meera's PIN"), "7391");
+    await userEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(posts().find((c) => c.path === "/api/auth/pin/approve")?.body).toEqual({ approverId: "u-meera", pin: "7391", scope: "order.cancel_sent", targetId: "it-1" });
+    expect(calls).toEqual([{ reason: "Guest left" }, { reason: "Guest left", approvalToken: "tok-9" }]);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("off a terminal the cashier is told to ask a manager, and nothing is removed", async () => {
+    state.routes["POST /api/orders/items/it-1/cancel-sent"] = () => fail(403, "ForbiddenError", "Removing an item that was sent to the kitchen needs a manager.", NEED);
+    state.routes["GET /api/auth/pin/profiles"] = () => fail(401, "UnauthorizedError", "This device is not an enrolled terminal");
+    const { onClose } = sentDialog();
+    await userEvent.type(screen.getByLabelText(/Reason/), "Guest left");
+    await userEvent.click(screen.getByRole("button", { name: "Remove item" }));
+    expect(await screen.findByText(/Ask a manager to remove it from their own sign-in/)).toBeInTheDocument();
+    expect(screen.queryByTestId("sent-item-approval")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's reason when the kitchen has already started the item", async () => {
+    state.routes["POST /api/orders/items/it-1/cancel-sent"] = () => fail(422, "ValidationError", "The kitchen has already started or finished this item.");
+    const { onClose } = sentDialog();
+    await userEvent.type(screen.getByLabelText(/Reason/), "Guest left");
+    await userEvent.click(screen.getByRole("button", { name: "Remove item" }));
+    expect(await screen.findByText(/kitchen has already started/)).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
