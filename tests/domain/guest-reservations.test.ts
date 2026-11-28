@@ -10,6 +10,7 @@ import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { NotFoundError, ValidationError } from "@/server/db/scope";
 import { rotateTableQr } from "@/server/services/masterData";
+import { countOnlineRequests, confirmReservation } from "@/server/services/reservations";
 import {
   guestReservationInfo, requestGuestReservation, normalizeGuestPhone, localToUtc,
   MAX_OPEN_REQUESTS_PER_PHONE, MAX_PARTY_SIZE, PRIVACY_NOTICE_VERSION,
@@ -131,5 +132,26 @@ describe("the owner's pause switch", () => {
       await prisma.outlet.update({ where: { id: outletId }, data: { onlineOrderingPaused: false } });
     }
     expect((await guestReservationInfo(token)).bookingOpen).toBe(true);
+  });
+});
+
+describe("what staff see", () => {
+  it("the notification names the guest and says it needs confirming", async () => {
+    const input = base({ guestName: "Meera Iyer", time: "13:00" });
+    await requestGuestReservation(token, input, NOW);
+    const n = await prisma.notification.findFirst({ where: { organizationId: orgId, type: "RESERVATION", body: { contains: "Meera Iyer" } } });
+    expect(n?.body).toMatch(/^Online table request from Meera Iyer, \+91\d{10}: party of 4, .*Needs confirming\.$/);
+  });
+
+  it("counts unconfirmed online requests and drops one once staff confirm it", async () => {
+    const sys = systemContext(orgId, [outletId]);
+    const before = await countOnlineRequests(prisma, sys, outletId);
+    const input = base({ time: "14:00" });
+    const r = await requestGuestReservation(token, input, NOW);
+    expect(await countOnlineRequests(prisma, sys, outletId)).toBe(before + 1);
+    const row = await prisma.reservation.findFirstOrThrow({ where: { outletId, guestPhone: normalizeGuestPhone(input.phone)! } });
+    expect(r.reference).toBe(row.id.slice(-6).toUpperCase());
+    await confirmReservation(sys, row.id);
+    expect(await countOnlineRequests(prisma, sys, outletId)).toBe(before);
   });
 });

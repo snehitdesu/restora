@@ -204,7 +204,9 @@ export async function createReservation(ctx: AccessContext, input: z.input<typeo
     if (data.tableId) await lockSlots(tx, ctx, data.tableId, reservation.id, data.reservedAt, durationMins);
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Reservation", entityId: reservation.id, outletId: data.outletId, after: { reservedAt: data.reservedAt, durationMins, tableId: data.tableId, partySize: data.partySize, source: data.source ?? null } });
     const when = new Intl.DateTimeFormat("en-IN", { timeZone: settings.timezone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(data.reservedAt);
-    await notify.reservation(tx, ctx, data.outletId, `Party of ${data.partySize}, ${when}`);
+    const online = data.source === "ONLINE";
+    const who = [blankToNull(data.guestName), blankToNull(data.guestPhone)].filter(Boolean).join(", ");
+    await notify.reservation(tx, ctx, data.outletId, online ? `Online table request${who ? ` from ${who}` : ""}: party of ${data.partySize}, ${when}. Needs confirming.` : `Party of ${data.partySize}, ${when}`);
     return reservation;
   });
 }
@@ -511,6 +513,15 @@ export async function listReservations(db: PrismaClient, ctx: AccessContext, fil
 }
 
 /** Dashboard KPI: open bookings in a window, without loading reservation rows. */
+/** Guest table requests (source ONLINE) still waiting for staff to confirm them: BOOKED, from an hour ago onwards. */
+export async function countOnlineRequests(db: PrismaClient, ctx: AccessContext, outletId: string) {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "reservation.manage", outletId);
+  return db.reservation.count({
+    where: { organizationId: ctx.organizationId, outletId, source: "ONLINE", status: "BOOKED", reservedAt: { gte: new Date(Date.now() - 60 * 60_000) } },
+  });
+}
+
 export async function countOpenReservations(db: PrismaClient, ctx: AccessContext, filter: { outletId: string; from: Date; to: Date }) {
   assertOutletAccess(ctx, filter.outletId);
   assertCan(ctx, "reservation.manage", filter.outletId);

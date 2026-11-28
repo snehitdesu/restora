@@ -125,7 +125,7 @@ export async function requestGuestReservation(token: string, input: unknown, now
     guestName: data.guestName,
     guestPhone: phone,
     notes: data.notes,
-    staffNotes: `Online request, needs staff confirmation. Privacy notice ${PRIVACY_NOTICE_VERSION} accepted by the guest.`,
+    staffNotes: `Privacy notice ${PRIVACY_NOTICE_VERSION} accepted by the guest.`,
   });
   return done(created.id);
 }
