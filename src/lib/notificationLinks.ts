@@ -8,6 +8,7 @@ const LINKS: Record<string, string> = {
   VENDOR_DUE: "/procurement/payments",
   RESERVATION: "/reservations",
   ANOMALY: "/anomalies",
+  DAY_CLOSE: "/finance/money-desk",
 };
 
 export function notificationLink(type: string | null | undefined): string | null {

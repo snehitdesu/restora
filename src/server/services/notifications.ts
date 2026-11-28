@@ -31,6 +31,7 @@ export const NotificationType = [
   "LOW_RATING", "DAILY_SUMMARY",
   // Phase 3: the reorder engine's hourly alerts (new / escalated items to buy)
   "REPLENISHMENT",
+  "DAY_CLOSE",
 ] as const;
 export type NotificationTypeT = (typeof NotificationType)[number];
 
@@ -39,6 +40,7 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   LOW_STOCK: "inventory.view",
   // The people who buy: owner, manager, store (not the kitchen or the accountant).
   REPLENISHMENT: "purchase.create",
+  DAY_CLOSE: "finance.reconcile", // the people who can close the day are the ones told to
   PURCHASE_APPROVAL: "purchase.approve",
   VENDOR_DUE: "vendor.pay",
   RESERVATION: "reservation.manage",
