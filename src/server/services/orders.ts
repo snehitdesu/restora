@@ -773,19 +773,23 @@ export async function cancelSentItem(ctx: AccessContext, orderItemId: string, in
     }
     const guard = await discountGuardTx(tx, ctx, item.orderId, item.outletId);
     const kotItemIds = item.kotItems.map((k) => k.id);
+    // tenant-scope: these kitchen lines belong to the order item loaded and checked above, in this transaction
     const moved = await tx.kotItem.updateMany({ where: { id: { in: kotItemIds }, status: { in: NOT_STARTED } }, data: { status: "CANCELLED" } });
     if (moved.count !== kotItemIds.length) throw new ConflictError("The kitchen changed this item while you were removing it; refresh and try again");
     const byKot = new Map<string, number>();
     for (const k of item.kotItems) byKot.set(k.kot.id, k.kot.number);
     const ticketsCancelled: number[] = [];
     for (const [kotId, number] of byKot) {
+      // tenant-scope: the ticket is one of those loaded with the checked order item above
       if ((await tx.kotItem.count({ where: { kotId, status: { not: "CANCELLED" } } })) > 0) continue;
+      // tenant-scope: the ticket is one of those loaded with the checked order item above
       const c = await tx.kot.updateMany({ where: { id: kotId, status: { in: NOT_STARTED } }, data: { status: "CANCELLED" } });
       if (c.count === 1) {
         ticketsCancelled.push(number);
         await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: item.outletId, before: { status: "NEW_OR_ACCEPTED" }, after: { status: "CANCELLED", because: "its only item was removed before cooking" } });
       }
     }
+    // tenant-scope: this order item was loaded and its organization checked at the top of the transaction
     await tx.orderItem.delete({ where: { id: orderItemId } });
     const updated = await recomputeTotals(tx, item.orderId);
     await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));

@@ -521,15 +521,15 @@ export async function printKotLineVoid(ctx: AccessContext, kotId: string, kotIte
     const firsts = await db.printJob.findMany({ where: { organizationId: ctx.organizationId, kind: "KOT", sourceType: "Kot", sourceId: kotId, reprintOfId: null, dedupeKey: { startsWith: `kot:${kotId}:` } }, select: { id: true } });
     if (!firsts.length) return { slips: 0, reprintNeeded: false };
     const ids = firsts.map((j) => j.id);
-    await db.printJob.updateMany({ where: { id: { in: ids }, status: { in: ["QUEUED", "FAILED"] } }, data: { status: "FAILED", lastError: "Ticket changed before it printed", nextAttemptAt: null } });
-    const reached = await db.printJob.findMany({ where: { id: { in: ids }, status: { in: REACHED_PRINTER } }, select: { printerId: true } });
-    const stopped = ids.length > 0 && (await db.printJob.count({ where: { id: { in: ids }, status: "FAILED", lastError: "Ticket changed before it printed" } })) > 0;
+    await db.printJob.updateMany({ where: { id: { in: ids }, organizationId: ctx.organizationId, status: { in: ["QUEUED", "FAILED"] } }, data: { status: "FAILED", lastError: "Ticket changed before it printed", nextAttemptAt: null } });
+    const reached = await db.printJob.findMany({ where: { id: { in: ids }, organizationId: ctx.organizationId, status: { in: REACHED_PRINTER } }, select: { printerId: true } });
+    const stopped = ids.length > 0 && (await db.printJob.count({ where: { id: { in: ids }, organizationId: ctx.organizationId, status: "FAILED", lastError: "Ticket changed before it printed" } })) > 0;
     let slips = 0;
     if (reached.length) {
       const v = await kotData(db, ctx, kotId, { voided: true, onlyKotItemIds: kotItemIds });
       const key = [...kotItemIds].sort().join("+");
       for (const printerId of new Set(reached.map((j) => j.printerId))) {
-        const printer = await db.printer.findUnique({ where: { id: printerId } });
+        const printer = await db.printer.findFirst({ where: { id: printerId, organizationId: ctx.organizationId } });
         if (!printer || printer.organizationId !== ctx.organizationId || !printer.active) continue;
         const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kotline:${kotId}:${key}:${printerId}`, doc: kotVoidDoc(v.data, kotColumns(printer), { cancelledAt: timeLabel(new Date(), v.timezone), doubleSize: printer.kotDoubleSize }), sourceType: "KotVoid", sourceId: kotId, reason: "Item cancelled before cooking" });
         if (!r.duplicate) slips++;

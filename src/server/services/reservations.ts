@@ -496,6 +496,7 @@ export const STALE_REQUEST_GRACE_MS = 60 * 60_000;
  * touched: phone, walk-in and confirmed bookings are left to people. Safe to run twice at once (compare-and-set).
  */
 export async function expireStaleOnlineRequests(db: PrismaClient = prisma, now = new Date()): Promise<{ expired: number }> {
+  // tenant-scope: a system job that works across organizations by design; each row is then handled with its own organization
   const stale = await db.reservation.findMany({
     where: { source: "ONLINE", status: "BOOKED", reservedAt: { lt: new Date(now.getTime() - STALE_REQUEST_GRACE_MS) } },
     select: { id: true, organizationId: true, outletId: true, reservedAt: true },
@@ -505,6 +506,7 @@ export async function expireStaleOnlineRequests(db: PrismaClient = prisma, now =
   let expired = 0;
   for (const r of stale) {
     const done = await runInTx(db, async (tx) => {
+      // tenant-scope: the row was just read above for its own organization; compare-and-set on its status
       const claimed = await tx.reservation.updateMany({
         where: { id: r.id, source: "ONLINE", status: "BOOKED" },
         data: { status: "CANCELLED", cancelledAt: now, cancelReason: "Not confirmed before the requested time" },
