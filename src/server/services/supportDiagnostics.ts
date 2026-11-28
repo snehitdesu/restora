@@ -12,6 +12,13 @@ import { countOnlineRequests } from "@/server/services/reservations";
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const trim = (s: string | null, n = 140) => (s ? (s.length > n ? `${s.slice(0, n)}…` : s) : null);
 
+/** Print jobs that failed since `since` (the dashboard's "Needs attention" count). */
+export async function failedPrintCount(db: PrismaClient, ctx: AccessContext, outletId: string, since: Date) {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "outlet.manage", outletId);
+  return db.printJob.count({ where: { organizationId: ctx.organizationId, outletId, status: "FAILED", createdAt: { gte: since } } });
+}
+
 export async function supportDiagnostics(db: PrismaClient, ctx: AccessContext, outletId: string, now: Date = new Date()) {
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);

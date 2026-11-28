@@ -41,7 +41,8 @@
     "test:safe": "vitest run --maxWorkers=2",
     "migration:pin": "node scripts/ops/pin-migration.mjs",
     "migration:check": "node scripts/ops/pin-migration.mjs --check",
-    "secrets:scan": "node scripts/ops/secret-scan.mjs"
+    "secrets:scan": "node scripts/ops/secret-scan.mjs",
+    "release:lineage": "node scripts/ops/check-lineage.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -3,7 +3,7 @@
 Status: DRAFT 2026-11-28.
 
 ## Release checklist (every release, in order)
-- [ ] Branch is built from the live release line, not an older branch (check the live commit is an ancestor)
+- [ ] Branch is built from the live release line: `npm run release:lineage -- <live-commit>` says OK (it stops a build from an older branch)
 - [ ] `npm run migration:check` passes (newest migration pinned in both histories)
 - [ ] `npm run secrets:scan` passes
 - [ ] Typecheck clean against the PostgreSQL client

@@ -33,6 +33,9 @@ export const ALLOW = new Set([
   "tests/integrations/razorpay.test.ts:rzp_live_APPWIDE999"
 ]);
 
+// The scanner and its test hold the fake keys on purpose (the allow-list and the examples), so they are not scanned.
+export const SKIP_FILES = new Set(["scripts/ops/secret-scan.mjs", "tests/ops/secret-scan.test.ts"]);
+
 export function scanText(file, text) {
   const hits = [];
   for (const { name, re } of PATTERNS) {
@@ -48,6 +51,7 @@ function main() {
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).toString("utf8").split("\0").filter(Boolean);
   const hits = [];
   for (const f of files) {
+    if (SKIP_FILES.has(f)) continue;
     if (/\.(png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|exe|dll|node|lock)$/i.test(f) || /package-lock\.json$/.test(f)) continue;
     let text;
     try { text = readFileSync(join(root, f), "utf8"); } catch { continue; }

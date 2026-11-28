@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { prisma } from "@/server/db/client";
 import { type AccessContext } from "@/server/db/scope";
-import { supportDiagnostics } from "@/server/services/supportDiagnostics";
+import { supportDiagnostics, failedPrintCount } from "@/server/services/supportDiagnostics";
 
 const RUN = Date.now().toString(36);
 let orgId: string, outletId: string, otherOutletId: string, printerId: string;
@@ -55,5 +55,16 @@ describe("support diagnostics", () => {
   it("contains no secrets or personal data", async () => {
     const text = JSON.stringify(await supportDiagnostics(prisma, as("MANAGER"), outletId));
     expect(text).not.toMatch(/password|secret|token|@|\+91/i);
+  });
+});
+
+describe("failed print count (dashboard)", () => {
+  it("counts failed jobs since a time, for a manager only", async () => {
+    const day = new Date(Date.now() - 24 * 3600_000);
+    const before = await failedPrintCount(prisma, as("MANAGER"), outletId, day);
+    await prisma.printJob.create({ data: { organizationId: orgId, outletId, printerId, kind: "KOT", dedupeKey: `c-${RUN}`, status: "FAILED", lastError: "x", content: "x" } });
+    expect(await failedPrintCount(prisma, as("MANAGER"), outletId, day)).toBe(before + 1);
+    expect(await failedPrintCount(prisma, as("MANAGER"), outletId, new Date(Date.now() + 3600_000))).toBe(0);
+    await expect(failedPrintCount(prisma, as("CASHIER"), outletId, day)).rejects.toThrow();
   });
 });

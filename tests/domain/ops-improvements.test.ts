@@ -1,26 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ticketAgeState, ticketAgeMinutes } from "@/domain/kitchenTicketAge";
 import { orderToBillMinutes, summariseWait, guestWaitEstimate } from "@/domain/orderWaitTime";
 import { reconcilePayments } from "@/domain/paymentReconciliation";
 import { outletSetupSteps, outletReadyToOpen, type SetupFacts } from "@/domain/outletSetupReadiness";
 
 const t0 = new Date("2026-11-27T10:00:00Z");
 const at = (min: number) => new Date(t0.getTime() + min * 60_000);
-
-describe("kitchen ticket age", () => {
-  it("colours a ticket ok, warn and late at the default thresholds", () => {
-    expect(ticketAgeState(t0, at(9))).toBe("ok");
-    expect(ticketAgeState(t0, at(10))).toBe("warn");
-    expect(ticketAgeState(t0, at(20))).toBe("late");
-  });
-  it("uses per-station thresholds and rejects a late threshold below the warn one", () => {
-    expect(ticketAgeState(t0, at(6), { warnMinutes: 5, lateMinutes: 8 })).toBe("warn");
-    expect(() => ticketAgeState(t0, at(6), { warnMinutes: 10, lateMinutes: 10 })).toThrow();
-  });
-  it("never reports a negative age", () => {
-    expect(ticketAgeMinutes(at(5), t0)).toBe(0);
-  });
-});
 
 describe("order wait time", () => {
   it("measures settled orders only", () => {

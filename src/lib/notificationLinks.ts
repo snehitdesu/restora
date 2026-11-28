@@ -1,0 +1,15 @@
+/**
+ * Where a notification should take the person who reads it. A notification stores a type and plain text, not a
+ * record id, so the link goes to the right screen (not the exact record). Types with no clear screen return null.
+ */
+const LINKS: Record<string, string> = {
+  LOW_STOCK: "/procurement/reorder",
+  PURCHASE_APPROVAL: "/procurement/purchase-orders",
+  VENDOR_DUE: "/procurement/payments",
+  RESERVATION: "/reservations",
+  ANOMALY: "/anomalies",
+};
+
+export function notificationLink(type: string | null | undefined): string | null {
+  return type ? (LINKS[type] ?? null) : null;
+}

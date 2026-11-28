@@ -23,6 +23,8 @@ import { taxWithoutGstin } from "@/server/services/invoicing";
 import { OwnerHeadlines } from "@/features/dashboard/OwnerHeadlines";
 import { OnlineOrderingSwitch } from "@/features/dashboard/OnlineOrderingSwitch";
 import { outletSetupStatus } from "@/server/services/outletSetup";
+import { takeawayWaitSummary } from "@/server/services/waitTimes";
+import { failedPrintCount } from "@/server/services/supportDiagnostics";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard — RESTORA" };
@@ -95,6 +97,8 @@ export default async function DashboardPage() {
   const onlinePause = await tile(has.has("outlet.manage") && shell.features.includes("guestQr"), () => getOnlineOrderingState(prisma, ctx, outlet.id));
   // "Getting ready": what a new outlet still needs. Shown only while something is missing.
   const setup = await tile(has.has("outlet.manage"), () => outletSetupStatus(prisma, ctx, outlet.id));
+  const wait = await tile(has.has("reports.view"), () => takeawayWaitSummary(prisma, ctx, outlet.id, today.start, today.end));
+  const failedPrints = await tile(has.has("outlet.manage"), () => failedPrintCount(prisma, ctx, outlet.id, new Date(now.getTime() - DAY_MS)));
   const recoveryGaps = await recoveryGapsPending;
   const taxGap = await taxGapPending;
 
@@ -126,6 +130,11 @@ export default async function DashboardPage() {
           {has.has("reports.view") && (
             <Link href="/reports/day-summary" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
               Day summary
+            </Link>
+          )}
+          {has.has("finance.view") && (
+            <Link href="/finance/money-desk" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
+              Close the day
             </Link>
           )}
           {has.has("growth.manage") && has.has("customer.view") && shell.features.includes("growth") && (
@@ -186,6 +195,9 @@ export default async function DashboardPage() {
         {openOrderCount && <MetricCard tone="brand" icon="receipt" label="Open orders" value={openOrderCount.ok ? openOrderCount.value : unavailable} hint="Not yet paid or cancelled" />}
         {kitchen && <MetricCard tone={kitchen.ok && kitchen.value.ready > 0 ? "ok" : "brand"} icon="kitchen" href={has.has("kot.view") ? "/kitchen" : undefined} label="Kitchen tickets" value={kitchen.ok ? kitchen.value.total : unavailable} hint={kitchen.ok ? `${kitchen.value.ready} ready to serve` : undefined} />}
         {openBookings && <MetricCard tone="neutral" icon="calendar" href="/reservations" label="Reservations today" value={openBookings.ok ? openBookings.value : unavailable} hint="Booked, confirmed or seated" />}
+        {wait && <MetricCard tone="neutral" icon="clock" href="/analytics/prep-times" label="Takeaway order to bill" value={wait.ok ? (wait.value.averageMinutes === null ? <span className="text-base font-normal text-ink-600">No takeaway orders yet</span> : `${wait.value.averageMinutes} min`) : unavailable}
+          hint={wait.ok && wait.value.count > 0 ? `${wait.value.count} paid takeaway ${wait.value.count === 1 ? "order" : "orders"} · 9 in 10 done within ${wait.value.p90Minutes} min` : "Average, today"} />}
+        {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
         {onlineRequests && <MetricCard tone={onlineRequests.ok && onlineRequests.value > 0 ? "warn" : "neutral"} icon="calendar" href="/reservations" label="Table requests to confirm" value={onlineRequests.ok ? onlineRequests.value : unavailable} hint="Sent by guests from the QR page" />}
       </section>
 
