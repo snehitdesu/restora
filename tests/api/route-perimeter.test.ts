@@ -98,6 +98,9 @@ const PUBLIC_ROUTES = new Set([
   "qr/[[...path]]/route.ts GET t/:token",
   "qr/[[...path]]/route.ts POST t/:token/quote",
   "qr/[[...path]]/route.ts POST t/:token/orders",
+  // Guest table-booking requests (services/guestReservations.ts): public by design, like ordering; rate-limited per device and per phone.
+  "qr/[[...path]]/route.ts GET t/:token/reservation-info",
+  "qr/[[...path]]/route.ts POST t/:token/reservations",
   "qr/[[...path]]/route.ts GET orders/:id",
   "qr/[[...path]]/route.ts POST orders/:id/payments",
   "qr/[[...path]]/route.ts POST orders/:id/payments/confirm",
