@@ -17,7 +17,7 @@ Status: DRAFT written 2026-11-28 from the product walkthrough. Replace times, na
 - [ ] Cash counted: ______ ; system expects: ______ ; difference: ______ (note why if not zero)
 - [ ] Card, UPI and wallet totals match the machine or app totals
 - [ ] Discounts, voids and refunds reviewed (Audit log or Day summary)
-- [ ] Close the business day (Money desk), so tomorrow's comparison works
+- [ ] Close the business day (Money desk), so tomorrow's comparison works. You will get a reminder 15 minutes after closing time. If everything is counted and nothing is open, the system closes yesterday for you the next morning; otherwise you get one message a day saying what is missing
 - [ ] Low stock list sent to whoever orders (Reorder)
 - [ ] Day summary read or shared
 
@@ -34,10 +34,11 @@ Pause guest ordering and table requests (Dashboard > Pause) when ANY of these is
 Who decides: the manager on duty. Who resumes: the same person. Staff can still take orders at the counter while paused.
 Write down the time paused and resumed; it is recorded in the audit log.
 
-## Void, discount and complimentary rules (owner to fill in)
+## Void, discount and complimentary rules (decided by the owner on 2026-11-28)
 | Action | Who may do it | Reason required | Limit |
 |---|---|---|---|
-| Discount | | Yes | |
-| Void a sent item | | Yes | |
-| Refund | | Yes | |
-| Staff meal / complimentary | | Yes | |
+| Discount | Cashier up to 5% of the bill, manager up to 20%, admin 100%, owner unlimited. Above your limit a manager approves with their PIN. | Yes, always (pick from the list; "Other" needs words) | The limits at left |
+| Remove a sent item (kitchen has not started) | A manager, or the cashier with a manager's PIN | Yes | Only while the ticket is New or Accepted, never once Preparing |
+| Remove an item the kitchen already voided | A manager, with their password | Yes | Order must still be open |
+| Refund | Manager or owner | Yes | Settled bills are refunded, not edited |
+| Staff meal / complimentary | Manager approves (a full discount is above a cashier's limit) | Yes: pick "Staff meal" or "Complimentary" | Reported apart from discounts (Reports > Discounts) |

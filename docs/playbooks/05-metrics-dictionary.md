@@ -1,6 +1,7 @@
 # Metrics dictionary (one definition each; draft for the analyst and accountant to confirm)
 
 Status: DRAFT 2026-11-28. The dashboard and reports must use exactly these meanings. Where today's screens differ, that is a bug to fix.
+Decided 2026-11-28 (owner): the owner dashboard leads with **Total collected (tax included)**; Net sales before tax is second; average order value is labelled before tax. The accountant must confirm the wording.
 
 | Metric | Definition | Includes tax? | Notes |
 |---|---|---|---|

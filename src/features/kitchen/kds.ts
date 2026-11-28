@@ -25,6 +25,21 @@ export function isPaidNotStarted(ticket: Pick<KdsTicket, "status" | "order">): b
   return Boolean(ticket.order?.paidAt) && (ticket.status === "NEW" || ticket.status === "ACCEPTED");
 }
 
+/** Owner decision 2026-11-28: a paid ticket the kitchen has not started is flagged strongly after this many minutes. */
+export const PAID_WAIT_ESCALATE_MIN = 3;
+
+/**
+ * Whole minutes a paid ticket has waited unstarted, counted from the later of "sent to the kitchen" and "paid" (a guest
+ * who paid a few minutes after ordering has not waited since the order). null when the ticket is not paid-and-unstarted.
+ */
+export function paidWaitMinutes(ticket: Pick<KdsTicket, "status" | "createdAt" | "order">, now: number): number | null {
+  if (!isPaidNotStarted(ticket)) return null;
+  const since = Math.max(new Date(ticket.createdAt).getTime(), new Date(ticket.order!.paidAt!).getTime());
+  return Math.max(0, Math.floor((now - since) / 60_000));
+}
+
+export const paidWaitIsOverdue = (minutes: number | null): boolean => minutes !== null && minutes >= PAID_WAIT_ESCALATE_MIN;
+
 /**
  * How long a ticket has waited since it was sent, as the colour of its top header (Owner spec): green under 5 minutes,
  * amber from 5 up to 10, red after 10. Independent of the per-dish prep expectations (ticketLateness), which still
