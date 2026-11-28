@@ -11,7 +11,7 @@ import {
   createUnit, updateUnit, listUnits, createUnitConversion, createMaterialCategory,
   createMaterial, updateMaterial, listMaterials, getMaterial,
   createVendor, updateVendor, setVendorStatus, listVendors, getVendor, linkVendorMaterial,
-  createOutlet, updateOutlet, listOutlets,
+  createOutlet, updateOutlet, listOutlets, getOnlineOrderingState, setOnlineOrderingPaused,
   createFloor, createTable, updateTable, setTableStatus, rotateTableQr, revokeTableQr, getOutletCommonQr, rotateOutletCommonQr, revokeOutletCommonQr, listTables,
 } from "@/server/services/masterData";
 import {
@@ -75,6 +75,9 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   // outlets
   { method: "GET", path: "outlets", access: "signed-in", /* lists only the outlets the caller is assigned to (all outlets for organization-wide roles) */ handler: ({ ctx }) => listOutlets(prisma, ctx) },
   { method: "POST", path: "outlets", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => createOutlet(ctx, body as never) },
+  // One-tap pause of guest ordering and table requests (no password: reversible, for a rush or an outage).
+  { method: "GET", path: "outlets/:id/online-pause", permission: "outlet.manage", handler: ({ ctx, params }) => getOnlineOrderingState(prisma, ctx, params.id) },
+  { method: "POST", path: "outlets/:id/online-pause", permission: "outlet.manage", handler: ({ ctx, params, body }) => setOnlineOrderingPaused(ctx, params.id, z.object({ paused: z.boolean() }).strict().parse(body).paused) },
   { method: "PATCH", path: "outlets/:id", permission: "outlet.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => updateOutlet(ctx, params.id, body as never) },
   // Customer token numbering (daily / cyclic range), held tokens and their release (services/orderToken.ts).
   { method: "GET", path: "outlets/:id/tokens", permission: "outlet.manage", handler: ({ ctx, params }) => getTokenSettings(prisma, ctx, params.id) },

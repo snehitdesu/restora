@@ -5,9 +5,9 @@ import { checkSetupRequired } from "@/lib/auth/setupCheck";
 import { dayPartSales, salesSummary } from "@/server/services/analytics";
 import { countOrders } from "@/server/services/orders";
 import { kitchenTicketCounts } from "@/server/services/kot";
-import { countOpenReservations } from "@/server/services/reservations";
+import { countOnlineRequests, countOpenReservations } from "@/server/services/reservations";
 import { listAnomalies } from "@/server/services/anomaly";
-import { listTables } from "@/server/services/masterData";
+import { getOnlineOrderingState, listTables } from "@/server/services/masterData";
 import { lowStock } from "@/server/services/inventory";
 import { businessDayRange } from "@/domain/time";
 import { outletDayCalendar } from "@/server/services/businessDay";
@@ -21,6 +21,7 @@ import { compareTrend } from "@/lib/trend";
 import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes";
 import { taxWithoutGstin } from "@/server/services/invoicing";
 import { OwnerHeadlines } from "@/features/dashboard/OwnerHeadlines";
+import { OnlineOrderingSwitch } from "@/features/dashboard/OnlineOrderingSwitch";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard — RESTORA" };
@@ -68,7 +69,7 @@ export default async function DashboardPage() {
   // Tax charged with no seller GSTIN: not blocked, but never silent (services/invoicing.ts taxWithoutGstin).
   const taxGapPending = tile(has.has("finance.view"), () => taxWithoutGstin(prisma, ctx, outlet.id));
   const now = new Date();
-  const [sales, salesPrev, hourly, openOrderCount, kitchen, openBookings, anomalies, tables, stockAlerts] = await Promise.all([
+  const [sales, salesPrev, hourly, openOrderCount, kitchen, openBookings, anomalies, tables, stockAlerts, onlineRequests] = await Promise.all([
     tile(has.has("reports.view"), () => salesSummary(prisma, ctx, { outletId: outlet.id, from: today.start, to: new Date(today.end.getTime() - 1) })),
     // Trend baseline: the previous business day up to the same time of day (a half day vs a whole day always "falls").
     // Not for the owner view: its net sales / AOV tiles (the only users of this baseline) are hidden there.
@@ -81,12 +82,16 @@ export default async function DashboardPage() {
     tile(has.has("anomaly.view"), () => listAnomalies(prisma, ctx, { outletId: outlet.id, status: "OPEN", take: 5 })),
     tile(has.has("order.view") || has.has("reservation.manage") || has.has("outlet.manage"), () => listTables(prisma, ctx, outlet.id)),
     tile(has.has("inventory.view"), () => lowStock(prisma, ctx, outlet.id)),
+    // Guest table requests waiting for staff to confirm (they are for later days, so "Reservations today" does not show them).
+    tile(has.has("reservation.manage"), () => countOnlineRequests(prisma, ctx, outlet.id)),
   ]);
 
   const availableTables = tables?.ok ? tables.value.filter((t) => t.status === "AVAILABLE").length : 0;
   const prev = salesPrev?.ok ? salesPrev.value : null;
   const salesTrend = sales?.ok && prev ? compareTrend(sales.value.netSales, prev.netSales, { higherIsGood: true, vs: VS }) : undefined;
   const aovTrend = sales?.ok && prev ? compareTrend(sales.value.aov, prev.aov, { higherIsGood: true, vs: VS }) : undefined;
+  // The one-tap pause for guest ordering and table requests (outlet managers; only where the guest QR site is offered).
+  const onlinePause = await tile(has.has("outlet.manage") && shell.features.includes("guestQr"), () => getOnlineOrderingState(prisma, ctx, outlet.id));
   const recoveryGaps = await recoveryGapsPending;
   const taxGap = await taxGapPending;
 
@@ -150,6 +155,8 @@ export default async function DashboardPage() {
 
       {ownerView && <OwnerHeadlines key={outlet.id} outletId={outlet.id} timeZone={outlet.timezone} />}
 
+      {onlinePause?.ok && <OnlineOrderingSwitch key={`${outlet.id}:${onlinePause.value.paused}`} outletId={outlet.id} initialPaused={onlinePause.value.paused} />}
+
       <section aria-label="Today" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {sales && !ownerView && (
           <div className="col-span-2 lg:col-span-1">
@@ -160,6 +167,7 @@ export default async function DashboardPage() {
         {openOrderCount && <MetricCard tone="brand" icon="receipt" label="Open orders" value={openOrderCount.ok ? openOrderCount.value : unavailable} hint="Not yet paid or cancelled" />}
         {kitchen && <MetricCard tone={kitchen.ok && kitchen.value.ready > 0 ? "ok" : "brand"} icon="kitchen" href={has.has("kot.view") ? "/kitchen" : undefined} label="Kitchen tickets" value={kitchen.ok ? kitchen.value.total : unavailable} hint={kitchen.ok ? `${kitchen.value.ready} ready to serve` : undefined} />}
         {openBookings && <MetricCard tone="neutral" icon="calendar" href="/reservations" label="Reservations today" value={openBookings.ok ? openBookings.value : unavailable} hint="Booked, confirmed or seated" />}
+        {onlineRequests && <MetricCard tone={onlineRequests.ok && onlineRequests.value > 0 ? "warn" : "neutral"} icon="calendar" href="/reservations" label="Table requests to confirm" value={onlineRequests.ok ? onlineRequests.value : unavailable} hint="Sent by guests from the QR page" />}
       </section>
 
       {(sales || tables || stockAlerts) && (

@@ -489,6 +489,24 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
   });
 }
 
+/**
+ * The owner's one-tap switch for guest ordering and table requests at this outlet (Outlet.onlineOrderingPaused).
+ * Needs outlet.manage but not a fresh password: it is reversible, changes no money or stock, and is meant for a rush
+ * or an outage. Every change is audited by updateOutlet.
+ */
+export async function getOnlineOrderingState(db: PrismaClient, ctx: AccessContext, outletId: string) {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "outlet.manage", outletId);
+  const o = await db.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { onlineOrderingPaused: true } });
+  if (!o) throw new NotFoundError("Outlet not found");
+  return { paused: o.onlineOrderingPaused };
+}
+
+export async function setOnlineOrderingPaused(ctx: AccessContext, outletId: string, paused: boolean, db: Client = prisma) {
+  await updateOutlet(ctx, outletId, { onlineOrderingPaused: paused }, db);
+  return { paused };
+}
+
 export async function listOutlets(db: PrismaClient, ctx: AccessContext) {
   const outlets = await db.outlet.findMany({
     where: { organizationId: ctx.organizationId, ...(ctx.isOrgWide || ctx.isSuperAdmin ? {} : { id: { in: ctx.outletIds } }) },
