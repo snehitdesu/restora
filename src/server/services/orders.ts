@@ -26,6 +26,7 @@ import { repriceAppliedCoupon } from "@/server/services/couponPricing";
 import { writeAudit } from "@/server/audit/log";
 import { releaseOrderTokenTx } from "@/server/services/orderToken";
 import { discountGuardTx } from "@/server/services/orderDiscountPolicy";
+import { discountKind, type DiscountReasonCode } from "@/domain/discountReasons";
 import { D, dMul, dDiv, money, moneyAmount } from "@/domain/money";
 import { priceMenuSelection } from "@/server/services/menu";
 import { createKOTsForOrder } from "@/server/services/kot";
@@ -493,7 +494,7 @@ export function updateOrderItem(
  * `opts.approvalToken`: a one-shot PIN approval (server/auth/staffPin.ts) for a discount above the caller's own
  * limit; consumed in this transaction only if the limit would otherwise refuse the change.
  */
-export function applyDiscount(ctx: AccessContext, orderId: string, amount: number, db: Client = prisma, opts: { approvalToken?: string } = {}) {
+export function applyDiscount(ctx: AccessContext, orderId: string, amount: number, db: Client = prisma, opts: { approvalToken?: string; reason?: DiscountReasonCode; note?: string } = {}) {
   return orderTx(db, orderId, async (tx) => {
     const order = await tx.order.findUnique({ where: { id: orderId } });
     if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
@@ -513,7 +514,7 @@ export function applyDiscount(ctx: AccessContext, orderId: string, amount: numbe
     const updated = await recomputeTotals(tx, orderId);
     await assertTotalCoversPaymentsTx(tx, orderId, D(updated.total));
     const policy = await guard.check();
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { discount: money(order.discount).toFixed(2), total: money(order.total).toFixed(2) }, after: { discount: money(amount).toFixed(2), total: money(updated.total).toFixed(2), ...(policy ? { policy } : {}) } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { discount: money(order.discount).toFixed(2), total: money(order.total).toFixed(2) }, after: { discount: money(amount).toFixed(2), total: money(updated.total).toFixed(2), ...(opts.reason ? { reason: opts.reason, kind: discountKind(opts.reason), ...(opts.note?.trim() ? { note: opts.note.trim() } : {}) } : {}), ...(policy ? { policy } : {}) } });
     return updated;
   });
 }
