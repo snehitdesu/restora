@@ -9,7 +9,7 @@
  * estimate). Each send is ONE request with a stable Idempotency-Key, kept until
  * the server confirms: a double tap, a lost response or a retry after a dead
  * network replays the original order / round instead of creating a second one.
- * Board and order refresh by polling (15 s / 10 s); there is no offline queue.
+ * Board and order refresh by polling (15 s / 10 s); an order sent while offline (or when the connection drops) is saved on the device and sent by itself when the connection returns (lib/orderOutbox.ts).
  * A running order can be moved to another table, merged with another, or split into
  * bills (OrderActions); a table with several bills lets the captain switch between them.
  */
@@ -21,6 +21,7 @@ import { BACKGROUND_HEADER } from "@/constants/auth";
 import { formatMoney, toNumber } from "@/lib/format";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
 import { newIdempotencyKey } from "@/lib/idempotency";
+import { addToOutbox, flushOutbox, readOutbox, removeFromOutbox, type QueuedOrder } from "@/lib/orderOutbox";
 import { needsConfiguration } from "@/features/pos/modifiers";
 import { ModifierDialog } from "@/features/pos/components/ModifierDialog";
 import { UpsellStrip, type UpsellHint } from "@/features/pos/components/UpsellStrip";
@@ -90,6 +91,49 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
     setTab("table");
   };
   const refreshBoard = () => void poller.current?.refresh();
+
+  // Saved orders (sent while offline): shown in a banner, sent by themselves when the connection is back.
+  const toast = useToast();
+  const [saved, setSaved] = useState<QueuedOrder[]>([]);
+  const flushing = useRef(false);
+  const reloadSaved = useCallback(() => setSaved(readOutbox(outletId)), [outletId]);
+  useEffect(() => reloadSaved(), [reloadSaved]);
+  const flushSaved = useCallback(async () => {
+    if (flushing.current) return;
+    flushing.current = true;
+    try {
+      const r = await flushOutbox(outletId, async (e) => {
+        try {
+          if (e.orderId) await api(`/api/orders/${e.orderId}/rounds`, { method: "POST", idempotencyKey: e.key, body: { items: e.lines, fire: true } });
+          else await api("/api/orders", { method: "POST", idempotencyKey: e.key, body: { outletId: e.outletId, channel: "DINE_IN", tableId: e.tableId, covers: e.covers, items: e.lines, submit: true } });
+          return { kind: "ok" };
+        } catch (err) {
+          return err instanceof ApiError && err.kind === "network" ? { kind: "network" } : { kind: "rejected", message: describeError(err) };
+        }
+      });
+      reloadSaved();
+      if (r.sent > 0) {
+        toast.show(`${r.sent} saved ${r.sent === 1 ? "order was" : "orders were"} sent to the kitchen`, "ok");
+        refreshBoard();
+      }
+      if (r.refused > 0) toast.show(`${r.refused} saved ${r.refused === 1 ? "order was" : "orders were"} refused. Check the banner.`, "bad");
+    } finally {
+      flushing.current = false;
+    }
+  }, [outletId, reloadSaved]); // eslint-disable-line react-hooks/exhaustive-deps
+  const waiting = saved.filter((e) => !e.error);
+  const refused = saved.filter((e) => e.error);
+  useEffect(() => {
+    if (!online || waiting.length === 0) return;
+    void flushSaved();
+    const t = setInterval(() => void flushSaved(), 15_000);
+    return () => clearInterval(t);
+  }, [online, waiting.length, flushSaved]);
+  const saveOrder = useCallback((entry: Omit<QueuedOrder, "createdAt" | "error">) => {
+    const ok = addToOutbox(entry);
+    reloadSaved();
+    return ok;
+  }, [reloadSaved]);
   // An order moved to another table: load the board again first, so the new table already shows the order when it opens.
   const followOrder = async (tableId: string) => {
     await poller.current?.refresh();
@@ -109,6 +153,23 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
         { value: "alerts", label: "Alerts", icon: "bell", badge: unread },
       ]}
     >
+      {saved.length > 0 && (
+        <div data-testid="saved-orders" role="status" className="mb-3 space-y-2 rounded-lg border border-warn-300 bg-warn-50 px-3 py-2 text-sm text-warn-900">
+          {waiting.length > 0 && (
+            <p>
+              <b>{waiting.length} {waiting.length === 1 ? "order is" : "orders are"} saved on this device</b>
+              {online ? " and sending now." : ". They will be sent to the kitchen when the connection is back. Do not enter them again."}
+              <span className="block text-xs">{waiting.map((e) => `Table ${e.tableCode}`).join(", ")}</span>
+            </p>
+          )}
+          {refused.map((e) => (
+            <p key={e.key} className="flex flex-wrap items-center gap-2">
+              <span><b>Table {e.tableCode} was not accepted:</b> {e.error}</span>
+              <button type="button" className="rounded border border-warn-500 px-2 py-0.5 text-xs font-semibold" onClick={() => { removeFromOutbox(e.key); reloadSaved(); }}>Remove</button>
+            </p>
+          ))}
+        </div>
+      )}
       {tab === "tables" && (
         <section aria-label="Tables">
           <div role="group" aria-label="Filter tables" className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
@@ -151,13 +212,13 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
           )}
         </section>
       )}
-      {tab === "table" && (table ? <TablePanel key={table.id} outletId={outletId} table={table} tables={board?.tables ?? []} perms={perms} online={online} onChanged={refreshBoard} onMoved={followOrder} onBack={() => setTab("tables")} /> : <EmptyState title="Pick a table" hint="Open a table from the Tables tab." icon="table" />)}
+      {tab === "table" && (table ? <TablePanel key={table.id} outletId={outletId} table={table} tables={board?.tables ?? []} perms={perms} online={online} onSave={saveOrder} onChanged={refreshBoard} onMoved={followOrder} onBack={() => setTab("tables")} /> : <EmptyState title="Pick a table" hint="Open a table from the Tables tab." icon="table" />)}
       {tab === "alerts" && <AlertCenter timeZone={timeZone} />}
     </MobileShell>
   );
 }
 
-function TablePanel({ outletId, table, tables, perms, online, onChanged, onMoved, onBack }: { outletId: string; table: BoardTable; tables: BoardTable[]; perms: CaptainPerms; online: boolean; onChanged: () => void; onMoved: (tableId: string) => void | Promise<void>; onBack: () => void }) {
+function TablePanel({ outletId, table, tables, perms, online, onSave, onChanged, onMoved, onBack }: { outletId: string; table: BoardTable; tables: BoardTable[]; perms: CaptainPerms; online: boolean; onSave: (e: Omit<QueuedOrder, "createdAt" | "error">) => boolean; onChanged: () => void; onMoved: (tableId: string) => void | Promise<void>; onBack: () => void }) {
   const toast = useToast();
   const [order, setOrder] = useState<FullOrder | null>(null);
   const [orderId, setOrderId] = useState<string | null>(table.order?.id ?? null);
@@ -222,9 +283,16 @@ function TablePanel({ outletId, table, tables, perms, online, onChanged, onMoved
 
   async function send() {
     if (!draft.length || busy) return;
-    if (!online) return toast.show("Offline — the order was not sent. Try again when the connection is back.", "bad");
-    setBusy("send");
     const fp = JSON.stringify([orderId, covers, lines]);
+    // Save the order on this device (same key as the first try, so an order that did reach the server is not created twice).
+    const saveOffline = () => {
+      const ok = onSave({ key: guard.current.keyFor(fp) ?? newIdempotencyKey("cap"), outletId, tableId: table.id, tableCode: table.code, orderId, covers, lines });
+      if (!ok) return toast.show("Could not save the order on this device. Keep this screen open and try again.", "bad");
+      setDraft([]);
+      toast.show("Saved on this device. It will be sent when the connection is back.", "ok");
+    };
+    if (!online) return saveOffline();
+    setBusy("send");
     const result = await guard.current.run(fp, (key) =>
       orderId
         ? api<{ order: FullOrder; round: { replayed: boolean } }>(`/api/orders/${orderId}/rounds`, { method: "POST", idempotencyKey: key, body: { items: lines, fire: true } }).then((r) => r.order)
@@ -234,7 +302,8 @@ function TablePanel({ outletId, table, tables, perms, online, onChanged, onMoved
     if (result.status === "busy") return;
     if (result.status === "error") {
       const e = result.error;
-      return toast.show(e instanceof ApiError && e.kind === "network" ? "No connection — nothing was lost. Tap Send again; it will not be sent twice." : describeError(e), "bad");
+      if (e instanceof ApiError && e.kind === "network") return saveOffline();
+      return toast.show(describeError(e), "bad");
     }
     setDraft([]);
     setOrderId(result.value.id);

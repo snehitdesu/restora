@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { KdsTicket } from "@/features/kitchen/kds";
-import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand } from "@/features/kitchen/kds";
+import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand, isPaidNotStarted } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { formatElapsed, formatQty, shortRef } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
@@ -54,6 +54,7 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
           </span>
           <span data-testid="kot-wait-band" className={`text-[11px] font-bold uppercase tracking-wide ${BAND[band].label}`}>{WAIT_BAND_LABEL[band]}</span>
           <span className="rounded-md bg-paper/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-600">{ticket.status.replace("_", " ")}</span>
+          {isPaidNotStarted(ticket) && <span data-testid="kot-paid-waiting" className="rounded-md bg-ok-100 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ok-800">Paid: guest is waiting</span>}
           {level === "late" && <span className="text-[11px] font-bold uppercase tracking-wide text-bad-700">Running late</span>}
           {expected !== null && ticket.status !== "READY" && <span className="text-[11px] text-ink-500" data-testid="kds-usual">usually ~{Math.round(expected)} min</span>}
         </div>

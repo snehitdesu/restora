@@ -13,9 +13,17 @@ export type KdsTicket = {
   createdAt: string;
   orderId: string;
   station: { id: string; name: string } | null;
-  order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; table: { code: string } | null; token?: string | null } | null;
+  order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; paidAt?: string | null; table: { code: string } | null; token?: string | null } | null;
   items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }> } | null }>;
 };
+
+/**
+ * The guest has already paid but the kitchen has not started: a counter or takeaway customer standing at the till.
+ * Said in words on the card (never by colour alone) so a paid ticket is not left sitting in NEW.
+ */
+export function isPaidNotStarted(ticket: Pick<KdsTicket, "status" | "order">): boolean {
+  return Boolean(ticket.order?.paidAt) && (ticket.status === "NEW" || ticket.status === "ACCEPTED");
+}
 
 /**
  * How long a ticket has waited since it was sent, as the colour of its top header (Owner spec): green under 5 minutes,
