@@ -4,6 +4,7 @@
  * Every credential below is invented.
  */
 import { describe, expect, it, vi } from "vitest";
+import { EXPECTED_MIGRATION } from "../../src/server/ops/readiness";
 import { directDatabaseUrl, environmentGuardProblems, historyDirFor, HostedMigrateError, main, maskUrls, migrationGateProblems, noMigrationsFound, shippedMigrations } from "../../scripts/hosted-migrate.mjs";
 
 const POOLED = "postgresql://neondb_owner:npg_FAKE0pass@ep-quiet-sun-a1b2c3d4-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
@@ -119,9 +120,11 @@ describe("hosted-migrate: production migration gate", () => {
 
   it("reads the committed PostgreSQL history the way Prisma counts it", () => {
     const names = shippedMigrations(historyDirFor(process.cwd()));
-    expect(names.length).toBe(51);
+    // Never fewer than the 51 known at 2026-11-28 (a deleted migration must fail the build); a new one needs no edit here.
+    expect(names.length).toBeGreaterThanOrEqual(51);
     expect(names).toEqual([...names].sort());
-    expect(latest).toBe("20261127100000_outlet_online_pause");
+    // The single hand-kept pin is EXPECTED_MIGRATION; `npm run migration:pin` updates it.
+    expect(latest).toBe(EXPECTED_MIGRATION);
   });
 
   it("environment guard: NODE_ENV missing does not switch it off (hosted scripts always check)", () => {

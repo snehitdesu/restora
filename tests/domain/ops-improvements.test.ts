@@ -72,15 +72,18 @@ describe("payment reconciliation", () => {
 });
 
 describe("outlet setup readiness", () => {
-  const ready: SetupFacts = { menuItemsActive: 10, itemsWithoutTax: 0, tablesOrQr: 4, staffWithRole: 2, printersConfigured: 1, openingHoursSet: true, onlinePaymentConnected: false };
+  const ready: SetupFacts = { menuItemsActive: 10, tablesOrQr: 4, staffWithRole: 2, printersConfigured: 1, openingHoursSet: true, onlinePaymentConnected: false };
   it("is ready when every required step is done, even without optional ones", () => {
     expect(outletReadyToOpen(ready)).toBe(true);
   });
-  it("is not ready when an item lacks a tax rate, and says where to fix it", () => {
-    const f = { ...ready, itemsWithoutTax: 3 };
+  it("is not ready with an empty menu, and says where to fix it", () => {
+    const f = { ...ready, menuItemsActive: 0 };
     expect(outletReadyToOpen(f)).toBe(false);
-    const step = outletSetupSteps(f).find((s) => s.id === "itemsWithoutTax")!;
+    const step = outletSetupSteps(f).find((s) => s.id === "menuItemsActive")!;
     expect(step.done).toBe(false);
     expect(step.where).toBe("Menu");
+  });
+  it("optional steps never block opening", () => {
+    expect(outletReadyToOpen({ ...ready, printersConfigured: 0, openingHoursSet: false, onlinePaymentConnected: false })).toBe(true);
   });
 });

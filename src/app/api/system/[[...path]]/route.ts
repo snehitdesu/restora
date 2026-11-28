@@ -2,6 +2,9 @@ import { createRouter } from "@/server/api/router";
 import { assertCan } from "@/server/auth/rbac";
 import { ForbiddenError } from "@/server/db/scope";
 import { backupHealth } from "@/server/ops/backupHealth";
+import { z } from "zod";
+import { prisma } from "@/server/db/client";
+import { supportDiagnostics } from "@/server/services/supportDiagnostics";
 
 export const runtime = "nodejs";
 
@@ -33,6 +36,11 @@ export const { GET, POST } = createRouter([
   },
   // Backup health (last success, next due, locations, failures) for whoever runs the
   // outlet: Owner, Admin, Area Manager, Manager. Cashiers, kitchen and captains are refused.
+  // One-click support report: counts, states and trimmed error texts, no personal data or secrets.
+  {
+    method: "GET", path: "diagnostics", permission: "outlet.manage",
+    handler: ({ ctx, query }) => supportDiagnostics(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId),
+  },
   {
     method: "GET", path: "backup-status", permission: "outlet.manage",
     handler: async ({ ctx }) => {

@@ -10,7 +10,7 @@ import { useState } from "react";
 import { api, ApiError } from "@/lib/api/client";
 import { useQuery, usePaged } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
-import { formatDate, formatDateTime, humanize, shortRef } from "@/lib/format";
+import { formatDate, formatDateTime, humanize, shortRef, humanizeEntity } from "@/lib/format";
 import { AuditAction, DepartmentKind } from "@/constants/enums";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -66,7 +66,7 @@ export function AuditScreen() {
           { key: "d", header: "When", cell: (r) => formatDateTime(r.createdAt, outlet?.timezone) },
           { key: "u", header: "Who", cell: (r) => r.actorName ?? (r.actorId ? `#${shortRef(r.actorId)}` : "system") },
           { key: "a", header: "Action", cell: (r) => humanize(r.action) },
-          { key: "e", header: "Entity", cell: (r) => <span>{r.entityType}{r.entityId && <span className="text-ink-500"> #{shortRef(r.entityId)}</span>}</span> },
+          { key: "e", header: "Record", cell: (r) => <span>{humanizeEntity(r.entityType)}{r.entityId && <span className="text-ink-500"> #{shortRef(r.entityId)}</span>}</span> },
           { key: "o", header: "Scope", cell: (r) => (r.outletId ? (r.outletId === outletId ? "This outlet" : `Outlet #${shortRef(r.outletId)}`) : "Organization") },
         ]} />
       <Pager {...list} />

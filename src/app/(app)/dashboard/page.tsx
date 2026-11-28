@@ -22,6 +22,7 @@ import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes
 import { taxWithoutGstin } from "@/server/services/invoicing";
 import { OwnerHeadlines } from "@/features/dashboard/OwnerHeadlines";
 import { OnlineOrderingSwitch } from "@/features/dashboard/OnlineOrderingSwitch";
+import { outletSetupStatus } from "@/server/services/outletSetup";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard — RESTORA" };
@@ -92,6 +93,8 @@ export default async function DashboardPage() {
   const aovTrend = sales?.ok && prev ? compareTrend(sales.value.aov, prev.aov, { higherIsGood: true, vs: VS }) : undefined;
   // The one-tap pause for guest ordering and table requests (outlet managers; only where the guest QR site is offered).
   const onlinePause = await tile(has.has("outlet.manage") && shell.features.includes("guestQr"), () => getOnlineOrderingState(prisma, ctx, outlet.id));
+  // "Getting ready": what a new outlet still needs. Shown only while something is missing.
+  const setup = await tile(has.has("outlet.manage"), () => outletSetupStatus(prisma, ctx, outlet.id));
   const recoveryGaps = await recoveryGapsPending;
   const taxGap = await taxGapPending;
 
@@ -151,6 +154,22 @@ export default async function DashboardPage() {
             </AlertStrip>
           )}
         </div>
+      )}
+
+      {setup?.ok && setup.value.steps.some((s) => !s.done) && (
+        <section aria-label="Getting ready" data-testid="setup-card" className="rounded-lg border border-ink-200 bg-paper px-4 py-3">
+          <p className="text-sm font-medium text-ink-900">
+            Getting ready {setup.value.readyToOpen ? <Badge tone="ok">Ready to open</Badge> : <Badge tone="warn">Not ready to open</Badge>}
+          </p>
+          <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+            {setup.value.steps.map((s) => (
+              <li key={s.id} className="flex items-start gap-2" data-done={s.done}>
+                <span aria-hidden className={s.done ? "text-ok-600" : s.required ? "text-bad-600" : "text-ink-400"}>{s.done ? "✓" : s.required ? "✗" : "○"}</span>
+                <span className={s.done ? "text-ink-500" : "text-ink-900"}>{s.label}{!s.done && <span className="text-ink-500"> ({s.required ? "needed" : "optional"}, in {s.where})</span>}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {ownerView && <OwnerHeadlines key={outlet.id} outletId={outlet.id} timeZone={outlet.timezone} />}
