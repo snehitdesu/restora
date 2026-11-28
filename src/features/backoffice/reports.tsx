@@ -104,7 +104,7 @@ export function ReportsScreen() {
         <>
           {r?.report === "COUNT_VARIANCE_TREND" && r.rows.length > 0 && <VarianceTrendChart rows={r.rows as unknown as VarianceRow[]} />}
           {r?.truncated && <p className="mb-2 text-xs text-ink-500">Showing rows {r.offset + 1}–{r.offset + r.rowCount}. More rows are available.</p>}
-          <DataTable<Record<string, unknown>> label={selected?.title ?? "Report"} rows={r?.rows ?? []} rowKey={(row) => JSON.stringify(row)} loading={result.loading} empty="No rows for this period"
+          <DataTable<Record<string, unknown>> label={selected?.title ?? "Report"} rows={r?.rows ?? []} rowKey={(row) => JSON.stringify(row)} loading={result.loading} empty="No rows for this period. Try a wider date range, or check that the days you picked had settled orders."
             columns={(r?.columns ?? selected?.columns ?? []).map((c) => ({ key: c.key, header: c.header, numeric: r?.rows.some((row) => typeof row[c.key] === "number"), cell: (row) => renderCell(c.key, row[c.key], outlet?.timezone) }))} />
           <Pager page={offset.length} hasPrev={offset.length > 1 && !result.loading} hasNext={Boolean(r?.nextOffset) && !result.loading} prev={() => setOffset((o) => o.slice(0, -1))} next={() => r?.nextOffset && setOffset((o) => [...o, r.nextOffset!])} />
         </>
