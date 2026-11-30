@@ -28,7 +28,7 @@ export const NotificationType = [
   // Phase 6 operational events
   "NEW_ORDER", "BILL_REQUESTED", "PAYMENT_FAILED",
   // Group 6: a guest's low rating (private follow-up) and the morning summary
-  "LOW_RATING", "DAILY_SUMMARY",
+  "LOW_RATING", "DAILY_SUMMARY", "WEEKLY_SUMMARY",
   // Phase 3: the reorder engine's hourly alerts (new / escalated items to buy)
   "REPLENISHMENT",
   "DAY_CLOSE",
@@ -52,6 +52,7 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   PAYMENT_FAILED: "payment.take",
   LOW_RATING: "growth.view",
   DAILY_SUMMARY: "reports.view",
+  WEEKLY_SUMMARY: "reports.view",
   ANOMALY: "anomaly.view",
   TASK: null,
   LEAVE: null,

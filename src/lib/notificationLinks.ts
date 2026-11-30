@@ -10,6 +10,7 @@ const LINKS: Record<string, string> = {
   ANOMALY: "/anomalies",
   DAY_CLOSE: "/finance/money-desk",
   PRINT_FAILED: "/settings/printers",
+  WEEKLY_SUMMARY: "/reports",
 };
 
 export function notificationLink(type: string | null | undefined): string | null {
