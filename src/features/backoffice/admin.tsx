@@ -28,7 +28,7 @@ import { SignInTimingCard } from "@/features/backoffice/signInTiming";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
-type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; kdsEnabled?: boolean; upiVpa?: string | null; fssaiNo?: string | null; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null; onlineOrderingPaused?: boolean };
+type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; isTraining?: boolean; active: boolean; kdsEnabled?: boolean; upiVpa?: string | null; fssaiNo?: string | null; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null; onlineOrderingPaused?: boolean };
 type Department = { id: string; outletId: string; name: string; kind: string; active: boolean };
 
 // ============================================================
@@ -148,7 +148,9 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: e.target.value });
   // Kitchen display (services/kitchenDisplay.ts): sent only when changed, like the other fields.
   const [kds, setKds] = useState(outlet?.kdsEnabled ?? true);
-  const body: Record<string, unknown> = { ...outletUpdateBody(d, outlet, structure), ...(kds !== (outlet?.kdsEnabled ?? true) ? { kdsEnabled: kds } : {}) };
+  // Training outlet: chosen only when the outlet is created (masterData.createOutlet).
+  const [training, setTraining] = useState(false);
+  const body: Record<string, unknown> = { ...outletUpdateBody(d, outlet, structure), ...(kds !== (outlet?.kdsEnabled ?? true) ? { kdsEnabled: kds } : {}), ...(!outlet && training ? { isTraining: true } : {}) };
   return (
     <FormDialog open onClose={onClose} title={outlet ? `Edit ${outlet.name}` : "New outlet"} size="lg" submitLabel={outlet ? "Save" : "Create outlet"}
       onSubmit={() => (outlet ? api(`/api/master/outlets/${outlet.id}`, { method: "PATCH", body }) : api("/api/master/outlets", { method: "POST", body }))} onDone={onDone}>
@@ -205,6 +207,15 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
           </span>
         </label>
       </fieldset>
+      {!outlet && (
+        <label className="flex items-start gap-2 rounded-md border border-warn-200 bg-warn-50 p-3 text-sm text-ink-700">
+          <input type="checkbox" name="isTraining" checked={training} onChange={(e) => setTraining(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
+          <span>
+            <span className="font-medium text-ink-900">Training outlet (practice only)</span>
+            <span className="block text-xs text-ink-600">Staff practise orders, bills and the kitchen here. Nothing done here reaches your reports, GST exports, stock or loyalty, no guest is messaged, and guests cannot order here. This cannot be changed later.</span>
+          </span>
+        </label>
+      )}
     </FormDialog>
   );
 }

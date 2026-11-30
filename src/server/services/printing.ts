@@ -425,7 +425,8 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   if (!can(ctx, "kot.view", kot.outletId) && !can(ctx, "order.view", kot.outletId)) throw new ForbiddenError("Missing permission to print kitchen tickets");
   // A cancelled ticket is never sent to the kitchen again (its VOID slip is the only paper it gets).
   if (kot.status === "CANCELLED" && !opts.voided) throw new ValidationError(`KOT ${kot.number} was cancelled; it is not printed again`);
-  const tz = (await db.outlet.findUniqueOrThrow({ where: { id: kot.outletId }, select: { timezone: true } })).timezone;
+  const kotOutlet = await db.outlet.findUniqueOrThrow({ where: { id: kot.outletId }, select: { timezone: true, isTraining: true } });
+  const tz = kotOutlet.timezone;
   // "Earlier tickets at this station": the station record when there is one, else the station its lines were sent to
   // (createKOTsForOrder splits a send by the lines' station; an outlet need not have KitchenStation records).
   const stationOf = (k: { stationId: string | null; items: Array<{ orderItem: { station: string } | null }> }) => k.stationId ?? `line:${k.items.find((i) => i.orderItem)?.orderItem?.station ?? "KITCHEN"}`;
@@ -439,6 +440,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   // "Waiter": whoever entered the order (Owner format); none for guest QR / platform orders.
   const waiter = kot.order.createdById ? (await db.user.findFirst({ where: { id: kot.order.createdById, organizationId: ctx.organizationId }, select: { name: true } }))?.name ?? null : null;
   const data: KotData = {
+    ...(kotOutlet.isTraining ? { training: true } : {}),
     // KOT-D6 (V6 3c): the station the send used, also without KitchenStation records, so a BAR ticket says BAR and
     // reaches the BAR printer (kotPrinters) instead of printing as KITCHEN on the station-less printers only.
     number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: stamp(kot.createdAt, tz).time, date: stamp(kot.createdAt, tz).date, waiter, orderNote: kot.order.notes ?? null,

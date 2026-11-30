@@ -61,7 +61,7 @@ const PAUSED_MESSAGE = "Table requests are paused right now. Please call the res
 
 export async function guestReservationInfo(token: string) {
   const t = await resolveTable(token);
-  const paused = Boolean(t.outlet.onlineOrderingPaused);
+  const paused = Boolean(t.outlet.onlineOrderingPaused || t.outlet.isTraining);
   return {
     restaurantName: t.restaurantName,
     outletName: t.outlet.name,
@@ -83,7 +83,7 @@ export async function guestReservationInfo(token: string) {
 
 export async function requestGuestReservation(token: string, input: unknown, now: Date = new Date()) {
   const t = await resolveTable(token);
-  if (t.outlet.onlineOrderingPaused) throw new ValidationError(PAUSED_MESSAGE);
+  if (t.outlet.onlineOrderingPaused || t.outlet.isTraining) throw new ValidationError(PAUSED_MESSAGE);
   const data = inputSchema.parse(input);
   const phone = normalizeGuestPhone(data.phone);
   if (!phone) throw new ValidationError("Enter a 10-digit Indian mobile number");

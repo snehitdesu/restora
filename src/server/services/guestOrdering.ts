@@ -99,7 +99,7 @@ export type GuestTable = {
    * later (orderOps.setOrderTable). Never filled in from anything else.
    */
   table: { id: string; code: string } | null;
-  outlet: { id: string; organizationId: string; name: string; address: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; onlineOrderingPaused: boolean };
+  outlet: { id: string; organizationId: string; name: string; address: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; onlineOrderingPaused: boolean; isTraining?: boolean };
   restaurantName: string;
 };
 
@@ -113,7 +113,7 @@ export type TableTokenLookup =
   | { status: "inactive"; table: { id: string; code: string } | null; scope: { organizationId: string; outletId: string }; outletName: string; restaurantName: string }
   | { status: "ok"; guest: GuestTable };
 
-const OUTLET_FOR_GUESTS = { id: true, organizationId: true, name: true, address: true, phone: true, currency: true, timezone: true, openTime: true, closeTime: true, onlineOrderingPaused: true, active: true, organization: { select: { name: true, legalName: true, active: true } } } as const;
+const OUTLET_FOR_GUESTS = { id: true, organizationId: true, name: true, address: true, phone: true, currency: true, timezone: true, openTime: true, closeTime: true, onlineOrderingPaused: true, isTraining: true, active: true, organization: { select: { name: true, legalName: true, active: true } } } as const;
 
 /**
  * A guest token is either a table's QR (RestaurantTable.qrToken) or the
@@ -240,6 +240,7 @@ export type OrderingStatus = { open: boolean; message: string | null };
 /** Orders are accepted inside the outlet's opening hours; an outlet without hours is always open. */
 export function orderingStatus(t: Pick<GuestTable, "outlet">, now: Date = new Date()): OrderingStatus {
   // The owner's pause wins over the hours: a paused outlet takes no online orders even inside its hours.
+  if (t.outlet.isTraining) return { open: false, message: "This is a practice outlet: guests cannot order here." };
   if (t.outlet.onlineOrderingPaused) return { open: false, message: "Online ordering is paused right now. Please ask our staff to take your order." };
   if (isOpenAt(t.outlet, now)) return { open: true, message: null };
   const opens = formatClock(t.outlet.openTime);

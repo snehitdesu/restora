@@ -125,6 +125,7 @@ export async function awardOrderLoyaltyTx(tx: Tx, ctx: AccessContext, orderId: s
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
   if (order.status !== "PAID") throw new ValidationError(`Order is ${order.status}; only PAID orders earn loyalty`);
   if (!order.customerId) return { status: "NO_CUSTOMER", points: 0 };
+  if ((await tx.outlet.findFirst({ where: { id: order.outletId, organizationId: ctx.organizationId }, select: { isTraining: true } }))?.isTraining) return { status: "ZERO_POINTS", points: 0 };
   const existing = await tx.loyaltyTransaction.findUnique({ where: { customerId_orderId_type: { customerId: order.customerId, orderId, type: "EARN" } } });
   if (existing) return { status: "DUPLICATE", points: existing.points, txnId: existing.id, balance: await ledgerBalance(tx, ctx, order.customerId) };
   const base = pointsForOrderValue((await orderNetValue(tx, orderId, D(order.total))).toNumber());

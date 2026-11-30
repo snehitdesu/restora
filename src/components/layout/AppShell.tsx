@@ -14,6 +14,7 @@ import type { NavItem } from "@/lib/nav";
 import type { ShellData } from "@/lib/auth/shell";
 import { ShellProvider } from "@/lib/shellContext";
 import { BackupHealthBanner } from "@/features/backoffice/backups";
+import { TrainingBanner } from "@/components/layout/TrainingBanner";
 
 /**
  * Back-office shell: sidebar (collapsible on tablet/mobile), top bar with outlet
@@ -98,6 +99,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
         <main id="main" className="min-w-0 flex-1 p-4 lg:p-6">
           <ShellProvider shell={shell}>
             <BackupHealthBanner shell={shell} />
+            <TrainingBanner outlet={shell.outlets.find((o) => o.id === shell.outletId)} />
             {shell.outletId ? (
               <div key={shell.outletId} className="animate-fade-in">{children}</div>
             ) : (

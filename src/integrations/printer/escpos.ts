@@ -256,7 +256,16 @@ function discountLabel(discount: string, subtotal: string): string {
  * whatever it says. The QR prints only when the outlet has a UPI id and an amount is due. Every line fits `width`
  * columns; nothing is cut off.
  */
+/** The band a practice bill or ticket carries at its top and bottom (training outlet, owner decision 2026-11-30). */
+export const TRAINING_BAND = "TRAINING - NOT A REAL BILL";
+const trainingBand = (width: number): Doc => [{ text: "*".repeat(width), bold: true }, ...wrap(TRAINING_BAND, width).map((text) => ({ text, bold: true, center: true })), { text: "*".repeat(width), bold: true }];
+
 export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean; at: Stamp; template?: ReceiptTemplateConfig }): Doc {
+  const doc = receiptBody(bill, width, opts);
+  return bill.restaurant.training ? [...trainingBand(width), ...doc, ...trainingBand(width)] : doc;
+}
+
+function receiptBody(bill: Bill, width: number, opts: { reprint?: boolean; at: Stamp; template?: ReceiptTemplateConfig }): Doc {
   const t = opts.template ?? DEFAULT_RECEIPT_TEMPLATE;
   const rule = { text: "-".repeat(width), bold: true };
   const B = (lines: string[], style: { center?: boolean } = {}) => lines.map((l) => ({ text: l, bold: true, ...style }));
@@ -500,6 +509,8 @@ export type KotLine = { name: string; qty: string | number; modifiers: string[];
 
 export type KotData = {
   number: number;
+  /** A ticket from a training outlet: printed with the TRAINING band. */
+  training?: boolean;
   token?: string | null;
   station: string | null;
   table: string | null;
@@ -595,6 +606,11 @@ function kotTotals(items: KotLine[], width: number): Doc {
  * "Large print" option, off by default) prints the item lines double size when the roll leaves a readable width.
  */
 export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string; doubleSize?: boolean }): Doc {
+  const doc = kotBody(kot, width, opts);
+  return kot.training ? [...trainingBand(width), ...doc] : doc;
+}
+
+function kotBody(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string; doubleSize?: boolean }): Doc {
   const rule = { text: "-".repeat(width), bold: true };
   const itemsBig = opts.doubleSize === true && Math.floor(width / 2) >= 20;
   const itemCols = itemsBig ? Math.floor(width / 2) : width;

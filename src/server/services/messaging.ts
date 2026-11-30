@@ -57,12 +57,16 @@ export type QueueResult = { status: "QUEUED" | "SKIPPED" | "DUPLICATE" | "DEFERR
  * event: requires the template to be enabled. A manual send (staff) only needs
  * a connected provider. Destination = the order's customer phone.
  */
+export const TRAINING_NO_MESSAGES = "Practice order at a training outlet: no message is sent";
+const atTrainingOutlet = async (db: PrismaClient, organizationId: string, outletId: string) => Boolean((await db.outlet.findFirst({ where: { id: outletId, organizationId }, select: { isTraining: true } }))?.isTraining);
+
 export async function queueOrderMessage(ctx: AccessContext, input: { template: MessageTemplate; orderId: string; auto?: boolean; channel?: MessageChannel }, db: PrismaClient = prisma): Promise<QueueResult> {
   const m = await messagingFor(db, ctx.organizationId);
   if (!m) return { status: "SKIPPED", reason: "Messaging is not connected" };
   if (input.auto && !m.config.templates[input.template]) return { status: "SKIPPED", reason: `${input.template} messages are turned off` };
   const order = await db.order.findUnique({ where: { id: input.orderId }, select: { id: true, organizationId: true, outletId: true, total: true, customerId: true, customer: { select: { phone: true } } } });
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
+  if (await atTrainingOutlet(db, ctx.organizationId, order.outletId)) return { status: "SKIPPED", reason: TRAINING_NO_MESSAGES };
   const phone = normalizePhone(order.customer?.phone);
   if (!phone) return { status: "SKIPPED", reason: "The order has no customer mobile number" };
   const outlet = await db.outlet.findUniqueOrThrow({ where: { id: order.outletId }, select: { name: true } });
@@ -357,6 +361,7 @@ export async function queueBillEmail(ctx: AccessContext, input: { orderId: strin
   if (input.auto && !m.config.emailBill) return { status: "SKIPPED", reason: "E-mailing the bill is turned off" };
   const order = await db.order.findFirst({ where: { id: input.orderId, organizationId: ctx.organizationId }, select: { id: true, organizationId: true, outletId: true, customerId: true, customer: { select: { email: true } } } });
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
+  if (await atTrainingOutlet(db, ctx.organizationId, order.outletId)) return { status: "SKIPPED", reason: TRAINING_NO_MESSAGES };
   const typed = input.to !== undefined;
   const address = typed ? normalizeEmail(input.to) : normalizeEmail(order.customer?.email);
   if (!address) return { status: "SKIPPED", reason: typed ? "That is not a valid e-mail address" : "The guest has no e-mail address" };

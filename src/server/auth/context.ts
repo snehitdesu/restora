@@ -44,7 +44,7 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
   if (!user || !user.active) throw new NotFoundError("User not found or inactive");
   const outlets = await db.outlet.findMany({
     where: { organizationId: user.organizationId },
-    select: { id: true, active: true },
+    select: { id: true, active: true, isTraining: true },
   });
   const overrides = await loadRoleOverrides(db, user.organizationId);
   return contextFromMemberships({ id: user.id, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin }, user.memberships, outlets, overrides);
@@ -57,7 +57,7 @@ export async function buildAccessContext(db: PrismaClient | Prisma.TransactionCl
 export function contextFromMemberships(
   user: { id: string; organizationId: string; isSuperAdmin: boolean },
   memberships: ReadonlyArray<{ role: string; outletId: string | null }>,
-  outlets: ReadonlyArray<{ id: string; active: boolean }>,
+  outlets: ReadonlyArray<{ id: string; active: boolean; isTraining?: boolean }>,
   roleOverrides?: RoleOverrides,
 ): AccessContext {
   const orgRoles: string[] = [];
@@ -91,6 +91,7 @@ export function contextFromMemberships(
     isOrgWide,
     isSuperAdmin: user.isSuperAdmin,
     orgOutletIds: outlets.filter((o) => o.active).map((o) => o.id),
+    trainingOutletIds: outlets.filter((o) => o.isTraining).map((o) => o.id),
     ...(roleOverrides && Object.keys(roleOverrides).length ? { roleOverrides } : {}),
   };
 }

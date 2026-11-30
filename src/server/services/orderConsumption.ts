@@ -81,6 +81,13 @@ export async function consumeInventoryForOrder(tx: Tx, ctx: AccessContext, order
   if (order.stockConsumed) {
     return { consumed: false, alreadyConsumed: true, materials: [], unmapped: [], totalCost: "0" };
   }
+  // A practice order at a training outlet never moves stock; it is marked done so nothing retries it.
+  const outlet = await tx.outlet.findFirst({ where: { id: order.outletId, organizationId: ctx.organizationId }, select: { isTraining: true } });
+  if (outlet?.isTraining) {
+    // tenant-scope: the order was loaded and checked against the organization above
+    await tx.order.update({ where: { id: orderId }, data: { stockConsumed: true } });
+    return { consumed: false, alreadyConsumed: false, materials: [], unmapped: [], totalCost: "0" };
+  }
 
   // key "<departmentId>|<materialId>" ("" = unassigned stock)
   const required = new Map<string, Prisma.Decimal>();

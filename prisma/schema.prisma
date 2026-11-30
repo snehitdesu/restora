@@ -104,6 +104,9 @@ model Outlet {
   active                  Boolean      @default(true)
   // Owner's switch: stop guests ordering or paying online at this outlet right now (staff ordering is unaffected).
   onlineOrderingPaused    Boolean      @default(false)
+  /// A practice outlet (owner decision 2026-11-30): its orders never reach organization reports, GST exports, stock,
+  /// loyalty or guest messages, and guests cannot order or book there. Set when the outlet is created.
+  isTraining              Boolean      @default(false)
   createdAt               DateTime     @default(now())
   updatedAt               DateTime     @updatedAt
 

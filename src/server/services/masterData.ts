@@ -444,9 +444,12 @@ const outletSchema = z.object({
     .transform((v) => (v === undefined ? undefined : v ? v : null)),
 });
 
-export async function createOutlet(ctx: AccessContext, input: z.input<typeof outletSchema>, db: Client = prisma) {
+/** A training outlet is chosen when the outlet is created and never changes: a real outlet's history stays real. */
+const createOutletSchema = outletSchema.extend({ isTraining: z.boolean().optional() });
+
+export async function createOutlet(ctx: AccessContext, input: z.input<typeof createOutletSchema>, db: Client = prisma) {
   // An effective date means nothing for a new outlet (it has no past); it is ignored.
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.parse(input);
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = createOutletSchema.parse(input);
   void businessDayEffectiveFrom;
   assertCan(ctx, "org.manage");
   return runInTx(db, async (tx) => {
