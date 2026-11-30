@@ -27,6 +27,7 @@ import { takeawayWaitSummary } from "@/server/services/waitTimes";
 import { soldOutNow } from "@/server/services/soldOutBoard";
 import { failedPrintCount } from "@/server/services/supportDiagnostics";
 import { deviceHealth } from "@/server/services/deviceHealth";
+import { DATA_CHECK_WORDS, menuDataQuality } from "@/server/services/menuDataQuality";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard — RESTORA" };
@@ -103,6 +104,7 @@ export default async function DashboardPage() {
   const soldOut = await tile(has.has("menu.availability"), () => soldOutNow(prisma, ctx, outlet.id));
   const failedPrints = await tile(has.has("outlet.manage"), () => failedPrintCount(prisma, ctx, outlet.id, new Date(now.getTime() - DAY_MS)));
   const devices = await tile(has.has("outlet.manage"), () => deviceHealth(prisma, ctx, outlet.id, now));
+  const dataQuality = await tile(has.has("outlet.manage"), () => menuDataQuality(prisma, ctx, outlet.id));
   const recoveryGaps = await recoveryGapsPending;
   const taxGap = await taxGapPending;
 
@@ -203,6 +205,8 @@ export default async function DashboardPage() {
           hint={wait.ok && wait.value.count > 0 ? `${wait.value.count} paid takeaway ${wait.value.count === 1 ? "order" : "orders"} · 9 in 10 done within ${wait.value.p90Minutes} min` : "Average, today"} />}
         {soldOut?.ok && soldOut.value.count > 0 && <MetricCard tone="warn" icon="box" href="/menu" label="Sold out now" value={soldOut.value.count}
           hint={`${soldOut.value.names.join(", ")}${soldOut.value.more ? ` and ${soldOut.value.more} more` : ""}`} />}
+        {dataQuality?.ok && dataQuality.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/menu" label="Menu data to fix" value={dataQuality.value.problems}
+          hint={dataQuality.value.checks.map((c) => `${c.count} ${DATA_CHECK_WORDS[c.key]}`).join("; ")} />}
         {devices?.ok && devices.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Devices need attention" value={devices.value.problems}
           hint={devices.value.devices.filter((x) => x.state === "problem").map((x) => x.name).join(", ")} />}
         {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
