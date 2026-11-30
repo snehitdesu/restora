@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
 import { NotFoundError } from "@/server/db/scope";
+import { eraseGuest, exportGuestData } from "@/server/services/guestDataRights";
 import { findCustomer, createCustomer, updateCustomer, customerOrderHistory, customerStats, segmentCustomers, createFeedback, listFeedback } from "@/server/services/crm";
 
 export const runtime = "nodejs";
@@ -24,4 +25,7 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "PATCH", path: ":id", permission: "customer.manage", handler: ({ ctx, params, body }) => updateCustomer(ctx, params.id, body as never) },
   { method: "GET", path: ":id/orders", permission: "customer.view", handler: ({ ctx, params, query }) => customerOrderHistory(prisma, ctx, params.id, page.parse(query)) },
   { method: "GET", path: ":id/stats", permission: "customer.view", handler: ({ ctx, params }) => customerStats(prisma, ctx, params.id) },
+  // A guest's data rights (DPDP): the Owner downloads everything held about one guest, or erases their details.
+  { method: "GET", path: ":id/data-export", permission: "customer.export", handler: ({ ctx, params }) => exportGuestData(prisma, ctx, params.id) },
+  { method: "POST", path: ":id/erase", permission: "customer.export", handler: ({ ctx, params, body }) => eraseGuest(ctx, params.id, body as never) },
 ]);

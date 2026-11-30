@@ -156,6 +156,30 @@ function LoyaltyDialog({ customerId, action, balance, onClose, onDone }: { custo
   );
 }
 
+/** A guest's data rights (Owner): everything held about them as one file. */
+async function downloadGuestData(id: string, name: string) {
+  const data = await api<unknown>(`/api/customers/${id}/data-export`);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = `guest-data-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "guest"}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/** Erase a guest's personal details (Owner); bills and tax invoices stay, as the law requires. */
+function EraseGuestDialog({ id, name, onClose, onDone }: { id: string; name: string; onClose: () => void; onDone: () => void }) {
+  const [confirmName, setConfirmName] = useState("");
+  const [reason, setReason] = useState("");
+  return (
+    <FormDialog open onClose={onClose} title={`Erase ${name}?`} submitLabel="Erase for good"
+      description="Removes this guest's name, phone, e-mail, birthday, notes, addresses, consents and loyalty points, and the contact details on their bookings. Bills and tax invoices stay (the law requires keeping them) but no longer name the guest. This cannot be undone."
+      onSubmit={() => api(`/api/customers/${id}/erase`, { method: "POST", body: { confirmName, reason } })} onDone={onDone}>
+      <Field label="Why" name="reason" required hint="For example: the guest asked by phone on 30 Nov"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} required /></Field>
+      <Field label={`Type the guest's name (${name}) to confirm`} name="confirmName" required><Input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} required /></Field>
+    </FormDialog>
+  );
+}
+
 export function CustomerDetail({ id }: { id: string }) {
   const { can, outlets, feature } = useShell();
   const customer = useQuery<Customer | null>(`/api/customers/${id}`);
@@ -165,6 +189,7 @@ export function CustomerDetail({ id }: { id: string }) {
   const [loyaltyCursor, setLoyaltyCursor] = useState<string[]>([]);
   const loyalty = useQuery<{ balance: number; history: { items: LoyaltyTxn[]; nextCursor: string | null } }>(`/api/loyalty/customers/${id}`, { take: 25, cursor: loyaltyCursor.at(-1) });
   const [editing, setEditing] = useState(false);
+  const [erasing, setErasing] = useState(false);
   const [loyaltyAction, setLoyaltyAction] = useState<LoyaltyAction | null>(null);
   const outletName = (oid: string) => outlets.find((o) => o.id === oid)?.name ?? `#${shortRef(oid)}`;
   const refresh = () => { stats.reload(); loyalty.reload(); };
@@ -177,7 +202,12 @@ export function CustomerDetail({ id }: { id: string }) {
   return (
     <>
       <PageHeader title={c.name} subtitle={[c.phone, c.email].filter(Boolean).join(" · ") || undefined} back={{ href: "/customers", label: "Customers" }}
-        actions={can("customer.manage") && <Button onClick={() => setEditing(true)}><Icon name="edit" /> Edit</Button>} />
+        actions={<span className="flex flex-wrap gap-2">
+          {can("customer.manage") && <Button onClick={() => setEditing(true)}><Icon name="edit" /> Edit</Button>}
+          {can("customer.export") && <Button variant="secondary" onClick={() => void downloadGuestData(id, c.name)}>Download data</Button>}
+          {can("customer.export") && <Button variant="danger" onClick={() => setErasing(true)}>Erase guest</Button>}
+        </span>} />
+      {erasing && <EraseGuestDialog id={id} name={c.name} onClose={() => setErasing(false)} onDone={() => { setErasing(false); customer.reload(); }} />}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Paid orders" value={stats.data ? stats.data.orders : "…"} hint="At outlets you can access" />
         <Stat label="Total spend" value={stats.data ? formatMoney(stats.data.totalSpend) : "…"} />
