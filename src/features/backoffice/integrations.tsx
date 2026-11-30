@@ -7,9 +7,9 @@
  * history — and printers / cash drawer per outlet. Secrets are write-only:
  * the forms send them, nothing ever displays them (the API never returns them).
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Dialog } from "@/components/ui/Dialog";
-import { api } from "@/lib/api/client";
+import { api, describeError } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
 import { formatDateTime, formatMoney, humanize, isoDay } from "@/lib/format";
@@ -422,7 +422,7 @@ const printsLabel = (p: Printer) =>
 const connectionLabel = (p: Printer) =>
   p.transport === "SIMULATED" ? "Simulated" : p.transport === "WINDOWS" ? `Windows: ${p.windowsPrinterName ?? "?"} · ${p.paperWidthMm} mm` : `${p.host}:${p.port}`;
 
-function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onClose: () => void; onDone: () => void; initial?: Printer }) {
+function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onClose: () => void; onDone: (saved?: Printer) => void; initial?: Printer }) {
   const { outletId } = useShell();
   const [name, setName] = useState(initial?.name ?? "");
   const [role, setRole] = useState(initial?.role ?? "RECEIPT");
@@ -457,8 +457,8 @@ function PrinterDialog({ open, onClose, onDone, initial }: { open: boolean; onCl
   return (
     <FormDialog open={open} onClose={onClose} title={initial ? `Edit ${initial.name}` : "Add printer"} size="lg" submitLabel="Save"
       description="A Windows printer is a printer installed on this computer (for example an Epson on USB with its Epson driver); RESTORA Desktop prints to it silently. Network printers receive raw ESC/POS on a LAN address (port 9100). A simulated printer has no hardware: its jobs are recorded, never reported as printed."
-      onSubmit={() => (initial ? api(`/api/print/printers/${initial.id}`, { method: "PATCH", body }) : api("/api/print/printers", { method: "POST", body: { ...body, outletId } }))}
-      onDone={onDone}>
+      onSubmit={() => (initial ? api<Printer>(`/api/print/printers/${initial.id}`, { method: "PATCH", body }) : api<Printer>("/api/print/printers", { method: "POST", body: { ...body, outletId } }))}
+      onDone={(saved) => onDone(saved)}>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Name" name="name" required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required /></Field>
         <Field label="Prints" name="role"><Select value={role} onChange={(e) => setRole(e.target.value)}><option value="RECEIPT">Receipts / bills</option><option value="KOT">Kitchen tickets (KOT)</option><option value="BOTH">Receipts and kitchen tickets</option></Select></Field>
@@ -559,13 +559,101 @@ export function WindowsPrintersPanel() {
   );
 }
 
+/** What to check when a test page does not come out, by how the printer is connected. */
+export function printerTroubleshooting(p: Pick<Printer, "transport">): string[] {
+  if (p.transport === "WINDOWS") {
+    return [
+      "The printer is switched on, has paper, and its cover is closed.",
+      "Windows lists it under Settings > Bluetooth & devices > Printers, with its own driver (for example the Epson TM driver), and Windows can print a test page from there.",
+      "The name chosen in RESTORA is exactly the one Windows shows.",
+      "RESTORA is open on the computer the printer is plugged into. On a hosted restaurant, that counter computer's print station must be on and signed in.",
+    ];
+  }
+  if (p.transport === "NETWORK_ESCPOS") {
+    return [
+      "The printer is switched on, has paper, and its cover is closed.",
+      "Its network cable is plugged in, or it is on the restaurant's Wi-Fi, and the light for the network is on.",
+      "The IP address matches the one the printer prints on its own settings page (hold the feed button while switching it on).",
+      "This computer and the printer are on the same network, and the port is 9100.",
+    ];
+  }
+  return ["This printer is set to Simulated: nothing reaches paper. Edit it and choose its real connection."];
+}
+
+/**
+ * After a printer is added: a test page goes out at once and the person says whether it printed. "No" lists what to
+ * check for that kind of connection. Nothing is remembered: the next test print can be done from the table.
+ */
+function TestPrintCheck({ printer, onClose }: { printer: Printer; onClose: () => void }) {
+  const [state, setState] = useState<"sending" | "sent" | "failed" | "printed" | "not-printed">("sending");
+  const [error, setError] = useState<string | null>(null);
+  const send = useCallback(async () => {
+    setState("sending");
+    setError(null);
+    try {
+      const job = await api<{ status: string; lastError?: string | null }>(`/api/print/printers/${printer.id}/test`, { method: "POST", body: {} });
+      if (job.status === "FAILED") {
+        setError(job.lastError ?? "The printer did not take the page");
+        setState("failed");
+      } else setState("sent");
+    } catch (e) {
+      setError(describeError(e));
+      setState("failed");
+    }
+  }, [printer.id]);
+  useEffect(() => { void send(); }, [send]);
+  const tips = printerTroubleshooting(printer);
+  return (
+    <section aria-label={`Test print for ${printer.name}`} className="mb-4 rounded-xl border border-ink-200 bg-paper p-4 shadow-card">
+      <h2 className="text-sm font-semibold text-ink-900">Test print: {printer.name}</h2>
+      {state === "sending" && <p className="mt-1 text-sm text-ink-700">Sending a test page…</p>}
+      {state === "sent" && (
+        <>
+          <p className="mt-1 text-sm text-ink-700">A test page was sent{printer.transport === "WINDOWS" ? " (it can take a few seconds to reach Windows)" : ""}. Did it come out of the printer?</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => setState("printed")}>Yes, it printed</Button>
+            <Button variant="secondary" onClick={() => setState("not-printed")}>No</Button>
+          </div>
+        </>
+      )}
+      {state === "printed" && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <p className="text-sm text-ok-700">{printer.name} is ready.</p>
+          <Button size="sm" variant="secondary" onClick={onClose}>Done</Button>
+        </div>
+      )}
+      {(state === "failed" || state === "not-printed") && (
+        <>
+          <p className="mt-1 text-sm text-bad-700">{state === "failed" ? `The test page did not go out${error ? `: ${error}` : "."}` : "Nothing came out. Check these, then send the test page again:"}</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-700">{tips.map((t) => <li key={t}>{t}</li>)}</ul>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => void send()}>Send the test page again</Button>
+            <Button variant="secondary" onClick={onClose}>Close</Button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Which jobs no active printer takes: kitchen tickets, bills. */
+export function printerCoverageGaps(printers: Array<Pick<Printer, "role" | "active">>): Array<"kitchen" | "bills"> {
+  const live = printers.filter((p) => p.active);
+  const gaps: Array<"kitchen" | "bills"> = [];
+  if (!live.some((p) => p.role === "KOT" || p.role === "BOTH")) gaps.push("kitchen");
+  if (!live.some((p) => p.role === "RECEIPT" || p.role === "BOTH")) gaps.push("bills");
+  return gaps;
+}
+
 export function PrintersScreen() {
   const { outletId, can } = useShell();
   const printers = useQuery<Printer[]>(outletId ? "/api/print/printers" : null, { outletId: outletId ?? undefined });
   const jobs = useQuery<PrintJobRow[]>(outletId ? "/api/print/jobs" : null, { outletId: outletId ?? undefined, take: 50 });
   const [editing, setEditing] = useState<Printer | "new" | null>(null);
+  const [testing, setTesting] = useState<Printer | null>(null);
   const reload = () => { printers.reload(); jobs.reload(); };
   const manage = can("outlet.manage");
+  const gaps = printers.data && printers.data.length ? printerCoverageGaps(printers.data) : [];
   // Windows printer jobs finish a moment later (RESTORA Desktop sends them): refresh while any is still on its way.
   const pending = (jobs.data ?? []).some((j) => j.status === "QUEUED" || j.status === "PRINTING" || (j.status === "FAILED" && j.nextAttemptAt));
   useEffect(() => {
@@ -580,6 +668,25 @@ export function PrintersScreen() {
           {can("payment.take") && <ActionButton action={() => api<{ kicked: boolean; reason?: string }>("/api/print/drawer/kick", { method: "POST", body: { outletId, reason: "Opened from settings" } })} success="Drawer command sent" onDone={jobs.reload}><Icon name="cash" /> Open drawer</ActionButton>}
           {manage && <Button variant="primary" onClick={() => setEditing("new")}><Icon name="plus" /> Add printer</Button>}
         </>} />
+      {testing && <TestPrintCheck key={testing.id} printer={testing} onClose={() => { setTesting(null); reload(); }} />}
+      {manage && printers.data && printers.data.length === 0 && (
+        <section aria-label="Set up a printer" className="mb-4 rounded-xl border border-brand-200 bg-brand-50 p-4">
+          <h2 className="text-sm font-semibold text-ink-900">Set up your first printer</h2>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-800">
+            <li>Connect the printer: USB to the counter computer (install its Windows driver first), or a network cable to the restaurant&apos;s router.</li>
+            <li>Choose Add printer: give it a name, say what it prints (bills, kitchen tickets or both) and how it is connected.</li>
+            <li>RESTORA sends a test page straight away and asks whether it came out.</li>
+          </ol>
+          <Button className="mt-3" variant="primary" onClick={() => setEditing("new")}><Icon name="plus" /> Add your first printer</Button>
+          <p className="mt-2 text-xs text-ink-600">Until a printer is set up, bills can still be printed from the browser.</p>
+        </section>
+      )}
+      {manage && gaps.length > 0 && (
+        <p role="status" className="mb-3 rounded-lg border border-warn-200 bg-warn-50 px-3 py-2 text-sm text-ink-800">
+          {gaps.includes("kitchen") && "No active printer prints kitchen tickets: the kitchen sees orders on its screen only. "}
+          {gaps.includes("bills") && "No active printer prints bills: bills print from the browser."}
+        </p>
+      )}
       <DataTable label="Printers" rows={printers.data ?? []} rowKey={(p) => p.id} loading={printers.loading} error={printers.error} onRetry={printers.reload} empty="No printers set up — receipts can still be printed from the browser"
         columns={[
           { key: "n", header: "Name", cell: (p) => <span><span className="font-medium">{p.name}</span>{!p.active && <Badge className="ml-2">Inactive</Badge>}</span> },
@@ -613,7 +720,7 @@ export function PrintersScreen() {
           { key: "e", header: "Detail", cell: (j) => <span className="text-xs">{j.reason ? `Reprint: ${j.reason}` : ""}{j.lastError ? <span className="block text-bad-600">{j.lastError}</span> : null}{j.status === "FAILED" && j.nextAttemptAt ? <span className="block text-ink-600">Tries again by itself at {formatDateTime(j.nextAttemptAt)}</span> : null}</span> },
           { key: "r", header: "", cell: (j) => (j.status === "FAILED" && j.attempts < 5 ? <ActionButton size="sm" action={() => api(`/api/print/jobs/${j.id}/retry`, { method: "POST", body: {} })} success="Retried" onDone={reload}>Retry</ActionButton> : null) },
         ]} />
-      {editing && <PrinterDialog open initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}
+      {editing && <PrinterDialog open initial={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onDone={(saved) => { const added = editing === "new"; setEditing(null); reload(); if (added && saved?.id && saved.active !== false) setTesting(saved); }} />}
     </>
   );
 }

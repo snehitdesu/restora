@@ -10,7 +10,7 @@ import "@testing-library/jest-dom/vitest";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { IntegrationsScreen, PrintersScreen } from "@/features/backoffice/integrations";
+import { IntegrationsScreen, PrintersScreen, printerCoverageGaps, printerTroubleshooting } from "@/features/backoffice/integrations";
 import { PrinterActions } from "@/features/billing/PrinterActions";
 import { state, installFetch, teardown, renderAs, posts } from "./harness";
 
@@ -226,3 +226,42 @@ describe("printers screen + receipt actions", () => {
     await waitFor(() => expect(posts().at(-1)!.body).toEqual({ reprint: true, reason: "Guest copy" }));
   });
 });
+
+/** Must-do (hardware): guided first printer, a test page straight after adding, and what nothing prints. */
+describe("printer setup guide", () => {
+  const net = { id: "n1", name: "Kitchen LAN", role: "KOT", station: null, transport: "NETWORK_ESCPOS", host: "192.168.1.60", port: 9100, windowsPrinterName: null, width: 42, paperWidthMm: 80, cashDrawer: false, autoPrint: true, autoReceipt: false, active: true, lastStatus: "UNKNOWN", lastError: null, lastSeenAt: null, mode: "LIVE" };
+
+  it("no printer yet: three steps and an add button; a new printer gets a test page and a did-it-print question", async () => {
+    let added = false;
+    state.routes = {
+      "GET /api/print/printers": () => (added ? [net] : []),
+      "GET /api/print/jobs": () => [],
+      "GET /api/print/capabilities": () => ({ windowsPrinters: "none" }),
+      "POST /api/print/printers": (c) => { added = true; return { ...net, ...c.body, id: "n1" }; },
+      "POST /api/print/printers/n1/test": () => ({ status: "PRINTED" }),
+    };
+    renderAs(<PrintersScreen />, ["outlet.manage", "payment.take", "order.view"]);
+    const guide = await screen.findByRole("region", { name: "Set up a printer" });
+    expect(guide).toHaveTextContent("sends a test page straight away");
+    await userEvent.click(within(guide).getByRole("button", { name: /Add your first printer/ }));
+    await userEvent.type(screen.getByLabelText(/^Name/), "Kitchen LAN");
+    await userEvent.type(screen.getByLabelText(/IP address|Host/), "192.168.1.60");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const check = await screen.findByRole("region", { name: "Test print for Kitchen LAN" });
+    await waitFor(() => expect(posts().some((p) => p.path === "/api/print/printers/n1/test")).toBe(true));
+    await userEvent.click(await within(check).findByRole("button", { name: "No" }));
+    expect(check).toHaveTextContent("same network, and the port is 9100");
+    await userEvent.click(within(check).getByRole("button", { name: "Send the test page again" }));
+    await userEvent.click(await within(check).findByRole("button", { name: "Yes, it printed" }));
+    expect(check).toHaveTextContent("Kitchen LAN is ready.");
+  });
+
+  it("says when no printer takes kitchen tickets or bills", () => {
+    expect(printerCoverageGaps([])).toEqual(["kitchen", "bills"]);
+    expect(printerCoverageGaps([{ role: "BOTH", active: true }])).toEqual([]);
+    expect(printerCoverageGaps([{ role: "KOT", active: true }, { role: "RECEIPT", active: false }])).toEqual(["bills"]);
+    expect(printerTroubleshooting({ transport: "WINDOWS" }).join(" ")).toMatch(/Windows lists it/);
+    expect(printerTroubleshooting({ transport: "SIMULATED" })[0]).toMatch(/Simulated/);
+  });
+});
+
