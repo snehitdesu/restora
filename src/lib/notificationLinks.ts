@@ -11,6 +11,7 @@ const LINKS: Record<string, string> = {
   DAY_CLOSE: "/finance/money-desk",
   PRINT_FAILED: "/settings/printers",
   WEEKLY_SUMMARY: "/reports",
+  COST_RISE: "/analytics/menu-engineering",
 };
 
 export function notificationLink(type: string | null | undefined): string | null {

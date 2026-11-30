@@ -23,6 +23,7 @@ import {
 import { prisma } from "@/server/db/client";
 import { runInTx } from "@/server/services/_workflow";
 import { materialName } from "@/server/services/displayNames";
+import { createNotificationTx } from "@/server/services/notifications";
 import { type AccessContext, assertOutletAccess, ConflictError, ValidationError } from "@/server/db/scope";
 import { idempotencyKeySchema } from "@/server/services/idempotency";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
@@ -121,7 +122,7 @@ export async function appendLedger(tx: Tx, ctx: AccessContext, input: LedgerEntr
 
   // Maintain weighted-average cost for inflows that provide a rate.
   if (signed.gt(0) && rate.gt(0) && input.revalue !== false) {
-    await updateWeightedAverageCost(tx, ctx, input.outletId, input.materialId, signed, rate);
+    await updateWeightedAverageCost(tx, ctx, input.outletId, input.materialId, signed, rate, input.txnType === "PURCHASE_RECEIPT");
   }
 
   return row;
@@ -133,7 +134,8 @@ async function updateWeightedAverageCost(
   outletId: string,
   materialId: string,
   inflowQty: Prisma.Decimal,
-  inflowRate: Prisma.Decimal
+  inflowRate: Prisma.Decimal,
+  purchase = false
 ) {
   // Quantity on hand BEFORE this inflow (this row is already inserted, so
   // subtract it back out to get the prior balance).
@@ -165,7 +167,22 @@ async function updateWeightedAverageCost(
     },
     update: { avgCost: money(newAvg), lastCost: money(inflowRate) },
   });
+
+  // Food-cost drift (must-do): a supplier price well above the last one is told to the people who buy and price.
+  const lastCost = existing ? D(existing.lastCost) : D(0);
+  if (purchase && lastCost.gt(0) && inflowRate.gt(lastCost.times(1 + COST_RISE_ALERT_PCT / 100))) {
+    const pct = inflowRate.minus(lastCost).div(lastCost).times(100).toDecimalPlaces(0).toString();
+    const name = await materialName(tx, ctx, materialId);
+    await createNotificationTx(tx, ctx, {
+      outletId, type: "COST_RISE", title: `Price up ${pct}%: ${name}`,
+      body: `${name} was bought at ${money(inflowRate).toString()} per base unit, up from ${money(lastCost).toString()}. Check the dishes that use it and their prices.`,
+      dedupeWindowMinutes: 24 * 60,
+    });
+  }
 }
+
+/** A purchase price this much above the previous one raises a COST_RISE note. */
+export const COST_RISE_ALERT_PCT = 15;
 
 // ------------------------------------------------------------
 // Units: every ledger quantity is in the material's BASE unit.
