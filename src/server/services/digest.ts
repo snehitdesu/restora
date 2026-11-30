@@ -90,6 +90,7 @@ export async function buildWeeklyDigest(db: PrismaClient, organizationId: string
     const before = range(addDays(weekStart, -7));
     const paidWhere = (paidAt: { gte: Date; lt: Date }) => ({ organizationId, outletId: o.id, status: "PAID", paidAt });
     const sums = async (paidAt: { gte: Date; lt: Date }) => {
+      // tenant-scope: paidWhere names the organization and the outlet
       const paid = await db.order.aggregate({ where: paidWhere(paidAt), _sum: { total: true, discount: true }, _count: true });
       // tenant-scope: filtered through the order, which carries the organization and outlet
       const refunded = await db.refund.aggregate({ where: { payment: { order: paidWhere(paidAt) } }, _sum: { amount: true } });
