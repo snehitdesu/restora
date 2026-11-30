@@ -36,3 +36,25 @@ describe("middleware API pre-filter", () => {
     for (const authorization of ["Bearer", "Bearer ", "Basic dXNlcjpwYXNz", "token abc"]) expect(run("/api/payments", { authorization }).status, authorization).toBe(401);
   });
 });
+
+/** Must-do (security): a visitor who typed http:// is sent to https (the smoke test found production answering 200). */
+describe("middleware https redirect on the hosted site", () => {
+  const get = (url: string, headers: Record<string, string> = {}) => middleware(new NextRequest(url, { headers }));
+
+  it("sends a plain-http visitor (as Cloudflare reports it) to the same address over https", () => {
+    const res = get("http://restora.example/login?next=%2Fpos", { "cf-visitor": '{"scheme":"http"}' });
+    expect(res.status).toBe(308);
+    expect(res.headers.get("location")).toBe("https://restora.example/login?next=%2Fpos");
+  });
+
+  it("leaves an https visitor alone, even when an inner hop says http", () => {
+    const res = get("http://restora.example/login", { "cf-visitor": '{"scheme":"https"}', "x-forwarded-proto": "http" });
+    expect(res.status).not.toBe(308);
+  });
+
+  it("never redirects without Cloudflare's header (RESTORA Desktop, local runs) or with a malformed one", () => {
+    for (const headers of [{}, { "x-forwarded-proto": "http" }, { "cf-visitor": "not json" }]) {
+      expect(get("http://restora.example/login", headers).status).not.toBe(308);
+    }
+  });
+});

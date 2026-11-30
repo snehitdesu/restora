@@ -11,6 +11,8 @@
  *   node deploy/antideploy/deploy.mjs deploy --app <applicationId> --archive <restora-upload.tgz>
  *       Uploads the archive built by build-upload.mjs, then polls until `succeeded` or `failed` (exit 0 / 1). Prints the
  *       status, the failed step and the platform's error sentence; never a log body, a URL with credentials or a token.
+ *       With --smoke <https base url>, a succeeded deploy is then checked from outside (deploy/railway/smoke.mjs:
+ *       read-only, anonymous); a failed check exits 1 and names the rollback target recorded before the upload.
  *
  * The account token comes from ANTIDEPLOY_TOKEN only (a GitHub environment secret in CI). It is never printed.
  * API contract: GET https://antideploy.com/api/v1 (Bearer auth; account tokens pass ?applicationId=).
@@ -53,10 +55,10 @@ export function secretNames(body) {
 /** Required names that are not set. */
 export const missingVariables = (names, required = REQUIRED_PRODUCTION) => required.filter((n) => !names.includes(n));
 
-/** Newest succeeded deployment id in a GET /deployments answer (newest first), or null. */
+/** The deployment serving now in a GET /deployments answer (newest first): status "live" (older answers: "succeeded"), or null. */
 export function liveDeploymentId(body) {
   const list = Array.isArray(body) ? body : (body?.deployments ?? body?.items ?? []);
-  const ok = list.find((d) => d && d.status === "succeeded");
+  const ok = list.find((d) => d && d.status === "live") ?? list.find((d) => d && d.status === "succeeded");
   return ok ? String(ok.id ?? ok.deploymentId) : null;
 }
 
@@ -126,6 +128,17 @@ export function client(o = {}) {
   };
 }
 
+/** Check the site from outside after a deploy; exits through DeployError when any check fails. */
+export async function smokeAfterDeploy(base, rollbackTo, { run } = {}) {
+  const smoke = run ?? (await import("../railway/smoke.mjs")).smoke;
+  const results = await smoke(base);
+  for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  smoke: ${r.name}${r.detail ? `  (${r.detail})` : ""}`);
+  const failed = results.filter((r) => !r.ok);
+  if (failed.length) throw new DeployError(`deployed, but ${failed.length} smoke check(s) failed. Decide whether to roll back to ${rollbackTo ?? "the previous deployment"}`);
+  console.log(`smoke: ${results.length}/${results.length} passed`);
+  return results.length;
+}
+
 function arg(name, argv) {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
@@ -141,7 +154,11 @@ export async function main(argv = process.argv.slice(2)) {
   else if (cmd === "deploy") {
     const archive = arg("--archive", argv);
     if (!archive || !fs.existsSync(archive)) throw new DeployError("--archive <restora-upload.tgz> is required and must exist");
-    await c.deploy(app, archive);
+    const smokeBase = arg("--smoke", argv);
+    if (smokeBase && !/^https:\/\//.test(smokeBase)) throw new DeployError("--smoke needs the site's https address");
+    const rollbackTo = smokeBase ? await c.live(app) : null;
+    const r = await c.deploy(app, archive);
+    if (smokeBase && r.status === "succeeded") await smokeAfterDeploy(smokeBase, rollbackTo);
   } else throw new DeployError("usage: deploy.mjs preflight|live|deploy --app <id> [--archive <file>]");
 }
 
