@@ -20,6 +20,8 @@ import { Badge } from "@/components/ui/Badge";
 import { Card, PageHeader } from "@/components/ui/Page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
 import type { BackupHealth } from "@/server/ops/backupHealth";
+import type { OperatorBackupStatus } from "@/server/ops/operatorBackups";
+import { useQuery } from "@/lib/hooks/useApi";
 
 const POLL_MS = 5 * 60 * 1000;
 
@@ -95,6 +97,40 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+const HOSTED: Record<OperatorBackupStatus["state"], { label: string; tone: "ok" | "warn" | "bad" }> = {
+  ok: { label: "Up to date", tone: "ok" },
+  old: { label: "Over a week old", tone: "warn" },
+  never: { label: "None on record", tone: "bad" },
+};
+
+/** The hosted restaurant: what the hosting platform does, and the newest backup the operator took and checked. */
+function HostedBackups({ tz }: { tz?: string }) {
+  const q = useQuery<OperatorBackupStatus>("/api/system/hosted-backup-status");
+  if (q.error) return <ErrorState error={q.error} onRetry={q.reload} />;
+  if (!q.data) return <LoadingState />;
+  const b = q.data;
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card title="Checked backup" actions={<Badge tone={HOSTED[b.state].tone}>{HOSTED[b.state].label}</Badge>}>
+        {b.takenAt ? (
+          <dl>
+            <Row label="Taken">{formatDateTime(b.takenAt, tz)}{b.ageDays !== null && <span className="block text-xs text-ink-500">{b.ageDays === 0 ? "Today" : `${b.ageDays} day${b.ageDays === 1 ? "" : "s"} ago`}</span>}</Row>
+            <Row label="What it holds">{b.tables} tables, {b.rows?.toLocaleString("en-IN")} rows</Row>
+            <Row label="Checked">Every table counted again and the file&apos;s checksum confirmed</Row>
+          </dl>
+        ) : (
+          <p className="text-sm text-ink-700">No checked backup is on record yet. Ask RESTORA support to take one.</p>
+        )}
+      </Card>
+      <Card title="How the data is kept safe">
+        <p className="text-sm text-ink-800">The hosting platform backs up the live database every day.</p>
+        <p className="mt-2 text-sm text-ink-800">Before every update to RESTORA, and at least once a week, RESTORA support also takes its own copy of the data and checks that it is complete. The newest one is shown here.</p>
+        {b.state !== "ok" && <p className="mt-2 text-sm text-warn-600">The checked backup is not recent. Ask RESTORA support to take one this week.</p>}
+      </Card>
+    </div>
+  );
+}
+
 export function BackupsScreen() {
   const shell = useShell();
   const enabled = shell.desktop && shell.can("outlet.manage");
@@ -103,9 +139,9 @@ export function BackupsScreen() {
   const when = (v: string | null) => (v ? formatDateTime(v, tz) : "Never");
   return (
     <>
-      <PageHeader title="Backups" subtitle="Copies of the restaurant's data, taken automatically while RESTORA is open" />
+      <PageHeader title="Backups" subtitle={shell.desktop ? "Copies of the restaurant's data, taken automatically while RESTORA is open" : "Copies of the restaurant's data"} />
       {!shell.desktop ? (
-        <EmptyState title="Backups are managed by the server" hint="This screen is for RESTORA Desktop. The hosted restaurant's database is backed up by its operator." icon="shield" />
+        shell.can("outlet.manage") ? <HostedBackups tz={tz} /> : <EmptyState title="Backups are managed by the server" hint="The restaurant's owner and managers can see when the data was last backed up." icon="shield" />
       ) : error ? <ErrorState error={error} onRetry={reload} /> : !h ? <LoadingState /> : (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card title="This computer" actions={<Badge tone={STATE[h.state].tone}>{STATE[h.state].label}</Badge>}>

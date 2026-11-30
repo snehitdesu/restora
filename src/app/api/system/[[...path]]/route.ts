@@ -5,6 +5,7 @@ import { backupHealth } from "@/server/ops/backupHealth";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { supportDiagnostics } from "@/server/services/supportDiagnostics";
+import { operatorBackupStatus } from "@/server/ops/operatorBackups";
 
 export const runtime = "nodejs";
 
@@ -46,6 +47,14 @@ export const { GET, POST } = createRouter([
     handler: async ({ ctx }) => {
       assertCan(ctx, "outlet.manage");
       return backupHealth();
+    },
+  },
+  // The hosted restaurant: the newest backup the operator took and verified (Backups screen).
+  {
+    method: "GET", path: "hosted-backup-status", permission: "outlet.manage",
+    handler: async ({ ctx }) => {
+      assertCan(ctx, "outlet.manage");
+      return operatorBackupStatus(prisma);
     },
   },
 ]);
