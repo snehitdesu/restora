@@ -20,13 +20,13 @@ function googleNotice(error: string | undefined): string | null {
   return Object.prototype.hasOwnProperty.call(GOOGLE_ERROR_MESSAGES, kind) ? GOOGLE_ERROR_MESSAGES[kind] : null;
 }
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string; [PASSWORD_SIGN_IN_PARAM]?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string; step?: string; [PASSWORD_SIGN_IN_PARAM]?: string }> }) {
   const params = await searchParams;
   const { next, error } = params;
   if (await getCurrentContext()) redirect(safeReturnPath(next));
   // An enrolled counter resumes with a staff PIN, not the password form (staffPin.counterLockPath), unless the person
   // asked for the password form or a sign-in notice must be shown.
-  if (params[PASSWORD_SIGN_IN_PARAM] !== "1" && !error) {
+  if (params[PASSWORD_SIGN_IN_PARAM] !== "1" && !error && params.step !== "code") {
     const lock = await counterLockPath(prisma, (await cookies()).get(TERMINAL_COOKIE)?.value, next);
     if (lock) redirect(lock);
   }
@@ -55,7 +55,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         )
       }
     >
-      <LoginForm next={next} google={googleSignInAvailable() || googleDesktopAvailable()} desktop={googleDesktopAvailable()} notice={googleNotice(error)} />
+      <LoginForm next={next} google={googleSignInAvailable() || googleDesktopAvailable()} desktop={googleDesktopAvailable()} notice={googleNotice(error)} codeStep={params.step === "code"} />
     </AuthShell>
   );
 }

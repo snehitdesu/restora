@@ -115,10 +115,10 @@ export async function disableTwoFactor(db: PrismaClient, user: { id: string; org
 }
 
 /** After a correct password: a short-lived challenge the browser holds instead of a session. */
-export async function createTwoFactorChallenge(db: PrismaClient, user: { id: string; organizationId: string }, now = new Date()): Promise<{ token: string; expiresAt: Date }> {
+export async function createTwoFactorChallenge(db: PrismaClient, user: { id: string; organizationId: string }, now = new Date(), method: "PASSWORD" | "GOOGLE" = "PASSWORD"): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(now.getTime() + CHALLENGE_TTL_MS);
-  await db.twoFactorChallenge.create({ data: { tokenHash: tokenHash(token), userId: user.id, organizationId: user.organizationId, expiresAt, createdAt: now } });
+  await db.twoFactorChallenge.create({ data: { tokenHash: tokenHash(token), userId: user.id, organizationId: user.organizationId, method, expiresAt, createdAt: now } });
   return { token, expiresAt };
 }
 
@@ -126,7 +126,7 @@ export async function createTwoFactorChallenge(db: PrismaClient, user: { id: str
  * The second step. Returns the user once a code is accepted; the caller makes the session. A wrong code counts against
  * the challenge; after CHALLENGE_MAX_ATTEMPTS, or once it has expired or been used, the person starts again.
  */
-export async function completeTwoFactorChallenge(db: PrismaClient, token: string, code: string, meta: Meta = {}, now = new Date()): Promise<{ userId: string; organizationId: string; method: "app" | "backup" }> {
+export async function completeTwoFactorChallenge(db: PrismaClient, token: string, code: string, meta: Meta = {}, now = new Date()): Promise<{ userId: string; organizationId: string; method: "app" | "backup"; signInMethod: "PASSWORD" | "GOOGLE" }> {
   // tenant-scope: looked up by the secret token the browser holds; the row names its restaurant
   const ch = await db.twoFactorChallenge.findUnique({ where: { tokenHash: tokenHash(token) } });
   if (!ch || ch.usedAt || ch.expiresAt <= now || ch.attempts >= CHALLENGE_MAX_ATTEMPTS) throw new UnauthorizedError(CHALLENGE_ENDED_MESSAGE);
@@ -140,8 +140,11 @@ export async function completeTwoFactorChallenge(db: PrismaClient, token: string
   // tenant-scope: the challenge row read above, by its id; only the first completion wins
   const claimed = await db.twoFactorChallenge.updateMany({ where: { id: ch.id, usedAt: null }, data: { usedAt: now } });
   if (claimed.count !== 1) throw new UnauthorizedError(CHALLENGE_ENDED_MESSAGE);
-  return { userId: ch.userId, organizationId: ch.organizationId, method: used };
+  return { userId: ch.userId, organizationId: ch.organizationId, method: used, signInMethod: ch.method === "GOOGLE" ? "GOOGLE" : "PASSWORD" };
 }
+
+/** The httpOnly cookie that carries a Google sign-in's challenge to the code step (the browser never sees the token). */
+export const TWO_FACTOR_COOKIE = "restora_two_step";
 
 /** Expired challenges are deleted by housekeeping. */
 export async function purgeTwoFactorChallenges(db: PrismaClient, now = new Date()): Promise<number> {

@@ -48,10 +48,11 @@ function GoogleMark() {
 type DesktopBridge = { openGoogleSignIn?: (url: string) => Promise<unknown> };
 const desktopBridge = (): DesktopBridge | undefined => (typeof window === "undefined" ? undefined : (window as unknown as { aharosDesktop?: DesktopBridge }).aharosDesktop);
 
-export function LoginForm({ next, google = false, notice, desktop = false }: { next?: string; google?: boolean; notice?: string | null; desktop?: boolean }) {
+export function LoginForm({ next, google = false, notice, desktop = false, codeStep = false }: { next?: string; google?: boolean; notice?: string | null; desktop?: boolean; codeStep?: boolean }) {
   const [googleBusy, setGoogleBusy] = useState(false);
   const router = useRouter();
-  const [step, setStep] = useState<"identify" | "password" | "code">("identify");
+  // codeStep: back from Google with two-step sign-in on (the challenge is in an httpOnly cookie).
+  const [step, setStep] = useState<"identify" | "password" | "code">(codeStep ? "code" : "identify");
   const [challenge, setChallenge] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [error, setError] = useState<string | null>(notice ?? null);
@@ -141,7 +142,7 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
     setBusy(true);
     setError(null);
     try {
-      await api("/api/auth/login/code", { method: "POST", body: { challenge, code } });
+      await api("/api/auth/login/code", { method: "POST", body: challenge ? { challenge, code } : { code } });
       await finishSignIn();
     } catch (err) {
       const message = err instanceof ApiError && err.kind === "unauthorized" ? err.message : describeError(err);
@@ -149,7 +150,7 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
       // Too many wrong codes or too long: back to the password.
       if (err instanceof ApiError && /has ended/.test(err.message)) {
         setChallenge(null);
-        setStep("password");
+        setStep(identifier ? "password" : "identify");
       }
       setBusy(false);
     }
@@ -263,14 +264,14 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
             />
             <p id="code-help" className="mt-1.5 text-[13px] text-ink-600">
               {missing.password ? <span className="text-bad-700">Enter the 6-digit code. </span> : null}
-              Two-step sign-in is on for {identifier}. Open your authenticator app and type the 6 digits it shows for RESTORA. Lost your phone? Type one of your backup codes instead.
+              Two-step sign-in is on for {identifier || "your account"}. Open your authenticator app and type the 6 digits it shows for RESTORA. Lost your phone? Type one of your backup codes instead.
             </p>
             <div className="mt-2.5 flex justify-end">
               <button
                 type="button"
                 onClick={() => {
                   setChallenge(null);
-                  setStep("password");
+                  setStep(identifier ? "password" : "identify");
                   setError(null);
                   setMissing({});
                 }}

@@ -78,7 +78,7 @@ export async function finishDesktopGoogle(
   input: { state: string; code: string },
   meta: { ip?: string; userAgent?: string } = {},
   opts: { env?: NodeJS.ProcessEnv; deps?: GoogleDeps; now?: number } = {},
-): Promise<{ ok: true } | { ok: false; kind: "unknown_state" | "expired" | "not_configured" | "exchange" | "token" | "unverified_email" | "no_account" }> {
+): Promise<{ ok: true } | { ok: false; kind: "unknown_state" | "expired" | "not_configured" | "exchange" | "token" | "unverified_email" | "no_account" | "two_step" }> {
   const env = opts.env ?? process.env;
   const now = opts.now ?? Date.now();
   const pending = flows.get(input.state);
@@ -87,12 +87,14 @@ export async function finishDesktopGoogle(
   if (pending.expiresAt <= now) return { ok: false, kind: "expired" };
   sweep(now);
   try {
-    const { session, user } = await completeGoogleSignIn(
+    const done = await completeGoogleSignIn(
       db,
       { code: input.code, redirectUri: pending.redirectUri, flow: pending.flow },
       meta,
-      { env: desktopEnv(env), deps: opts.deps },
+      { env: desktopEnv(env), deps: opts.deps, twoStep: "refuse" },
     );
+    if (!("session" in done)) return { ok: false, kind: "two_step" };
+    const { session, user } = done;
     handoffs.set(input.state, { session, user, next: pending.flow.next, expiresAt: now + DESKTOP_HANDOFF_TTL_MS });
     return { ok: true };
   } catch (e) {

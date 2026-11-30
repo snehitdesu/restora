@@ -22,6 +22,7 @@ CREATE TABLE "TwoFactorChallenge" (
     "userId" TEXT NOT NULL,
     "organizationId" TEXT NOT NULL,
     "attempts" INTEGER NOT NULL DEFAULT 0,
+    "method" TEXT NOT NULL DEFAULT 'PASSWORD',
     "expiresAt" TIMESTAMP(3) NOT NULL,
     "usedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

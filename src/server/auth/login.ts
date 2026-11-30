@@ -145,7 +145,7 @@ export async function completeSignInWithCode(
   // tenant-scope: the user the accepted challenge names
   const user = await db.user.findUnique({ where: { id: done.userId } });
   if (!user?.active) throw new SignInFailedError("inactive_account");
-  return startSignedInSession(db, user, meta, opts, { twoFactor: done.method });
+  return startSignedInSession(db, user, meta, opts, { twoFactor: done.method, authMethod: done.signInMethod });
 }
 
 type UserRow = NonNullable<Awaited<ReturnType<PrismaClient["user"]["findUnique"]>>>;
@@ -171,15 +171,15 @@ async function startSignedInSession(
   user: UserRow,
   meta: { ip?: string; userAgent?: string },
   opts: { replacesToken?: string | null },
-  extra: { password?: string; needsRehash?: boolean; twoFactor?: "app" | "backup" } = {}
+  extra: { password?: string; needsRehash?: boolean; twoFactor?: "app" | "backup"; authMethod?: "PASSWORD" | "GOOGLE" } = {}
 ): Promise<LoginResult> {
-  const session = await createSession(db, user.id, meta);
+  const session = await createSession(db, user.id, meta, extra.authMethod === "GOOGLE" ? { authMethod: "GOOGLE" } : {});
   // The browser's previous session (same or another account) is ended, not just
   // overwritten in the cookie jar: a copied old cookie must not stay usable.
   const replaced = opts.replacesToken ? await revokeToken(db, opts.replacesToken) : false;
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await db.auditLog.create({
-    data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, ...(replaced || extra.twoFactor ? { after: JSON.stringify({ ...(replaced ? { replacedSession: true } : {}), ...(extra.twoFactor ? { twoFactor: extra.twoFactor } : {}) }) } : {}) },
+    data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, ...(replaced || extra.twoFactor ? { after: JSON.stringify({ ...(replaced ? { replacedSession: true } : {}), ...(extra.twoFactor ? { twoFactor: extra.twoFactor } : {}), ...(extra.authMethod === "GOOGLE" ? { method: "GOOGLE" } : {}) }) } : {}) },
   });
   if (extra.needsRehash && extra.password) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, extra.password);
 

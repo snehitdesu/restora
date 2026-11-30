@@ -3508,6 +3508,8 @@ model TwoFactorChallenge {
   userId         String
   organizationId String
   attempts       Int       @default(0)
+  /// How the sign-in started: PASSWORD | GOOGLE (the session records it).
+  method         String    @default("PASSWORD")
   expiresAt      DateTime
   usedAt         DateTime?
   createdAt      DateTime  @default(now())
