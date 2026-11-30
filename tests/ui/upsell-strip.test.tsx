@@ -56,4 +56,24 @@ describe("UpsellStrip", () => {
     await waitFor(() => expect(state.calls.filter((c) => c.path === "/api/menu/upsell").length).toBeGreaterThan(2));
     expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
   });
+
+  it("a till can hide the strip (remembered on that device) and show it again; hidden, it asks the server nothing", async () => {
+    window.localStorage.removeItem("restora.pos.suggestionsHidden");
+    state.routes = { "GET /api/menu/upsell": () => [hint()] };
+    const { unmount } = render(<UpsellStrip outletId="out-a" menuItemIds={["m-dosa"]} onAdd={() => undefined} />);
+    await screen.findByRole("region", { name: "Suggestions" });
+    await userEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
+    expect(window.localStorage.getItem("restora.pos.suggestionsHidden")).toBe("1");
+    unmount();
+
+    const asked = state.calls.length;
+    render(<UpsellStrip outletId="out-a" menuItemIds={["m-dosa", "m-chai"]} onAdd={() => undefined} />);
+    const show = await screen.findByRole("button", { name: "Show suggestions" });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(state.calls.length).toBe(asked);
+    await userEvent.click(show);
+    expect(await screen.findByRole("region", { name: "Suggestions" })).toBeInTheDocument();
+    expect(window.localStorage.getItem("restora.pos.suggestionsHidden")).toBeNull();
+  });
 });
