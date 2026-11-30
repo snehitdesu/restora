@@ -1259,6 +1259,8 @@ model Order {
   @@index([outletId, tokenDate, tokenNo])
   @@index([activeTokenId])
   @@index([organizationId, outletId, createdAt])
+  /// Dashboard speed with a year of data: takeaway wait times and the daily/weekly digest filter by paid time.
+  @@index([organizationId, outletId, paidAt])
   @@index([outletId, status])
   @@index([customerId])
   @@index([tableId, status])
@@ -1404,6 +1406,8 @@ model Refund {
   @@unique([organizationId, providerRef])
   @@index([paymentId])
   @@index([organizationId, outletId])
+  /// Dashboard speed: refunds in a date range (sales summary, Money desk).
+  @@index([organizationId, outletId, createdAt])
 }
 
 /// A refund asked of a payment gateway (payment.ts refundPayment). Recorded, in its own transaction, BEFORE the gateway is
@@ -1782,6 +1786,8 @@ model InventoryLedger {
   createdAt      DateTime          @default(now())
 
   @@index([organizationId, outletId, materialId])
+  /// Dashboard speed: food cost, wastage and variance by movement type in a date range.
+  @@index([organizationId, outletId, txnType, createdAt])
   @@index([materialId, createdAt])
   @@index([outletId, txnType])
   @@index([sourceType, sourceId])
@@ -2786,6 +2792,8 @@ model PrintJob {
 
   @@unique([organizationId, dedupeKey])
   @@index([organizationId, outletId, status])
+  /// Dashboard speed: failed prints in the last day.
+  @@index([organizationId, outletId, status, createdAt])
   @@index([status, nextAttemptAt])
   @@index([sourceType, sourceId])
   @@index([printerId])
