@@ -41,6 +41,7 @@ import { activeTemplate, formatForPaper, templateVersionConfig } from "@/server/
 import type { ReceiptTemplateConfig } from "@/domain/receiptTemplate";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
 import { systemContext } from "@/server/auth/context";
+import { createNotificationTx } from "@/server/services/notifications";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
@@ -58,6 +59,40 @@ export const WINDOWS_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000] as cons
  * It stays in the print queue as FAILED, to print again by hand if still needed.
  */
 export const WINDOWS_AUTO_PRINT_WINDOW_MS = 5 * 60_000;
+
+/**
+ * Network printers: delay before automatic retry n of a kitchen ticket or a bill. Only while the job is younger than
+ * NETWORK_AUTO_RETRY_WINDOW_MS, so a ticket never comes out long after the order. Drawer kicks, tests and reports are
+ * never retried by themselves.
+ */
+export const NETWORK_RETRY_DELAYS_MS = [15_000, 30_000, 60_000] as const;
+export const NETWORK_AUTO_RETRY_WINDOW_MS = 5 * 60_000;
+const AUTO_RETRY_KINDS = ["RECEIPT", "KOT"];
+
+/** When a failed network print is tried again by itself, or null (given up: the people who manage the outlet are told). */
+export function networkRetryAt(job: { kind: string; createdAt?: Date | null }, attemptsSoFar: number, now: Date): Date | null {
+  if (!AUTO_RETRY_KINDS.includes(job.kind) || attemptsSoFar > NETWORK_RETRY_DELAYS_MS.length || attemptsSoFar >= MAX_PRINT_ATTEMPTS) return null;
+  const at = new Date(now.getTime() + NETWORK_RETRY_DELAYS_MS[attemptsSoFar - 1]);
+  if (!job.createdAt || at.getTime() - job.createdAt.getTime() > NETWORK_AUTO_RETRY_WINDOW_MS) return null;
+  return at;
+}
+
+const PRINT_FAILED_WORDS: Record<string, string> = { KOT: "A kitchen ticket could not be printed.", RECEIPT: "A bill could not be printed.", REPORT: "A report could not be printed.", DRAWER: "The cash drawer did not open." };
+
+/** Tell the people who manage the outlet that a print gave up. One unread note per printer per half hour. Never throws. */
+async function notifyPrintGaveUp(db: PrismaClient, job: { organizationId: string; outletId: string; kind: string }, printerName: string) {
+  if (job.kind === "TEST") return;
+  try {
+    const ctx = systemContext(job.organizationId, [job.outletId]);
+    await db.$transaction((tx) => createNotificationTx(tx, ctx, {
+      outletId: job.outletId, type: "PRINT_FAILED", title: `Printing failed on ${printerName}`,
+      body: `${PRINT_FAILED_WORDS[job.kind] ?? "A print failed."} Check the printer's power, paper and cable, then try again from the print queue.`,
+      dedupeWindowMinutes: 30,
+    }));
+  } catch (e) {
+    log.error("print failure notification failed", { event: "print_notify_failed", error: e });
+  }
+}
 export const WINDOWS_NOT_TAKEN = "Not printed: the counter PC did not pick it up within 5 minutes. Check RESTORA is open on that PC, then print again if it is still needed";
 export const WINDOWS_OUTCOME_UNKNOWN = "RESTORA stopped while sending this to Windows: it may or may not have printed. Check the paper before printing again";
 
@@ -251,7 +286,7 @@ function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width" | "kotDo
   return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: profile.chars, title: `RESTORA ${kind.toLowerCase()}` });
 }
 
-async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; attempts: number; kind: string; outletId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null }, printer: PrinterRow, data: Buffer) {
+async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; organizationId: string; attempts: number; kind: string; outletId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null; createdAt?: Date | null }, printer: PrinterRow, data: Buffer) {
   const r = await sendToPrinter(printer, data);
   const now = new Date();
   const status = r.ok ? (r.simulated ? "SIMULATED" : "PRINTED") : "FAILED";
@@ -259,8 +294,10 @@ async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; att
     inc("restora_integration_failures_total", { kind: job.kind === "DRAWER" ? "drawer" : "print" });
     log.warn("print job failed", { event: "print_failed", jobId: job.id, kind: job.kind, printerId: printer.id, attempt: job.attempts + 1, error: r.error });
   }
-  const updated = await db.printJob.update({ where: { id: job.id }, data: { status, attempts: job.attempts + 1, lastError: r.ok ? null : r.error, printedAt: r.ok ? now : null } });
+  const retryAt = r.ok || !r.retryable ? null : networkRetryAt(job, job.attempts + 1, now);
+  const updated = await db.printJob.update({ where: { id: job.id }, data: { status, attempts: job.attempts + 1, lastError: r.ok ? null : r.error, printedAt: r.ok ? now : null, nextAttemptAt: retryAt } });
   await db.printer.update({ where: { id: printer.id }, data: r.ok ? { lastStatus: "ONLINE", lastError: null, lastSeenAt: now } : { lastStatus: "OFFLINE", lastError: r.error } });
+  if (!r.ok && !retryAt) await notifyPrintGaveUp(db, job, printer.name);
   await db.$transaction((tx) => writeAudit(tx, ctx, { action: job.kind === "DRAWER" ? "DRAWER_OPEN" : "PRINT", entityType: "PrintJob", entityId: job.id, outletId: job.outletId, after: { kind: job.kind, printer: printer.name, status, attempt: job.attempts + 1, source: job.sourceType ? `${job.sourceType}:${job.sourceId}` : null, reprintOf: job.reprintOfId, error: r.ok ? null : r.error } }));
   return updated;
 }
@@ -643,6 +680,33 @@ export async function printDaySummary(ctx: AccessContext, input: { outletId?: un
   return { ...jobView(r.job), duplicate: r.duplicate, businessDate: s.businessDate };
 }
 
+/**
+ * Automatic retries of failed network prints that are due (networkRetryAt). Each job is claimed by a compare-and-set
+ * so two ticks never send it twice; the document is rendered again (a cancelled ticket is not printed). Never throws.
+ */
+export async function retryDuePrintJobs(db: PrismaClient = prisma, now = new Date()): Promise<{ retried: number }> {
+  // tenant-scope: system job across restaurants; each job is then handled in its own restaurant's context
+  const due = await db.printJob.findMany({ where: { status: "FAILED", nextAttemptAt: { lte: now }, printer: { transport: { not: "WINDOWS" } } }, include: { printer: true }, orderBy: { nextAttemptAt: "asc" }, take: 20 });
+  let retried = 0;
+  for (const job of due) {
+    // tenant-scope: the job row was read in this system pass; its id is the key
+    const claim = await db.printJob.updateMany({ where: { id: job.id, status: "FAILED", attempts: job.attempts, nextAttemptAt: job.nextAttemptAt }, data: { nextAttemptAt: null } });
+    if (claim.count !== 1) continue;
+    const ctx = systemContext(job.organizationId, [job.outletId]);
+    try {
+      const doc = await renderAgain(db, ctx, job);
+      await send(db, ctx, job, job.printer, bytes(doc, { cut: true, kickDrawer: false, doubleStrike: job.kind === "KOT" }));
+      retried++;
+    } catch (e) {
+      // The source refuses (for example the ticket was cancelled meanwhile): it stays failed, with the reason.
+      // tenant-scope: the job row was read in this system pass; its id is the key
+      await db.printJob.update({ where: { id: job.id }, data: { lastError: e instanceof Error ? e.message.slice(0, 300) : "Could not print again" } });
+      log.warn("automatic print retry skipped", { event: "print_retry_skipped", jobId: job.id, error: e });
+    }
+  }
+  return { retried };
+}
+
 /** Retry a FAILED job (bounded). Re-renders from the source so the paper shows current data. */
 export async function retryPrintJob(ctx: AccessContext, jobId: string, db: PrismaClient = prisma) {
   const job = await db.printJob.findUnique({ where: { id: jobId }, include: { printer: true } });
@@ -765,6 +829,7 @@ export async function finishWindowsJob(db: PrismaClient, jobId: string, r: Windo
   if (!r.ok) {
     inc("restora_integration_failures_total", { kind: "print" });
     log.warn("print job failed", { event: "print_failed", jobId, kind: job.kind, printerId: job.printerId, attempt: attempts, error, retryAt });
+    if (!retryAt) await notifyPrintGaveUp(db, job, job.printer.name);
   }
   const ctx = systemContext(job.organizationId, [job.outletId]);
   await db.$transaction((tx) => writeAudit(tx, ctx, { action: "PRINT", entityType: "PrintJob", entityId: jobId, outletId: job.outletId, after: { kind: job.kind, printer: job.printer.name, status, attempt: attempts, source: job.sourceType ? `${job.sourceType}:${job.sourceId}` : null, reprintOf: job.reprintOfId, error, retryAt } }));

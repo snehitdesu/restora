@@ -61,7 +61,7 @@ import { onShutdown } from "@/server/ops/lifecycle";
 import { runScheduledJobs } from "@/server/ops/scheduled";
 import { recheckPendingPayments, type RecheckResult } from "@/server/services/paymentRecovery";
 import { isFeatureEnabled } from "@/server/config/edition";
-import { failInterruptedWindowsJobs, WINDOWS_AUTO_PRINT_WINDOW_MS, WINDOWS_NOT_TAKEN } from "@/server/services/printing";
+import { failInterruptedWindowsJobs, retryDuePrintJobs, WINDOWS_AUTO_PRINT_WINDOW_MS, WINDOWS_NOT_TAKEN } from "@/server/services/printing";
 import { OVERDUE_GRACE_MS } from "@/server/ops/backupHealth";
 
 const envInt = (name: string, d: number, min = 1) => {
@@ -76,7 +76,7 @@ const BATCH = 50;
 export const INTERRUPTED_MESSAGE = "Interrupted before the outcome was recorded (server restart?); check the provider before retrying";
 export const INTERRUPTED_PRINT = "Not printed: RESTORA restarted before it could print. Print again from the print queue if it is still needed";
 
-export type TickResult = { retried: number; sent: number; givenUp: number; stuckDeliveries: number; stuckPrints: number; staleExports: number; stuckWebhooks: number; housekeeping?: { sessions: number; passwordTokens: number }; paymentRecheck?: RecheckResult };
+export type TickResult = { retried: number; sent: number; givenUp: number; stuckDeliveries: number; stuckPrints: number; staleExports: number; stuckWebhooks: number; printRetries?: number; housekeeping?: { sessions: number; passwordTokens: number }; paymentRecheck?: RecheckResult };
 
 /** 1. Re-send due deliveries. */
 export async function retryDueDeliveries(db: PrismaClient = prisma, now = new Date()) {
@@ -217,6 +217,7 @@ export async function runWorkerTick(db: PrismaClient = prisma, now = new Date(),
   const s = await recoverStuckWork(db, now);
   const result: TickResult = { ...r, ...s };
   // Once-a-day jobs (nightly POS re-pull, ...) claim their own JobRun; a failing job never stops the tick.
+  try { result.printRetries = (await retryDuePrintJobs(db, now)).retried; } catch (e) { inc("restora_job_failures_total", { type: "print_retry" }); log.error("print retries failed", { event: "print_retry_failed", error: e }); }
   try { await runScheduledJobs(db, now); } catch (e) { inc("restora_job_failures_total", { type: "scheduled" }); log.error("scheduled jobs failed", { event: "scheduled_failed", error: e }); }
   const doHk = opts.housekeeping ?? now.getTime() - lastHousekeeping >= HOUSEKEEPING_MS;
   if (doHk) {

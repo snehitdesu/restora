@@ -32,6 +32,7 @@ export const NotificationType = [
   // Phase 3: the reorder engine's hourly alerts (new / escalated items to buy)
   "REPLENISHMENT",
   "DAY_CLOSE",
+  "PRINT_FAILED",
 ] as const;
 export type NotificationTypeT = (typeof NotificationType)[number];
 
@@ -41,6 +42,7 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   // The people who buy: owner, manager, store (not the kitchen or the accountant).
   REPLENISHMENT: "purchase.create",
   DAY_CLOSE: "finance.reconcile", // the people who can close the day are the ones told to
+  PRINT_FAILED: "outlet.manage", // the people who look after the printers
   PURCHASE_APPROVAL: "purchase.approve",
   VENDOR_DUE: "vendor.pay",
   RESERVATION: "reservation.manage",
