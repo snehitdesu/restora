@@ -160,6 +160,7 @@ model User {
   recoveryCodes         RecoveryCode[]
   ownerRecoveryRequests OwnerRecoveryRequest[]
   staffPin              StaffPin?
+  twoFactor             TwoFactor?
 
   @@unique([email])
   @@index([organizationId, active])
@@ -3479,3 +3480,39 @@ model PrintStation {
   @@unique([outletId, name])
   @@index([organizationId, outletId])
 }
+
+/// Two-step sign-in (authenticator app codes) for one user: optional, turned on by the person from their account page.
+model TwoFactor {
+  userId           String    @id
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId   String
+  /// The shared secret, encrypted (integrations/secrets.ts). Never returned once set up.
+  secretEnc        String
+  /// Null while being set up (the first code not confirmed yet); set = sign-in asks for a code.
+  enabledAt        DateTime?
+  /// The time step of the last code accepted: a code is never accepted twice.
+  lastUsedStep     Int?
+  /// JSON array of hashes of the unused backup codes (single use, for a lost phone).
+  backupCodeHashes String    @default("[]")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([organizationId])
+}
+
+/// The step between a correct password and a session for someone with two-step sign-in: a short-lived, single-use
+/// token held by the browser (hash stored), with a small number of code attempts.
+model TwoFactorChallenge {
+  id             String    @id @default(cuid())
+  tokenHash      String    @unique
+  userId         String
+  organizationId String
+  attempts       Int       @default(0)
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+

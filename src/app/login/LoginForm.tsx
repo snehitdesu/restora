@@ -39,7 +39,8 @@ function GoogleMark() {
 /**
  * Sign-in in two short steps, like the leading restaurant POS products:
  *  1. "Email address or mobile number" → Continue (no server call: this step never reveals whether an account exists);
- *  2. the password, with the chosen address shown and a "Change" link.
+ *  2. the password, with the chosen address shown and a "Change" link;
+ *  3. only for someone who turned on two-step sign-in: the 6-digit code from their app (or a backup code).
  * Below step 1: "or" → Sign in with Google (only when this workspace has it set up).
  * Password managers still see one username field and one password field in the same form.
  */
@@ -50,7 +51,8 @@ const desktopBridge = (): DesktopBridge | undefined => (typeof window === "undef
 export function LoginForm({ next, google = false, notice, desktop = false }: { next?: string; google?: boolean; notice?: string | null; desktop?: boolean }) {
   const [googleBusy, setGoogleBusy] = useState(false);
   const router = useRouter();
-  const [step, setStep] = useState<"identify" | "password">("identify");
+  const [step, setStep] = useState<"identify" | "password" | "code">("identify");
+  const [challenge, setChallenge] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [error, setError] = useState<string | null>(notice ?? null);
   const [missing, setMissing] = useState<{ identifier?: string; password?: boolean }>({});
@@ -94,6 +96,15 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
       }
       return continueToPassword(id);
     }
+    if (step === "code") {
+      const code = String(entered.get("code") ?? "").trim();
+      if (!code) {
+        setMissing({ password: true });
+        document.getElementById("code")?.focus();
+        return;
+      }
+      return verifyCode(code);
+    }
     const password = String(entered.get("password") ?? "");
     if (!password) {
       setMissing({ password: true });
@@ -108,27 +119,57 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
     setBusy(true);
     setError(null);
     try {
-      await api("/api/auth/login", { method: "POST", body: { email, password } });
-      // The server accepted the password; make sure this browser kept the session
-      // cookie before navigating (a dropped cookie would bounce back here silently).
-      try {
-        await api("/api/auth/me");
-      } catch (err) {
-        if (err instanceof ApiError && err.kind === "unauthorized") {
-          setError("Your password was accepted, but this browser did not keep the sign-in cookie. Open RESTORA at its https:// address and allow cookies for this site.");
-          setBusy(false);
-          return;
-        }
-        throw err;
+      const r = await api<{ twoFactorRequired?: boolean; challenge?: string }>("/api/auth/login", { method: "POST", body: { email, password } });
+      if (r?.twoFactorRequired && r.challenge) {
+        setChallenge(r.challenge);
+        setStep("code");
+        setBusy(false);
+        requestAnimationFrame(() => document.getElementById("code")?.focus());
+        return;
       }
-      router.replace(safeNext(next));
-      router.refresh();
+      await finishSignIn();
     } catch (err) {
       // On the sign-in form a 401 means bad credentials, not an expired session.
       // The server's one generic message (AUTH-08: never says which part was wrong).
       setError(err instanceof ApiError && err.kind === "unauthorized" ? err.message || "Invalid email or password" : describeError(err));
       setBusy(false);
     }
+  }
+
+  async function verifyCode(code: string) {
+    setMissing({});
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/auth/login/code", { method: "POST", body: { challenge, code } });
+      await finishSignIn();
+    } catch (err) {
+      const message = err instanceof ApiError && err.kind === "unauthorized" ? err.message : describeError(err);
+      setError(message);
+      // Too many wrong codes or too long: back to the password.
+      if (err instanceof ApiError && /has ended/.test(err.message)) {
+        setChallenge(null);
+        setStep("password");
+      }
+      setBusy(false);
+    }
+  }
+
+  async function finishSignIn() {
+    // The server accepted the sign-in; make sure this browser kept the session
+    // cookie before navigating (a dropped cookie would bounce back here silently).
+    try {
+      await api("/api/auth/me");
+    } catch (err) {
+      if (err instanceof ApiError && err.kind === "unauthorized") {
+        setError("Your password was accepted, but this browser did not keep the sign-in cookie. Open RESTORA at its https:// address and allow cookies for this site.");
+        setBusy(false);
+        return;
+      }
+      throw err;
+    }
+    router.replace(safeNext(next));
+    router.refresh();
   }
 
   const googleHref = `/api/auth/google/start${next ? `?next=${encodeURIComponent(safeNext(next))}` : ""}`;
@@ -201,6 +242,43 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
             </div>
             {/* Kept for password managers that fill both fields on the first screen; never shown. */}
             <input type="password" name="password" autoComplete="current-password" tabIndex={-1} aria-hidden className="sr-only" />
+          </div>
+        ) : step === "code" ? (
+          <div>
+            <label htmlFor="code" className={authLabel}>Code from your authenticator app</label>
+            <input
+              id="code"
+              name="code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={24}
+              placeholder="123 456"
+              onChange={() => missing.password && setMissing({})}
+              aria-invalid={missing.password || undefined}
+              aria-describedby="code-help"
+              className={authInput}
+            />
+            <p id="code-help" className="mt-1.5 text-[13px] text-ink-600">
+              {missing.password ? <span className="text-bad-700">Enter the 6-digit code. </span> : null}
+              Two-step sign-in is on for {identifier}. Open your authenticator app and type the 6 digits it shows for RESTORA. Lost your phone? Type one of your backup codes instead.
+            </p>
+            <div className="mt-2.5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setChallenge(null);
+                  setStep("password");
+                  setError(null);
+                  setMissing({});
+                }}
+                className="rounded text-sm font-medium text-brand-700 hover:text-brand-800 hover:underline"
+              >
+                Back
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -275,7 +353,7 @@ export function LoginForm({ next, google = false, notice, desktop = false }: { n
         )}
 
         <Button type="submit" variant="primary" size="lg" className="!h-12 w-full rounded-xl text-base aria-busy:!cursor-wait aria-busy:!bg-action-brand-hover aria-busy:!text-white" loading={busy}>
-          {step === "identify" ? "Continue" : busy ? "Signing in…" : "Sign in"}
+          {step === "identify" ? "Continue" : step === "code" ? (busy ? "Checking…" : "Verify and sign in") : busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
 

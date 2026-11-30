@@ -46,6 +46,7 @@ import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { purgeExpiredSessions } from "@/server/auth/session";
 import { purgeOwnerSignups } from "@/server/auth/ownerSignup";
+import { purgeTwoFactorChallenges } from "@/server/auth/twoFactor";
 import { deliverMessage } from "@/server/services/messaging";
 import { pushAggregatorStatus } from "@/server/services/aggregatorSync";
 import { deliverItemAvailability } from "@/server/services/aggregatorMenu";
@@ -163,6 +164,7 @@ export async function housekeeping(db: PrismaClient = prisma, now = new Date()) 
     log.warn("sign-up requests were not purged", { event: "housekeeping_signup_skipped", error: e instanceof Error ? e.name : "Error" });
     return 0;
   });
+  await purgeTwoFactorChallenges(db, now).catch(() => 0);
   // The table only matters with RATE_LIMIT_STORE=database; a database that has not
   // applied its migration yet must not stop the rest of housekeeping.
   const rateLimitWindows = await sweepRateLimitWindows(db, now.getTime()).catch((e) => {

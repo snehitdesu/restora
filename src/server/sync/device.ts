@@ -17,6 +17,7 @@ import { can } from "@/server/auth/rbac";
 import { buildAccessContext } from "@/server/auth/context";
 import { writeAudit } from "@/server/audit/log";
 import { hashToken, generateToken, ACTIVITY_WRITE_INTERVAL_MS } from "@/server/auth/session";
+import { TwoFactorRequiredError } from "@/server/auth/twoFactor";
 import { loginWithPassword } from "@/server/auth/login";
 import { type AccessContext, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "@/server/db/scope";
 import type { Current, CurrentUser } from "@/server/auth/current-user";
@@ -187,7 +188,10 @@ export async function enrollWithPassword(
   meta: { ip?: string; userAgent?: string } = {}
 ): Promise<DeviceCredential> {
   const data = enrollSchema.parse(input);
-  const { session, user } = await loginWithPassword(db, { email: data.email, password: data.password }, meta);
+  const { session, user } = await loginWithPassword(db, { email: data.email, password: data.password }, meta).catch((e) => {
+    if (e instanceof TwoFactorRequiredError) throw new ForbiddenError("This account uses two-step sign-in. Link this computer with a pairing code instead: in the hosted RESTORA, open Settings > Cloud sync and choose Pair a desktop.");
+    throw e;
+  });
   try {
     const ctx = await buildAccessContext(db, user.id);
     if (!can(ctx, "outlet.manage") && !can(ctx, "integration.manage")) throw new ForbiddenError("Only a manager can link this computer to the cloud");

@@ -53,7 +53,8 @@ describe("middleware https redirect on the hosted site", () => {
   });
 
   it("never redirects without Cloudflare's header (RESTORA Desktop, local runs) or with a malformed one", () => {
-    for (const headers of [{}, { "x-forwarded-proto": "http" }, { "cf-visitor": "not json" }]) {
+    const cases: Array<Record<string, string>> = [{}, { "x-forwarded-proto": "http" }, { "cf-visitor": "not json" }];
+    for (const headers of cases) {
       expect(get("http://restora.example/login", headers).status).not.toBe(308);
     }
   });

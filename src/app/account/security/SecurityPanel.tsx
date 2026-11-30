@@ -6,6 +6,7 @@ import { api, describeError } from "@/lib/api/client";
 import { PIN_MAX_LENGTH, PIN_MIN_LENGTH } from "@/constants/auth";
 import { Button } from "@/components/ui/Button";
 import { FormAlert, inputClass, passwordErrorMessage } from "@/components/auth/PasswordFields";
+import { QrCode } from "@/components/ui/QrCode";
 
 type Status = {
   email: string;
@@ -101,6 +102,137 @@ function PinForm({ hasPin, onSaved }: { hasPin: boolean; onSaved: () => Promise<
         {hasPin && <Button type="button" variant="secondary" onClick={() => { setOpen(false); setMsg(null); }} disabled={busy}>Cancel</Button>}
       </div>
     </form>
+  );
+}
+
+type TwoFactorState = { enabled: boolean; enabledAt: string | null; backupCodesLeft: number };
+
+/**
+ * Optional two-step sign-in: after the password, a 6-digit code from an authenticator app. Turning it on shows a QR
+ * code, needs a first code, and gives 8 backup codes once. Turning it off needs a code or a backup code. Every step
+ * asks for the password first (the page's re-authentication prompt).
+ */
+function TwoFactorSection({ email }: { email: string }) {
+  const [state, setState] = useState<TwoFactorState | null>(null);
+  const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
+  const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
+  const [turningOff, setTurningOff] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setState(await api<TwoFactorState>("/api/auth/two-factor"));
+    } catch (err) {
+      setMsg({ tone: "error", text: describeError(err) });
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function call<T>(body: Record<string, unknown>): Promise<T | null> {
+    setBusy(true);
+    setMsg(null);
+    try {
+      return await api<T>("/api/auth/two-factor", { method: "POST", body });
+    } catch (err) {
+      setMsg({ tone: "error", text: describeError(err) });
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function begin() {
+    const r = await call<{ secret: string; uri: string }>({ action: "begin" });
+    if (r) setSetup(r);
+  }
+  async function confirm(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const code = String(new FormData(e.currentTarget).get("tf-code") ?? "").trim();
+    if (!code) return setMsg({ tone: "error", text: "Type the 6-digit code your app shows." });
+    const r = await call<{ backupCodes: string[] }>({ action: "confirm", code });
+    if (r) {
+      setSetup(null);
+      setBackupCodes(r.backupCodes);
+      await load();
+    }
+  }
+  async function turnOff(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const code = String(new FormData(e.currentTarget).get("tf-off-code") ?? "").trim();
+    if (!code) return setMsg({ tone: "error", text: "Type a code from your app, or a backup code." });
+    const r = await call<{ enabled: false }>({ action: "disable", code });
+    if (r) {
+      setTurningOff(false);
+      setMsg({ tone: "success", text: "Two-step sign-in is off. Your password alone signs you in." });
+      await load();
+    }
+  }
+  function downloadCodes() {
+    if (!backupCodes) return;
+    const text = ["RESTORA two-step sign-in backup codes", `Account: ${email}`, "", "Each code works once, instead of the 6-digit code, if you lose your phone.", "", ...backupCodes.map((c, i) => `${i + 1}. ${c}`), ""].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    a.download = "restora-backup-codes.txt";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  return (
+    <section aria-labelledby="sec-2fa" className="space-y-2.5">
+      <h2 id="sec-2fa" className="text-sm font-semibold text-ink-900">Two-step sign-in</h2>
+      {msg && <FormAlert tone={msg.tone}>{msg.text}</FormAlert>}
+      {backupCodes ? (
+        <div className="space-y-2.5">
+          <FormAlert tone="success">Two-step sign-in is on. Save these backup codes now: they are shown only once.</FormAlert>
+          <ol className="grid grid-cols-2 gap-1 rounded-lg border border-ink-200 bg-ink-50 p-3 font-mono text-sm" aria-label="Backup codes">
+            {backupCodes.map((c) => <li key={c}>{c}</li>)}
+          </ol>
+          <p className="text-xs text-ink-500">Each code works once, instead of the 6-digit code, if you lose your phone. Keep them on paper or a drive you control.</p>
+          <div className="flex gap-2">
+            <Button type="button" variant="secondary" onClick={downloadCodes}>Download</Button>
+            <Button type="button" variant="primary" onClick={() => setBackupCodes(null)}>I have saved them</Button>
+          </div>
+        </div>
+      ) : !state ? (
+        <p className="text-sm text-ink-600">Loading…</p>
+      ) : state.enabled ? (
+        <>
+          <p className="text-sm text-ink-600">On since {fmt(state.enabledAt!)}. After your password, RESTORA asks for the 6-digit code from your authenticator app. {state.backupCodesLeft} backup code{state.backupCodesLeft === 1 ? "" : "s"} left.</p>
+          {state.backupCodesLeft <= 2 && <FormAlert tone="error">You are running out of backup codes. Turn two-step sign-in off and on again to get a new set.</FormAlert>}
+          {turningOff ? (
+            <form onSubmit={turnOff} className="space-y-2.5" noValidate>
+              <label htmlFor="tf-off-code" className="block text-sm font-medium text-ink-800">A code from your app, or a backup code</label>
+              <input id="tf-off-code" name="tf-off-code" inputMode="numeric" autoComplete="one-time-code" className={inputClass} />
+              <div className="flex gap-2">
+                <Button type="submit" variant="danger" loading={busy}>Turn off</Button>
+                <Button type="button" variant="secondary" onClick={() => setTurningOff(false)}>Cancel</Button>
+              </div>
+            </form>
+          ) : (
+            <Button type="button" variant="secondary" onClick={() => { setTurningOff(true); setMsg(null); }}>Turn off two-step sign-in</Button>
+          )}
+        </>
+      ) : setup ? (
+        <form onSubmit={confirm} className="space-y-2.5" noValidate>
+          <p className="text-sm text-ink-600">1. In your authenticator app (Google Authenticator, Microsoft Authenticator or similar), add an account by scanning this code.</p>
+          <QrCode value={setup.uri} label="QR code to add RESTORA to your authenticator app" className="h-44 w-44 rounded-md border border-ink-200 bg-white p-1" />
+          <p className="text-xs text-ink-500">Cannot scan? Type this key in the app instead: <span className="break-all font-mono">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</span></p>
+          <label htmlFor="tf-code" className="block text-sm text-ink-600">2. Type the 6-digit code the app now shows for RESTORA.</label>
+          <input id="tf-code" name="tf-code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} className={inputClass} />
+          <div className="flex gap-2">
+            <Button type="submit" variant="primary" loading={busy}>Turn on</Button>
+            <Button type="button" variant="secondary" onClick={() => setSetup(null)}>Cancel</Button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="text-sm text-ink-600">Off. With it on, someone who learns your password still cannot sign in without your phone. Recommended for owners and managers.</p>
+          <Button type="button" variant="primary" loading={busy} onClick={begin}>Turn on two-step sign-in</Button>
+          <p className="text-xs text-ink-500">You will be asked for your password first. Signing in with Google is not affected.</p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -269,6 +401,8 @@ export function SecurityPanel() {
           </>
         )}
       </section>
+
+      {status.authMethod !== "PIN" && <TwoFactorSection email={status.email} />}
 
       <section aria-labelledby="sec-codes" className="space-y-2.5">
         <h2 id="sec-codes" className="text-sm font-semibold text-ink-900">Recovery codes</h2>

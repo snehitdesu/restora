@@ -9,6 +9,7 @@ import { UnauthorizedError } from "@/server/db/scope";
 import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import { hashPassword, verifyPasswordForSignIn } from "@/server/auth/password";
 import { createSession, revokeToken, type CreatedSession } from "@/server/auth/session";
+import { completeTwoFactorChallenge, createTwoFactorChallenge, isTwoFactorOn, TwoFactorRequiredError } from "@/server/auth/twoFactor";
 import { currentRequestContext, log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
@@ -112,6 +113,44 @@ export async function loginWithPassword(
   meta: { ip?: string; userAgent?: string } = {},
   opts: { replacesToken?: string | null } = {}
 ): Promise<LoginResult> {
+  const { user, password, needsRehash } = await authenticatePassword(db, input, meta);
+  // Callers without a second step (desktop linking) cannot sign in someone who uses two-step sign-in.
+  if (await isTwoFactorOn(db, user.id)) throw new TwoFactorRequiredError();
+  return startSignedInSession(db, user, meta, opts, { password, needsRehash });
+}
+
+/** The sign-in page: a session, or (two-step sign-in on) a challenge to complete with a code. */
+export type SignInOutcome = LoginResult | { twoFactor: { token: string; expiresAt: Date } };
+
+export async function signInWithPassword(
+  db: PrismaClient,
+  input: LoginInput,
+  meta: { ip?: string; userAgent?: string } = {},
+  opts: { replacesToken?: string | null } = {}
+): Promise<SignInOutcome> {
+  const { user, password, needsRehash } = await authenticatePassword(db, input, meta);
+  if (needsRehash) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, password);
+  if (await isTwoFactorOn(db, user.id)) return { twoFactor: await createTwoFactorChallenge(db, user) };
+  return startSignedInSession(db, user, meta, opts);
+}
+
+/** The second step of the sign-in page: a code for the challenge gives the session. */
+export async function completeSignInWithCode(
+  db: PrismaClient,
+  input: { token: string; code: string },
+  meta: { ip?: string; userAgent?: string } = {},
+  opts: { replacesToken?: string | null } = {}
+): Promise<LoginResult> {
+  const done = await completeTwoFactorChallenge(db, input.token, input.code, meta);
+  // tenant-scope: the user the accepted challenge names
+  const user = await db.user.findUnique({ where: { id: done.userId } });
+  if (!user?.active) throw new SignInFailedError("inactive_account");
+  return startSignedInSession(db, user, meta, opts, { twoFactor: done.method });
+}
+
+type UserRow = NonNullable<Awaited<ReturnType<PrismaClient["user"]["findUnique"]>>>;
+
+async function authenticatePassword(db: PrismaClient, input: LoginInput, meta: { ip?: string; userAgent?: string }): Promise<{ user: UserRow; password: string; needsRehash: boolean }> {
   const { email: rawEmail, password } = loginSchema.parse(input);
   const email = rawEmail.toLowerCase().trim();
 
@@ -124,16 +163,25 @@ export async function loginWithPassword(
     await recordSignInFailure(db, why, email, user ? { id: user.id, organizationId: user.organizationId } : null, meta);
     throw new SignInFailedError(why);
   }
+  return { user, password, needsRehash: Boolean(check.needsRehash) };
+}
 
+async function startSignedInSession(
+  db: PrismaClient,
+  user: UserRow,
+  meta: { ip?: string; userAgent?: string },
+  opts: { replacesToken?: string | null },
+  extra: { password?: string; needsRehash?: boolean; twoFactor?: "app" | "backup" } = {}
+): Promise<LoginResult> {
   const session = await createSession(db, user.id, meta);
   // The browser's previous session (same or another account) is ended, not just
   // overwritten in the cookie jar: a copied old cookie must not stay usable.
   const replaced = opts.replacesToken ? await revokeToken(db, opts.replacesToken) : false;
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await db.auditLog.create({
-    data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, ...(replaced ? { after: JSON.stringify({ replacedSession: true }) } : {}) },
+    data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, ...(replaced || extra.twoFactor ? { after: JSON.stringify({ ...(replaced ? { replacedSession: true } : {}), ...(extra.twoFactor ? { twoFactor: extra.twoFactor } : {}) }) } : {}) },
   });
-  if (check.needsRehash) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, password);
+  if (extra.needsRehash && extra.password) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, extra.password);
 
   return {
     session,

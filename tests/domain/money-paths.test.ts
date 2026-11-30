@@ -65,7 +65,7 @@ beforeAll(async () => {
   // 2. A bill split in two, each paid on its own.
   const b = await sentOrder([{ name: "Dosa", qty: 3, unitPrice: 120 }, { name: "Coffee", qty: 2, unitPrice: 60 }]);
   const s = await splitOrder(env.owner, b.id, { lines: [{ orderItemId: b.items[1] }] }, idem());
-  const newId = (s as { order?: { id: string }; newOrder?: { id: string }; id?: string }).newOrder?.id ?? (s as { order?: { id: string } }).order?.id ?? (s as { id: string }).id;
+  const newId = s.order.id;
   splitA = { id: b.id, total: (await payInFull(b.id, [{ method: "CASH" }])).total };
   splitB = { id: newId, total: (await payInFull(newId, [{ method: "CARD" }])).total };
 
