@@ -645,6 +645,27 @@ export function printerCoverageGaps(printers: Array<Pick<Printer, "role" | "acti
   return gaps;
 }
 
+type DeviceRow = { kind: "printer" | "print-station" | "desktop" | "till"; id: string; name: string; state: "ok" | "problem" | "idle"; lastSeenAt: string | null; detail: string };
+const DEVICE_KIND: Record<DeviceRow["kind"], string> = { printer: "Printer", "print-station": "Print station (counter PC)", desktop: "Linked desktop", till: "Enrolled till" };
+const DEVICE_STATE: Record<DeviceRow["state"], { label: string; tone: "ok" | "bad" | "neutral" }> = { ok: { label: "Working", tone: "ok" }, problem: { label: "Needs attention", tone: "bad" }, idle: { label: "Idle", tone: "neutral" } };
+
+/** Every device at the outlet with its state, problems first (GET /api/system/device-health). */
+function DeviceHealthTable({ outletId }: { outletId: string }) {
+  const q = useQuery<{ problems: number; devices: DeviceRow[] }>("/api/system/device-health", { outletId });
+  return (
+    <>
+      <h2 className="mb-2 mt-6 text-sm font-semibold">Devices at this outlet</h2>
+      <DataTable label="Devices" rows={q.data?.devices ?? []} rowKey={(d) => `${d.kind}:${d.id}`} loading={q.loading} error={q.error} onRetry={q.reload} empty="No devices yet"
+        columns={[
+          { key: "n", header: "Device", cell: (d) => <span><span className="font-medium">{d.name}</span><span className="block text-xs text-ink-600">{DEVICE_KIND[d.kind]}</span></span> },
+          { key: "s", header: "State", cell: (d) => <Badge tone={DEVICE_STATE[d.state].tone}>{DEVICE_STATE[d.state].label}</Badge> },
+          { key: "d", header: "Detail", cell: (d) => <span className="text-sm">{d.detail}</span> },
+          { key: "l", header: "Last seen", cell: (d) => (d.lastSeenAt ? formatDateTime(d.lastSeenAt) : "Never") },
+        ]} />
+    </>
+  );
+}
+
 export function PrintersScreen() {
   const { outletId, can } = useShell();
   const printers = useQuery<Printer[]>(outletId ? "/api/print/printers" : null, { outletId: outletId ?? undefined });
@@ -709,6 +730,7 @@ export function PrintersScreen() {
           },
         ]} />
       {manage && <WindowsPrintersPanel />}
+      {manage && outletId && <DeviceHealthTable outletId={outletId} />}
       <h2 className="mb-2 mt-6 text-sm font-semibold">Recent print jobs</h2>
       <DataTable label="Print jobs" rows={jobs.data ?? []} rowKey={(j) => j.id} loading={jobs.loading} error={jobs.error} onRetry={jobs.reload} empty="No print jobs yet"
         columns={[

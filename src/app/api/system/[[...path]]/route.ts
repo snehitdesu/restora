@@ -6,6 +6,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { supportDiagnostics } from "@/server/services/supportDiagnostics";
 import { operatorBackupStatus } from "@/server/ops/operatorBackups";
+import { deviceHealth } from "@/server/services/deviceHealth";
 
 export const runtime = "nodejs";
 
@@ -48,6 +49,11 @@ export const { GET, POST } = createRouter([
       assertCan(ctx, "outlet.manage");
       return backupHealth();
     },
+  },
+  // Printers, print stations, linked desktops and tills at one outlet, problems first (Printers screen, dashboard).
+  {
+    method: "GET", path: "device-health", permission: "outlet.manage",
+    handler: ({ ctx, query }) => deviceHealth(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId),
   },
   // The hosted restaurant: the newest backup the operator took and verified (Backups screen).
   {
