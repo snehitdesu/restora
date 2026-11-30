@@ -14,7 +14,7 @@ export type KdsTicket = {
   orderId: string;
   station: { id: string; name: string } | null;
   order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; paidAt?: string | null; table: { code: string } | null; token?: string | null } | null;
-  items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }> } | null }>;
+  items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }>; menuItem?: { allergens: string | null } | null } | null }>;
 };
 
 /**

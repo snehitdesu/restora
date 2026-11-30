@@ -792,6 +792,10 @@ model MenuItem {
   hsnSac         String?
   // Comma-separated lower-case tags: "south-indian,breakfast". Cuisine / meal-type labels for filtering the menu.
   cuisineTags    String?
+  // Comma-separated allergen codes (domain/allergens.ts): "dairy,nuts". Printed on kitchen tickets, shown to guests.
+  allergens      String?
+  /// 0 not spicy, 1 mild, 2 medium, 3 hot; null = not stated.
+  spiceLevel     Int?
   isVeg          Boolean       @default(true)
   active         Boolean       @default(true)
   soldOut        Boolean       @default(false)

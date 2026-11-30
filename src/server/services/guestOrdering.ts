@@ -28,6 +28,7 @@
  */
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { parseAllergens } from "@/domain/allergens";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { isGuestTableToken } from "@/lib/qr/tableQrUrl";
@@ -197,6 +198,8 @@ export async function guestMenuFor(t: GuestTable, db: PrismaClient = prisma) {
     name: i.name,
     description: i.description,
     isVeg: i.isVeg,
+    allergens: parseAllergens(i.allergens),
+    spiceLevel: i.spiceLevel ?? null,
     categoryId: i.categoryId,
     category: i.category,
     price: i.effectivePrice,

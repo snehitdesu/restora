@@ -44,6 +44,7 @@ import { systemContext } from "@/server/auth/context";
 import { createNotificationTx } from "@/server/services/notifications";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
+import { allergenLabels, parseAllergens } from "@/domain/allergens";
 
 export const MAX_PRINT_ATTEMPTS = 5;
 
@@ -414,7 +415,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   const kot = await db.kot.findUnique({
     where: { id: kotId },
     include: {
-      items: { include: { orderItem: { select: { menuItemId: true, variantId: true, notes: true, station: true, createdAt: true, modifiers: { select: { name: true } } } } } },
+      items: { include: { orderItem: { select: { menuItemId: true, variantId: true, notes: true, station: true, createdAt: true, modifiers: { select: { name: true } }, menuItem: { select: { allergens: true } } } } } },
       station: { select: { name: true } },
       order: { select: { id: true, channel: true, token: true, notes: true, createdById: true, table: { select: { code: true } } } },
     },
@@ -443,7 +444,7 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
     number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: stamp(kot.createdAt, tz).time, date: stamp(kot.createdAt, tz).date, waiter, orderNote: kot.order.notes ?? null,
     round: kot.round ?? before.length + 1,
     earlierKots: before.map((k) => k.number).sort((a, b) => a - b),
-    items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null }))),
+    items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], allergens: allergenLabels(parseAllergens(i.orderItem?.menuItem?.allergens)), notes: i.orderItem?.notes ?? null }))),
   };
   return { kot, data, timezone: tz };
 }

@@ -15,6 +15,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { ALLERGEN_CODES } from "@/domain/allergens";
 import { Station } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, NotFoundError, ValidationError, assertOutletAccess } from "@/server/db/scope";
@@ -93,6 +94,10 @@ const itemSchema = z.object({
   isVeg: z.boolean().default(true),
   /** Cuisine / meal-type labels ("south-indian", "breakfast") for filtering the menu; at most 8, lower case. */
   cuisineTags: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,23}$/, "A tag is letters, digits and dashes, up to 24 characters")).max(8).optional(),
+  /** Allergen codes (domain/allergens.ts); an empty list clears them. Printed on kitchen tickets and shown to guests. */
+  allergens: z.array(z.enum(ALLERGEN_CODES)).max(ALLERGEN_CODES.length).optional(),
+  /** 0 not spicy … 3 hot; null clears it. */
+  spiceLevel: z.number().int().min(0).max(3).nullable().optional(),
 });
 
 /** Stored as one comma-separated string; an empty list clears it. */
@@ -112,12 +117,12 @@ async function assertPosCodeFree(tx: Tx, ctx: AccessContext, posCode: string | u
 
 export async function createMenuItem(ctx: AccessContext, input: z.input<typeof itemSchema>, db: Client = prisma) {
   const data = itemSchema.parse(input);
-  const { cuisineTags, ...rest } = data;
+  const { cuisineTags, allergens, ...rest } = data;
   assertMenuManager(ctx);
   return runInTx(db, async (tx) => {
     await assertCategory(tx, ctx, data.categoryId);
     await assertPosCodeFree(tx, ctx, data.posCode);
-    const item = await unique(() => tx.menuItem.create({ data: { organizationId: ctx.organizationId, ...rest, cuisineTags: tagsToString(cuisineTags), price: money(data.price), taxPct: D(data.taxPct), createdById: ctx.userId === "system" ? null : ctx.userId } }), "A menu item with this name already exists");
+    const item = await unique(() => tx.menuItem.create({ data: { organizationId: ctx.organizationId, ...rest, cuisineTags: tagsToString(cuisineTags), allergens: tagsToString(allergens), price: money(data.price), taxPct: D(data.taxPct), createdById: ctx.userId === "system" ? null : ctx.userId } }), "A menu item with this name already exists");
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "MenuItem", entityId: item.id, after: { name: data.name, price: data.price, posCode: data.posCode } });
     return item;
   });
@@ -125,14 +130,14 @@ export async function createMenuItem(ctx: AccessContext, input: z.input<typeof i
 
 export async function updateMenuItem(ctx: AccessContext, menuItemId: string, patch: Partial<z.input<typeof itemSchema>>, db: Client = prisma) {
   const data = itemSchema.partial().parse(patch);
-  const { cuisineTags, ...rest } = data;
+  const { cuisineTags, allergens, ...rest } = data;
   assertMenuManager(ctx);
   return runInTx(db, async (tx) => {
     const before = await loadItem(tx, ctx, menuItemId);
     if (data.categoryId !== undefined) await assertCategory(tx, ctx, data.categoryId);
     await assertPosCodeFree(tx, ctx, data.posCode, menuItemId);
     const updated = await unique(
-      () => tx.menuItem.update({ where: { id: menuItemId }, data: { ...rest, ...(cuisineTags !== undefined ? { cuisineTags: tagsToString(cuisineTags) } : {}), ...(data.price !== undefined ? { price: money(data.price) } : {}), ...(data.taxPct !== undefined ? { taxPct: D(data.taxPct) } : {}) } }),
+      () => tx.menuItem.update({ where: { id: menuItemId }, data: { ...rest, ...(cuisineTags !== undefined ? { cuisineTags: tagsToString(cuisineTags) } : {}), ...(allergens !== undefined ? { allergens: tagsToString(allergens) } : {}), ...(data.price !== undefined ? { price: money(data.price) } : {}), ...(data.taxPct !== undefined ? { taxPct: D(data.taxPct) } : {}) } }),
       "A menu item with this name already exists"
     );
     const priceChanged = data.price !== undefined && !D(before.price).eq(D(data.price));

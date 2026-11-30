@@ -9,6 +9,7 @@
  * / offered / sold-out override needs menu.manage at that outlet only. The UI
  * hides what would be refused; the API decides.
  */
+import { ALLERGENS, SPICE_LEVELS, parseAllergens } from "@/domain/allergens";
 import Link from "next/link";
 import { useRouterWithWatchdog } from "@/lib/navigation";
 import { useMemo, useState } from "react";
@@ -38,7 +39,7 @@ export type ModifierGroup = { id: string; name: string; minSelect: number; maxSe
 export type Variant = { id: string; menuItemId: string; name: string; priceDelta: Num; active: boolean; consumptionFactor?: Num };
 export type MenuItem = {
   id: string; name: string; description: string | null; categoryId: string | null; category: { id: string; name: string } | null;
-  price: Num; taxPct: Num; station: string; posCode: string | null; cuisineTags?: string | null; isVeg: boolean; active: boolean; soldOut: boolean;
+  price: Num; taxPct: Num; station: string; posCode: string | null; cuisineTags?: string | null; allergens?: string | null; spiceLevel?: number | null; isVeg: boolean; active: boolean; soldOut: boolean;
   variants: Variant[]; modifierGroups: Array<{ id: string; groupId: string; group: ModifierGroup }>;
   outletOverrides?: Array<{ price: Num | null; active: boolean; soldOut: boolean }>;
   effectivePrice?: number; offered?: boolean; effectiveSoldOut?: boolean;
@@ -95,11 +96,13 @@ function ItemDialog({ item, categories, onClose, onDone }: { item?: MenuItem; ca
   const [d, setD] = useState({
     name: item?.name ?? "", categoryId: item?.categoryId ?? "", price: item ? String(toNumber(item.price)) : "", taxPct: item ? String(toNumber(item.taxPct)) : "5",
     station: item?.station ?? "KITCHEN", posCode: item?.posCode ?? "", isVeg: item?.isVeg ?? true, description: item?.description ?? "", tags: item?.cuisineTags ?? "",
+    spice: item?.spiceLevel === null || item?.spiceLevel === undefined ? "" : String(item.spiceLevel),
   });
+  const [allergens, setAllergens] = useState<string[]>(parseAllergens(item?.allergens));
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
   const tags = splitTags(d.tags);
   // Editing always sends the tags (an empty list clears them); creating sends them only when there are some.
-  const body = { name: d.name.trim(), categoryId: opt(d.categoryId), price: Number(d.price), taxPct: Number(d.taxPct), station: d.station, posCode: opt(d.posCode), isVeg: d.isVeg, description: opt(d.description), ...(item || tags.length ? { cuisineTags: tags } : {}) };
+  const body = { name: d.name.trim(), categoryId: opt(d.categoryId), price: Number(d.price), taxPct: Number(d.taxPct), station: d.station, posCode: opt(d.posCode), isVeg: d.isVeg, description: opt(d.description), ...(item || tags.length ? { cuisineTags: tags } : {}) , ...(item || allergens.length ? { allergens } : {}), ...(item || d.spice !== "" ? { spiceLevel: d.spice === "" ? null : Number(d.spice) } : {}) };
   return (
     <FormDialog open onClose={onClose} title={item ? `Edit ${item.name}` : "New menu item"} size="lg" submitLabel={item ? "Save" : "Create item"}
       description="The menu is shared by every outlet; outlets can override price and availability."
@@ -120,6 +123,22 @@ function ItemDialog({ item, categories, onClose, onDone }: { item?: MenuItem; ca
       </div>
       <Field label="Description" name="description"><Textarea value={d.description} onChange={set("description")} maxLength={1000} /></Field>
       <Checkbox label="Vegetarian" checked={d.isVeg} onChange={(v) => setD({ ...d, isVeg: v })} name="isVeg" />
+      <Field label="Spice level" name="spiceLevel" hint="Shown to guests on the QR menu">
+        <Select value={d.spice} onChange={set("spice")}>
+          <option value="">Not stated</option>
+          {SPICE_LEVELS.map((label, n) => <option key={label} value={String(n)}>{label}</option>)}
+        </Select>
+      </Field>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium text-ink-800">Allergens</legend>
+        <p className="text-xs text-ink-600">Printed on kitchen tickets as ALLERGY and shown to guests as "Contains".</p>
+        <div className="grid grid-cols-2 gap-1 sm:grid-cols-5">
+          {ALLERGENS.map((a) => (
+            <Checkbox key={a.code} label={a.label} name={`allergen-${a.code}`} checked={allergens.includes(a.code)}
+              onChange={(v) => setAllergens((cur) => (v ? [...cur, a.code] : cur.filter((x) => x !== a.code)))} />
+          ))}
+        </div>
+      </fieldset>
     </FormDialog>
   );
 }

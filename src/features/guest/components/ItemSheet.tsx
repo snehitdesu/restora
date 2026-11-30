@@ -1,5 +1,6 @@
 "use client";
 
+import { allergenLabels, spiceLabel } from "@/domain/allergens";
 import { useMemo, useState } from "react";
 import type { CartLine } from "@/features/pos/cart";
 import type { MenuItemDTO } from "@/features/pos/types";
@@ -105,6 +106,8 @@ function ItemSheetBody({
           <span>{item.isVeg ? "Vegetarian" : "Non-vegetarian"}</span>
           {item.category?.name ? <span> · {item.category.name}</span> : null}
           <span> · {priceLabel}</span>
+          {spiceLabel(item.spiceLevel) ? <span> · {spiceLabel(item.spiceLevel)}</span> : null}
+          {item.allergens?.length ? <span className="block" data-testid="guest-allergens">Contains: {allergenLabels(item.allergens).join(", ")}</span> : null}
         </>
       }
       media={<ItemThumb name={item.name} seed={item.name} large />}

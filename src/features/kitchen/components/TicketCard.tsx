@@ -1,5 +1,6 @@
 "use client";
 
+import { allergenLabels, parseAllergens } from "@/domain/allergens";
 import { useState } from "react";
 import type { KdsTicket } from "@/features/kitchen/kds";
 import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand, isPaidNotStarted, paidWaitMinutes, paidWaitIsOverdue } from "@/features/kitchen/kds";
@@ -71,6 +72,7 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
               {i.name}
               {i.orderItem?.modifiers && i.orderItem.modifiers.length > 0 && <span className="block text-sm font-normal text-ink-700">{i.orderItem.modifiers.map((m) => m.name).join(" · ")}</span>}
               {(i.notes || i.orderItem?.notes) && <span className="block text-sm font-semibold italic text-warn-700">“{i.notes ?? i.orderItem?.notes}”</span>}
+              {parseAllergens(i.orderItem?.menuItem?.allergens).length > 0 && <span data-testid="kot-allergy" className="block text-sm font-bold text-bad-700">Allergy: {allergenLabels(parseAllergens(i.orderItem?.menuItem?.allergens)).join(", ")}</span>}
             </span>
           </li>
         ))}

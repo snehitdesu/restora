@@ -23,9 +23,11 @@ export type KotSourceLine = {
   variantId?: string | null;
   modifiers: string[];
   notes?: string | null;
+  /** The dish's allergen labels ("Dairy", "Tree nuts"): the same for every line of one menu item. */
+  allergens?: string[];
 };
 
-export type KotPrintLine = { name: string; qty: string; modifiers: string[]; notes: string | null; lines: number };
+export type KotPrintLine = { name: string; qty: string; modifiers: string[]; notes: string | null; allergens: string[]; lines: number };
 
 const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/\s+/g, " ");
 
@@ -42,7 +44,7 @@ export function formatQty(q: Decimalish): string {
 
 /** Group one ticket's live lines (first appearance keeps its place); quantities are summed exactly. */
 export function groupKotLines(lines: KotSourceLine[]): KotPrintLine[] {
-  const out = new Map<string, { name: string; qty: ReturnType<typeof D>; modifiers: string[]; notes: string | null; lines: number }>();
+  const out = new Map<string, { name: string; qty: ReturnType<typeof D>; modifiers: string[]; notes: string | null; allergens: string[]; lines: number }>();
   for (const l of lines) {
     const key = preparationKey(l);
     const qty = D(l.qty);
@@ -51,7 +53,7 @@ export function groupKotLines(lines: KotSourceLine[]): KotPrintLine[] {
       hit.qty = hit.qty.plus(qty);
       hit.lines += 1;
     } else {
-      out.set(key, { name: norm(l.name), qty, modifiers: l.modifiers.map(norm).filter(Boolean), notes: norm(l.notes) || null, lines: 1 });
+      out.set(key, { name: norm(l.name), qty, modifiers: l.modifiers.map(norm).filter(Boolean), notes: norm(l.notes) || null, allergens: l.allergens ?? [], lines: 1 });
     }
   }
   return [...out.values()].map((g) => ({ ...g, qty: formatQty(g.qty) }));

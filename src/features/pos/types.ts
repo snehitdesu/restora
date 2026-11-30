@@ -10,6 +10,9 @@ export type MenuItemDTO = {
   id: string;
   name: string;
   description: string | null;
+  /** Allergen codes (domain/allergens.ts) and spice level 0-3, where the restaurant has stated them. */
+  allergens?: string[];
+  spiceLevel?: number | null;
   price: Money;
   taxPct: Money;
   station: string;

@@ -496,7 +496,7 @@ export function qtyLines(lead: string, tag: string, name: string, cols: number):
 }
 
 /** One printed line of a kitchen ticket: identical preparations already grouped (domain/kotPrint.ts groupKotLines). */
-export type KotLine = { name: string; qty: string | number; modifiers: string[]; notes: string | null };
+export type KotLine = { name: string; qty: string | number; modifiers: string[]; notes: string | null; allergens?: string[] };
 
 export type KotData = {
   number: number;
@@ -564,6 +564,7 @@ function kotItemLines(it: KotLine, width: number, itemCols: number, big: boolean
   const out: Doc = names.map((n, i) => ({ text: (i === 0 ? head : " ".repeat(head.length)) + n, bold: true, ...(big ? { big: true } : {}) }));
   for (const m of it.modifiers) for (const text of wrap(`   >> ${kotText(m).toUpperCase()}`, width)) out.push({ text, bold: true });
   if (it.notes) for (const text of wrap(`   >> ${kotText(it.notes).toUpperCase()}`, width)) out.push({ text, bold: true });
+  if (it.allergens?.length) for (const text of wrap(`   !! ALLERGY: ${kotText(it.allergens.join(", ")).toUpperCase()}`, width)) out.push({ text, bold: true });
   return out;
 }
 
@@ -630,7 +631,7 @@ export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: str
     { text: `Cancelled: ${opts.cancelledAt}`, bold: true },
     rule,
   ];
-  for (const it of kot.items) doc.push(...kotItemLines({ ...it, notes: null }, width, itemCols, itemsBig, "VOID "));
+  for (const it of kot.items) doc.push(...kotItemLines({ ...it, notes: null, allergens: [] }, width, itemCols, itemsBig, "VOID "));
   doc.push(rule, { text: "DO NOT PREPARE", bold: true, center: true }, rule);
   return doc;
 }
