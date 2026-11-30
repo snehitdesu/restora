@@ -18,8 +18,9 @@
  *        export runner, database disconnect;
  *      - desktop: the Cloud Sync loop only when that feature is served (lib/edition.ts).
  */
+import { reporterFromEnv } from "@/server/observability/errorReporting";
 import { productionEnvWarnings, validateProductionEnv } from "@/server/config/env";
-import { log } from "@/server/observability/log";
+import { log, setErrorReporter } from "@/server/observability/log";
 
 export async function registerNode(): Promise<void> {
   try {
@@ -29,6 +30,9 @@ export async function registerNode(): Promise<void> {
     throw e;
   }
   for (const w of productionEnvWarnings()) log.warn(`configuration: ${w}`, { event: "config_warning" });
+  // Error tracking: on only with SENTRY_DSN in production (never in RESTORA Desktop).
+  const reporter = reporterFromEnv();
+  if (reporter) setErrorReporter(reporter);
   if (process.env.NEXT_PHASE === "phase-production-build") return;
 
   const { registerPasswordResetDelivery } = await import("@/server/auth/account");
