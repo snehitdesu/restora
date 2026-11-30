@@ -18,6 +18,7 @@ describe("Help & support", () => {
     Object.assign(navigator, { clipboard: { writeText } });
     renderAs(<SupportScreen />, ["outlet.manage"]);
     expect(await screen.findByRole("list", { name: "Checks" })).toHaveTextContent("No receipt printer is set up.");
+    expect(screen.getByRole("link", { name: "Open the RESTORA status page" })).toHaveAttribute("href", "https://stats.uptimerobot.com/ftQ2x4pyqG");
     await userEvent.click(screen.getByRole("button", { name: "Copy report" }));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"No receipt printer is set up."'));
     expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();

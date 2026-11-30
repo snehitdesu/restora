@@ -12,6 +12,7 @@ import { formatDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
 import { Card, PageHeader } from "@/components/ui/Page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
+import { STATUS_PAGE_URL } from "@/constants/support";
 
 export type SupportReport = { generatedAt: string; hints: string[]; [key: string]: unknown };
 
@@ -51,6 +52,10 @@ export function SupportScreen() {
             <p className="text-sm text-ink-700">Nothing stands out: printers, orders and guest requests look normal.</p>
           )}
           <p className="mt-2 text-xs text-ink-500">Checked {formatDateTime(report.generatedAt, outlet?.timezone)}.</p>
+        </Card>
+        <Card title="Is RESTORA itself down?">
+          <p className="text-sm text-ink-700">The status page shows whether the RESTORA website is up right now and how it has been over the past days.</p>
+          <a href={STATUS_PAGE_URL} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm font-medium text-brand-700 underline underline-offset-2">Open the RESTORA status page</a>
         </Card>
         <Card title="Support report">
           <p className="text-sm text-ink-700">If something still does not work, send this report to RESTORA support with a line about what happened. It holds counts, states and short error texts only: no guest details, passwords or keys.</p>
