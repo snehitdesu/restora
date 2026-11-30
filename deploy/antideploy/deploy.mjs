@@ -20,6 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isAncestor } from "../../scripts/ops/check-lineage.mjs";
 
 export const API = "https://antideploy.com/api/v1";
 
@@ -139,6 +140,16 @@ export async function smokeAfterDeploy(base, rollbackTo, { run } = {}) {
   return results.length;
 }
 
+/** The commit an upload was built from (build-upload.mjs writes upload-manifest.json next to the archive), or null. */
+export function uploadSourceCommit(archive) {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(path.dirname(archive), "upload-manifest.json"), "utf8"));
+    return /^commit ([0-9a-f]{40})$/.exec(String(m.source ?? ""))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function arg(name, argv) {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
@@ -154,6 +165,16 @@ export async function main(argv = process.argv.slice(2)) {
   else if (cmd === "deploy") {
     const archive = arg("--archive", argv);
     if (!archive || !fs.existsSync(archive)) throw new DeployError("--archive <restora-upload.tgz> is required and must exist");
+    // Lineage: the upload must contain what is live, or the deploy would drop production changes (a real risk, 2026-11).
+    const liveCommit = arg("--live-commit", argv);
+    const source = uploadSourceCommit(archive);
+    if (liveCommit) {
+      if (!source) throw new DeployError("--live-commit given, but the archive has no upload-manifest.json with its source commit next to it");
+      if (!isAncestor(liveCommit, source)) throw new DeployError(`refused: the upload (commit ${source.slice(0, 10)}) does not contain the live commit ${liveCommit}. Rebuild from a branch that has it.`);
+      console.log(`lineage: the upload (${source.slice(0, 10)}) contains the live commit ${liveCommit}`);
+    } else {
+      console.log("lineage: not checked (pass --live-commit <sha> to refuse an upload that misses what is live)");
+    }
     const smokeBase = arg("--smoke", argv);
     if (smokeBase && !/^https:\/\//.test(smokeBase)) throw new DeployError("--smoke needs the site's https address");
     const rollbackTo = smokeBase ? await c.live(app) : null;
