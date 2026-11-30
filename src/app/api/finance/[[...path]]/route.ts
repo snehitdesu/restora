@@ -7,7 +7,7 @@ import {
   computeDailyExpected, saveDailyReconciliation, completeDailyReconciliation, dailyClosing, computePnL, vendorDues,
 } from "@/server/services/finance";
 import {
-  runPOSReconciliation, runPaymentReconciliation, runAggregatorReconciliation, runVendorPaymentReconciliation, listReconciliations, getReconciliation,
+  runPOSReconciliation, runPaymentReconciliation, runPaymentReconciliationFromFile, runAggregatorReconciliation, runVendorPaymentReconciliation, listReconciliations, getReconciliation,
   type ReconciliationKind,
 } from "@/server/services/reconciliation";
 import { listPayments, listRefunds, listPettyCash, listDrawerSessions } from "@/server/services/adminQueries";
@@ -116,6 +116,11 @@ export const { GET, POST } = createRouter([
       const b = runBody.extend({ provider: z.string().default("mock") }).parse(body);
       return runPaymentReconciliation(ctx, { ...b, provider: resolveProvider("PAYMENT", b.provider) as PaymentProvider });
     },
+  },
+  // The gateway's own downloaded report (CSV), for when the gateway's API is not connected.
+  {
+    method: "POST", path: "reconciliations/gateway-file", permission: "finance.reconcile",
+    handler: ({ ctx, body }) => runPaymentReconciliationFromFile(ctx, runBody.extend({ providerName: z.enum(["razorpay"]).default("razorpay"), csv: z.string().min(1).max(2_000_000) }).parse(body)),
   },
   { method: "POST", path: "reconciliations/aggregator", permission: "finance.reconcile", feature: "aggregators", handler: ({ ctx, body }) => runAggregatorReconciliation(ctx, runBody.extend({ aggregatorId: z.string() }).parse(body)) },
   { method: "POST", path: "reconciliations/vendor", permission: "finance.reconcile", handler: ({ ctx, body }) => runVendorPaymentReconciliation(ctx, runBody.parse(body)) },

@@ -19,6 +19,7 @@
  *
  * Nothing is fabricated: lines come only from provider reports and local rows.
  */
+import { parseSettlementCsv } from "@/domain/settlementCsv";
 import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, NotFoundError, ValidationError } from "@/server/db/scope";
@@ -326,6 +327,16 @@ export async function runPaymentReconciliation(ctx: AccessContext, opts: RunOpts
   const localSuccess = local.filter((p) => p.outletId === opts.outletId && p.status !== "PENDING" && p.status !== "FAILED" && p.createdAt >= range.from && p.createdAt <= range.to).reduce((s, p) => s.plus(D(p.amount)), D(0));
   lines.push({ method: "TOTAL", expected: num(captured), actual: num(localSuccess), note: `SUMMARY:${rows.length} gateway rows / ${local.length} local payments` });
   return persist(ctx, opts, "GATEWAY", lines, db, `provider=${provider.name}`);
+}
+
+/**
+ * The same gateway reconciliation from a report the Owner downloaded from the gateway (domain/settlementCsv.ts),
+ * matched against this outlet's payments made through that gateway on the business day.
+ */
+export async function runPaymentReconciliationFromFile(ctx: AccessContext, opts: RunOpts & { providerName: string; csv: string }, db: PrismaClient = prisma) {
+  const rows = parseSettlementCsv(opts.csv);
+  const provider = { name: opts.providerName, mode: "LIVE" as const, getSettlements: async () => rows } as unknown as PaymentProvider;
+  return runPaymentReconciliation(ctx, { ...opts, provider }, db);
 }
 
 // ============================================================
