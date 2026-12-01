@@ -13,6 +13,9 @@ import { FOOTER, SITE_EMAIL, SITE_URL } from "@/site/config";
 import { absoluteUrl, breadcrumbTrail, breadcrumbs, homeStructuredData } from "@/site/structuredData";
 import { Breadcrumbs } from "@/site/components/Breadcrumbs";
 import robots from "@/app/robots";
+import { GET as llmsRoute } from "@/app/llms.txt/route";
+import { llmsFull, llmsIndex } from "@/site/llms";
+import { MODULES } from "@/site/content";
 import sitemap from "@/app/sitemap";
 import { pageMetadata } from "@/site/metadata";
 import { BREADCRUMB_LABELS, INDEXABLE_PAGES, PAGES, type SitePage } from "@/site/pages";
@@ -150,5 +153,24 @@ describe("about and contact", () => {
     expect(footer).toEqual(expect.arrayContaining(["/about", "/contact"]));
     expect(INDEXABLE_PAGES.map((p) => p.path)).toEqual(expect.arrayContaining(["/about", "/contact"]));
     expect(homeStructuredData()[0].email).toBe(SITE_EMAIL);
+  });
+});
+
+describe("llms.txt", () => {
+  it("lists every indexable page with its address, and llms-full.txt every module and capability, from the same data", async () => {
+    const index = llmsIndex();
+    for (const p of INDEXABLE_PAGES) expect(index, p.path).toContain(`(${absoluteUrl(p.path)})`);
+    expect(index.startsWith("# RESTORA")).toBe(true);
+    const full = llmsFull();
+    for (const m of MODULES) {
+      expect(full).toContain(`### ${m.name}`);
+      for (const c of m.capabilities) expect(full).toContain(`- ${c.title}: `);
+    }
+    expect(full).not.toMatch(/restora-download/);
+    expect(full).toContain(`${SITE_URL}/product/pos`);
+    const res = await llmsRoute();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await res.text()).toBe(index);
   });
 });
