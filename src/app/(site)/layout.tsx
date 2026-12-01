@@ -3,6 +3,8 @@ import { Instrument_Sans } from "next/font/google";
 import { SiteNav } from "@/site/components/SiteNav";
 import { SiteFooter } from "@/site/components/SiteFooter";
 import { RevealController } from "@/site/components/Reveal";
+import { Breadcrumbs } from "@/site/components/Breadcrumbs";
+import { BREADCRUMB_LABELS } from "@/site/pages";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_OG_IMAGE, SITE_TAGLINE, SITE_URL } from "@/site/config";
 import "./site.css";
 import "./site-art.css";
@@ -35,7 +37,10 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
         Skip to content
       </a>
       <SiteNav />
-      <main id="main">{children}</main>
+      <main id="main">
+        <Breadcrumbs labels={BREADCRUMB_LABELS} />
+        {children}
+      </main>
       <SiteFooter />
       <RevealController />
     </div>

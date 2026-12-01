@@ -3,8 +3,6 @@ import { pageMetadata } from "@/site/metadata";
 import { PAGES } from "@/site/pages";
 import Link from "next/link";
 import { ProsePage } from "@/site/components/Prose";
-import { JsonLd } from "@/site/components/JsonLd";
-import { breadcrumbs } from "@/site/structuredData";
 import { release } from "@/site/release";
 
 export const metadata: Metadata = pageMetadata(PAGES.releaseNotes);
@@ -12,9 +10,7 @@ export const metadata: Metadata = pageMetadata(PAGES.releaseNotes);
 /** Public summary of the restaurant app's docs/release-notes.md and docs/archived-features.md. */
 export default function ReleaseNotesPage() {
   return (
-    <>
-      <JsonLd data={breadcrumbs([{ name: "Home", path: "/" }, { name: "Resources", path: "/resources" }, { name: "Release notes", path: "/resources/release-notes" }])} />
-      <ProsePage
+    <ProsePage
       eyebrow="Release notes"
       title={`RESTORA Desktop ${release.version}`}
       intro={
@@ -86,7 +82,6 @@ export default function ReleaseNotesPage() {
       <p>
         <Link href="/download">{release.verified ? `Download RESTORA Desktop ${release.version}` : "Download and installation"}</Link>
       </p>
-      </ProsePage>
-    </>
+    </ProsePage>
   );
 }

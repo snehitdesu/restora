@@ -30,6 +30,25 @@ export function homeStructuredData(): JsonLdObject[] {
   ];
 }
 
+export type Crumb = { name: string; path: string };
+
+/**
+ * The trail for a path, Home first, from breadcrumb labels by path (src/site/pages.ts). Null on the home page, or when
+ * the path or any step above it has no label (an unknown page shows no trail).
+ */
+export function breadcrumbTrail(pathname: string, labels: Readonly<Record<string, string>>): Crumb[] | null {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/" || !labels[path]) return null;
+  const trail: Crumb[] = [{ name: labels["/"] ?? "Home", path: "/" }];
+  let at = "";
+  for (const part of path.split("/").filter(Boolean)) {
+    at += `/${part}`;
+    if (!labels[at]) return null;
+    trail.push({ name: labels[at], path: at });
+  }
+  return trail;
+}
+
 /** Where a page sits, from the home page down (Home > Product > POS). */
 export function breadcrumbs(trail: ReadonlyArray<{ name: string; path: string }>): JsonLdObject {
   return {

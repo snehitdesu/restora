@@ -6,15 +6,19 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JsonLd } from "@/site/components/JsonLd";
 import { SITE_URL } from "@/site/config";
-import { absoluteUrl, breadcrumbs, homeStructuredData } from "@/site/structuredData";
+import { absoluteUrl, breadcrumbTrail, breadcrumbs, homeStructuredData } from "@/site/structuredData";
+import { Breadcrumbs } from "@/site/components/Breadcrumbs";
 import robots from "@/app/robots";
 import sitemap from "@/app/sitemap";
 import { pageMetadata } from "@/site/metadata";
-import { INDEXABLE_PAGES, PAGES, type SitePage } from "@/site/pages";
+import { BREADCRUMB_LABELS, INDEXABLE_PAGES, PAGES, type SitePage } from "@/site/pages";
+
+const nav = vi.hoisted(() => ({ path: "/" }));
+vi.mock("next/navigation", () => ({ usePathname: () => nav.path }));
 
 const root = process.cwd();
 const read = (p: string) => fs.readFileSync(path.join(root, p), "utf8");
@@ -108,5 +112,29 @@ describe("structured data", () => {
     expect(html.startsWith('<script type="application/ld+json">')).toBe(true);
     expect(html.match(/<\/script>/g)).toHaveLength(1);
     expect(JSON.parse(html.replace(/^<script[^>]*>|<\/script>$/g, "")).name).toBe("</script><script>alert(1)</script>");
+  });
+});
+
+describe("breadcrumbs", () => {
+  it("the trail runs from Home down through every labelled step; none on the home page or an unknown page", () => {
+    expect(breadcrumbTrail("/product/pos", BREADCRUMB_LABELS)).toEqual([{ name: "Home", path: "/" }, { name: "Product", path: "/product" }, { name: "POS", path: "/product/pos" }]);
+    expect(breadcrumbTrail("/resources/release-notes/", BREADCRUMB_LABELS)?.map((c) => c.name)).toEqual(["Home", "Resources", "Release notes"]);
+    expect(breadcrumbTrail("/privacy", BREADCRUMB_LABELS)?.map((c) => c.name)).toEqual(["Home", "Privacy Policy"]);
+    expect(breadcrumbTrail("/", BREADCRUMB_LABELS)).toBeNull();
+    expect(breadcrumbTrail("/product/not-a-module", BREADCRUMB_LABELS)).toBeNull();
+    for (const p of INDEXABLE_PAGES.filter((x) => x.path !== "/")) expect(breadcrumbTrail(p.path, BREADCRUMB_LABELS), p.path).not.toBeNull();
+  });
+
+  it("the visible trail and its BreadcrumbList data show the same steps; only earlier steps are links", () => {
+    nav.path = "/product/kitchen";
+    const html = renderToStaticMarkup(<Breadcrumbs labels={BREADCRUMB_LABELS} />);
+    expect(html).toContain('aria-label="Breadcrumb"');
+    expect(html).toContain('<a href="/">Home</a>');
+    expect(html).toContain('<a href="/product">Product</a>');
+    expect(html).toContain('<span aria-current="page">Kitchen</span>');
+    const data = JSON.parse(html.match(/<script type="application\/ld\+json">([^<]*)<\/script>/)![1]);
+    expect(data.itemListElement.map((i: { name: string }) => i.name)).toEqual(["Home", "Product", "Kitchen"]);
+    nav.path = "/";
+    expect(renderToStaticMarkup(<Breadcrumbs labels={BREADCRUMB_LABELS} />)).toBe("");
   });
 });
