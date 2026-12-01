@@ -22,7 +22,7 @@ Status: **PLAN ONLY. Nothing is deployed or pushed.** Production deploys need th
 1. Final full suite: `tests/` JSON result in `Documents/RESTORA-Qualification/release-2026-12-01/` has 0 failed (a file that fails only under load must pass when run alone, and be named in the report).
 2. `PRISMA_CLIENT=postgresql npx tsc --noEmit -p .` clean (ignore `customerImport.ts`).
 3. `npm run migration:check`, `npm run secrets:scan`, `npm run release:lineage` pass.
-4. Browser tests: `npm run build`, then `npx playwright test e2e/guest-booking-pause.spec.ts e2e/dashboard.spec.ts` (needs free memory: close Chrome and other heavy apps).
+4. Browser tests (Playwright): **skipped by the owner's decision, 2026-12-01.** Not run for this release (the new `e2e/guest-booking-pause.spec.ts` has never run). The screens they cover (dashboard tiles, GST bill, guest table request and Pause switch, sign-in, POS payment, invoices) are checked by hand right after the deploy, using the list below. Run them later with `npm run e2e` when memory allows.
 5. A restore rehearsal is not new for this release; the **pre-deploy backup is** (next section).
 
 ## Deploy steps (owner approval required)
