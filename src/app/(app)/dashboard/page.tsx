@@ -194,7 +194,7 @@ export default async function DashboardPage() {
       <section aria-label="Today" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {sales && !ownerView && (
           <div className="col-span-2 lg:col-span-1">
-            <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today" value={sales.ok ? formatMoney(sales.value.netSales) : unavailable} trend={salesTrend}
+            <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today (before tax)" value={sales.ok ? formatMoney(sales.value.netSales) : unavailable} trend={salesTrend}
               hint={sales.ok ? `${sales.value.orders} settled orders${salesTrend ? ` \u00B7 vs ${VS}` : ""}` : undefined} />
           </div>
         )}
@@ -215,7 +215,7 @@ export default async function DashboardPage() {
 
       {(sales || tables || stockAlerts) && (
         <section aria-label="Supporting metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-          {sales && !ownerView && <MetricCard tone="accent" icon="chart" label="Average order value" value={sales.ok ? formatMoney(sales.value.aov) : unavailable} trend={aovTrend} hint="Settled orders today" />}
+          {sales && !ownerView && <MetricCard tone="accent" icon="chart" label="Average order value (before tax)" value={sales.ok ? formatMoney(sales.value.aov) : unavailable} trend={aovTrend} hint="Settled orders today" />}
           {tables && <MetricCard tone="ok" icon="table" href="/tables" label="Open tables" value={tables.ok ? `${availableTables} / ${tables.value.length}` : unavailable} hint="Available now" />}
           {stockAlerts && <MetricCard tone={stockAlerts.ok && stockAlerts.value.length > 0 ? "warn" : "ok"} icon="box" href={has.has("purchase.view") ? "/procurement/reorder" : "/inventory"} label="Low stock" value={stockAlerts.ok ? stockAlerts.value.length : unavailable} hint={has.has("purchase.view") ? "At or below reorder level \u00B7 open reorder" : "At or below reorder level"} />}
         </section>
