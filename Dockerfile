@@ -25,7 +25,9 @@ RUN npm ci --no-audit --no-fund
 
 # NEXT_PUBLIC_* values are compiled into the build (canonical links, sitemap, robots, Open Graph, same-origin checks).
 # The platform sets the app's own address; this default keeps them right if it is not passed to the image build.
-ARG NEXT_PUBLIC_SITE_URL=https://restora-download.antideploy.app
+# The address that serves the site: canonical links, the sitemap and robots.txt point here. (The old
+# restora-download.antideploy.app address no longer serves anything: links to it made Google index nothing.)
+ARG NEXT_PUBLIC_SITE_URL=https://restora-app.antideploy.app
 ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 
 COPY --chown=node:node . .
