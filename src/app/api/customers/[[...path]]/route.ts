@@ -4,6 +4,7 @@ import { createRouter } from "@/server/api/router";
 import { NotFoundError } from "@/server/db/scope";
 import { eraseGuest, exportGuestData } from "@/server/services/guestDataRights";
 import { findCustomer, createCustomer, updateCustomer, customerOrderHistory, customerStats, segmentCustomers, createFeedback, listFeedback } from "@/server/services/crm";
+import { importCustomers } from "@/server/services/customerImport";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,8 @@ const page = z.object({ take: z.coerce.number().int().positive().max(200).option
 export const { GET, POST, PATCH } = createRouter([
   { method: "GET", path: "", permission: "customer.view", handler: ({ ctx, query }) => findCustomer(prisma, ctx, page.extend({ phone: z.string().optional(), search: z.string().max(100).optional() }).parse(query)) },
   { method: "POST", path: "", permission: "customer.manage", handler: ({ ctx, body }) => createCustomer(ctx, body as never) },
+  // A customer list from a spreadsheet (Option B, owner 2026-12-01): checked first, then imported all or nothing.
+  { method: "POST", path: "import", permission: "customer.manage", handler: ({ ctx, body }) => importCustomers(ctx, body as never) },
   // Bulk customer data (Stage A5, D4): Owner only. GET "" is an exact lookup for customer.view, a list only with customer.export (crm.findCustomer).
   { method: "GET", path: "segments", permission: "customer.export", handler: ({ ctx, query }) => segmentCustomers(prisma, ctx, page.parse(query)) },
   { method: "GET", path: "feedback", permission: "customer.view", handler: ({ ctx, query }) => listFeedback(prisma, ctx, page.extend({ outletId: z.string().optional() }).parse(query)) },

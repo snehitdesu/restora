@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Import materials or vendors from a spreadsheet (audit MD-21). Save the sheet as CSV, drop it here (or paste it), check it,
+ * Import materials or vendors (audit MD-21), or customers (Option B, owner 2026-12-01), from a spreadsheet. Save the sheet as CSV, drop it here (or paste it), check it,
  * read what each line would do, then import. Checking writes nothing; importing is all-or-nothing, so a file with a bad line
  * creates nothing until that line is fixed. A row that already exists is skipped, so the same file can be sent twice safely.
  */
@@ -12,27 +12,42 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Badge } from "@/components/ui/Badge";
 import { FormAlert, Textarea } from "@/components/ui/Form";
 
-type Kind = "materials" | "vendors";
+type Kind = "materials" | "vendors" | "customers";
 type Report = {
   kind: Kind;
   committed: boolean;
   counts: { create: number; skip: number; error: number };
+  // Customers: numbers already in the list are counted, never listed by line (services/customerImport.ts).
   rows: Array<{ line: number; label: string; action: "CREATE" | "SKIP" | "ERROR"; message?: string }>;
   newCategories: string[];
   columns: { used: string[]; ignored: string[] };
   note: string | null;
 };
 
-const TEMPLATES: Record<Kind, { header: string; example: string; columns: string }> = {
+const TEMPLATES: Record<Kind, { header: string; example: string; columns: string; noun: string; one: string; endpoint: string }> = {
   materials: {
     header: "Name,SKU,Brand,Category,Unit,Purchase unit,Tax %,Min stock,Reorder level,Par level,Perishable,Track batch,Preferred vendor",
     example: "Basmati Rice,RICE-01,India Gate,Grains,kg,kg,5,10,20,60,no,no,",
     columns: "Name and Unit are required. Unit is the code of one of your units (for example kg). Everything else is optional; a new Category is created for you.",
+    noun: "materials",
+    one: "Material",
+    endpoint: "/api/master/import/materials",
   },
   vendors: {
     header: "Name,Company name,Phone,Email,Address,GSTIN,Payment terms,Credit limit,Category,Nature of supply,Notes",
     example: "Fresh Farms,Fresh Farms Pvt Ltd,9876543210,orders@freshfarms.example,\"12 Market Road, Pune\",,Net 15,50000,Produce,Goods,",
     columns: "Only Name is required. New vendors start as pending: an approver must activate them before anyone can buy from them.",
+    noun: "vendors",
+    one: "Vendor",
+    endpoint: "/api/master/import/vendors",
+  },
+  customers: {
+    header: "Name,Phone Number",
+    example: "Asha Rao,9876543210",
+    columns: "Name and Phone Number are required. A number already in your customer list is skipped, never changed. Nobody is signed up for offers by being imported.",
+    noun: "customers",
+    one: "Customer",
+    endpoint: "/api/customers/import",
   },
 };
 const TONE = { CREATE: "ok", SKIP: "neutral", ERROR: "bad" } as const;
@@ -40,7 +55,7 @@ const WORD = { CREATE: "Create", SKIP: "Skip", ERROR: "Error" } as const;
 
 export function ImportDialog({ kind, onClose, onDone }: { kind: Kind; onClose: () => void; onDone: () => void }) {
   const t = TEMPLATES[kind];
-  const noun = kind === "materials" ? "materials" : "vendors";
+  const noun = t.noun;
   const fileId = useId();
   const textId = useId();
   const [csv, setCsv] = useState("");
@@ -57,7 +72,7 @@ export function ImportDialog({ kind, onClose, onDone }: { kind: Kind; onClose: (
     setBusy(commit ? "import" : "check");
     setError(null);
     try {
-      const r = await api<Report>(`/api/master/import/${kind}`, { method: "POST", body: { csv, commit } });
+      const r = await api<Report>(t.endpoint, { method: "POST", body: { csv, commit } });
       setReport(r);
       if (r.committed) onDone();
     } catch (e) {
@@ -117,7 +132,7 @@ export function ImportDialog({ kind, onClose, onDone }: { kind: Kind; onClose: (
               <table className="w-full text-left text-sm">
                 <caption className="sr-only">What each line of the file would do</caption>
                 <thead className="sticky top-0 bg-ink-50 text-xs text-ink-600">
-                  <tr><th scope="col" className="px-2 py-1">Line</th><th scope="col" className="px-2 py-1">{kind === "materials" ? "Material" : "Vendor"}</th><th scope="col" className="px-2 py-1">Result</th><th scope="col" className="px-2 py-1">Detail</th></tr>
+                  <tr><th scope="col" className="px-2 py-1">Line</th><th scope="col" className="px-2 py-1">{t.one}</th><th scope="col" className="px-2 py-1">Result</th><th scope="col" className="px-2 py-1">Detail</th></tr>
                 </thead>
                 <tbody>
                   {report.rows.map((r) => (

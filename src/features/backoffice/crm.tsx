@@ -21,6 +21,7 @@ import { Card, Details, PageHeader, StatusBadge, Stat, Tabs } from "@/components
 import { LoadingState, ErrorState, NotFoundState } from "@/components/ui/States";
 import { FilterBar, SearchInput, SelectFilter } from "@/components/ui/Filters";
 import { CustomerGrowth } from "@/features/backoffice/growthCustomer";
+import { ImportDialog } from "@/features/backoffice/bulkImport";
 
 export type Customer = { id: string; name: string; phone: string | null; email: string | null; birthday: string | null; notes: string | null; createdAt: string };
 type Stats = { customerId: string; orders: number; totalSpend: number; avgOrderValue: number; firstOrderAt: string | null; lastOrderAt: string | null; loyaltyPoints: number };
@@ -78,6 +79,7 @@ export function CustomerLookup() {
   const [result, setResult] = useState<Customer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   const cleaned = phone.replace(/[\s()-]/g, "");
   const lookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,7 +89,7 @@ export function CustomerLookup() {
   };
   return (
     <>
-      <PageHeader title="Customer lookup" subtitle="Find one guest by their full phone number. The full customer list is available to the Owner only." actions={can("customer.manage") && <Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button>} />
+      <PageHeader title="Customer lookup" subtitle="Find one guest by their full phone number. The full customer list is available to the Owner only." actions={can("customer.manage") && <><Button onClick={() => setImporting(true)}><Icon name="upload" /> Import customers</Button><Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button></>} />
       <form onSubmit={lookup} className="mb-4 flex max-w-md items-end gap-2" role="search" aria-label="Customer lookup">
         <Field label="Phone number" name="phone"><Input type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. 9876543210" autoComplete="off" /></Field>
         <Button type="submit" variant="primary">Look up</Button>
@@ -104,6 +106,7 @@ export function CustomerLookup() {
           </Card>
         ))}
       <CustomerDialog open={open} onClose={() => setOpen(false)} onDone={(c) => router.push(`/customers/${c.id}`)} />
+      {importing && <ImportDialog kind="customers" onClose={() => setImporting(false)} onDone={() => undefined} />}
     </>
   );
 }
@@ -114,11 +117,12 @@ function CustomerList() {
   const { can } = useShell();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   // The endpoint returns a bare array paged by take + cursor (= last id).
   const list = usePaged<Customer>("/api/customers", { search: search || undefined }, 25, { shape: "array" });
   return (
     <>
-      <PageHeader title="Customers" subtitle="Guests across the organization" actions={can("customer.manage") && <Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button>} />
+      <PageHeader title="Customers" subtitle="Guests across the organization" actions={can("customer.manage") && <><Button onClick={() => setImporting(true)}><Icon name="upload" /> Import customers</Button><Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button></>} />
       <FilterBar><SearchInput value={search} onChange={setSearch} placeholder="Name, phone or email…" /></FilterBar>
       <DataTable label="Customers" rows={list.items} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload}
         empty={search ? "No customers match" : "No customers yet"} onRowClick={(r) => router.push(`/customers/${r.id}`)}
@@ -130,6 +134,7 @@ function CustomerList() {
         ]} />
       <Pager {...list} />
       <CustomerDialog open={open} onClose={() => setOpen(false)} onDone={(c) => router.push(`/customers/${c.id}`)} />
+      {importing && <ImportDialog kind="customers" onClose={() => setImporting(false)} onDone={list.reload} />}
     </>
   );
 }
