@@ -33,8 +33,9 @@ import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { withKeyedLock } from "@/server/services/keyedLock";
 import { calculateOrderTotals } from "@/server/services/orders";
 import { D, money, num } from "@/domain/money";
-import { defaultSeries, fiscalYearOf, formatInvoiceNumber, splitTax, supplyTypeOf, validateGstin, type SupplyType } from "@/domain/gst";
+import { DEFAULT_RESTAURANT_SAC, creditNoteDeadline, defaultSeries, fiscalYearOf, formatInvoiceNumber, splitTax, supplyTypeOf, validateGstin, type SupplyType } from "@/domain/gst";
 import { templateSnapshot } from "@/server/services/receiptTemplates";
+import { createNotificationTx } from "@/server/services/notifications";
 
 /** Sources whose invoices are issued by the external platform, not by us. */
 export const EXTERNALLY_INVOICED = new Set(["PETPOOJA", "ZOMATO", "SWIGGY"]);
@@ -80,7 +81,7 @@ function rateLines(order: { tax: unknown; discount: unknown; items: Array<{ qty:
   );
   const rows = totals.byRate.map((r) => {
     const codes = new Set(order.items.filter((it) => D(it.taxPct as never).eq(r.ratePct)).map((it) => it.hsnSac ?? ""));
-    return { ratePct: r.ratePct, taxable: r.taxable, tax: r.tax, hsnSac: codes.size === 1 ? [...codes][0] || null : null };
+    return { ratePct: r.ratePct, taxable: r.taxable, tax: r.tax, hsnSac: codes.size === 1 ? [...codes][0] || DEFAULT_RESTAURANT_SAC : null };
   });
   const residue = money(D(order.tax as never)).minus(rows.reduce((a, r) => a.plus(r.tax), D(0)));
   if (!residue.isZero() && rows.length) {
@@ -166,7 +167,12 @@ export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id
     largest.taxable = largest.taxable.plus(residue);
   }
   const outlet = await tx.outlet.findUniqueOrThrow({ where: { id: invoice.outletId }, select: { code: true, invoiceSeries: true, timezone: true } });
-  const fiscalYear = fiscalYearOf(isoDayIn(new Date(), outlet.timezone));
+  const today = isoDayIn(new Date(), outlet.timezone);
+  const fiscalYear = fiscalYearOf(today);
+  // Past the legal time limit a credit note no longer reduces the tax of the invoice's year: it is still issued (the
+  // refund is real), but flagged on the audit row and told to finance, so the accountant can decide (never blocked here).
+  const deadline = creditNoteDeadline(invoice.fiscalYear);
+  const late = today > deadline;
   const seq = await nextSeq(tx, ctx.organizationId, invoice.outletId, fiscalYear, "CREDIT_NOTE");
   const number = formatInvoiceNumber(outlet.invoiceSeries || defaultSeries(outlet.code), fiscalYear, seq, "CREDIT_NOTE");
   const sum = (k: "cgst" | "sgst" | "igst" | "unclassifiedTax") => lines.reduce((a, l) => a.plus(l[k]), D(0));
@@ -180,7 +186,14 @@ export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id
       lines: { create: lines.map((l) => ({ organizationId: ctx.organizationId, ratePct: l.ratePct, hsnSac: l.hsnSac, taxableValue: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, unclassifiedTax: l.unclassifiedTax })) },
     },
   });
-  await writeAudit(tx, ctx, { action: "CREATE", entityType: "TaxInvoice", entityId: note.id, outletId: invoice.outletId, after: { kind: "CREDIT_NOTE", number, against: invoice.number, amount: num(amount), refundId: refund.id } });
+  if (late) {
+    await createNotificationTx(tx, ctx, {
+      outletId: invoice.outletId, type: "LATE_CREDIT_NOTE", title: `Credit note ${number} is past its time limit`,
+      body: `It refunds invoice ${invoice.number} (year ${invoice.fiscalYear}), whose credit note time limit was ${deadline}. Ask your accountant how to treat it.`,
+      dedupeWindowMinutes: 24 * 60,
+    });
+  }
+  await writeAudit(tx, ctx, { action: "CREATE", entityType: "TaxInvoice", entityId: note.id, outletId: invoice.outletId, after: { kind: "CREDIT_NOTE", number, against: invoice.number, amount: num(amount), ...(late ? { lateAfter: deadline } : {}), refundId: refund.id } });
   return note;
 }
 

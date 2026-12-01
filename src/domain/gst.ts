@@ -42,6 +42,18 @@ export function fiscalYearOf(isoDay: string): string {
   return `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
 }
 
+/** Restaurant service (SAC 996331): printed on an invoice line whose menu item has no code of its own. The CA confirms the digits to print. */
+export const DEFAULT_RESTAURANT_SAC = "996331";
+
+/**
+ * The last day a credit note can still reduce the tax of a supply made in `fiscalYear` ("2026-27"): 30 November after
+ * that year ends (Section 34(2) CGST Act; the annual return date can come earlier: the accountant's call). ISO day.
+ */
+export function creditNoteDeadline(fiscalYear: string): string {
+  const start = Number(fiscalYear.slice(0, 4));
+  return `${start + 1}-11-30`;
+}
+
 export type SupplyType = "INTRA" | "INTER" | "UNREGISTERED";
 
 /**
