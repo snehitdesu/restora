@@ -12,6 +12,9 @@ import { JsonLd } from "@/site/components/JsonLd";
 import { SITE_URL } from "@/site/config";
 import { absoluteUrl, breadcrumbs, homeStructuredData } from "@/site/structuredData";
 import robots from "@/app/robots";
+import sitemap from "@/app/sitemap";
+import { pageMetadata } from "@/site/metadata";
+import { INDEXABLE_PAGES, PAGES, type SitePage } from "@/site/pages";
 
 const root = process.cwd();
 const read = (p: string) => fs.readFileSync(path.join(root, p), "utf8");
@@ -28,10 +31,42 @@ describe("the address search engines are given", () => {
   it("every site page names its own canonical address; the layout names none (that would point every page at one)", () => {
     const pages = walk(path.join(root, "src", "app", "(site)")).filter((f) => f.endsWith("page.tsx"));
     expect(pages.length).toBeGreaterThan(8);
-    const missing = pages.filter((f) => !/alternates:\s*\{\s*canonical:/.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(root, f));
+    // Either its own alternates.canonical, or pageMetadata (src/site/metadata.ts), which always sets it from the page's path.
+    const missing = pages.filter((f) => !/alternates:\s*\{\s*canonical:|pageMetadata\(/.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(root, f));
     expect(missing).toEqual([]);
-    expect(read("src/app/(site)/page.tsx")).toMatch(/alternates:\s*\{\s*canonical:\s*"\/"\s*\}/);
+    expect(read("src/app/(site)/page.tsx")).toMatch(/pageMetadata\(PAGES\.home\)/);
+    expect(pageMetadata(PAGES.home).alternates?.canonical).toBe("/");
     expect(read("src/app/(site)/layout.tsx")).not.toMatch(/canonical/);
+  });
+});
+
+describe("titles, descriptions and the sitemap (one list: src/site/pages.ts)", () => {
+  const fullTitle = (p: SitePage) => (p.absoluteTitle ? p.title : `${p.title} | RESTORA`);
+
+  it("every indexable page has a unique title of at most 60 characters and a unique description of 130 to 160", () => {
+    const short = INDEXABLE_PAGES.filter((p) => fullTitle(p).length > 60).map((p) => `${p.path}: ${fullTitle(p).length}`);
+    const badDesc = INDEXABLE_PAGES.filter((p) => p.description.length < 130 || p.description.length > 160).map((p) => `${p.path}: ${p.description.length}`);
+    expect(short).toEqual([]);
+    expect(badDesc).toEqual([]);
+    expect(new Set(INDEXABLE_PAGES.map(fullTitle)).size).toBe(INDEXABLE_PAGES.length);
+    expect(new Set(INDEXABLE_PAGES.map((p) => p.description)).size).toBe(INDEXABLE_PAGES.length);
+  });
+
+  it("each page's metadata has its own canonical, share URL and share image", () => {
+    for (const p of INDEXABLE_PAGES) {
+      const m = pageMetadata(p);
+      expect(m.alternates?.canonical, p.path).toBe(p.path);
+      const og = m.openGraph as { url?: string; images?: unknown[] };
+      expect(og.url, p.path).toBe(p.path);
+      expect(og.images?.length, p.path).toBe(1);
+    }
+  });
+
+  it("the sitemap lists exactly the indexable pages, as absolute addresses; never the draft legal pages or the app", () => {
+    const urls = sitemap().map((e) => e.url);
+    expect(urls).toEqual(INDEXABLE_PAGES.map((p) => absoluteUrl(p.path)));
+    expect(urls.every((u) => u.startsWith(SITE_URL))).toBe(true);
+    expect(urls.some((u) => /\/(privacy|terms|login|dashboard|api)\b/.test(u))).toBe(false);
   });
 });
 

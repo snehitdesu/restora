@@ -1,14 +1,12 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import Link from "next/link";
 import { PlatformDownload } from "@/site/components/PlatformDownload";
 import { TARGETS, downloadState, formatSize, offered, release, type TargetKey } from "@/site/release";
 import { ScrollRegion } from "@/components/ui/ScrollRegion";
 
-export const metadata: Metadata = {
-  title: "Download",
-  description: "Download RESTORA Desktop for Windows: release version, installation steps, file sizes, checksums and system requirements.",
-  alternates: { canonical: "/download" },
-};
+export const metadata: Metadata = pageMetadata(PAGES.download);
 
 // Availability depends on where the release is hosted, read at request time (see src/site/release.ts).
 export const dynamic = "force-dynamic";

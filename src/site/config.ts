@@ -9,6 +9,8 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 
 export const SITE_NAME = "RESTORA";
+/** The share image (1200 x 630) for links to any page. */
+export const SITE_OG_IMAGE = { url: "/site/og.png", width: 1200, height: 630, alt: "RESTORA, the operating system for restaurants" };
 export const SITE_TAGLINE = "The Operating System for Restaurants";
 export const SITE_DESCRIPTION =
   "RESTORA is restaurant management software for Windows that runs POS, kitchen display, inventory, recipes, procurement, finance and analytics as one connected system on the restaurant's own computer.";

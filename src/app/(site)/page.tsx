@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { JsonLd } from "@/site/components/JsonLd";
 import { homeStructuredData } from "@/site/structuredData";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import { Screen } from "@/site/components/Screen";
 import { ChainStack, type ChainCard } from "@/site/components/ChainStack";
 import { ScrollProgress } from "@/site/components/ScrollProgress";
@@ -68,7 +70,7 @@ const WHY = [
   { title: "Runs on your own computer", body: "RESTORA Desktop installs on a Windows computer and keeps the restaurant's records in a database on that computer, with automatic, verified backups." },
 ];
 
-export const metadata: Metadata = { alternates: { canonical: "/" } };
+export const metadata: Metadata = pageMetadata(PAGES.home);
 
 export default function HomePage() {
   const dl = downloadState();
