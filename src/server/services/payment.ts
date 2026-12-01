@@ -7,6 +7,7 @@
  * (idempotently). Refunds are append-only Refund rows that move the payment to
  * PARTIAL/REFUNDED and, if fully refunded, the order to REFUNDED.
  */
+import { assertRefundWithinLimit } from "@/server/services/orderDiscountPolicy";
 import { randomUUID, createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -526,6 +527,7 @@ export function gatewayRefundNeedsCheck(r: { status: string; attemptedAt: Date |
 export async function refundPayment(ctx: AccessContext, paymentId: string, input: z.input<typeof refundSchema>, db: Client = prisma, opts: { gatewayRefundRef?: string } = {}) {
   const data = refundSchema.parse(input);
   if (!opts.gatewayRefundRef) {
+    await assertRefundWithinLimit(db, ctx, data.amount);
     const peek = await db.payment.findUnique({ where: { id: paymentId }, select: { organizationId: true, method: true, provider: true, providerRef: true } });
     if (peek && peek.organizationId === ctx.organizationId && isGatewayPayment(peek)) {
       if (!isRootClient(db)) throw new Error("A gateway refund is never asked from inside a database transaction");

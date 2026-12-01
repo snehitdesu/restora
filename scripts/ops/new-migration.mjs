@@ -46,7 +46,7 @@ export function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     return 2;
   }
   writeFileSync(oldSqlite, committed);
-  writeFileSync(oldPg, toPostgresSchema(committed));
+  writeFileSync(oldPg, toPostgresSchema(committed, { previous: true }));
   writeFileSync(newPg, toPostgresSchema(current));
   writeFileSync(path.join(cwd, "prisma/postgres/schema.prisma"), toPostgresSchema(current));
 

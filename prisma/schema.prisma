@@ -3207,6 +3207,8 @@ model DiscountPolicy {
   managerMaxPct  Decimal  @default(20)
   /// ADMIN and AREA_MANAGER.
   adminMaxPct    Decimal  @default(100)
+  /// The largest refund anyone but the Owner may make (null = no limit). Owner decision 2026-12-01.
+  refundLimit    Decimal?
   updatedById    String?
   updatedAt      DateTime @updatedAt
 }
