@@ -16,6 +16,7 @@
  * - Errors are mapped by `fail` (typed domain errors -> status; Zod -> 422;
  *   internals never leak).
  */
+import { featureKey, recordUsage } from "@/server/ops/usage";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { BACKGROUND_HEADER, SESSION_COOKIE, type ReauthScope } from "@/constants/auth";
@@ -359,6 +360,7 @@ export function createRouter(routes: Route[], opts: { resource?: string; feature
         return result;
       }
       status = 200;
+      if (current && !background) recordUsage(current.ctx.organizationId, featureKey(method, path, hit.r.path), new Date(), () => prisma);
       const res = ok(result);
       applyTimingHeaders(res.headers, requestId, durationMs);
       logSlowRequest({ requestId, method, path, status, durationMs, userId });

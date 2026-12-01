@@ -3535,3 +3535,17 @@ model TwoFactorChallenge {
   @@index([expiresAt])
 }
 
+/// Built-in product analytics (owner decision 2026-12-01): how often each part of the app is used, per restaurant per
+/// day. Counts only: never who, never what was typed (server/ops/usage.ts).
+model FeatureUsage {
+  id             String @id @default(cuid())
+  organizationId String
+  /// YYYY-MM-DD (UTC)
+  day            String
+  /// "<METHOD> <api area>/<route>", e.g. "POST orders"
+  feature        String
+  count          Int    @default(0)
+
+  @@unique([organizationId, day, feature])
+  @@index([day])
+}
