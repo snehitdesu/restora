@@ -65,12 +65,13 @@ export type BillInvoice = {
   sellerGstin: string | null;
   buyerGstin: string | null;
   buyerName: string | null;
+  buyerAddress?: string | null;
   placeOfSupply: string | null;
   lines: Array<{ ratePct: string; hsnSac: string | null; taxable: string; cgst: string; sgst: string; igst: string }>;
 };
 
 /** TaxInvoice rows as loaded with their lines (services/invoicing.ts). */
-type InvoiceRow = { kind: string; number: string; issuedAt: Date; supplyType: string; sellerName?: string; sellerAddress?: string | null; sellerGstin: string | null; buyerGstin: string | null; buyerName: string | null; placeOfSupply: string | null; total: Decimalish; reason: string | null; lines: Array<{ ratePct: Decimalish; hsnSac: string | null; taxableValue: Decimalish; cgst: Decimalish; sgst: Decimalish; igst: Decimalish }> };
+type InvoiceRow = { kind: string; number: string; issuedAt: Date; supplyType: string; sellerName?: string; sellerAddress?: string | null; sellerGstin: string | null; buyerGstin: string | null; buyerName: string | null; buyerAddress?: string | null; placeOfSupply: string | null; total: Decimalish; reason: string | null; lines: Array<{ ratePct: Decimalish; hsnSac: string | null; taxableValue: Decimalish; cgst: Decimalish; sgst: Decimalish; igst: Decimalish }> };
 
 /** The relations buildBill needs (getOrder-shaped). */
 export type BillOrder = {
@@ -196,6 +197,7 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
       sellerGstin: inv.sellerGstin,
       buyerGstin: inv.buyerGstin,
       buyerName: inv.buyerName,
+      buyerAddress: inv.buyerAddress ?? null,
       placeOfSupply: inv.placeOfSupply,
       lines: inv.lines.map((l) => ({ ratePct: D(l.ratePct).toString(), hsnSac: l.hsnSac, taxable: m2(l.taxableValue), cgst: m2(l.cgst), sgst: m2(l.sgst), igst: m2(l.igst) })),
     },

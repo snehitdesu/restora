@@ -1245,6 +1245,8 @@ model Order {
   // B2B buyer details for the tax invoice (set before the invoice is issued).
   buyerGstin      String?
   buyerName       String?
+  /// The buyer's address (B2B, or an unregistered buyer on a bill of ₹50,000 or more); asked at the till.
+  buyerAddress    String?
   createdById     String?
   billedAt        DateTime?
   paidAt          DateTime?
@@ -2665,6 +2667,7 @@ model TaxInvoice {
   sellerStateCode   String?
   buyerName         String?
   buyerGstin        String?
+  buyerAddress      String?
   /// State code of the place of supply.
   placeOfSupply     String?
   supplyType        String // INTRA (CGST+SGST) | INTER (IGST) | UNREGISTERED (no GST)

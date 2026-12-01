@@ -36,6 +36,7 @@ export const NotificationType = [
   "COST_RISE",
   "SUPPORT_ACCESS",
   "LATE_CREDIT_NOTE",
+  "BUYER_DETAILS_MISSING",
 ] as const;
 export type NotificationTypeT = (typeof NotificationType)[number];
 
@@ -48,6 +49,7 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   PRINT_FAILED: "outlet.manage", // the people who look after the printers
   COST_RISE: "purchase.create", // the people who buy (and see the price of what they buy)
   SUPPORT_ACCESS: "org.manage", // owners and admins: RESTORA support touched their data
+  BUYER_DETAILS_MISSING: "finance.view", // finance: a large invoice to an unregistered buyer without name and address
   LATE_CREDIT_NOTE: "finance.view", // finance: a refund whose credit note is past the legal time limit
   PURCHASE_APPROVAL: "purchase.approve",
   VENDOR_DUE: "vendor.pay",

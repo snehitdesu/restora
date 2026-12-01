@@ -124,7 +124,7 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
     data: {
       organizationId: ctx.organizationId, outletId: order.outletId, orderId, kind: "INVOICE", number, fiscalYear, seq, sourceKey,
       sellerName: seller.name, sellerAddress: seller.outlet.address, sellerGstin: seller.gstin, sellerStateCode: seller.stateCode,
-      buyerName: order.buyerName, buyerGstin: buyer?.valid ? buyer.gstin : null, placeOfSupply: seller.stateCode, supplyType,
+      buyerName: order.buyerName, buyerAddress: order.buyerAddress, buyerGstin: buyer?.valid ? buyer.gstin : null, placeOfSupply: seller.stateCode, supplyType,
       taxableValue: money(rows.reduce((a, r) => a.plus(r.taxable), D(0))), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), unclassifiedTax: sum("unclassifiedTax"),
       totalTax: money(D(order.tax)), total: money(D(order.total)), createdById: actor(ctx),
       // V6 increment 8: the receipt layout in force at issue, so this invoice always reprints as issued.
@@ -134,6 +134,15 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
     include: invoiceInclude,
   });
   await tx.order.update({ where: { id: orderId }, data: { invoiceNo: number } });
+  // An unregistered buyer on a bill of ₹50,000 or more needs the buyer's name and address on the invoice (Rule 46; the
+  // threshold is from secondary sources: the CA confirms). The sale is never blocked: finance is told, once.
+  if (!buyer?.valid && D(order.total).gte(LARGE_BILL_BUYER_DETAILS) && (!order.buyerName || !order.buyerAddress)) {
+    await createNotificationTx(tx, ctx, {
+      outletId: order.outletId, type: "BUYER_DETAILS_MISSING", title: `Invoice ${number} needs the buyer's name and address`,
+      body: `The bill is ₹${money(D(order.total)).toString()} and the buyer is not GST-registered. For bills of ₹${LARGE_BILL_BUYER_DETAILS.toLocaleString("en-IN")} or more the invoice should carry the buyer's name and address. Ask your accountant.`,
+      dedupeWindowMinutes: 24 * 60,
+    });
+  }
   await writeAudit(tx, ctx, { action: "CREATE", entityType: "TaxInvoice", entityId: invoice.id, outletId: order.outletId, after: { number, orderId, total: num(invoice.total), supplyType } });
   return invoice;
 }
@@ -181,7 +190,7 @@ export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id
       organizationId: ctx.organizationId, outletId: invoice.outletId, orderId: invoice.orderId, kind: "CREDIT_NOTE", number, fiscalYear, seq, sourceKey,
       originalInvoiceId: invoice.id, refundId: refund.id, reason: reason ?? null,
       sellerName: invoice.sellerName, sellerAddress: invoice.sellerAddress, sellerGstin: invoice.sellerGstin, sellerStateCode: invoice.sellerStateCode,
-      buyerName: invoice.buyerName, buyerGstin: invoice.buyerGstin, placeOfSupply: invoice.placeOfSupply, supplyType: invoice.supplyType,
+      buyerName: invoice.buyerName, buyerAddress: invoice.buyerAddress, buyerGstin: invoice.buyerGstin, placeOfSupply: invoice.placeOfSupply, supplyType: invoice.supplyType,
       taxableValue: lines.reduce((a, l) => a.plus(l.taxable), D(0)), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), unclassifiedTax: sum("unclassifiedTax"), totalTax: tax, total: amount, createdById: actor(ctx),
       lines: { create: lines.map((l) => ({ organizationId: ctx.organizationId, ratePct: l.ratePct, hsnSac: l.hsnSac, taxableValue: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, unclassifiedTax: l.unclassifiedTax })) },
     },
@@ -215,7 +224,10 @@ export async function issueInvoice(ctx: AccessContext, orderId: string, db: Clie
   return at ? withKeyedLock(`settle:${at.outletId}`, run) : run();
 }
 
-const buyerSchema = z.object({ gstin: z.string().trim().max(15).nullable().optional(), name: z.string().trim().min(1).max(120).nullable().optional() }).strict();
+const buyerSchema = z.object({ gstin: z.string().trim().max(15).nullable().optional(), name: z.string().trim().min(1).max(120).nullable().optional(), address: z.string().trim().min(1).max(300).nullable().optional() }).strict();
+
+/** A bill this large to an unregistered buyer needs the buyer's name and address on the invoice (Rule 46). */
+export const LARGE_BILL_BUYER_DETAILS = 50000;
 
 /** B2B: record the buyer's GSTIN / name before the invoice is issued (an issued invoice is never edited). */
 export async function setOrderBuyer(ctx: AccessContext, orderId: string, input: z.input<typeof buyerSchema>, db: Client = prisma) {
@@ -232,8 +244,8 @@ export async function setOrderBuyer(ctx: AccessContext, orderId: string, input: 
     assertOutletAccess(ctx, order.outletId);
     assertCan(ctx, "order.modify", order.outletId);
     if (order.invoiceNo || ["PAID", "CANCELLED", "REFUNDED"].includes(order.status)) throw new ValidationError("Buyer details can only be set before the order is paid and invoiced");
-    const updated = await tx.order.update({ where: { id: orderId }, data: { ...(gstin !== undefined ? { buyerGstin: gstin } : {}), ...(data.name !== undefined ? { buyerName: data.name } : {}) } });
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { buyerGstin: order.buyerGstin, buyerName: order.buyerName }, after: { buyerGstin: updated.buyerGstin, buyerName: updated.buyerName } });
+    const updated = await tx.order.update({ where: { id: orderId }, data: { ...(gstin !== undefined ? { buyerGstin: gstin } : {}), ...(data.name !== undefined ? { buyerName: data.name } : {}), ...(data.address !== undefined ? { buyerAddress: data.address } : {}) } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { buyerGstin: order.buyerGstin, buyerName: order.buyerName, hasAddress: !!order.buyerAddress }, after: { buyerGstin: updated.buyerGstin, buyerName: updated.buyerName, hasAddress: !!updated.buyerAddress } });
     return updated;
   });
 }

@@ -14,6 +14,7 @@ const LINKS: Record<string, string> = {
   COST_RISE: "/analytics/menu-engineering",
   SUPPORT_ACCESS: "/audit",
   LATE_CREDIT_NOTE: "/finance",
+  BUYER_DETAILS_MISSING: "/finance",
 };
 
 export function notificationLink(type: string | null | undefined): string | null {

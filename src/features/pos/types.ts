@@ -40,6 +40,9 @@ export type PaymentDTO = { id: string; method: string; status: string; amount: M
 /** GET /api/orders/:id — `customer` is the display relation; `customerId` is the FK. */
 export type OrderDTO = {
   id: string;
+  buyerGstin?: string | null;
+  buyerName?: string | null;
+  buyerAddress?: string | null;
   outletId: string;
   channel: string;
   /** POS | QR | … — QR orders come from guests' table QR codes. */
