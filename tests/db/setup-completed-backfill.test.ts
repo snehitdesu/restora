@@ -23,11 +23,17 @@ const MIGRATIONS = loadMigrations(path.join(process.cwd(), "prisma", "migrations
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "restora-setup-backfill-"));
 let db: PrismaClient;
 
+/** Raw insert, for the same reason as org(): menu columns added by later migrations (allergens, spice) are not in this old schema. */
+const dish = (organizationId: string, name: string) =>
+  db.$executeRawUnsafe(`INSERT INTO "MenuItem" ("id", "organizationId", "name", "updatedAt") VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, `mi_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`, organizationId, name);
+
 const org = async (name: string, opts: { menuItems?: number; setupCompleted?: boolean } = {}) => {
-  // select: only columns that exist at every schema this test steps through (later Organization columns do not, yet).
-  const o = await db.organization.create({ data: { name, ...(opts.setupCompleted !== undefined ? { setupCompleted: opts.setupCompleted } : {}) }, select: { id: true } });
-  for (let i = 0; i < (opts.menuItems ?? 0); i++) await db.menuItem.create({ data: { organizationId: o.id, name: `${name} dish ${i}` } });
-  return o.id;
+  // Raw insert: this database is at an old schema, and the Prisma client sends every column of the current one
+  // (e.g. isDemo, which a later migration adds), so a client create would fail here.
+  const id = `org_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  await db.$executeRawUnsafe(`INSERT INTO "Organization" ("id", "name", "setupCompleted", "updatedAt") VALUES (?, ?, ?, CURRENT_TIMESTAMP)`, id, name, opts.setupCompleted ? 1 : 0);
+  for (let i = 0; i < (opts.menuItems ?? 0); i++) await dish(id, `${name} dish ${i}`);
+  return id;
 };
 const done = async (id: string) => (await db.organization.findUniqueOrThrow({ where: { id }, select: { setupCompleted: true } })).setupCompleted;
 
@@ -73,7 +79,7 @@ describe.skipIf(pg)("setupCompleted backfill for organizations that existed befo
   it("never touches organizations created after the migration, and is not re-applied", async () => {
     const newcomer = await org("Created after the upgrade");
     expect(await done(newcomer)).toBe(false);
-    await db.menuItem.create({ data: { organizationId: newcomer, name: "Imported during onboarding" } });
+    await dish(newcomer, "Imported during onboarding");
     const again = await applyMigrations(db, MIGRATIONS);
     expect(again.applied).toEqual([]);
     expect(await done(newcomer)).toBe(false); // stays in onboarding until the owner completes it
