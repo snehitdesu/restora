@@ -85,7 +85,7 @@ export async function confirmTwoFactorSetup(db: PrismaClient, user: { id: string
 }
 
 /** A code from the app (never one already used) or an unused backup code. Records the use. */
-async function useCode(db: PrismaClient, userId: string, typed: string, now: Date): Promise<"app" | "backup" | null> {
+async function spendCode(db: PrismaClient, userId: string, typed: string, now: Date): Promise<"app" | "backup" | null> {
   // tenant-scope: the person's own row, keyed by their user id
   const row = await db.twoFactor.findUnique({ where: { userId } });
   if (!row?.enabledAt) return null;
@@ -107,7 +107,7 @@ async function useCode(db: PrismaClient, userId: string, typed: string, now: Dat
 
 export async function disableTwoFactor(db: PrismaClient, user: { id: string; organizationId: string }, code: string, meta: Meta = {}, now = new Date()): Promise<void> {
   if (!(await isTwoFactorOn(db, user.id))) throw new ValidationError("Two-step sign-in is not on.");
-  const used = await useCode(db, user.id, code, now);
+  const used = await spendCode(db, user.id, code, now);
   if (!used) throw new ValidationError(CODE_REFUSED_MESSAGE);
   // tenant-scope: the signed-in person's own row, keyed by their user id
   await db.twoFactor.delete({ where: { userId: user.id } });
@@ -130,7 +130,7 @@ export async function completeTwoFactorChallenge(db: PrismaClient, token: string
   // tenant-scope: looked up by the secret token the browser holds; the row names its restaurant
   const ch = await db.twoFactorChallenge.findUnique({ where: { tokenHash: tokenHash(token) } });
   if (!ch || ch.usedAt || ch.expiresAt <= now || ch.attempts >= CHALLENGE_MAX_ATTEMPTS) throw new UnauthorizedError(CHALLENGE_ENDED_MESSAGE);
-  const used = await useCode(db, ch.userId, code, now);
+  const used = await spendCode(db, ch.userId, code, now);
   if (!used) {
     // tenant-scope: the challenge row read above, by its id
     await db.twoFactorChallenge.update({ where: { id: ch.id }, data: { attempts: { increment: 1 } } });

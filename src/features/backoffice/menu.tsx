@@ -131,7 +131,7 @@ function ItemDialog({ item, categories, onClose, onDone }: { item?: MenuItem; ca
       </Field>
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium text-ink-800">Allergens</legend>
-        <p className="text-xs text-ink-600">Printed on kitchen tickets as ALLERGY and shown to guests as "Contains".</p>
+        <p className="text-xs text-ink-600">Printed on kitchen tickets as ALLERGY and shown to guests as &quot;Contains&quot;.</p>
         <div className="grid grid-cols-2 gap-1 sm:grid-cols-5">
           {ALLERGENS.map((a) => (
             <Checkbox key={a.code} label={a.label} name={`allergen-${a.code}`} checked={allergens.includes(a.code)}

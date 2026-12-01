@@ -205,7 +205,7 @@ export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { 
             <option value="">Choose a reason…</option>
             {DISCOUNT_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
           </select>
-          {reason === "STAFF_MEAL" || reason === "COMPLIMENTARY" ? <span className="mt-1 block text-xs text-ink-500">Counted apart from ordinary discounts in the discount report. A full discount is above a cashier's limit, so a manager approves it.</span> : null}
+          {reason === "STAFF_MEAL" || reason === "COMPLIMENTARY" ? <span className="mt-1 block text-xs text-ink-500">Counted apart from ordinary discounts in the discount report. A full discount is above a cashier&apos;s limit, so a manager approves it.</span> : null}
           {reason === "OTHER" && <input aria-label="Write the reason" name="note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="Write the reason" className="mt-2 h-10 w-full rounded-md border border-ink-300 px-3 text-sm" />}
         </div>
       </div>
