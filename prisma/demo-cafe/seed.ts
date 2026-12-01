@@ -103,9 +103,9 @@ async function createDemoUsers(tx: Tx, organizationId: string, outletId: string,
   }
 }
 
-async function build(tx: Tx, password: string): Promise<{ organizationId: string; outletId: string }> {
+async function build(tx: Tx, password: string, publicDemo = false): Promise<{ organizationId: string; outletId: string }> {
   // Fully configured below (menu, recipes, opening stock, staff): set up, so the owner is not sent to /setup (lib/auth/setupCheck.ts).
-  const org = await tx.organization.create({ data: { name: DEMO_CAFE.orgName, currency: DEMO_CAFE.currency, timezone: DEMO_CAFE.timezone, setupCompleted: true } });
+  const org = await tx.organization.create({ data: { isDemo: publicDemo, name: DEMO_CAFE.orgName, currency: DEMO_CAFE.currency, timezone: DEMO_CAFE.timezone, setupCompleted: true } });
   const outlet = await tx.outlet.create({ data: { organizationId: org.id, code: DEMO_CAFE.outletCode, name: DEMO_CAFE.outletName, currency: DEMO_CAFE.currency, timezone: DEMO_CAFE.timezone, invoiceSeries: DEMO_CAFE.invoiceSeries, openTime: "07:00", closeTime: "23:00" } });
   // Kitchen tickets route by station name. No departments: sales then draw on the outlet's stock (where opening stock lands).
   for (const name of ["KITCHEN", "BAR"]) await tx.kitchenStation.create({ data: { organizationId: org.id, outletId: outlet.id, name, kind: name } });
@@ -187,7 +187,7 @@ export const DEMO_IN_USE = "The demo organization has user accounts the demo see
  * Build the demo café. Exists already: nothing changes (created: false), unless
  * `reset`, which deletes ONLY the demo organization and builds it again.
  */
-export async function seedDemoCafe(db: PrismaClient, opts: { password: string; reset?: boolean }): Promise<DemoCafeResult> {
+export async function seedDemoCafe(db: PrismaClient, opts: { password: string; reset?: boolean; publicDemo?: boolean }): Promise<DemoCafeResult> {
   const existing = await findDemoCafe(db);
   if (existing && !opts.reset) return { created: false, ...(await demoCafeCounts(db, existing.id)) };
   if (existing) {
@@ -196,8 +196,10 @@ export async function seedDemoCafe(db: PrismaClient, opts: { password: string; r
     const foreignMembers = await db.membership.count({ where: { organizationId: existing.id, user: { email: { notIn: demoEmails } } } });
     if (others || foreignMembers) throw new Error(DEMO_IN_USE);
     // The audit trail and the ledger refuse deletion (src/server/db/appendOnly.ts); resetting the demo is the one deliberate exception.
-    await withAppendOnlyGuardsOff(db, () => deleteOrganizationData(db, existing.id));
+    // The public demo (isDemo) is the database's own exemption: the guards stay on for every other restaurant.
+    if (existing.isDemo) await deleteOrganizationData(db, existing.id);
+    else await withAppendOnlyGuardsOff(db, () => deleteOrganizationData(db, existing.id));
   }
-  const built = await db.$transaction((tx) => build(tx, opts.password), { maxWait: 30_000, timeout: 300_000 });
+  const built = await db.$transaction((tx) => build(tx, opts.password, opts.publicDemo === true), { maxWait: 30_000, timeout: 300_000 });
   return { created: true, ...(await demoCafeCounts(db, built.organizationId)) };
 }

@@ -14,6 +14,7 @@
  *
  * Managing connections needs `integration.manage` (OWNER / ADMIN / AREA_MANAGER).
  */
+import { isDemoOrganization } from "@/server/services/demo";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
@@ -262,6 +263,8 @@ export function messagingProviderFor(c: ConnectionRow): MessagingHandle | null {
  * provider connection. The most recently updated connection wins when several qualify.
  */
 export async function messagingFor(db: PrismaClient, organizationId: string, channel?: MessageChannel): Promise<MessagingHandle | null> {
+  // Nothing leaves the public demo restaurant (services/demo.ts).
+  if (await isDemoOrganization(db, organizationId)) return null;
   const rows = await db.integrationConnection.findMany({ where: { organizationId, kind: "MESSAGING", outletId: null, status: "CONNECTED" }, orderBy: { updatedAt: "desc" } });
   for (const c of rows) {
     const h = messagingProviderFor(c);

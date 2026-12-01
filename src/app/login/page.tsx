@@ -9,6 +9,7 @@ import { AuthShell } from "@/components/layout/AuthShell";
 import { GOOGLE_ERROR_MESSAGES, googleSignInAvailable, type GoogleSignInError } from "@/server/auth/google";
 import { googleDesktopAvailable } from "@/server/auth/googleDesktop";
 import { LoginForm } from "./LoginForm";
+import { demoSignInEnabled } from "@/server/services/demo";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Sign in — RESTORA" };
@@ -46,12 +47,20 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       footer={
         // A hosted site only: RESTORA Desktop is one restaurant's own computer, where sign-up never applies.
         process.env.AHAROS_DESKTOP === "1" ? undefined : (
+          <>
           <p className="mt-5 text-center text-sm text-ink-600">
             Opening a new restaurant?{" "}
             <Link href="/signup" className="font-semibold text-brand-700 hover:text-brand-800 hover:underline">
               Create a restaurant workspace
             </Link>
           </p>
+          {demoSignInEnabled() && (
+            <p className="mt-2 text-center text-sm text-ink-600">
+              Just looking?{" "}
+              <Link href="/demo" className="font-semibold text-brand-700 hover:text-brand-800 hover:underline">Try the live demo</Link>
+            </p>
+          )}
+          </>
         )
       }
     >

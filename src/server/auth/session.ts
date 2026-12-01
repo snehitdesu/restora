@@ -42,17 +42,17 @@ export function hashToken(token: string): string {
 export type CreatedSession = { token: string; sessionId: string; expiresAt: Date };
 
 /** How a session was opened: with the account password, or with a staff PIN at an enrolled terminal, or with Google (an existing account's verified address). */
-export type AuthMethod = "PASSWORD" | "PIN" | "GOOGLE";
+export type AuthMethod = "PASSWORD" | "PIN" | "GOOGLE" | "DEMO";
 
 /** Create a session and return the RAW token (only time it exists un-hashed). */
 export async function createSession(
   db: Client,
   userId: string,
   meta: { ip?: string; userAgent?: string } = {},
-  opts: { authMethod?: AuthMethod; terminalId?: string | null } = {}
+  opts: { authMethod?: AuthMethod; terminalId?: string | null; ttlSeconds?: number } = {}
 ): Promise<CreatedSession> {
   const token = generateToken();
-  const expiresAt = new Date(Date.now() + sessionTtlSeconds() * 1000);
+  const expiresAt = new Date(Date.now() + (opts.ttlSeconds ?? sessionTtlSeconds()) * 1000);
   const session = await db.session.create({
     data: { userId, tokenHash: hashToken(token), ip: meta.ip, userAgent: meta.userAgent, expiresAt, lastActivityAt: new Date(), authMethod: opts.authMethod ?? "PASSWORD", terminalId: opts.terminalId ?? null },
   });

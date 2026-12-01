@@ -16,6 +16,7 @@
  * - Errors are mapped by `fail` (typed domain errors -> status; Zod -> 422;
  *   internals never leak).
  */
+import { assertDemoAllows } from "@/server/services/demo";
 import { featureKey, recordUsage } from "@/server/ops/usage";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
@@ -294,6 +295,7 @@ export function createRouter(routes: Route[], opts: { resource?: string; feature
         current = await resolveFromDeviceToken(prisma, req.headers.get("authorization"), { touch: true });
       }
       if (!hit.r.public && !current) throw new UnauthorizedError();
+      if (current?.session.authMethod === "DEMO") assertDemoAllows(method, path);
       if (current) {
         userId = current.user.id;
         const rc = currentRequestContext();

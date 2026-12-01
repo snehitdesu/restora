@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { assertNotDemoSession } from "@/server/services/demo";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { SESSION_COOKIE } from "@/constants/auth";
@@ -44,6 +45,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = actionSchema.parse(await readAuthJson(req));
     const current = await signedIn(req);
+    assertNotDemoSession(current.session);
     const meta = { ip: clientIp(req), userAgent: req.headers.get("user-agent") ?? undefined };
     await requireFreshAuth(prisma, { session: current.session, organizationId: current.user.organizationId }, "security.manage", { ...meta, method: "POST", path: "/api/auth/two-factor" });
     await enforceRateLimit(RATE_POLICIES.loginPerEmail, `2fa:${current.user.id}`);

@@ -17,8 +17,10 @@ type Table = (typeof APPEND_ONLY_TABLES)[number];
 
 const isPostgres = () => (process.env.DATABASE_URL ?? "").startsWith("postgres");
 
+// A DELETE of the public demo restaurant's rows is allowed (rebuilt every night, migration 20261201051224_public_demo).
+const DEMO_EXEMPT = ` WHEN NOT EXISTS (SELECT 1 FROM "Organization" WHERE "id" = OLD."organizationId" AND "isDemo" = 1)`;
 const sqliteTrigger = (table: Table, op: "update" | "delete") =>
-  `CREATE TRIGGER "${table}_append_only_${op}" BEFORE ${op.toUpperCase()} ON "${table}" BEGIN SELECT RAISE(ABORT, '${table} is append-only: a row cannot be ${op === "update" ? "changed" : "removed"}'); END`;
+  `CREATE TRIGGER "${table}_append_only_${op}" BEFORE ${op.toUpperCase()} ON "${table}"${op === "delete" ? DEMO_EXEMPT : ""} BEGIN SELECT RAISE(ABORT, '${table} is append-only: a row cannot be ${op === "update" ? "changed" : "removed"}'); END`;
 
 export const SQLITE_GUARD_NAMES = APPEND_ONLY_TABLES.flatMap((t) => [`${t}_append_only_update`, `${t}_append_only_delete`]);
 export const SQLITE_GUARD_SQL = APPEND_ONLY_TABLES.flatMap((t) => [sqliteTrigger(t, "update"), sqliteTrigger(t, "delete")]);

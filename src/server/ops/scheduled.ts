@@ -206,6 +206,14 @@ export async function runScheduledJobs(db: PrismaClient = prisma, now = new Date
     inc("restora_job_failures_total", { type: "reservation_late" });
     log.error("late reservation check failed", { event: "reservation_late_failed", error: e });
   }
+  // The public demo restaurant is rebuilt every night where it is on (services/demo.ts; loaded on demand).
+  try {
+    const { runDemoReset } = await import("@/server/services/demo");
+    await runDemoReset(db, now);
+  } catch (e) {
+    inc("restora_job_failures_total", { type: "demo_reset" });
+    log.error("demo reset failed", { event: "demo_reset_failed", error: e });
+  }
   // Guest table requests nobody confirmed, an hour after the time they asked for: cleared, with a reason and an audit row.
   try {
     await expireStaleOnlineRequests(db, now);
