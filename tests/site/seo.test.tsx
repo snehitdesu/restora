@@ -9,7 +9,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JsonLd } from "@/site/components/JsonLd";
-import { SITE_URL } from "@/site/config";
+import { FOOTER, SITE_EMAIL, SITE_URL } from "@/site/config";
 import { absoluteUrl, breadcrumbTrail, breadcrumbs, homeStructuredData } from "@/site/structuredData";
 import { Breadcrumbs } from "@/site/components/Breadcrumbs";
 import robots from "@/app/robots";
@@ -136,5 +136,19 @@ describe("breadcrumbs", () => {
     expect(data.itemListElement.map((i: { name: string }) => i.name)).toEqual(["Home", "Product", "Kitchen"]);
     nav.path = "/";
     expect(renderToStaticMarkup(<Breadcrumbs labels={BREADCRUMB_LABELS} />)).toBe("");
+  });
+});
+
+describe("about and contact", () => {
+  it("name the people who run RESTORA and the public email, and are linked from the footer of every page", () => {
+    const about = read("src/app/(site)/about/page.tsx");
+    expect(about).toContain("Snehit and Prashanth");
+    expect(about).toContain("mailto:${SITE_EMAIL}");
+    expect(read("src/app/(site)/contact/page.tsx")).toContain("mailto:${SITE_EMAIL}");
+    expect(SITE_EMAIL).toBe("restoramain@gmail.com");
+    const footer = FOOTER.flatMap((c) => c.links.map((l) => l.href));
+    expect(footer).toEqual(expect.arrayContaining(["/about", "/contact"]));
+    expect(INDEXABLE_PAGES.map((p) => p.path)).toEqual(expect.arrayContaining(["/about", "/contact"]));
+    expect(homeStructuredData()[0].email).toBe(SITE_EMAIL);
   });
 });

@@ -3,7 +3,7 @@
  * page sits. It states only facts the pages already show: no ratings, reviews or prices (Google treats invented ones as
  * spam), and no FAQ markup (the site has no FAQ section to describe).
  */
-import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/site/config";
+import { SITE_DESCRIPTION, SITE_EMAIL, SITE_NAME, SITE_URL } from "@/site/config";
 
 export type JsonLdObject = Record<string, unknown>;
 
@@ -15,7 +15,7 @@ const ORG_ID = `${SITE_URL}/#organization`;
 /** The home page: who publishes the site, the site itself, and the product. */
 export function homeStructuredData(): JsonLdObject[] {
   return [
-    { "@context": "https://schema.org", "@type": "Organization", "@id": ORG_ID, name: SITE_NAME, url: SITE_URL, logo: `${SITE_URL}/site/restora-mark.svg` },
+    { "@context": "https://schema.org", "@type": "Organization", "@id": ORG_ID, name: SITE_NAME, url: SITE_URL, logo: `${SITE_URL}/site/restora-mark.svg`, email: SITE_EMAIL },
     { "@context": "https://schema.org", "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: SITE_NAME, url: SITE_URL, publisher: { "@id": ORG_ID } },
     {
       "@context": "https://schema.org",

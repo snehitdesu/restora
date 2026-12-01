@@ -9,6 +9,8 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 
 export const SITE_NAME = "RESTORA";
+/** The public contact address (the owners' choice, 2026-12-01). */
+export const SITE_EMAIL = "restoramain@gmail.com";
 /** The share image (1200 x 630) for links to any page. */
 export const SITE_OG_IMAGE = { url: "/site/og.png", width: 1200, height: 630, alt: "RESTORA, the operating system for restaurants" };
 export const SITE_TAGLINE = "The Operating System for Restaurants";
@@ -56,8 +58,10 @@ export const FOOTER = [
     ],
   },
   {
-    title: "Legal",
+    title: "Company",
     links: [
+      { href: "/about", label: "About" },
+      { href: "/contact", label: "Contact" },
       { href: "/privacy", label: "Privacy Policy" },
       { href: "/terms", label: "Terms of Service" },
     ],

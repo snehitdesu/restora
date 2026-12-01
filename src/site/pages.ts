@@ -64,13 +64,27 @@ export const PAGES = {
     crumb: "Security",
     description: "How RESTORA protects restaurant accounts, payments and data: sessions, roles, re-authentication, encrypted secrets, an audit log and local backups.",
   },
+  about: {
+    path: "/about",
+    title: "About RESTORA",
+    absoluteTitle: true,
+    crumb: "About",
+    description: "RESTORA is restaurant management software for Windows, built and run by Snehit and Prashanth. What it does, who it is for, and how to reach the team.",
+  },
+  contact: {
+    path: "/contact",
+    title: "Contact RESTORA",
+    absoluteTitle: true,
+    crumb: "Contact",
+    description: "Contact RESTORA by email at restoramain@gmail.com with questions about the restaurant management software, a demonstration, downloads or support.",
+  },
 } satisfies Record<string, SitePage>;
 
 /** A product module's page, from the module's own data. */
 export const modulePage = (m: Module): SitePage => ({ path: `/product/${m.slug}`, title: m.seoTitle, crumb: m.name, description: m.metaDescription });
 
 /** The indexable pages, in sitemap order. */
-export const INDEXABLE_PAGES: SitePage[] = [PAGES.home, PAGES.product, ...MODULES.map(modulePage), PAGES.solutions, PAGES.download, PAGES.resources, PAGES.releaseNotes, PAGES.security];
+export const INDEXABLE_PAGES: SitePage[] = [PAGES.home, PAGES.product, ...MODULES.map(modulePage), PAGES.solutions, PAGES.download, PAGES.resources, PAGES.releaseNotes, PAGES.security, PAGES.about, PAGES.contact];
 
 /** Breadcrumb labels by path: every indexable page, and the draft legal pages (shown, not indexed). */
 export const BREADCRUMB_LABELS: Record<string, string> = Object.fromEntries([
