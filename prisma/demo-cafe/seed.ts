@@ -30,7 +30,7 @@ import { addModifierOption, addVariant, attachModifierGroup, createMenuCategory,
 import { createMaterial, createMaterialCategory, createTable, createUnit, createVendor, linkVendorMaterial, rotateTableQr } from "@/server/services/masterData";
 import { approveRecipeVersion, createRecipe } from "@/server/services/recipe";
 import { recordOpeningStock } from "@/server/services/inventory";
-import { deleteOrganizationData } from "../coders-cafe/seed";
+import { deleteOrganizationData } from "./deleteOrganization";
 import { DEMO_CATEGORIES, DEMO_INGREDIENTS, DEMO_MENU, DEMO_MODIFIER_GROUPS, DEMO_PREPARED, DEMO_RECIPES, DEMO_SAMBAR, DEMO_SUPPLIERS, type Allergen, type DemoLine } from "./data";
 
 type Tx = Prisma.TransactionClient;
