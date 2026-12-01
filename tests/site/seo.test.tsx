@@ -174,3 +174,12 @@ describe("llms.txt", () => {
     expect(await res.text()).toBe(index);
   });
 });
+
+describe("Google Search Console", () => {
+  it("the ownership file Google asked for is served from the site root, and stays (removing it unverifies the site)", () => {
+    expect(read("public/google72b82ea798a03e28.html").trim()).toBe("google-site-verification: google72b82ea798a03e28.html");
+    const r = robots();
+    const rules = (Array.isArray(r.rules) ? r.rules : [r.rules]) as Array<{ disallow?: string | string[] }>;
+    for (const x of rules) expect([x.disallow].flat().some((d) => d && "/google72b82ea798a03e28.html".startsWith(d))).toBe(false);
+  });
+});
