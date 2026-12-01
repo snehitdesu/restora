@@ -1,4 +1,7 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { JsonLd } from "@/site/components/JsonLd";
+import { homeStructuredData } from "@/site/structuredData";
 import { Screen } from "@/site/components/Screen";
 import { ChainStack, type ChainCard } from "@/site/components/ChainStack";
 import { ScrollProgress } from "@/site/components/ScrollProgress";
@@ -65,11 +68,14 @@ const WHY = [
   { title: "Runs on your own computer", body: "RESTORA Desktop installs on a Windows computer and keeps the restaurant's records in a database on that computer, with automatic, verified backups." },
 ];
 
+export const metadata: Metadata = { alternates: { canonical: "/" } };
+
 export default function HomePage() {
   const dl = downloadState();
 
   return (
     <>
+      <JsonLd data={homeStructuredData()} />
       {/* ---------------- Hero ---------------- */}
       <section aria-labelledby="hero-title" className="s-hero">
         <div className="s-wrap">
