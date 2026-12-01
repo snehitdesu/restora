@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JsonLd } from "@/site/components/JsonLd";
 import { SITE_URL } from "@/site/config";
 import { absoluteUrl, breadcrumbs, homeStructuredData } from "@/site/structuredData";
+import robots from "@/app/robots";
 
 const root = process.cwd();
 const read = (p: string) => fs.readFileSync(path.join(root, p), "utf8");
@@ -31,6 +32,21 @@ describe("the address search engines are given", () => {
     expect(missing).toEqual([]);
     expect(read("src/app/(site)/page.tsx")).toMatch(/alternates:\s*\{\s*canonical:\s*"\/"\s*\}/);
     expect(read("src/app/(site)/layout.tsx")).not.toMatch(/canonical/);
+  });
+});
+
+describe("robots.txt", () => {
+  it("AI crawlers are named and kept out of the same private paths as every other crawler (their own group ignores *)", () => {
+    const r = robots();
+    const rules = (Array.isArray(r.rules) ? r.rules : [r.rules]) as Array<{ userAgent?: string | string[]; allow?: string | string[]; disallow?: string | string[] }>;
+    const all = rules.find((x) => x.userAgent === "*");
+    const ai = rules.find((x) => Array.isArray(x.userAgent) && x.userAgent.includes("GPTBot"));
+    expect(all?.allow).toBe("/");
+    expect(ai?.userAgent).toEqual(expect.arrayContaining(["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "PerplexityBot", "Google-Extended"]));
+    expect(ai?.disallow).toEqual(all?.disallow);
+    expect(all?.disallow).toEqual(expect.arrayContaining(["/api/", "/login", "/dashboard"]));
+    expect(all?.disallow).not.toContain("/");
+    expect(r.sitemap).toBe(`${SITE_URL}/sitemap.xml`);
   });
 });
 
