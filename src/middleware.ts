@@ -31,6 +31,21 @@ export const PROTECTED_PAGES = [
 // `Authorization: Bearer …` and no cookie; the router validates it (resolveFromDeviceToken). Same shape as its readBearer.
 const BEARER = /^Bearer\s+\S+$/i;
 
+/**
+ * Did the visitor reach the hosted site over plain http? Only Cloudflare's own visitor header is trusted: the hops
+ * behind it (Cloudflare to the host) may themselves be http, so x-forwarded-proto could send an https visitor round
+ * in a loop. RESTORA Desktop is never behind Cloudflare, so it is never redirected.
+ */
+export function visitorUsedHttp(req: Pick<NextRequest, "headers">): boolean {
+  const v = req.headers.get("cf-visitor");
+  if (!v) return false;
+  try {
+    return (JSON.parse(v) as { scheme?: unknown }).scheme === "http";
+  } catch {
+    return false;
+  }
+}
+
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   // AUTH-05: RESTORA Desktop serves only its loopback names. A DNS-rebinding page (attacker.example -> 127.0.0.1) is
@@ -38,6 +53,13 @@ export function middleware(req: NextRequest) {
   // assertSameOrigin for state-changing API calls (originPolicy.ts). Hosted deployments: no-op.
   if (!desktopHostAllowed(req.headers.get("host"))) {
     return new NextResponse("Misdirected request", { status: 421, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  }
+  // The same address over https (308 keeps the method and body). Strict-Transport-Security then keeps the browser there.
+  if (visitorUsedHttp(req)) {
+    const url = req.nextUrl.clone();
+    url.protocol = "https:";
+    url.port = "";
+    return NextResponse.redirect(url, 308);
   }
   const hasSession = Boolean(req.cookies.get(SESSION_COOKIE)?.value);
 

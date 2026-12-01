@@ -551,9 +551,10 @@ describe("POS coupon entry", () => {
     expect(changed).toHaveBeenCalledTimes(2);
 
     setValue(within(dlg).getByLabelText("Discount amount (₹)"), "20");
+    await userEvent.selectOptions(within(dlg).getByLabelText(/^Why/), "REGULAR_GUEST");
     await userEvent.click(within(dlg).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
-    expect(posts().find((p) => p.path === "/api/orders/ord1/discount")!.body).toEqual({ amount: 20 });
+    expect(posts().find((p) => p.path === "/api/orders/ord1/discount")!.body).toEqual({ amount: 20, reason: "REGULAR_GUEST" });
   });
 
   it("without coupon support for this login the manual amount still works", async () => {
@@ -562,6 +563,7 @@ describe("POS coupon entry", () => {
     renderAs(<DiscountDialog order={order} onClose={closed} onChanged={async () => undefined} />, ["order.discount"]);
     const dlg = await screen.findByRole("dialog", { name: "Order discount" });
     setValue(within(dlg).getByLabelText("Discount amount (₹)"), "15");
+    await userEvent.selectOptions(within(dlg).getByLabelText(/^Why/), "REGULAR_GUEST");
     await userEvent.click(within(dlg).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
   });

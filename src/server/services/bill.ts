@@ -29,7 +29,7 @@ export type Bill = {
   /** The customer token as issued (domain/token.ts), or null before the order is confirmed / for older orders. */
   token?: string | null;
   /** fssaiNo / upiVpa: the outlet's FSSAI licence and UPI id (Owner 2026-11-22), printed when set. */
-  restaurant: { name: string; outletName: string; address: string | null; phone: string | null; timezone: string; currency: string; fssaiNo?: string | null; upiVpa?: string | null };
+  restaurant: { name: string; outletName: string; address: string | null; phone: string | null; timezone: string; currency: string; fssaiNo?: string | null; upiVpa?: string | null; training?: boolean };
   /** Who entered the order (first name), for the "Server:" line of a staff print; absent on the guest's own bill. */
   server?: string | null;
   table: string | null;
@@ -65,12 +65,13 @@ export type BillInvoice = {
   sellerGstin: string | null;
   buyerGstin: string | null;
   buyerName: string | null;
+  buyerAddress?: string | null;
   placeOfSupply: string | null;
   lines: Array<{ ratePct: string; hsnSac: string | null; taxable: string; cgst: string; sgst: string; igst: string }>;
 };
 
 /** TaxInvoice rows as loaded with their lines (services/invoicing.ts). */
-type InvoiceRow = { kind: string; number: string; issuedAt: Date; supplyType: string; sellerName?: string; sellerAddress?: string | null; sellerGstin: string | null; buyerGstin: string | null; buyerName: string | null; placeOfSupply: string | null; total: Decimalish; reason: string | null; lines: Array<{ ratePct: Decimalish; hsnSac: string | null; taxableValue: Decimalish; cgst: Decimalish; sgst: Decimalish; igst: Decimalish }> };
+type InvoiceRow = { kind: string; number: string; issuedAt: Date; supplyType: string; sellerName?: string; sellerAddress?: string | null; sellerGstin: string | null; buyerGstin: string | null; buyerName: string | null; buyerAddress?: string | null; placeOfSupply: string | null; total: Decimalish; reason: string | null; lines: Array<{ ratePct: Decimalish; hsnSac: string | null; taxableValue: Decimalish; cgst: Decimalish; sgst: Decimalish; igst: Decimalish }> };
 
 /** The relations buildBill needs (getOrder-shaped). */
 export type BillOrder = {
@@ -93,7 +94,7 @@ export type BillOrder = {
   kots: Array<{ status: string }>;
 };
 
-export type BillVenue = { organization: { name: string; legalName: string | null }; outlet: { name: string; address: string | null; phone: string | null; timezone: string; currency: string; fssaiNo?: string | null; upiVpa?: string | null } };
+export type BillVenue = { organization: { name: string; legalName: string | null }; outlet: { name: string; address: string | null; phone: string | null; timezone: string; currency: string; fssaiNo?: string | null; upiVpa?: string | null; isTraining?: boolean } };
 
 const m2 = (v: Decimalish) => money(v).toFixed(2);
 
@@ -158,6 +159,7 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
       currency: venue.outlet.currency,
       fssaiNo: venue.outlet.fssaiNo ?? null,
       upiVpa: venue.outlet.upiVpa ?? null,
+      ...(venue.outlet.isTraining ? { training: true } : {}),
     },
     table: order.table?.code ?? null,
     channel: order.channel,
@@ -195,6 +197,7 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
       sellerGstin: inv.sellerGstin,
       buyerGstin: inv.buyerGstin,
       buyerName: inv.buyerName,
+      buyerAddress: inv.buyerAddress ?? null,
       placeOfSupply: inv.placeOfSupply,
       lines: inv.lines.map((l) => ({ ratePct: D(l.ratePct).toString(), hsnSac: l.hsnSac, taxable: m2(l.taxableValue), cgst: m2(l.cgst), sgst: m2(l.sgst), igst: m2(l.igst) })),
     },
@@ -212,7 +215,7 @@ export const billOrderInclude = {
 export async function loadBillVenue(db: PrismaClient, organizationId: string, outletId: string): Promise<BillVenue> {
   const [organization, outlet] = await Promise.all([
     db.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { name: true, legalName: true } }),
-    db.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { name: true, address: true, phone: true, timezone: true, currency: true, fssaiNo: true, upiVpa: true } }),
+    db.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { name: true, address: true, phone: true, timezone: true, currency: true, fssaiNo: true, upiVpa: true, isTraining: true } }),
   ]);
   return { organization, outlet };
 }

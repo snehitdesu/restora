@@ -42,6 +42,8 @@ export type AccessContext = {
    * absent, as in hand-built contexts, only an organization-wide role qualifies.
    */
   orgOutletIds?: string[];
+  /** Training (practice) outlets of the organization, set by buildAccessContext: left out of reports across outlets. */
+  trainingOutletIds?: string[];
   /**
    * The Owner's changes to role permissions in this organization (auth/roleOverrides.ts), loaded by
    * buildAccessContext: role -> permissions added to / removed from the platform default. Absent = the defaults.

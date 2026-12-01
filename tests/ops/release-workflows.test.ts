@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { buildProvenance, lockedVersion, parseSums } from "../../scripts/ci/build-provenance.mjs";
-import { client, DeployError, liveDeploymentId, missingVariables, REQUIRED_PRODUCTION, secretNames } from "../../deploy/antideploy/deploy.mjs";
+import { client, DeployError, liveDeploymentId, missingVariables, REQUIRED_PRODUCTION, secretNames, smokeAfterDeploy, uploadSourceCommit } from "../../deploy/antideploy/deploy.mjs";
 
 const root = process.cwd();
 const wfDir = path.join(root, ".github", "workflows");
@@ -218,6 +218,8 @@ describe("Antideploy client (Phase J)", () => {
 
   it("finds the rollback target and watches a deploy to success or failure", async () => {
     expect(liveDeploymentId({ deployments: [{ id: "d3", status: "failed" }, { id: "d2", status: "succeeded" }] })).toBe("d2");
+    // The platform's list says "live" for the deployment serving now (2026-11-28); it wins over an older "succeeded".
+    expect(liveDeploymentId({ deployments: [{ id: "d5", status: "failed" }, { id: "d4", status: "live" }, { id: "d2", status: "succeeded" }] })).toBe("d4");
     const ok = client({ token: "t", sleep: async () => {}, log: () => {}, fetchImpl: fakeFetch([{ status: 202, json: { taskId: "task-9" } }, { status: 200, json: { status: "building" } }, { status: 200, json: { status: "succeeded" } }], []) });
     const archive = path.join(os.tmpdir(), `restora-upload-test-${process.pid}.tgz`);
     fs.writeFileSync(archive, "x");
@@ -242,3 +244,32 @@ describe("Antideploy client (Phase J)", () => {
     }
   });
 });
+
+describe("smoke test after a production deploy", () => {
+  const quiet = () => {};
+  it("passes when every outside check passes", async () => {
+    const orig = console.log; console.log = quiet;
+    try {
+      await expect(smokeAfterDeploy("https://site.example", "d4", { run: async () => [{ name: "a", ok: true }, { name: "b", ok: true }] })).resolves.toBe(2);
+    } finally { console.log = orig; }
+  });
+  it("a failed check fails the deploy step and names the rollback target", async () => {
+    const orig = console.log; console.log = quiet;
+    try {
+      await expect(smokeAfterDeploy("https://site.example", "d4", { run: async () => [{ name: "a", ok: true }, { name: "b", ok: false, detail: "500" }] }))
+        .rejects.toThrow(/1 smoke check\(s\) failed\. Decide whether to roll back to d4/);
+    } finally { console.log = orig; }
+  });
+});
+
+describe("an upload records the commit it was built from", () => {
+  it("reads it from upload-manifest.json next to the archive, and is null without one", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "restora-lineage-"));
+    const archive = path.join(dir, "restora-upload.tgz");
+    fs.writeFileSync(archive, "x");
+    expect(uploadSourceCommit(archive)).toBeNull();
+    fs.writeFileSync(path.join(dir, "upload-manifest.json"), JSON.stringify({ source: `commit ${"a".repeat(40)}` }));
+    expect(uploadSourceCommit(archive)).toBe("a".repeat(40));
+  });
+});
+

@@ -99,11 +99,13 @@ export async function importCustomersOperator(db: PrismaClient, input: CustomerI
   if (!input.apply) return { ...base, applied: false, created: 0 };
   if (problems.length) throw new ValidationError(`Nothing was written: ${problems.length} row(s) need fixing (lines ${problems.slice(0, 20).map((p) => p.line).join(", ")})`);
   await db.$transaction(async (tx) => {
-    // Re-check inside the transaction: a number added since the preview is skipped, not duplicated.
+    // Re-check inside the transaction: a number added since the preview is skipped, not duplicated. (No skipDuplicates:
+    // it exists only on PostgreSQL. A number added in the instant between this check and the write fails the unique key,
+    // rolls the whole import back, and the operator runs it again: nothing is written twice or half-written.)
     const now = new Set((await tx.customer.findMany({ where: { organizationId: org.id, phone: { in: plan.toCreate.map((r) => r.stored) } }, select: { phone: true } })).map((c) => c.phone as string));
     const fresh = plan.toCreate.filter((r) => !now.has(r.stored));
     for (let i = 0; i < fresh.length; i += 500) {
-      await tx.customer.createMany({ data: fresh.slice(i, i + 500).map((r) => ({ organizationId: org.id, name: r.name, phone: r.stored })), skipDuplicates: true });
+      await tx.customer.createMany({ data: fresh.slice(i, i + 500).map((r) => ({ organizationId: org.id, name: r.name, phone: r.stored })) });
     }
     await tx.auditLog.create({
       data: {

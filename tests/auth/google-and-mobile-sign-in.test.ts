@@ -5,11 +5,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db/client";
 import { hashPassword } from "@/server/auth/password";
-import { isMobileIdentifier, loginSchema, loginWithPassword, SignInFailedError } from "@/server/auth/login";
+import { completeSignInWithCode, isMobileIdentifier, loginSchema, loginWithPassword, SignInFailedError } from "@/server/auth/login";
+import { beginTwoFactorSetup, confirmTwoFactorSetup } from "@/server/auth/twoFactor";
+import { base32Decode, hotp, totpStep } from "@/server/auth/totp";
 import { hashToken } from "@/server/auth/session";
 import {
   beginGoogleSignIn,
   completeGoogleSignIn,
+  GOOGLE_ERROR_MESSAGES,
   GoogleSignInFailure,
   googleRedirectUri,
   googleSignInAvailable,
@@ -97,7 +100,9 @@ describe("Sign in with Google", () => {
 
   it("opens an ordinary RESTORA session (hashed token, audited) for an active user with the verified address", async () => {
     const d = deps({ email: mail("owner").toUpperCase() });
-    const { session, user } = await completeGoogleSignIn(prisma, { code: "c", redirectUri: "https://r/cb", flow }, { ip: "1.2.3.4" }, { env: ENV, deps: d });
+    const done = await completeGoogleSignIn(prisma, { code: "c", redirectUri: "https://r/cb", flow }, { ip: "1.2.3.4" }, { env: ENV, deps: d });
+    if (!("session" in done)) throw new Error("expected a session");
+    const { session, user } = done;
     expect(user.id).toBe(ids.owner);
     expect(d.seen[0].body).toContain("code_verifier=" + flow.verifier);
     const row = await prisma.session.findUniqueOrThrow({ where: { tokenHash: hashToken(session.token) } });
@@ -118,6 +123,27 @@ describe("Sign in with Google", () => {
     expect(await kind(run(deps({ email: mail("owner") }, { verifyThrows: true })))).toBe("token");
     expect(await kind(completeGoogleSignIn(prisma, { code: "c", redirectUri: "x", flow }, {}, { env: {} as NodeJS.ProcessEnv, deps: deps({ email: mail("owner") }) }))).toBe("not_configured");
     expect(await prisma.session.count({ where: { user: { organizationId: orgId } } })).toBe(before);
+  });
+
+  it("someone with two-step sign-in: Google leads to the code step (website) and the session records Google", async () => {
+    const u = await prisma.user.create({ data: { organizationId: orgId, email: mail("two-step"), name: "Two-step owner", passwordHash: await hashPassword(PASSWORD) } });
+    const { secret } = await beginTwoFactorSetup(prisma, { id: u.id, organizationId: orgId, email: u.email });
+    const at = new Date(Date.now() - 120_000);
+    await confirmTwoFactorSetup(prisma, { id: u.id, organizationId: orgId }, hotp(base32Decode(secret), totpStep(at)), {}, at);
+    const before = await prisma.session.count({ where: { userId: u.id } });
+
+    const done = await completeGoogleSignIn(prisma, { code: "c", redirectUri: "https://r/cb", flow }, {}, { env: ENV, deps: deps({ email: mail("two-step") }), twoStep: "challenge" });
+    expect("twoFactor" in done).toBe(true);
+    expect(await prisma.session.count({ where: { userId: u.id } })).toBe(before);
+
+    const token = (done as { twoFactor: { token: string } }).twoFactor.token;
+    const { session } = await completeSignInWithCode(prisma, { token, code: hotp(base32Decode(secret), totpStep(new Date())) });
+    expect(await prisma.session.findUniqueOrThrow({ where: { tokenHash: hashToken(session.token) } })).toMatchObject({ userId: u.id, authMethod: "GOOGLE" });
+
+    // The desktop app's window has no code step: it is refused with a message to use the password and the code.
+    const refused = await completeGoogleSignIn(prisma, { code: "c", redirectUri: "https://r/cb", flow }, {}, { env: ENV, deps: deps({ email: mail("two-step") }), twoStep: "refuse" }).then(() => "opened", (e) => (e instanceof GoogleSignInFailure ? e.kind : String(e)));
+    expect(refused).toBe("two_step");
+    expect(GOOGLE_ERROR_MESSAGES.two_step).toMatch(/email and password, then the code/);
   });
 });
 

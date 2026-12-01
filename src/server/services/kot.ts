@@ -237,8 +237,8 @@ export async function listKOTs(db: PrismaClient, ctx: AccessContext, filter: { o
     take: KDS_MAX_TICKETS,
     include: {
       station: { select: { id: true, name: true } },
-      order: { select: { id: true, channel: true, source: true, covers: true, notes: true, createdAt: true, token: true, table: { select: { code: true } } } },
-      items: { include: { orderItem: { select: { menuItemId: true, notes: true, modifiers: { select: { name: true } } } } } },
+      order: { select: { id: true, channel: true, source: true, covers: true, notes: true, createdAt: true, paidAt: true, token: true, table: { select: { code: true } } } },
+      items: { include: { orderItem: { select: { menuItemId: true, notes: true, modifiers: { select: { name: true } }, menuItem: { select: { allergens: true } } } } } },
     },
   });
   return rows.reverse(); // the board reads oldest first

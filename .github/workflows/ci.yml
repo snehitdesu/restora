@@ -88,6 +88,10 @@ jobs:
           --to-schema-datamodel prisma/schema.prisma
           --shadow-database-url $CI_SQLITE_SHADOW_URL
           --exit-code
+      - name: "Migration pin: EXPECTED_MIGRATION is the newest migration in both histories"
+        run: npm run migration:check
+      - name: "Secret scan: no key-shaped secrets in tracked files"
+        run: npm run secrets:scan
       - name: Typecheck
         run: npm run typecheck
       - name: Lint

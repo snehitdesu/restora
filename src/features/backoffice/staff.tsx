@@ -447,7 +447,7 @@ function StaffPinDialog({ user, onClose }: { user: StaffRow; onClose: () => void
   );
 }
 
-type DiscountPolicy = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; updatedAt: string | null };
+type DiscountPolicy = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; refundLimit: number | null; updatedAt: string | null };
 
 /**
  * The Owner's staff discount limits (orderDiscountPolicy.ts). Enforced at the approved 5 / 20 / 100 % until the Owner
@@ -469,6 +469,7 @@ function DiscountLimitsCard() {
             <div><dt className="text-ink-500">Manager</dt><dd className="font-medium">{p.managerMaxPct}%</dd></div>
             <div><dt className="text-ink-500">Admin / area manager</dt><dd className="font-medium">{p.adminMaxPct}%</dd></div>
           </dl>
+          <p><span className="text-ink-500">Refund limit: </span><span className="font-medium">{p.refundLimit == null ? "None (managers may refund any amount)" : `₹${p.refundLimit.toFixed(2)}; bigger refunds are made by the Owner`}</span></p>
           <p className="text-xs text-ink-500">Owners are never limited. A larger discount is applied by someone whose limit covers it; their name is kept on the bill&apos;s history.</p>
         </div>
       )}
@@ -482,19 +483,23 @@ function DiscountLimitsDialog({ policy, onClose, onDone }: { policy: DiscountPol
   const [cashier, setCashier] = useState(String(policy.cashierMaxPct));
   const [manager, setManager] = useState(String(policy.managerMaxPct));
   const [admin, setAdmin] = useState(String(policy.adminMaxPct));
+  const [refundLimit, setRefundLimit] = useState(policy.refundLimit == null ? "" : String(policy.refundLimit));
   const pct = (label: string, value: string, set: (v: string) => void) => (
     <Field label={label} name={label}><Input type="number" inputMode="decimal" min="0" max="100" step="0.01" required value={value} onChange={(e) => set(e.target.value)} /></Field>
   );
   return (
     <FormDialog open onClose={onClose} title="Discount limits" submitLabel="Save limits"
       description="The most discount each role may give one bill, as a percentage of its value before discounts. Limits may not fall with seniority."
-      onSubmit={() => api("/api/staff/discount-policy", { method: "PATCH", body: { enforced, cashierMaxPct: Number(cashier), managerMaxPct: Number(manager), adminMaxPct: Number(admin) } })} onDone={onDone}>
+      onSubmit={() => api("/api/staff/discount-policy", { method: "PATCH", body: { enforced, cashierMaxPct: Number(cashier), managerMaxPct: Number(manager), adminMaxPct: Number(admin), refundLimit: refundLimit.trim() ? Number(refundLimit) : null } })} onDone={onDone}>
       <div className="grid gap-3 sm:grid-cols-3">
         {pct("Cashier %", cashier, setCashier)}
         {pct("Manager %", manager, setManager)}
         {pct("Admin / area manager %", admin, setAdmin)}
       </div>
       <Checkbox name="enforced" label="Enforce these limits" checked={enforced} onChange={setEnforced} />
+      <Field label="Refund limit (₹)" name="refundLimit" hint="The largest refund anyone but the Owner may make. Leave empty for no limit.">
+        <Input type="number" inputMode="decimal" min="0.01" step="0.01" value={refundLimit} onChange={(e) => setRefundLimit(e.target.value)} />
+      </Field>
     </FormDialog>
   );
 }

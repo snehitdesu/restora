@@ -93,6 +93,13 @@ export function formatPct(v: number | string | null | undefined, digits = 1): st
 }
 
 /** "PURCHASE_RECEIPT" -> "Purchase receipt". */
+/** "OrderItem" -> "Order item", "StockCount" -> "Stock count": a record type in words (audit log, anomalies). */
+export function humanizeEntity(v: string | null | undefined): string {
+  if (!v) return "—";
+  const s = v.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.]+/g, " ").trim().toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export function humanize(v: string | null | undefined): string {
   if (!v) return "—";
   const s = v.replace(/[_.]+/g, " ").toLowerCase();

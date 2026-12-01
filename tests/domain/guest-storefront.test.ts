@@ -296,7 +296,7 @@ describe("customer tracker from the real KOT / KDS flow", () => {
     expect(formatHours(outlet)).toBe("9:00 AM – 11:30 PM");
     expect(formatHours({ openTime: "00:00", closeTime: "00:00" })).toBe("Open 24 hours");
     expect(minutesOf("24:00")).toBeNull();
-    expect(orderingStatus({ outlet: { ...outlet, id: "o", organizationId: "x", name: "n", address: null, phone: null, currency: "INR" } }, at("2026-10-06T02:00:00Z"))).toEqual({ open: false, message: "We're closed right now — ordering opens at 9:00 AM. You can still browse the menu." });
+    expect(orderingStatus({ outlet: { ...outlet, id: "o", organizationId: "x", name: "n", address: null, phone: null, currency: "INR", onlineOrderingPaused: false } }, at("2026-10-06T02:00:00Z"))).toEqual({ open: false, message: "We're closed right now — ordering opens at 9:00 AM. You can still browse the menu." });
 
     const k = (...s: string[]) => ({ status: "SENT", kots: s.map((status) => ({ status })) });
     expect(guestTracker({ status: "OPEN", kots: [] })).toEqual({ step: 0, confirmed: false });

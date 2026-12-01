@@ -35,9 +35,9 @@ test("DISC-LIMIT-001 a limit set on screen is enforced by the server", async ({ 
     expect(order.status, JSON.stringify(order.body?.error)).toBe(200);
     const id = order.body!.data.id;
     const base = Number(order.body!.data.subtotal ?? order.body!.data.total);
-    const tooMuch = await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: Math.round(base * 0.05 * 100) / 100 }); // 5 %
+    const tooMuch = await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: Math.round(base * 0.05 * 100) / 100, reason: "CUSTOMER_COMPLAINT" }); // 5 %
     expect([403, 422], JSON.stringify(tooMuch.body?.error)).toContain(tooMuch.status);
-    const ok = await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: Math.floor(base * 0.02 * 100) / 100 }); // 2 %: within 3 %
+    const ok = await apiCall(cashier, "POST", `/api/orders/${id}/discount`, { amount: Math.floor(base * 0.02 * 100) / 100, reason: "CUSTOMER_COMPLAINT" }); // 2 %: within 3 %
     expect(ok.status, JSON.stringify(ok.body?.error)).toBe(200);
     await cashier.dispose();
   } finally {

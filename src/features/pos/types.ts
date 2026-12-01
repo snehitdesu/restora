@@ -10,6 +10,9 @@ export type MenuItemDTO = {
   id: string;
   name: string;
   description: string | null;
+  /** Allergen codes (domain/allergens.ts) and spice level 0-3, where the restaurant has stated them. */
+  allergens?: string[];
+  spiceLevel?: number | null;
   price: Money;
   taxPct: Money;
   station: string;
@@ -37,6 +40,9 @@ export type PaymentDTO = { id: string; method: string; status: string; amount: M
 /** GET /api/orders/:id — `customer` is the display relation; `customerId` is the FK. */
 export type OrderDTO = {
   id: string;
+  buyerGstin?: string | null;
+  buyerName?: string | null;
+  buyerAddress?: string | null;
   outletId: string;
   channel: string;
   /** POS | QR | … — QR orders come from guests' table QR codes. */

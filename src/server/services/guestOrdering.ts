@@ -28,6 +28,7 @@
  */
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { parseAllergens } from "@/domain/allergens";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { isGuestTableToken } from "@/lib/qr/tableQrUrl";
@@ -98,7 +99,7 @@ export type GuestTable = {
    * later (orderOps.setOrderTable). Never filled in from anything else.
    */
   table: { id: string; code: string } | null;
-  outlet: { id: string; organizationId: string; name: string; address: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null };
+  outlet: { id: string; organizationId: string; name: string; address: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; onlineOrderingPaused: boolean; isTraining?: boolean };
   restaurantName: string;
 };
 
@@ -112,7 +113,7 @@ export type TableTokenLookup =
   | { status: "inactive"; table: { id: string; code: string } | null; scope: { organizationId: string; outletId: string }; outletName: string; restaurantName: string }
   | { status: "ok"; guest: GuestTable };
 
-const OUTLET_FOR_GUESTS = { id: true, organizationId: true, name: true, address: true, phone: true, currency: true, timezone: true, openTime: true, closeTime: true, active: true, organization: { select: { name: true, legalName: true, active: true } } } as const;
+const OUTLET_FOR_GUESTS = { id: true, organizationId: true, name: true, address: true, phone: true, currency: true, timezone: true, openTime: true, closeTime: true, onlineOrderingPaused: true, isTraining: true, active: true, organization: { select: { name: true, legalName: true, active: true } } } as const;
 
 /**
  * A guest token is either a table's QR (RestaurantTable.qrToken) or the
@@ -197,6 +198,8 @@ export async function guestMenuFor(t: GuestTable, db: PrismaClient = prisma) {
     name: i.name,
     description: i.description,
     isVeg: i.isVeg,
+    allergens: parseAllergens(i.allergens),
+    spiceLevel: i.spiceLevel ?? null,
     categoryId: i.categoryId,
     category: i.category,
     price: i.effectivePrice,
@@ -236,6 +239,9 @@ export type OrderingStatus = { open: boolean; message: string | null };
 
 /** Orders are accepted inside the outlet's opening hours; an outlet without hours is always open. */
 export function orderingStatus(t: Pick<GuestTable, "outlet">, now: Date = new Date()): OrderingStatus {
+  // The owner's pause wins over the hours: a paused outlet takes no online orders even inside its hours.
+  if (t.outlet.isTraining) return { open: false, message: "This is a practice outlet: guests cannot order here." };
+  if (t.outlet.onlineOrderingPaused) return { open: false, message: "Online ordering is paused right now. Please ask our staff to take your order." };
   if (isOpenAt(t.outlet, now)) return { open: true, message: null };
   const opens = formatClock(t.outlet.openTime);
   return { open: false, message: `We're closed right now${opens ? ` — ordering opens at ${opens}` : ""}. You can still browse the menu.` };

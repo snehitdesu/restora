@@ -78,9 +78,21 @@ describe("Backups screen", () => {
     expect(screen.getByText("Nothing. Backups are working.")).toBeInTheDocument();
   });
 
-  it("on the hosted website it explains that the operator backs up, and asks nothing", async () => {
+  it("on the hosted website a manager sees the newest checked backup, not the desktop status", async () => {
+    state.routes = { "GET /api/system/hosted-backup-status": () => ({ state: "ok", takenAt: "2026-11-30T07:05:33.000Z", ageDays: 0, tables: 146, rows: 10930 }) };
     renderAs(<BackupsScreen />, ["outlet.manage"]);
-    expect(await screen.findByText("Backups are managed by the server")).toBeInTheDocument();
+    expect(await screen.findByText("Up to date")).toBeInTheDocument();
+    expect(screen.getByText("146 tables, 10,930 rows")).toBeInTheDocument();
+    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(screen.getByText(/backs up the live database every day/)).toBeInTheDocument();
     expect(gets(PATH)).toHaveLength(0);
+  });
+
+  it("on the hosted website an old or missing checked backup says to ask support", async () => {
+    state.routes = { "GET /api/system/hosted-backup-status": () => ({ state: "never", takenAt: null, ageDays: null, tables: null, rows: null }) };
+    renderAs(<BackupsScreen />, ["outlet.manage"]);
+    expect(await screen.findByText("None on record")).toBeInTheDocument();
+    expect(screen.getByText(/No checked backup is on record yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Ask RESTORA support to take one this week/)).toBeInTheDocument();
   });
 });

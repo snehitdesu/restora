@@ -117,21 +117,24 @@ export function OwnerHeadlines({ outletId, timeZone }: { outletId: string; timeZ
       ) : (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today (ex-tax)" value={formatKpiMoney(h.h1.netSales)} href="/reports/day-summary"
+            {/* Owner decision 2026-11-28: the headline is what was COLLECTED (tax included), the number the owner counts in the
+                drawer and the bank. Net sales before tax is the second line, and average order value says it is before tax. */}
+            {h.h3.state === "COMPLETE" ? (
+              <MetricCard emphasis tone={h.h3.gap === 0 ? "accent" : "warn"} icon="wallet" label="Collected today (tax included)" href="/finance/payments"
+                value={formatKpiMoney(h.h3.netCollected)}
+                hint={<><span className="block">{h.h3.gap === 0 ? "Matches the bills (balanced)" : `Gap of ${h.h3.gap > 0 ? "+" : ""}${formatMoney(h.h3.gap)} against the bills`}</span>
+                  <span className="block">{`Billed ${formatMoney(h.h3.billed)}${h.h3.refunded ? ` · after ${formatMoney(h.h3.refunded)} refunded` : ""}${h.h3.excludedOrders ? ` · ${h.h3.excludedOrders} platform / manual / zero bills left out` : ""}`}</span></>} />
+            ) : (
+              <MetricCard tone="bad" icon="wallet" label="Collected today (tax included)" value={<span className="text-base font-semibold text-bad-700">Incomplete</span>}
+                hint={`${h.h3.incompleteOrders} bill${h.h3.incompleteOrders === 1 ? " has" : "s have"} no payment recorded, so the gap is not shown`} href="/finance/payments" />
+            )}
+            <MetricCard tone="accent" icon="chart" label="Net sales today (before tax)" value={formatKpiMoney(h.h1.netSales)} href="/reports/day-summary"
               hint={<><span className="block">{comparisonText(h.h1, timeZone)}</span><span className="block">{trailingText(h.h1)}</span></>} />
-            <MetricCard tone="accent" icon="chart" label="Average order value" value={h.aov.aov === null ? <span className="text-base font-normal text-ink-600">No paying orders</span> : formatMoney(h.aov.aov)}
-              hint={`${h.aov.payingOrders} paying order${h.aov.payingOrders === 1 ? "" : "s"}${h.aov.zeroValueOrders ? ` · ${h.aov.zeroValueOrders} zero-value left out` : ""} · ex-tax, after discounts`} />
+            <MetricCard tone="accent" icon="chart" label="Average order value (before tax)" value={h.aov.aov === null ? <span className="text-base font-normal text-ink-600">No paying orders</span> : formatMoney(h.aov.aov)}
+              hint={`${h.aov.payingOrders} paying order${h.aov.payingOrders === 1 ? "" : "s"}${h.aov.zeroValueOrders ? ` · ${h.aov.zeroValueOrders} zero-value left out` : ""} · before tax, after discounts`} />
             <MetricCard tone={coverage.tone === "neutral" ? "neutral" : coverage.tone} icon="box" label="Recipe coverage" href="/recipes"
               value={<span className="inline-flex items-baseline gap-2">{h.h2.displayPct === null ? "—" : `${h.h2.displayPct}%`}<Badge dot tone={coverage.tone}>{coverage.label}</Badge></span>}
               hint={h.h2.state === "NO_SALES" ? "No sales to cover yet" : `${formatMoney(h.h2.coveredValue)} of ${formatMoney(h.h2.soldValue)} sold (before refunds) had a recipe cost${h.h2.uncoveredLines ? ` · ${h.h2.uncoveredLines} line${h.h2.uncoveredLines === 1 ? "" : "s"} without` : ""}`} />
-            {h.h3.state === "COMPLETE" ? (
-              <MetricCard tone={h.h3.gap === 0 ? "ok" : "warn"} icon="receipt" label="Collected vs billed" href="/finance/payments"
-                value={h.h3.gap === 0 ? "Balanced" : `${h.h3.gap > 0 ? "+" : ""}${formatMoney(h.h3.gap)}`}
-                hint={`Billed ${formatMoney(h.h3.billed)} · collected ${formatMoney(h.h3.netCollected)}${h.h3.refunded ? ` (after ${formatMoney(h.h3.refunded)} refunded)` : ""}${h.h3.excludedOrders ? ` · ${h.h3.excludedOrders} platform / manual / zero bills left out` : ""}`} />
-            ) : (
-              <MetricCard tone="bad" icon="receipt" label="Collected vs billed" value={<span className="text-base font-semibold text-bad-700">Incomplete</span>}
-                hint={`${h.h3.incompleteOrders} bill${h.h3.incompleteOrders === 1 ? " has" : "s have"} no payment recorded, so the gap is not shown`} href="/finance/payments" />
-            )}
           </div>
           <TargetStrip target={h.target} open={h.dayStatus === "OPEN"} />
           {incomplete && (

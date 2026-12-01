@@ -444,9 +444,12 @@ const outletSchema = z.object({
     .transform((v) => (v === undefined ? undefined : v ? v : null)),
 });
 
-export async function createOutlet(ctx: AccessContext, input: z.input<typeof outletSchema>, db: Client = prisma) {
+/** A training outlet is chosen when the outlet is created and never changes: a real outlet's history stays real. */
+const createOutletSchema = outletSchema.extend({ isTraining: z.boolean().optional() });
+
+export async function createOutlet(ctx: AccessContext, input: z.input<typeof createOutletSchema>, db: Client = prisma) {
   // An effective date means nothing for a new outlet (it has no past); it is ignored.
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.parse(input);
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = createOutletSchema.parse(input);
   void businessDayEffectiveFrom;
   assertCan(ctx, "org.manage");
   return runInTx(db, async (tx) => {
@@ -466,8 +469,8 @@ export async function createOutlet(ctx: AccessContext, input: z.input<typeof out
  * (Outlet.timezone, clocks and labels), but business days follow it only from the effective date, so past days, day
  * closes, tokens and reports keep their dates.
  */
-export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean }, db: Client = prisma) {
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean; onlineOrderingPaused?: boolean }, db: Client = prisma) {
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional(), onlineOrderingPaused: z.boolean().optional() }).parse(patch);
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.
@@ -484,9 +487,27 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
     const updated = await unique(() => tx.outlet.update({ where: { id: outletId }, data }), `Outlet code "${data.code}" already exists`);
     // Kitchen display turned off: paid orders' open tickets are closed now, so no token stays held (kitchenDisplay.ts).
     const ticketsClosedForOrders = o.kdsEnabled && data.kdsEnabled === false ? await closeStaleTicketsTx(tx, ctx, outletId) : 0;
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, kdsEnabled: o.kdsEnabled, upiVpa: o.upiVpa, fssaiNo: o.fssaiNo }, after: { ...data, ...(ticketsClosedForOrders ? { ticketsClosedForOrders } : {}) } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, onlineOrderingPaused: o.onlineOrderingPaused, kdsEnabled: o.kdsEnabled, upiVpa: o.upiVpa, fssaiNo: o.fssaiNo }, after: { ...data, ...(ticketsClosedForOrders ? { ticketsClosedForOrders } : {}) } });
     return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange, ticketsClosedForOrders };
   });
+}
+
+/**
+ * The owner's one-tap switch for guest ordering and table requests at this outlet (Outlet.onlineOrderingPaused).
+ * Needs outlet.manage but not a fresh password: it is reversible, changes no money or stock, and is meant for a rush
+ * or an outage. Every change is audited by updateOutlet.
+ */
+export async function getOnlineOrderingState(db: PrismaClient, ctx: AccessContext, outletId: string) {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "outlet.manage", outletId);
+  const o = await db.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { onlineOrderingPaused: true } });
+  if (!o) throw new NotFoundError("Outlet not found");
+  return { paused: o.onlineOrderingPaused };
+}
+
+export async function setOnlineOrderingPaused(ctx: AccessContext, outletId: string, paused: boolean, db: Client = prisma) {
+  await updateOutlet(ctx, outletId, { onlineOrderingPaused: paused }, db);
+  return { paused };
 }
 
 export async function listOutlets(db: PrismaClient, ctx: AccessContext) {

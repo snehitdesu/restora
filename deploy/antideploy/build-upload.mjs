@@ -51,6 +51,7 @@ export const INCLUDE = [
   "src",
   "public",
   "prisma/schema.prisma",
+  "prisma/demo-cafe", // the invented sample café + the public demo (src/server/services/demo.ts imports its seed)
   "prisma/postgres/migrations",
   "scripts/prisma-generate-for-target.mjs",
   "scripts/pg-schema.mjs",

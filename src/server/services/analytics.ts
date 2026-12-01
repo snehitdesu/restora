@@ -63,7 +63,9 @@ export function authorizedOutletIds(ctx: AccessContext, filter: AnalyticsFilter,
     assertCan(ctx, permission, filter.outletId);
     return [filter.outletId];
   }
-  const candidates = filter.outletIds?.length ? filter.outletIds.filter((o) => ctx.outletIds.includes(o)) : ctx.outletIds;
+  // Training outlets count only when asked for by name: never in a report across the organization's outlets.
+  const training = new Set(ctx.trainingOutletIds ?? []);
+  const candidates = filter.outletIds?.length ? filter.outletIds.filter((o) => ctx.outletIds.includes(o)) : ctx.outletIds.filter((o) => !training.has(o));
   const allowed = candidates.filter((o) => can(ctx, permission, o));
   if (!allowed.length && !can(ctx, permission)) throw new ForbiddenError(`Missing permission "${permission}"`);
   return allowed;

@@ -204,7 +204,9 @@ export async function createReservation(ctx: AccessContext, input: z.input<typeo
     if (data.tableId) await lockSlots(tx, ctx, data.tableId, reservation.id, data.reservedAt, durationMins);
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Reservation", entityId: reservation.id, outletId: data.outletId, after: { reservedAt: data.reservedAt, durationMins, tableId: data.tableId, partySize: data.partySize, source: data.source ?? null } });
     const when = new Intl.DateTimeFormat("en-IN", { timeZone: settings.timezone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(data.reservedAt);
-    await notify.reservation(tx, ctx, data.outletId, `Party of ${data.partySize}, ${when}`);
+    const online = data.source === "ONLINE";
+    const who = [blankToNull(data.guestName), blankToNull(data.guestPhone)].filter(Boolean).join(", ");
+    await notify.reservation(tx, ctx, data.outletId, online ? `Online table request${who ? ` from ${who}` : ""}: party of ${data.partySize}, ${when}. Needs confirming.` : `Party of ${data.partySize}, ${when}`);
     return reservation;
   });
 }
@@ -484,6 +486,41 @@ export async function runReservationLateCheck(db: PrismaClient = prisma, now = n
   return result;
 }
 
+/** An unconfirmed guest request is cleared this long after the time the guest asked for. */
+export const STALE_REQUEST_GRACE_MS = 60 * 60_000;
+
+/**
+ * Clear guest table requests nobody confirmed. A request (source ONLINE, still BOOKED) whose requested time passed more
+ * than an hour ago can no longer be honoured, so it is cancelled with a plain reason and an audit row, which keeps the
+ * Upcoming list and the dashboard's "Table requests to confirm" count honest. Only never-confirmed online requests are
+ * touched: phone, walk-in and confirmed bookings are left to people. Safe to run twice at once (compare-and-set).
+ */
+export async function expireStaleOnlineRequests(db: PrismaClient = prisma, now = new Date()): Promise<{ expired: number }> {
+  // tenant-scope: a system job that works across organizations by design; each row is then handled with its own organization
+  const stale = await db.reservation.findMany({
+    where: { source: "ONLINE", status: "BOOKED", reservedAt: { lt: new Date(now.getTime() - STALE_REQUEST_GRACE_MS) } },
+    select: { id: true, organizationId: true, outletId: true, reservedAt: true },
+    orderBy: { reservedAt: "asc" },
+    take: 500,
+  });
+  let expired = 0;
+  for (const r of stale) {
+    const done = await runInTx(db, async (tx) => {
+      // tenant-scope: the row was just read above for its own organization; compare-and-set on its status
+      const claimed = await tx.reservation.updateMany({
+        where: { id: r.id, source: "ONLINE", status: "BOOKED" },
+        data: { status: "CANCELLED", cancelledAt: now, cancelReason: "Not confirmed before the requested time" },
+      });
+      if (claimed.count !== 1) return false;
+      const ctx: AccessContext = { userId: "system", organizationId: r.organizationId, outletIds: [r.outletId], roles: [], outletRoles: {}, orgRoles: [], isOrgWide: true, isSuperAdmin: false };
+      await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Reservation", entityId: r.id, outletId: r.outletId, after: { status: "CANCELLED", reason: "Not confirmed before the requested time", expiredBySystem: true } });
+      return true;
+    });
+    if (done) expired++;
+  }
+  return { expired };
+}
+
 export type ReservationListFilter = { outletId: string; from?: Date; to?: Date; status?: ResStatus; active?: boolean; take?: number; cursor?: string };
 
 export async function listReservations(db: PrismaClient, ctx: AccessContext, filter: ReservationListFilter) {
@@ -511,6 +548,15 @@ export async function listReservations(db: PrismaClient, ctx: AccessContext, fil
 }
 
 /** Dashboard KPI: open bookings in a window, without loading reservation rows. */
+/** Guest table requests (source ONLINE) still waiting for staff to confirm them: BOOKED, from an hour ago onwards. */
+export async function countOnlineRequests(db: PrismaClient, ctx: AccessContext, outletId: string) {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "reservation.manage", outletId);
+  return db.reservation.count({
+    where: { organizationId: ctx.organizationId, outletId, source: "ONLINE", status: "BOOKED", reservedAt: { gte: new Date(Date.now() - 60 * 60_000) } },
+  });
+}
+
 export async function countOpenReservations(db: PrismaClient, ctx: AccessContext, filter: { outletId: string; from: Date; to: Date }) {
   assertOutletAccess(ctx, filter.outletId);
   assertCan(ctx, "reservation.manage", filter.outletId);

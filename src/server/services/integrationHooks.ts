@@ -5,7 +5,7 @@
  * swallows its own errors (they are recorded on PrintJob / IntegrationDelivery).
  */
 import type { AccessContext } from "@/server/db/scope";
-import { autoPrintBillOnSend, autoPrintKots, autoPrintReceipt, kickDrawerAfter, printKotVoids } from "@/server/services/printing";
+import { autoPrintBillOnSend, autoPrintKots, autoPrintReceipt, kickDrawerAfter, printKotLineVoid, printKotVoids } from "@/server/services/printing";
 import { queueBillEmail, queueOrderMessage } from "@/server/services/messaging";
 import { log } from "@/server/observability/log";
 import { isFeatureEnabled } from "@/server/config/edition";
@@ -20,6 +20,11 @@ export async function afterKotsCreated(ctx: AccessContext, orderId: string) {
 /** Kitchen tickets were cancelled (KDS void or order cancelled): a VOID slip for each one that already printed. */
 export async function afterKotsCancelled(ctx: AccessContext, orderId: string) {
   await printKotVoids(ctx, orderId);
+}
+
+/** Lines cancelled before the kitchen started them: a VOID slip for just those lines (printing.ts printKotLineVoid). */
+export async function afterKotLineCancelled(ctx: AccessContext, kotId: string, kotItemIds: string[]) {
+  await printKotLineVoid(ctx, kotId, kotItemIds);
 }
 
 /** The order is fully paid: receipt message (if enabled); cash → open the drawer; prepaid tickets → print; receipt → print (printers that opted in). */

@@ -256,7 +256,16 @@ function discountLabel(discount: string, subtotal: string): string {
  * whatever it says. The QR prints only when the outlet has a UPI id and an amount is due. Every line fits `width`
  * columns; nothing is cut off.
  */
+/** The band a practice bill or ticket carries at its top and bottom (training outlet, owner decision 2026-11-30). */
+export const TRAINING_BAND = "TRAINING - NOT A REAL BILL";
+const trainingBand = (width: number): Doc => [{ text: "*".repeat(width), bold: true }, ...wrap(TRAINING_BAND, width).map((text) => ({ text, bold: true, center: true })), { text: "*".repeat(width), bold: true }];
+
 export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean; at: Stamp; template?: ReceiptTemplateConfig }): Doc {
+  const doc = receiptBody(bill, width, opts);
+  return bill.restaurant.training ? [...trainingBand(width), ...doc, ...trainingBand(width)] : doc;
+}
+
+function receiptBody(bill: Bill, width: number, opts: { reprint?: boolean; at: Stamp; template?: ReceiptTemplateConfig }): Doc {
   const t = opts.template ?? DEFAULT_RECEIPT_TEMPLATE;
   const rule = { text: "-".repeat(width), bold: true };
   const B = (lines: string[], style: { center?: boolean } = {}) => lines.map((l) => ({ text: l, bold: true, ...style }));
@@ -288,6 +297,9 @@ export function receiptDoc(bill: Bill, width: number, opts: { reprint?: boolean;
     ...(!paidDoc && bill.token && t.showToken ? [{ text: `TOKEN ${ascii(bill.token)}`, bold: true, center: true }] : []),
     ...B(pair(`Bill No: ${bill.billNo}`, place, width)),
     ...(bill.invoice ? B(pair(`Invoice No: ${bill.invoice.number}`, "", width)) : []),
+    ...(bill.invoice && (bill.invoice.buyerName || bill.invoice.buyerGstin) ? B(wrap(ascii(`Bill to: ${bill.invoice.buyerName ?? ""}`), width)) : []),
+    ...(bill.invoice?.buyerGstin ? B([`Buyer GSTIN: ${bill.invoice.buyerGstin}`]) : []),
+    ...(bill.invoice?.buyerAddress ? B(wrap(ascii(bill.invoice.buyerAddress), width)) : []),
     ...B(pair(`Date: ${opts.at.date}`, `Time: ${opts.at.time}`, width)),
     ...(bill.server ? B(pair(`Server: ${ascii(bill.server)}`, "", width)) : []),
     ...(opts.reprint ? [{ text: "*** REPRINT ***", center: true, bold: true }] : []),
@@ -496,10 +508,12 @@ export function qtyLines(lead: string, tag: string, name: string, cols: number):
 }
 
 /** One printed line of a kitchen ticket: identical preparations already grouped (domain/kotPrint.ts groupKotLines). */
-export type KotLine = { name: string; qty: string | number; modifiers: string[]; notes: string | null };
+export type KotLine = { name: string; qty: string | number; modifiers: string[]; notes: string | null; allergens?: string[] };
 
 export type KotData = {
   number: number;
+  /** A ticket from a training outlet: printed with the TRAINING band. */
+  training?: boolean;
   token?: string | null;
   station: string | null;
   table: string | null;
@@ -564,6 +578,7 @@ function kotItemLines(it: KotLine, width: number, itemCols: number, big: boolean
   const out: Doc = names.map((n, i) => ({ text: (i === 0 ? head : " ".repeat(head.length)) + n, bold: true, ...(big ? { big: true } : {}) }));
   for (const m of it.modifiers) for (const text of wrap(`   >> ${kotText(m).toUpperCase()}`, width)) out.push({ text, bold: true });
   if (it.notes) for (const text of wrap(`   >> ${kotText(it.notes).toUpperCase()}`, width)) out.push({ text, bold: true });
+  if (it.allergens?.length) for (const text of wrap(`   !! ALLERGY: ${kotText(it.allergens.join(", ")).toUpperCase()}`, width)) out.push({ text, bold: true });
   return out;
 }
 
@@ -594,6 +609,11 @@ function kotTotals(items: KotLine[], width: number): Doc {
  * "Large print" option, off by default) prints the item lines double size when the roll leaves a readable width.
  */
 export function kotDoc(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string; doubleSize?: boolean }): Doc {
+  const doc = kotBody(kot, width, opts);
+  return kot.training ? [...trainingBand(width), ...doc] : doc;
+}
+
+function kotBody(kot: KotData, width: number, opts: { reprint?: boolean; reprintedAt?: string; doubleSize?: boolean }): Doc {
   const rule = { text: "-".repeat(width), bold: true };
   const itemsBig = opts.doubleSize === true && Math.floor(width / 2) >= 20;
   const itemCols = itemsBig ? Math.floor(width / 2) : width;
@@ -630,7 +650,7 @@ export function kotVoidDoc(kot: KotData, width: number, opts: { cancelledAt: str
     { text: `Cancelled: ${opts.cancelledAt}`, bold: true },
     rule,
   ];
-  for (const it of kot.items) doc.push(...kotItemLines({ ...it, notes: null }, width, itemCols, itemsBig, "VOID "));
+  for (const it of kot.items) doc.push(...kotItemLines({ ...it, notes: null, allergens: [] }, width, itemCols, itemsBig, "VOID "));
   doc.push(rule, { text: "DO NOT PREPARE", bold: true, center: true }, rule);
   return doc;
 }

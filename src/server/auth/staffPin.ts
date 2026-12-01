@@ -353,7 +353,7 @@ export async function lockTerminal(db: PrismaClient, token: string | undefined |
 const approveSchema = z.object({ approverId: z.string().min(1), pin: z.string().min(1).max(PIN_MAX_LENGTH + 2), scope: z.string().refine(isPinApprovalScope, "Unknown approval scope"), targetId: z.string().min(1) }).strict();
 
 /** The permission an approver must hold at the outlet for a scope (the acting service checks the rest). */
-const SCOPE_PERMISSION: Record<PinApprovalScope, Parameters<typeof can>[1]> = { "order.discount": "order.discount" };
+const SCOPE_PERMISSION: Record<PinApprovalScope, Parameters<typeof can>[1]> = { "order.discount": "order.discount", "order.cancel_sent": "order.cancel" };
 
 export type ApprovalGrant = { token: string; scope: PinApprovalScope; targetId: string; approver: { id: string; name: string }; expiresAt: Date };
 

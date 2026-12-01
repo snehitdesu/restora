@@ -81,7 +81,7 @@ describe("cross-tenant record access (increment 4)", () => {
       ["read order", Orders, "GET", b.order],
       ["read bill", Orders, "GET", `${b.order}/bill`],
       ["add item to order", Orders, "POST", `${b.order}/items`, { name: "Injected", qty: 1, unitPrice: 1 }],
-      ["discount order", Orders, "POST", `${b.order}/discount`, { amount: 1 }],
+      ["discount order", Orders, "POST", `${b.order}/discount`, { amount: 1, reason: "CUSTOMER_COMPLAINT" }],
       ["request bill", Orders, "POST", `${b.order}/request-bill`, {}],
       ["move KOT", Kitchen, "POST", `kots/${b.kot}/status`, { status: "READY" }],
       ["printer status", Print, "GET", `printers/${b.printer}/status`],

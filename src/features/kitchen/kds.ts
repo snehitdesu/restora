@@ -13,9 +13,32 @@ export type KdsTicket = {
   createdAt: string;
   orderId: string;
   station: { id: string; name: string } | null;
-  order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; table: { code: string } | null; token?: string | null } | null;
-  items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }> } | null }>;
+  order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; paidAt?: string | null; table: { code: string } | null; token?: string | null } | null;
+  items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }>; menuItem?: { allergens: string | null } | null } | null }>;
 };
+
+/**
+ * The guest has already paid but the kitchen has not started: a counter or takeaway customer standing at the till.
+ * Said in words on the card (never by colour alone) so a paid ticket is not left sitting in NEW.
+ */
+export function isPaidNotStarted(ticket: Pick<KdsTicket, "status" | "order">): boolean {
+  return Boolean(ticket.order?.paidAt) && (ticket.status === "NEW" || ticket.status === "ACCEPTED");
+}
+
+/** Owner decision 2026-11-28: a paid ticket the kitchen has not started is flagged strongly after this many minutes. */
+export const PAID_WAIT_ESCALATE_MIN = 3;
+
+/**
+ * Whole minutes a paid ticket has waited unstarted, counted from the later of "sent to the kitchen" and "paid" (a guest
+ * who paid a few minutes after ordering has not waited since the order). null when the ticket is not paid-and-unstarted.
+ */
+export function paidWaitMinutes(ticket: Pick<KdsTicket, "status" | "createdAt" | "order">, now: number): number | null {
+  if (!isPaidNotStarted(ticket)) return null;
+  const since = Math.max(new Date(ticket.createdAt).getTime(), new Date(ticket.order!.paidAt!).getTime());
+  return Math.max(0, Math.floor((now - since) / 60_000));
+}
+
+export const paidWaitIsOverdue = (minutes: number | null): boolean => minutes !== null && minutes >= PAID_WAIT_ESCALATE_MIN;
 
 /**
  * How long a ticket has waited since it was sent, as the colour of its top header (Owner spec): green under 5 minutes,

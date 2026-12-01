@@ -5,9 +5,9 @@ import { checkSetupRequired } from "@/lib/auth/setupCheck";
 import { dayPartSales, salesSummary } from "@/server/services/analytics";
 import { countOrders } from "@/server/services/orders";
 import { kitchenTicketCounts } from "@/server/services/kot";
-import { countOpenReservations } from "@/server/services/reservations";
+import { countOnlineRequests, countOpenReservations } from "@/server/services/reservations";
 import { listAnomalies } from "@/server/services/anomaly";
-import { listTables } from "@/server/services/masterData";
+import { getOnlineOrderingState, listTables } from "@/server/services/masterData";
 import { lowStock } from "@/server/services/inventory";
 import { businessDayRange } from "@/domain/time";
 import { outletDayCalendar } from "@/server/services/businessDay";
@@ -21,6 +21,13 @@ import { compareTrend } from "@/lib/trend";
 import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes";
 import { taxWithoutGstin } from "@/server/services/invoicing";
 import { OwnerHeadlines } from "@/features/dashboard/OwnerHeadlines";
+import { OnlineOrderingSwitch } from "@/features/dashboard/OnlineOrderingSwitch";
+import { outletSetupStatus } from "@/server/services/outletSetup";
+import { takeawayWaitSummary } from "@/server/services/waitTimes";
+import { soldOutNow } from "@/server/services/soldOutBoard";
+import { failedPrintCount } from "@/server/services/supportDiagnostics";
+import { deviceHealth } from "@/server/services/deviceHealth";
+import { DATA_CHECK_WORDS, menuDataQuality } from "@/server/services/menuDataQuality";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard — RESTORA" };
@@ -68,7 +75,7 @@ export default async function DashboardPage() {
   // Tax charged with no seller GSTIN: not blocked, but never silent (services/invoicing.ts taxWithoutGstin).
   const taxGapPending = tile(has.has("finance.view"), () => taxWithoutGstin(prisma, ctx, outlet.id));
   const now = new Date();
-  const [sales, salesPrev, hourly, openOrderCount, kitchen, openBookings, anomalies, tables, stockAlerts] = await Promise.all([
+  const [sales, salesPrev, hourly, openOrderCount, kitchen, openBookings, anomalies, tables, stockAlerts, onlineRequests] = await Promise.all([
     tile(has.has("reports.view"), () => salesSummary(prisma, ctx, { outletId: outlet.id, from: today.start, to: new Date(today.end.getTime() - 1) })),
     // Trend baseline: the previous business day up to the same time of day (a half day vs a whole day always "falls").
     // Not for the owner view: its net sales / AOV tiles (the only users of this baseline) are hidden there.
@@ -81,12 +88,23 @@ export default async function DashboardPage() {
     tile(has.has("anomaly.view"), () => listAnomalies(prisma, ctx, { outletId: outlet.id, status: "OPEN", take: 5 })),
     tile(has.has("order.view") || has.has("reservation.manage") || has.has("outlet.manage"), () => listTables(prisma, ctx, outlet.id)),
     tile(has.has("inventory.view"), () => lowStock(prisma, ctx, outlet.id)),
+    // Guest table requests waiting for staff to confirm (they are for later days, so "Reservations today" does not show them).
+    tile(has.has("reservation.manage"), () => countOnlineRequests(prisma, ctx, outlet.id)),
   ]);
 
   const availableTables = tables?.ok ? tables.value.filter((t) => t.status === "AVAILABLE").length : 0;
   const prev = salesPrev?.ok ? salesPrev.value : null;
   const salesTrend = sales?.ok && prev ? compareTrend(sales.value.netSales, prev.netSales, { higherIsGood: true, vs: VS }) : undefined;
   const aovTrend = sales?.ok && prev ? compareTrend(sales.value.aov, prev.aov, { higherIsGood: true, vs: VS }) : undefined;
+  // The one-tap pause for guest ordering and table requests (outlet managers; only where the guest QR site is offered).
+  const onlinePause = await tile(has.has("outlet.manage") && shell.features.includes("guestQr"), () => getOnlineOrderingState(prisma, ctx, outlet.id));
+  // "Getting ready": what a new outlet still needs. Shown only while something is missing.
+  const setup = await tile(has.has("outlet.manage"), () => outletSetupStatus(prisma, ctx, outlet.id));
+  const wait = await tile(has.has("reports.view"), () => takeawayWaitSummary(prisma, ctx, outlet.id, today.start, today.end));
+  const soldOut = await tile(has.has("menu.availability"), () => soldOutNow(prisma, ctx, outlet.id));
+  const failedPrints = await tile(has.has("outlet.manage"), () => failedPrintCount(prisma, ctx, outlet.id, new Date(now.getTime() - DAY_MS)));
+  const devices = await tile(has.has("outlet.manage"), () => deviceHealth(prisma, ctx, outlet.id, now));
+  const dataQuality = await tile(has.has("outlet.manage"), () => menuDataQuality(prisma, ctx, outlet.id));
   const recoveryGaps = await recoveryGapsPending;
   const taxGap = await taxGapPending;
 
@@ -120,6 +138,11 @@ export default async function DashboardPage() {
               Day summary
             </Link>
           )}
+          {has.has("finance.view") && (
+            <Link href="/finance/money-desk" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
+              Close the day
+            </Link>
+          )}
           {has.has("growth.manage") && has.has("customer.view") && shell.features.includes("growth") && (
             <Link href="/customers/campaigns" className="inline-flex h-11 items-center whitespace-nowrap rounded-lg border lg:h-10 border-ink-300 bg-paper px-4 text-sm font-medium text-ink-800 shadow-xs hover:bg-ink-50">
               WhatsApp today
@@ -148,23 +171,51 @@ export default async function DashboardPage() {
         </div>
       )}
 
+      {setup?.ok && setup.value.steps.some((s) => !s.done) && (
+        <section aria-label="Getting ready" data-testid="setup-card" className="rounded-lg border border-ink-200 bg-paper px-4 py-3">
+          <p className="text-sm font-medium text-ink-900">
+            Getting ready {setup.value.readyToOpen ? <Badge tone="ok">Ready to open</Badge> : <Badge tone="warn">Not ready to open</Badge>}
+          </p>
+          <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+            {setup.value.steps.map((s) => (
+              <li key={s.id} className="flex items-start gap-2" data-done={s.done}>
+                <span aria-hidden className={s.done ? "text-ok-600" : s.required ? "text-bad-600" : "text-ink-400"}>{s.done ? "✓" : s.required ? "✗" : "○"}</span>
+                <span className={s.done ? "text-ink-500" : "text-ink-900"}>{s.label}{!s.done && <span className="text-ink-500"> ({s.required ? "needed" : "optional"}, in {s.where})</span>}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {ownerView && <OwnerHeadlines key={outlet.id} outletId={outlet.id} timeZone={outlet.timezone} />}
+
+      {onlinePause?.ok && <OnlineOrderingSwitch key={`${outlet.id}:${onlinePause.value.paused}`} outletId={outlet.id} initialPaused={onlinePause.value.paused} />}
 
       <section aria-label="Today" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {sales && !ownerView && (
           <div className="col-span-2 lg:col-span-1">
-            <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today" value={sales.ok ? formatMoney(sales.value.netSales) : unavailable} trend={salesTrend}
+            <MetricCard emphasis tone="accent" icon="wallet" label="Net sales today (before tax)" value={sales.ok ? formatMoney(sales.value.netSales) : unavailable} trend={salesTrend}
               hint={sales.ok ? `${sales.value.orders} settled orders${salesTrend ? ` \u00B7 vs ${VS}` : ""}` : undefined} />
           </div>
         )}
         {openOrderCount && <MetricCard tone="brand" icon="receipt" label="Open orders" value={openOrderCount.ok ? openOrderCount.value : unavailable} hint="Not yet paid or cancelled" />}
         {kitchen && <MetricCard tone={kitchen.ok && kitchen.value.ready > 0 ? "ok" : "brand"} icon="kitchen" href={has.has("kot.view") ? "/kitchen" : undefined} label="Kitchen tickets" value={kitchen.ok ? kitchen.value.total : unavailable} hint={kitchen.ok ? `${kitchen.value.ready} ready to serve` : undefined} />}
         {openBookings && <MetricCard tone="neutral" icon="calendar" href="/reservations" label="Reservations today" value={openBookings.ok ? openBookings.value : unavailable} hint="Booked, confirmed or seated" />}
+        {wait && <MetricCard tone="neutral" icon="clock" href="/analytics/prep-times" label="Takeaway order to bill" value={wait.ok ? (wait.value.averageMinutes === null ? <span className="text-base font-normal text-ink-600">No takeaway orders yet</span> : `${wait.value.averageMinutes} min`) : unavailable}
+          hint={wait.ok && wait.value.count > 0 ? `${wait.value.count} paid takeaway ${wait.value.count === 1 ? "order" : "orders"} · 9 in 10 done within ${wait.value.p90Minutes} min` : "Average, today"} />}
+        {soldOut?.ok && soldOut.value.count > 0 && <MetricCard tone="warn" icon="box" href="/menu" label="Sold out now" value={soldOut.value.count}
+          hint={`${soldOut.value.names.join(", ")}${soldOut.value.more ? ` and ${soldOut.value.more} more` : ""}`} />}
+        {dataQuality?.ok && dataQuality.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/menu" label="Menu data to fix" value={dataQuality.value.problems}
+          hint={dataQuality.value.checks.map((c) => `${c.count} ${DATA_CHECK_WORDS[c.key]}`).join("; ")} />}
+        {devices?.ok && devices.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Devices need attention" value={devices.value.problems}
+          hint={devices.value.devices.filter((x) => x.state === "problem").map((x) => x.name).join(", ")} />}
+        {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
+        {onlineRequests && <MetricCard tone={onlineRequests.ok && onlineRequests.value > 0 ? "warn" : "neutral"} icon="calendar" href="/reservations" label="Table requests to confirm" value={onlineRequests.ok ? onlineRequests.value : unavailable} hint="Sent by guests from the QR page" />}
       </section>
 
       {(sales || tables || stockAlerts) && (
         <section aria-label="Supporting metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-          {sales && !ownerView && <MetricCard tone="accent" icon="chart" label="Average order value" value={sales.ok ? formatMoney(sales.value.aov) : unavailable} trend={aovTrend} hint="Settled orders today" />}
+          {sales && !ownerView && <MetricCard tone="accent" icon="chart" label="Average order value (before tax)" value={sales.ok ? formatMoney(sales.value.aov) : unavailable} trend={aovTrend} hint="Settled orders today" />}
           {tables && <MetricCard tone="ok" icon="table" href="/tables" label="Open tables" value={tables.ok ? `${availableTables} / ${tables.value.length}` : unavailable} hint="Available now" />}
           {stockAlerts && <MetricCard tone={stockAlerts.ok && stockAlerts.value.length > 0 ? "warn" : "ok"} icon="box" href={has.has("purchase.view") ? "/procurement/reorder" : "/inventory"} label="Low stock" value={stockAlerts.ok ? stockAlerts.value.length : unavailable} hint={has.has("purchase.view") ? "At or below reorder level \u00B7 open reorder" : "At or below reorder level"} />}
         </section>

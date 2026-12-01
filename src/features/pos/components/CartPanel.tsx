@@ -28,7 +28,21 @@ type Props = {
   /** Keyboard shortcuts shown on the empty cart (the POS screen implements them). */
   shortcuts?: Array<{ key: string; label: string }>;
   onRemoveVoided?: (item: OrderDTO["items"][number]) => void;
+  /** Staff who may change an order (order.modify) may remove an item the kitchen has not started; the server asks a manager when needed. */
+  onRemoveSent?: (item: OrderDTO["items"][number]) => void;
 };
+
+/** Lines sent to the kitchen whose every ticket is still New or Accepted: they can be removed before cooking starts (owner decision 2026-11-28). */
+export function notStartedLineIds(order: OrderDTO | null): Set<string> {
+  const states = new Map<string, boolean>();
+  for (const k of order?.kots ?? []) {
+    for (const it of k.items ?? []) {
+      if (!it.orderItemId) continue;
+      states.set(it.orderItemId, (states.get(it.orderItemId) ?? true) && (k.status === "NEW" || k.status === "ACCEPTED"));
+    }
+  }
+  return new Set([...states].filter(([, v]) => v).map(([id]) => id));
+}
 
 /** Lines whose every kitchen ticket was voided (KOT CANCELLED): still on the bill until a manager removes them. */
 function voidedLineIds(order: OrderDTO | null): Set<string> {
@@ -51,9 +65,10 @@ function Row({ label, value, strong = false }: { label: string; value: string; s
   );
 }
 
-export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided, shortcuts = [] }: Props) {
+export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided, onRemoveSent, shortcuts = [] }: Props) {
   const table = tables.find((t) => t.id === state.tableId);
   const voided = voidedLineIds(running);
+  const notStarted = notStartedLineIds(running);
   const estimate = estimateTotals(state.lines);
   const locked = Boolean(running); // order type/table are fixed once the order exists
   // Some money already collected (shares or part payments) and some still due: said here, not only in the payment dialog.
@@ -142,6 +157,13 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
                   <span>
                     {formatQty(i.qty)} × {i.name}
                     {i.modifiers.length > 0 && <span className="block text-xs text-ink-500">{i.modifiers.map((m) => m.name).join(", ")}</span>}
+                    {onRemoveSent && notStarted.has(i.id) && !voided.has(i.id) && (
+                      <span className="mt-0.5 flex">
+                        <Button size="sm" variant="ghost" className="text-bad-600" onClick={() => onRemoveSent(i)} aria-label={`Remove ${i.name} before cooking`}>
+                          Remove (kitchen has not started)
+                        </Button>
+                      </span>
+                    )}
                     {voided.has(i.id) && (
                       <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <Badge tone="bad">Voided by kitchen · still on the bill</Badge>

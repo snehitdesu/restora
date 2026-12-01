@@ -573,6 +573,34 @@ function DailyPayments({ day, existing, onSaved }: { day: string; existing: Reco
   );
 }
 
+/**
+ * Reconcile against the payments report downloaded from the gateway's dashboard (Razorpay: Reports > Payments), as a
+ * CSV: no API keys needed. The server matches each payment by its reference (domain/settlementCsv.ts).
+ */
+function GatewayReportUpload({ outletId, day, onDone }: { outletId: string; day: string; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      await api("/api/finance/reconciliations/gateway-file", { method: "POST", body: { outletId, businessDate: day, providerName: "razorpay", csv: await file.text() } });
+      toast.show("Gateway report matched");
+      onDone();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "The report could not be read", "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-ink-200 px-3 py-2 text-sm font-medium text-ink-800 hover:bg-ink-50">
+      <Icon name="upload" /> {busy ? "Matching..." : "Upload gateway report (CSV)"}
+      <input type="file" accept=".csv,text/csv" className="sr-only" aria-label="Upload gateway report (CSV)" disabled={busy} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+    </label>
+  );
+}
+
 export function ReconciliationScreen() {
   const { can, outletId, outlet, feature } = useShell();
   const today = useToday();
@@ -611,6 +639,7 @@ export function ReconciliationScreen() {
               <ActionButton variant="primary" action={() => api(`/api/finance/reconciliations/${runPath[kind]}`, { method: "POST", body: { outletId, businessDate: day } })} success="Reconciliation run" onDone={refresh}>
                 <Icon name="refresh" /> {one.data ? "Re-run" : "Run"} {humanize(kind).toLowerCase()} reconciliation
               </ActionButton>
+              {kind === "GATEWAY" && outletId && <GatewayReportUpload outletId={outletId} day={day} onDone={refresh} />}
             </div>
           )}
           {!reconcile && <p className="text-xs text-ink-500">Running and completing reconciliations requires reconciliation rights.</p>}

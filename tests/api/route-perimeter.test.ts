@@ -56,6 +56,8 @@ const rel = (abs: string) => path.relative(API, abs).split(path.sep).join("/");
 type HandwrittenAccess = "public" | "signed-in" | "machine";
 const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = {
   "auth/login/route.ts": { access: "public", how: "email or mobile number + password (rate limited); creates the session" },
+  "auth/demo/route.ts": { access: "public", how: "only where DEMO_SIGNIN=on: a 2-hour session in the shared demo café, which can send nothing out (rate limited per address)" },
+  "auth/login/code/route.ts": { access: "public", how: "the sign-in challenge token + a two-step code (rate limited, 5 tries); creates the session" },
   "auth/google/start/route.ts": { access: "public", how: "Sign in with Google step 1: redirects to Google with state / nonce / PKCE (rate limited; off unless configured, never on desktop)" },
   "auth/google/desktop/start/route.ts": { access: "public", how: "desktop exe only: creates a Google sign-in flow on the loopback origin (rate limited; off unless the desktop client is configured)" },
   "auth/google/desktop/callback/route.ts": { access: "public", how: "desktop exe only: the system browser returns the Google code; the session is held for the app window to collect (state single use, 10 min)" },
@@ -69,6 +71,7 @@ const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = 
   "auth/recovery/assisted/request/route.ts": { access: "public", how: "asks for an Owner recovery request code; changes nothing and answers the same for any email (rate limited)" },
   "auth/recovery/assisted/complete/route.ts": { access: "public", how: "authorization signed by the RESTORA support key for that request (Ed25519, verified against the compiled-in public key; rate limited)" },
   "auth/recovery-codes/route.ts": { access: "signed-in", how: "session cookie; the caller's own recovery codes" },
+  "auth/two-factor/route.ts": { access: "signed-in", how: "session cookie + fresh password; the caller's own two-step sign-in" },
   "auth/password/reset/route.ts": { access: "public", how: "requests a reset link; answers the same whether or not the email exists" },
   "auth/password/complete/route.ts": { access: "public", how: "one-time password-link token" },
   "auth/password/change/route.ts": { access: "signed-in", how: "session cookie + current password" },
@@ -98,6 +101,9 @@ const PUBLIC_ROUTES = new Set([
   "qr/[[...path]]/route.ts GET t/:token",
   "qr/[[...path]]/route.ts POST t/:token/quote",
   "qr/[[...path]]/route.ts POST t/:token/orders",
+  // Guest table-booking requests (services/guestReservations.ts): public by design, like ordering; rate-limited per device and per phone.
+  "qr/[[...path]]/route.ts GET t/:token/reservation-info",
+  "qr/[[...path]]/route.ts POST t/:token/reservations",
   "qr/[[...path]]/route.ts GET orders/:id",
   "qr/[[...path]]/route.ts POST orders/:id/payments",
   "qr/[[...path]]/route.ts POST orders/:id/payments/confirm",
@@ -230,7 +236,7 @@ describe("handlers that sit under an open edge prefix still authenticate", () =>
     // Print agent: off (404) unless a desktop with a configured token; with one, no Bearer is 401.
     expect((await printAgent(noCookie("http://localhost/api/desktop/print-agent", "POST", { action: "claim" }))).status).toBe(404);
     expect(Object.entries(HANDWRITTEN).filter(([, v]) => v.access === "signed-in").map(([f]) => f).sort()).toEqual([
-      "auth/email/verify-request/route.ts", "auth/me/route.ts", "auth/password/change/route.ts", "auth/reauth/route.ts", "auth/recovery-codes/route.ts", "auth/security/route.ts",
+      "auth/email/verify-request/route.ts", "auth/me/route.ts", "auth/password/change/route.ts", "auth/reauth/route.ts", "auth/recovery-codes/route.ts", "auth/security/route.ts", "auth/two-factor/route.ts",
     ]);
   });
 

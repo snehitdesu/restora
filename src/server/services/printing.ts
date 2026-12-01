@@ -41,8 +41,10 @@ import { activeTemplate, formatForPaper, templateVersionConfig } from "@/server/
 import type { ReceiptTemplateConfig } from "@/domain/receiptTemplate";
 import { printerAddressProblem, probePrinter, sendToPrinter } from "@/integrations/printer";
 import { systemContext } from "@/server/auth/context";
+import { createNotificationTx } from "@/server/services/notifications";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
+import { allergenLabels, parseAllergens } from "@/domain/allergens";
 
 export const MAX_PRINT_ATTEMPTS = 5;
 
@@ -58,6 +60,40 @@ export const WINDOWS_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000] as cons
  * It stays in the print queue as FAILED, to print again by hand if still needed.
  */
 export const WINDOWS_AUTO_PRINT_WINDOW_MS = 5 * 60_000;
+
+/**
+ * Network printers: delay before automatic retry n of a kitchen ticket or a bill. Only while the job is younger than
+ * NETWORK_AUTO_RETRY_WINDOW_MS, so a ticket never comes out long after the order. Drawer kicks, tests and reports are
+ * never retried by themselves.
+ */
+export const NETWORK_RETRY_DELAYS_MS = [15_000, 30_000, 60_000] as const;
+export const NETWORK_AUTO_RETRY_WINDOW_MS = 5 * 60_000;
+const AUTO_RETRY_KINDS = ["RECEIPT", "KOT"];
+
+/** When a failed network print is tried again by itself, or null (given up: the people who manage the outlet are told). */
+export function networkRetryAt(job: { kind: string; createdAt?: Date | null }, attemptsSoFar: number, now: Date): Date | null {
+  if (!AUTO_RETRY_KINDS.includes(job.kind) || attemptsSoFar > NETWORK_RETRY_DELAYS_MS.length || attemptsSoFar >= MAX_PRINT_ATTEMPTS) return null;
+  const at = new Date(now.getTime() + NETWORK_RETRY_DELAYS_MS[attemptsSoFar - 1]);
+  if (!job.createdAt || at.getTime() - job.createdAt.getTime() > NETWORK_AUTO_RETRY_WINDOW_MS) return null;
+  return at;
+}
+
+const PRINT_FAILED_WORDS: Record<string, string> = { KOT: "A kitchen ticket could not be printed.", RECEIPT: "A bill could not be printed.", REPORT: "A report could not be printed.", DRAWER: "The cash drawer did not open." };
+
+/** Tell the people who manage the outlet that a print gave up. One unread note per printer per half hour. Never throws. */
+async function notifyPrintGaveUp(db: PrismaClient, job: { organizationId: string; outletId: string; kind: string }, printerName: string) {
+  if (job.kind === "TEST") return;
+  try {
+    const ctx = systemContext(job.organizationId, [job.outletId]);
+    await db.$transaction((tx) => createNotificationTx(tx, ctx, {
+      outletId: job.outletId, type: "PRINT_FAILED", title: `Printing failed on ${printerName}`,
+      body: `${PRINT_FAILED_WORDS[job.kind] ?? "A print failed."} Check the printer's power, paper and cable, then try again from the print queue.`,
+      dedupeWindowMinutes: 30,
+    }));
+  } catch (e) {
+    log.error("print failure notification failed", { event: "print_notify_failed", error: e });
+  }
+}
 export const WINDOWS_NOT_TAKEN = "Not printed: the counter PC did not pick it up within 5 minutes. Check RESTORA is open on that PC, then print again if it is still needed";
 export const WINDOWS_OUTCOME_UNKNOWN = "RESTORA stopped while sending this to Windows: it may or may not have printed. Check the paper before printing again";
 
@@ -251,7 +287,7 @@ function windowsPage(printer: Pick<PrinterRow, "paperWidthMm" | "width" | "kotDo
   return docToHtml(doc, { paperWidthMm: profile.paperWidthMm, chars: profile.chars, title: `RESTORA ${kind.toLowerCase()}` });
 }
 
-async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; attempts: number; kind: string; outletId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null }, printer: PrinterRow, data: Buffer) {
+async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; organizationId: string; attempts: number; kind: string; outletId: string; sourceType: string | null; sourceId: string | null; reprintOfId: string | null; createdAt?: Date | null }, printer: PrinterRow, data: Buffer) {
   const r = await sendToPrinter(printer, data);
   const now = new Date();
   const status = r.ok ? (r.simulated ? "SIMULATED" : "PRINTED") : "FAILED";
@@ -259,8 +295,10 @@ async function send(db: PrismaClient, ctx: AccessContext, job: { id: string; att
     inc("restora_integration_failures_total", { kind: job.kind === "DRAWER" ? "drawer" : "print" });
     log.warn("print job failed", { event: "print_failed", jobId: job.id, kind: job.kind, printerId: printer.id, attempt: job.attempts + 1, error: r.error });
   }
-  const updated = await db.printJob.update({ where: { id: job.id }, data: { status, attempts: job.attempts + 1, lastError: r.ok ? null : r.error, printedAt: r.ok ? now : null } });
+  const retryAt = r.ok || !r.retryable ? null : networkRetryAt(job, job.attempts + 1, now);
+  const updated = await db.printJob.update({ where: { id: job.id }, data: { status, attempts: job.attempts + 1, lastError: r.ok ? null : r.error, printedAt: r.ok ? now : null, nextAttemptAt: retryAt } });
   await db.printer.update({ where: { id: printer.id }, data: r.ok ? { lastStatus: "ONLINE", lastError: null, lastSeenAt: now } : { lastStatus: "OFFLINE", lastError: r.error } });
+  if (!r.ok && !retryAt) await notifyPrintGaveUp(db, job, printer.name);
   await db.$transaction((tx) => writeAudit(tx, ctx, { action: job.kind === "DRAWER" ? "DRAWER_OPEN" : "PRINT", entityType: "PrintJob", entityId: job.id, outletId: job.outletId, after: { kind: job.kind, printer: printer.name, status, attempt: job.attempts + 1, source: job.sourceType ? `${job.sourceType}:${job.sourceId}` : null, reprintOf: job.reprintOfId, error: r.ok ? null : r.error } }));
   return updated;
 }
@@ -373,11 +411,11 @@ export async function printPaymentAck(ctx: AccessContext, paymentId: string, inp
  * its position among the order's tickets at the same station. `voided`: the VOID slip shows the ticket's lines as they
  * were sent, cancelled ones included; otherwise only live lines print.
  */
-async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts: { voided?: boolean } = {}) {
+async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts: { voided?: boolean; onlyKotItemIds?: string[] } = {}) {
   const kot = await db.kot.findUnique({
     where: { id: kotId },
     include: {
-      items: { include: { orderItem: { select: { menuItemId: true, variantId: true, notes: true, station: true, createdAt: true, modifiers: { select: { name: true } } } } } },
+      items: { include: { orderItem: { select: { menuItemId: true, variantId: true, notes: true, station: true, createdAt: true, modifiers: { select: { name: true } }, menuItem: { select: { allergens: true } } } } } },
       station: { select: { name: true } },
       order: { select: { id: true, channel: true, token: true, notes: true, createdById: true, table: { select: { code: true } } } },
     },
@@ -387,7 +425,8 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   if (!can(ctx, "kot.view", kot.outletId) && !can(ctx, "order.view", kot.outletId)) throw new ForbiddenError("Missing permission to print kitchen tickets");
   // A cancelled ticket is never sent to the kitchen again (its VOID slip is the only paper it gets).
   if (kot.status === "CANCELLED" && !opts.voided) throw new ValidationError(`KOT ${kot.number} was cancelled; it is not printed again`);
-  const tz = (await db.outlet.findUniqueOrThrow({ where: { id: kot.outletId }, select: { timezone: true } })).timezone;
+  const kotOutlet = await db.outlet.findUniqueOrThrow({ where: { id: kot.outletId }, select: { timezone: true, isTraining: true } });
+  const tz = kotOutlet.timezone;
   // "Earlier tickets at this station": the station record when there is one, else the station its lines were sent to
   // (createKOTsForOrder splits a send by the lines' station; an outlet need not have KitchenStation records).
   const stationOf = (k: { stationId: string | null; items: Array<{ orderItem: { station: string } | null }> }) => k.stationId ?? `line:${k.items.find((i) => i.orderItem)?.orderItem?.station ?? "KITCHEN"}`;
@@ -396,17 +435,18 @@ async function kotData(db: PrismaClient, ctx: AccessContext, kotId: string, opts
   const before = siblings.filter((k) => stationOf(k) === here && (k.createdAt < kot.createdAt || (k.createdAt.getTime() === kot.createdAt.getTime() && k.number < kot.number)));
   // Lines in the order they were added to the order.
   const lines = kot.items
-    .filter((i) => opts.voided || i.status !== "CANCELLED")
+    .filter((i) => (opts.onlyKotItemIds ? opts.onlyKotItemIds.includes(i.id) : opts.voided || i.status !== "CANCELLED"))
     .sort((a, b) => (a.orderItem?.createdAt?.getTime() ?? 0) - (b.orderItem?.createdAt?.getTime() ?? 0));
   // "Waiter": whoever entered the order (Owner format); none for guest QR / platform orders.
   const waiter = kot.order.createdById ? (await db.user.findFirst({ where: { id: kot.order.createdById, organizationId: ctx.organizationId }, select: { name: true } }))?.name ?? null : null;
   const data: KotData = {
+    ...(kotOutlet.isTraining ? { training: true } : {}),
     // KOT-D6 (V6 3c): the station the send used, also without KitchenStation records, so a BAR ticket says BAR and
     // reaches the BAR printer (kotPrinters) instead of printing as KITCHEN on the station-less printers only.
     number: kot.number, token: kot.order.token, station: kot.station?.name ?? lineStation(kot), table: kot.order.table?.code ?? null, channel: kot.order.channel, orderRef: orderRef(kot.order.id), createdAt: stamp(kot.createdAt, tz).time, date: stamp(kot.createdAt, tz).date, waiter, orderNote: kot.order.notes ?? null,
     round: kot.round ?? before.length + 1,
     earlierKots: before.map((k) => k.number).sort((a, b) => a - b),
-    items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], notes: i.orderItem?.notes ?? null }))),
+    items: groupKotLines(lines.map((i) => ({ name: i.name, qty: i.qty, menuItemId: i.orderItem?.menuItemId ?? null, variantId: i.orderItem?.variantId ?? null, modifiers: i.orderItem?.modifiers.map((m) => m.name) ?? [], allergens: allergenLabels(parseAllergens(i.orderItem?.menuItem?.allergens)), notes: i.orderItem?.notes ?? null }))),
   };
   return { kot, data, timezone: tz };
 }
@@ -509,6 +549,40 @@ export async function printKotVoids(ctx: AccessContext, orderId: string, db: Pri
 }
 
 /**
+ * VOID slip for ONE or more lines cancelled on a ticket that is still being made (owner decision 2026-11-28: a manager
+ * may remove an item until the kitchen starts it). The slip lists only the cancelled lines, on the printers that already
+ * printed the ticket (dedupe key kotline:<ticket>:<lines>:<printer>, so a repeat never prints twice). If the ticket's
+ * first print never reached a printer (a Windows job still queued, or a failed job waiting for its retry), that job
+ * is stopped, because it still holds the old text, and `reprintNeeded` is true: reprint the ticket (the cancelled line
+ * is left off a reprint). Called AFTER the cancelling transaction committed; never throws.
+ */
+export async function printKotLineVoid(ctx: AccessContext, kotId: string, kotItemIds: string[], db: PrismaClient = prisma): Promise<{ slips: number; reprintNeeded: boolean }> {
+  try {
+    const firsts = await db.printJob.findMany({ where: { organizationId: ctx.organizationId, kind: "KOT", sourceType: "Kot", sourceId: kotId, reprintOfId: null, dedupeKey: { startsWith: `kot:${kotId}:` } }, select: { id: true } });
+    if (!firsts.length) return { slips: 0, reprintNeeded: false };
+    const ids = firsts.map((j) => j.id);
+    await db.printJob.updateMany({ where: { id: { in: ids }, organizationId: ctx.organizationId, status: { in: ["QUEUED", "FAILED"] } }, data: { status: "FAILED", lastError: "Ticket changed before it printed", nextAttemptAt: null } });
+    const reached = await db.printJob.findMany({ where: { id: { in: ids }, organizationId: ctx.organizationId, status: { in: REACHED_PRINTER } }, select: { printerId: true } });
+    const stopped = ids.length > 0 && (await db.printJob.count({ where: { id: { in: ids }, organizationId: ctx.organizationId, status: "FAILED", lastError: "Ticket changed before it printed" } })) > 0;
+    let slips = 0;
+    if (reached.length) {
+      const v = await kotData(db, ctx, kotId, { voided: true, onlyKotItemIds: kotItemIds });
+      const key = [...kotItemIds].sort().join("+");
+      for (const printerId of new Set(reached.map((j) => j.printerId))) {
+        const printer = await db.printer.findFirst({ where: { id: printerId, organizationId: ctx.organizationId } });
+        if (!printer || printer.organizationId !== ctx.organizationId || !printer.active) continue;
+        const r = await runJob(db, ctx, { printer, kind: "KOT", dedupeKey: `kotline:${kotId}:${key}:${printerId}`, doc: kotVoidDoc(v.data, kotColumns(printer), { cancelledAt: timeLabel(new Date(), v.timezone), doubleSize: printer.kotDoubleSize }), sourceType: "KotVoid", sourceId: kotId, reason: "Item cancelled before cooking" });
+        if (!r.duplicate) slips++;
+      }
+    }
+    return { slips, reprintNeeded: stopped };
+  } catch (e) {
+    log.error("KOT line void print failed", { event: "print_failed", kotId, error: e });
+    return { slips: 0, reprintNeeded: false };
+  }
+}
+
+/**
  * Print the paid order's receipt automatically on the receipt printers that opted in (`autoReceipt`). Once per order
  * per printer, ever (a repeated settle / retry finds the existing job). Called AFTER the payment committed; never throws.
  */
@@ -607,6 +681,33 @@ export async function printDaySummary(ctx: AccessContext, input: { outletId?: un
   const doc = daySummaryDoc(s, receiptColumns(printer), { printedAt: stamp(new Date(), await outletTimeZoneOf(db, ctx, d.outletId)) });
   const r = await runJob(db, ctx, { printer, kind: "REPORT", dedupeKey: `report:day:${d.outletId}:${s.businessDate}:${randomUUID()}`, doc, sourceType: "DaySummary", sourceId: `${d.outletId}:${s.businessDate}` });
   return { ...jobView(r.job), duplicate: r.duplicate, businessDate: s.businessDate };
+}
+
+/**
+ * Automatic retries of failed network prints that are due (networkRetryAt). Each job is claimed by a compare-and-set
+ * so two ticks never send it twice; the document is rendered again (a cancelled ticket is not printed). Never throws.
+ */
+export async function retryDuePrintJobs(db: PrismaClient = prisma, now = new Date()): Promise<{ retried: number }> {
+  // tenant-scope: system job across restaurants; each job is then handled in its own restaurant's context
+  const due = await db.printJob.findMany({ where: { status: "FAILED", nextAttemptAt: { lte: now }, printer: { transport: { not: "WINDOWS" } } }, include: { printer: true }, orderBy: { nextAttemptAt: "asc" }, take: 20 });
+  let retried = 0;
+  for (const job of due) {
+    // tenant-scope: the job row was read in this system pass; its id is the key
+    const claim = await db.printJob.updateMany({ where: { id: job.id, status: "FAILED", attempts: job.attempts, nextAttemptAt: job.nextAttemptAt }, data: { nextAttemptAt: null } });
+    if (claim.count !== 1) continue;
+    const ctx = systemContext(job.organizationId, [job.outletId]);
+    try {
+      const doc = await renderAgain(db, ctx, job);
+      await send(db, ctx, job, job.printer, bytes(doc, { cut: true, kickDrawer: false, doubleStrike: job.kind === "KOT" }));
+      retried++;
+    } catch (e) {
+      // The source refuses (for example the ticket was cancelled meanwhile): it stays failed, with the reason.
+      // tenant-scope: the job row was read in this system pass; its id is the key
+      await db.printJob.update({ where: { id: job.id }, data: { lastError: e instanceof Error ? e.message.slice(0, 300) : "Could not print again" } });
+      log.warn("automatic print retry skipped", { event: "print_retry_skipped", jobId: job.id, error: e });
+    }
+  }
+  return { retried };
 }
 
 /** Retry a FAILED job (bounded). Re-renders from the source so the paper shows current data. */
@@ -731,6 +832,7 @@ export async function finishWindowsJob(db: PrismaClient, jobId: string, r: Windo
   if (!r.ok) {
     inc("restora_integration_failures_total", { kind: "print" });
     log.warn("print job failed", { event: "print_failed", jobId, kind: job.kind, printerId: job.printerId, attempt: attempts, error, retryAt });
+    if (!retryAt) await notifyPrintGaveUp(db, job, job.printer.name);
   }
   const ctx = systemContext(job.organizationId, [job.outletId]);
   await db.$transaction((tx) => writeAudit(tx, ctx, { action: "PRINT", entityType: "PrintJob", entityId: jobId, outletId: job.outletId, after: { kind: job.kind, printer: job.printer.name, status, attempt: attempts, source: job.sourceType ? `${job.sourceType}:${job.sourceId}` : null, reprintOf: job.reprintOfId, error, retryAt } }));

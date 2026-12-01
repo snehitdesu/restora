@@ -48,6 +48,9 @@ model Organization {
   currency           String   @default("INR")
   timezone           String   @default("Asia/Kolkata")
   active             Boolean  @default(true)
+  /// The public demo restaurant (owner decision 2026-12-01): rebuilt every night, so its audit and stock rows (and only
+  /// its rows) may be deleted. Never set through the API; only the demo builder sets it.
+  isDemo             Boolean  @default(false)
   // Initial setup (menu import, staff config) complete?
   setupCompleted     Boolean  @default(false)
   // Sign-in timing, chosen by the Owner (Settings -> Security; auth/signInTiming.ts). Null = the defaults: idle
@@ -102,6 +105,11 @@ model Outlet {
   upiVpa                  String?
   fssaiNo                 String?
   active                  Boolean      @default(true)
+  // Owner's switch: stop guests ordering or paying online at this outlet right now (staff ordering is unaffected).
+  onlineOrderingPaused    Boolean      @default(false)
+  /// A practice outlet (owner decision 2026-11-30): its orders never reach organization reports, GST exports, stock,
+  /// loyalty or guest messages, and guests cannot order or book there. Set when the outlet is created.
+  isTraining              Boolean      @default(false)
   createdAt               DateTime     @default(now())
   updatedAt               DateTime     @updatedAt
 
@@ -158,6 +166,7 @@ model User {
   recoveryCodes         RecoveryCode[]
   ownerRecoveryRequests OwnerRecoveryRequest[]
   staffPin              StaffPin?
+  twoFactor             TwoFactor?
 
   @@unique([email])
   @@index([organizationId, active])
@@ -789,6 +798,10 @@ model MenuItem {
   hsnSac         String?
   // Comma-separated lower-case tags: "south-indian,breakfast". Cuisine / meal-type labels for filtering the menu.
   cuisineTags    String?
+  // Comma-separated allergen codes (domain/allergens.ts): "dairy,nuts". Printed on kitchen tickets, shown to guests.
+  allergens      String?
+  /// 0 not spicy, 1 mild, 2 medium, 3 hot; null = not stated.
+  spiceLevel     Int?
   isVeg          Boolean       @default(true)
   active         Boolean       @default(true)
   soldOut        Boolean       @default(false)
@@ -1232,6 +1245,8 @@ model Order {
   // B2B buyer details for the tax invoice (set before the invoice is issued).
   buyerGstin      String?
   buyerName       String?
+  /// The buyer's address (B2B, or an unregistered buyer on a bill of ₹50,000 or more); asked at the till.
+  buyerAddress    String?
   createdById     String?
   billedAt        DateTime?
   paidAt          DateTime?
@@ -1249,6 +1264,8 @@ model Order {
   @@index([outletId, tokenDate, tokenNo])
   @@index([activeTokenId])
   @@index([organizationId, outletId, createdAt])
+  /// Dashboard speed with a year of data: takeaway wait times and the daily/weekly digest filter by paid time.
+  @@index([organizationId, outletId, paidAt])
   @@index([outletId, status])
   @@index([customerId])
   @@index([tableId, status])
@@ -1394,6 +1411,8 @@ model Refund {
   @@unique([organizationId, providerRef])
   @@index([paymentId])
   @@index([organizationId, outletId])
+  /// Dashboard speed: refunds in a date range (sales summary, Money desk).
+  @@index([organizationId, outletId, createdAt])
 }
 
 /// A refund asked of a payment gateway (payment.ts refundPayment). Recorded, in its own transaction, BEFORE the gateway is
@@ -1772,6 +1791,8 @@ model InventoryLedger {
   createdAt      DateTime          @default(now())
 
   @@index([organizationId, outletId, materialId])
+  /// Dashboard speed: food cost, wastage and variance by movement type in a date range.
+  @@index([organizationId, outletId, txnType, createdAt])
   @@index([materialId, createdAt])
   @@index([outletId, txnType])
   @@index([sourceType, sourceId])
@@ -2646,6 +2667,7 @@ model TaxInvoice {
   sellerStateCode   String?
   buyerName         String?
   buyerGstin        String?
+  buyerAddress      String?
   /// State code of the place of supply.
   placeOfSupply     String?
   supplyType        String // INTRA (CGST+SGST) | INTER (IGST) | UNREGISTERED (no GST)
@@ -2776,6 +2798,8 @@ model PrintJob {
 
   @@unique([organizationId, dedupeKey])
   @@index([organizationId, outletId, status])
+  /// Dashboard speed: failed prints in the last day.
+  @@index([organizationId, outletId, status, createdAt])
   @@index([status, nextAttemptAt])
   @@index([sourceType, sourceId])
   @@index([printerId])
@@ -3189,6 +3213,8 @@ model DiscountPolicy {
   managerMaxPct  Decimal  @default(20)
   /// ADMIN and AREA_MANAGER.
   adminMaxPct    Decimal  @default(100)
+  /// The largest refund anyone but the Owner may make (null = no limit). Owner decision 2026-12-01.
+  refundLimit    Decimal?
   updatedById    String?
   updatedAt      DateTime @updatedAt
 }
@@ -3476,4 +3502,56 @@ model PrintStation {
 
   @@unique([outletId, name])
   @@index([organizationId, outletId])
+}
+
+/// Two-step sign-in (authenticator app codes) for one user: optional, turned on by the person from their account page.
+model TwoFactor {
+  userId           String    @id
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId   String
+  /// The shared secret, encrypted (integrations/secrets.ts). Never returned once set up.
+  secretEnc        String
+  /// Null while being set up (the first code not confirmed yet); set = sign-in asks for a code.
+  enabledAt        DateTime?
+  /// The time step of the last code accepted: a code is never accepted twice.
+  lastUsedStep     Int?
+  /// JSON array of hashes of the unused backup codes (single use, for a lost phone).
+  backupCodeHashes String    @default("[]")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([organizationId])
+}
+
+/// The step between a correct password and a session for someone with two-step sign-in: a short-lived, single-use
+/// token held by the browser (hash stored), with a small number of code attempts.
+model TwoFactorChallenge {
+  id             String    @id @default(cuid())
+  tokenHash      String    @unique
+  userId         String
+  organizationId String
+  attempts       Int       @default(0)
+  /// How the sign-in started: PASSWORD | GOOGLE (the session records it).
+  method         String    @default("PASSWORD")
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Built-in product analytics (owner decision 2026-12-01): how often each part of the app is used, per restaurant per
+/// day. Counts only: never who, never what was typed (server/ops/usage.ts).
+model FeatureUsage {
+  id             String @id @default(cuid())
+  organizationId String
+  /// YYYY-MM-DD (UTC)
+  day            String
+  /// "<METHOD> <api area>/<route>", e.g. "POST orders"
+  feature        String
+  count          Int    @default(0)
+
+  @@unique([organizationId, day, feature])
+  @@index([day])
 }

@@ -2,6 +2,11 @@ import { createRouter } from "@/server/api/router";
 import { assertCan } from "@/server/auth/rbac";
 import { ForbiddenError } from "@/server/db/scope";
 import { backupHealth } from "@/server/ops/backupHealth";
+import { z } from "zod";
+import { prisma } from "@/server/db/client";
+import { supportDiagnostics } from "@/server/services/supportDiagnostics";
+import { operatorBackupStatus } from "@/server/ops/operatorBackups";
+import { deviceHealth } from "@/server/services/deviceHealth";
 
 export const runtime = "nodejs";
 
@@ -33,11 +38,29 @@ export const { GET, POST } = createRouter([
   },
   // Backup health (last success, next due, locations, failures) for whoever runs the
   // outlet: Owner, Admin, Area Manager, Manager. Cashiers, kitchen and captains are refused.
+  // One-click support report: counts, states and trimmed error texts, no personal data or secrets.
+  {
+    method: "GET", path: "diagnostics", permission: "outlet.manage",
+    handler: ({ ctx, query }) => supportDiagnostics(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId),
+  },
   {
     method: "GET", path: "backup-status", permission: "outlet.manage",
     handler: async ({ ctx }) => {
       assertCan(ctx, "outlet.manage");
       return backupHealth();
+    },
+  },
+  // Printers, print stations, linked desktops and tills at one outlet, problems first (Printers screen, dashboard).
+  {
+    method: "GET", path: "device-health", permission: "outlet.manage",
+    handler: ({ ctx, query }) => deviceHealth(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId),
+  },
+  // The hosted restaurant: the newest backup the operator took and verified (Backups screen).
+  {
+    method: "GET", path: "hosted-backup-status", permission: "outlet.manage",
+    handler: async ({ ctx }) => {
+      assertCan(ctx, "outlet.manage");
+      return operatorBackupStatus(prisma);
     },
   },
 ]);

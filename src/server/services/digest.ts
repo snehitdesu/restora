@@ -25,7 +25,7 @@ export async function buildDigest(db: PrismaClient, organizationId: string, date
   const ctx = systemContext(organizationId);
   const settings = await getGrowthSettings(db, organizationId);
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { name: true } });
-  const outlets = await db.outlet.findMany({ where: { organizationId, active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+  const outlets = await db.outlet.findMany({ where: { organizationId, active: true, isTraining: false }, orderBy: { name: "asc" }, select: { id: true, name: true } });
   const rows: DigestOutlet[] = [];
   const cals = await loadDayCalendars(db, outlets.map((o) => o.id));
   for (const o of outlets) {
@@ -52,3 +52,73 @@ export async function digestPreview(db: PrismaClient, ctx: AccessContext, date?:
   const d = date ?? businessDayRange(new Date(businessDayRange(new Date(), zone).start.getTime() - 1), zone).date;
   return buildDigest(db, ctx.organizationId, d);
 }
+
+// ---------------------------------------------------------------- weekly
+
+/** One outlet's finished week (Monday to Sunday business days) against the week before. */
+export type WeeklyOutlet = {
+  outletId: string; name: string;
+  orders: number; revenue: number; averageOrder: number;
+  ordersBefore: number; revenueBefore: number;
+  /** Change in revenue against the week before, in percent (one decimal); null when the week before had none. */
+  revenueChangePct: number | null;
+  topDishes: Array<{ name: string; qty: number }>;
+  discounts: number; refunds: number; failedPrints: number; unhappyFeedback: number;
+};
+export type WeeklyDigest = { weekStart: string; weekEnd: string; restaurant: string; outlets: WeeklyOutlet[]; text: string };
+
+const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+/** Monday of the week that contains `date` (YYYY-MM-DD). */
+export const mondayOf = (date: string) => addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+
+/**
+ * The weekly owner digest (must-do, customer success): for the week starting Monday `weekStart`, each real outlet's
+ * paid orders, revenue net of refunds, average order, change against the week before, top three dishes, discounts,
+ * refunds, failed prints and unhappy feedback. Training outlets are left out. Internal: callers authorize.
+ */
+export async function buildWeeklyDigest(db: PrismaClient, organizationId: string, weekStart: string): Promise<WeeklyDigest> {
+  const settings = await getGrowthSettings(db, organizationId);
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { name: true } });
+  const outlets = await db.outlet.findMany({ where: { organizationId, active: true, isTraining: false }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+  const cals = await loadDayCalendars(db, outlets.map((o) => o.id));
+  const weekEnd = addDays(weekStart, 6);
+  const rows: WeeklyOutlet[] = [];
+  for (const o of outlets) {
+    const cal = cals.get(o.id)!;
+    const range = (from: string) => ({ gte: businessDayRange(from, cal).start, lt: businessDayRange(addDays(from, 6), cal).end });
+    const now = range(weekStart);
+    const before = range(addDays(weekStart, -7));
+    const paidWhere = (paidAt: { gte: Date; lt: Date }) => ({ organizationId, outletId: o.id, status: "PAID", paidAt });
+    const sums = async (paidAt: { gte: Date; lt: Date }) => {
+      // tenant-scope: paidWhere names the organization and the outlet
+      const paid = await db.order.aggregate({ where: paidWhere(paidAt), _sum: { total: true, discount: true }, _count: true });
+      // tenant-scope: filtered through the order, which carries the organization and outlet
+      const refunded = await db.refund.aggregate({ where: { payment: { order: paidWhere(paidAt) } }, _sum: { amount: true } });
+      return { orders: paid._count, revenue: money(D(paid._sum.total ?? 0).minus(D(refunded._sum.amount ?? 0))), discounts: money(D(paid._sum.discount ?? 0)), refunds: money(D(refunded._sum.amount ?? 0)) };
+    };
+    const [cur, prev] = [await sums(now), await sums(before)];
+    // tenant-scope: filtered through the order, which carries the organization and outlet
+    const top = await db.orderItem.groupBy({ by: ["name"], where: { order: paidWhere(now) }, _sum: { qty: true }, orderBy: { _sum: { qty: "desc" } }, take: 3 });
+    const failedPrints = await db.printJob.count({ where: { organizationId, outletId: o.id, status: "FAILED", createdAt: now } });
+    const unhappyFeedback = await db.feedback.count({ where: { organizationId, outletId: o.id, createdAt: now, rating: { lte: settings.lowRatingMax } } });
+    rows.push({
+      outletId: o.id, name: o.name,
+      orders: cur.orders, revenue: cur.revenue.toNumber(), averageOrder: cur.orders ? money(cur.revenue.div(cur.orders)).toNumber() : 0,
+      ordersBefore: prev.orders, revenueBefore: prev.revenue.toNumber(),
+      revenueChangePct: prev.revenue.isZero() ? null : Number(cur.revenue.minus(prev.revenue).div(prev.revenue).times(100).toDecimalPlaces(1).toString()),
+      topDishes: top.map((t) => ({ name: t.name, qty: Number(D(t._sum.qty ?? 0).toDecimalPlaces(2).toString()) })),
+      discounts: cur.discounts.toNumber(), refunds: cur.refunds.toNumber(), failedPrints, unhappyFeedback,
+    });
+  }
+  const inr = (n: number) => `Rs.${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const lines = rows.map((r) => {
+    const change = r.revenueChangePct === null ? "" : ` (${r.revenueChangePct >= 0 ? "+" : ""}${r.revenueChangePct}% vs the week before)`;
+    const parts = [`${r.name}: ${r.orders} orders, ${inr(r.revenue)}${change}${r.orders ? `, avg ${inr(r.averageOrder)}` : ""}`];
+    if (r.topDishes.length) parts.push(`Top: ${r.topDishes.map((t) => `${t.name} ${t.qty}`).join(", ")}`);
+    const watch = [r.discounts ? `discounts ${inr(r.discounts)}` : "", r.refunds ? `refunds ${inr(r.refunds)}` : "", r.failedPrints ? `${r.failedPrints} failed prints` : "", r.unhappyFeedback ? `${r.unhappyFeedback} unhappy reviews` : ""].filter(Boolean);
+    if (watch.length) parts.push(`Watch: ${watch.join(", ")}`);
+    return parts.join(". ");
+  });
+  return { weekStart, weekEnd, restaurant: org?.name ?? "", outlets: rows, text: [`${org?.name ?? "RESTORA"} week ${weekStart} to ${weekEnd}`, ...lines].join("\n") };
+}
+

@@ -119,6 +119,11 @@ export function redact(value: unknown, withStack = false, depth = 0): unknown {
 type Sink = (level: LogLevel, line: string) => void;
 const defaultSink: Sink = (level, line) => (RANK[level] >= RANK.warn ? console.error(line) : console.log(line));
 let sink: Sink = defaultSink;
+/** Errors (and worse) also go here: error tracking (observability/errorReporting.ts), set at server start. */
+let errorReporter: ((rec: Record<string, unknown>) => unknown) | null = null;
+export function setErrorReporter(r: ((rec: Record<string, unknown>) => unknown) | null): void {
+  errorReporter = r;
+}
 /** Tests: capture output. Returns a restore function. */
 export function setLogSink(s: Sink | null): () => void {
   const prev = sink;
@@ -148,6 +153,9 @@ function emit(level: LogLevel, msg: string, fields: Record<string, unknown> = {}
     line = JSON.stringify({ ts: rec.ts, level, msg, note: "unserializable fields dropped" });
   }
   sink(level, line);
+  if (errorReporter && RANK[level] >= RANK.error) {
+    try { errorReporter(rec); } catch { /* reporting never breaks logging */ }
+  }
 }
 
 export const log = {

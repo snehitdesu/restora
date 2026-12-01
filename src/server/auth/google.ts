@@ -19,6 +19,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createSession, revokeToken, type CreatedSession } from "@/server/auth/session";
 import type { SafeUser } from "@/server/auth/login";
+import { createTwoFactorChallenge, isTwoFactorOn } from "@/server/auth/twoFactor";
 import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
@@ -30,7 +31,7 @@ const JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 
 /** Why a Google sign-in did not open a session. Shown to the person as one friendly message per kind. */
-export type GoogleSignInError = "not_configured" | "cancelled" | "state" | "exchange" | "token" | "unverified_email" | "no_account";
+export type GoogleSignInError = "not_configured" | "cancelled" | "state" | "exchange" | "token" | "unverified_email" | "no_account" | "two_step";
 
 export const GOOGLE_ERROR_MESSAGES: Record<GoogleSignInError, string> = {
   not_configured: "Sign in with Google is not set up for this restaurant workspace. Use your email and password.",
@@ -40,6 +41,7 @@ export const GOOGLE_ERROR_MESSAGES: Record<GoogleSignInError, string> = {
   token: "Google's answer could not be verified. Try again in a moment.",
   unverified_email: "Your Google account's email address is not verified by Google. Use your email and password.",
   no_account: "No RESTORA account uses this Google address. Ask your restaurant owner or manager to add you, or sign in with your email and password.",
+  two_step: "This account uses two-step sign-in. Here, sign in with your email and password, then the code from your authenticator app.",
 };
 
 export function googleClientId(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -145,8 +147,8 @@ export async function completeGoogleSignIn(
   db: PrismaClient,
   input: { code: string; redirectUri: string; flow: GoogleFlowState },
   meta: { ip?: string; userAgent?: string } = {},
-  opts: { replacesToken?: string | null; env?: NodeJS.ProcessEnv; deps?: GoogleDeps } = {},
-): Promise<{ session: CreatedSession; user: SafeUser }> {
+  opts: { replacesToken?: string | null; env?: NodeJS.ProcessEnv; deps?: GoogleDeps; twoStep?: "challenge" | "refuse" } = {},
+): Promise<{ session: CreatedSession; user: SafeUser } | { twoFactor: { token: string; expiresAt: Date }; user: SafeUser }> {
   const env = opts.env ?? process.env;
   const deps = opts.deps ?? defaultGoogleDeps;
   const clientId = googleClientId(env);
@@ -190,6 +192,13 @@ export async function completeGoogleSignIn(
         .catch(() => undefined);
     }
     throw new GoogleSignInFailure("no_account");
+  }
+
+  // Someone who turned on two-step sign-in also gives the code after Google (owner decision 2026-11-30).
+  if (await isTwoFactorOn(db, user.id)) {
+    if (opts.twoStep !== "challenge") throw new GoogleSignInFailure("two_step");
+    const safe = { id: user.id, name: user.name, email: user.email, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin };
+    return { twoFactor: await createTwoFactorChallenge(db, user, new Date(), "GOOGLE"), user: safe };
   }
 
   const session = await createSession(db, user.id, meta, { authMethod: "GOOGLE" });

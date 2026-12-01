@@ -43,30 +43,30 @@ describe("Owner view: figures", () => {
     renderAs(<OwnerHeadlines outletId={OUT_A} timeZone="Asia/Kolkata" />, ["dashboard.owner"]);
     const section = await screen.findByRole("region", { name: "Owner view · today" });
     const t = within(section);
-    expect(await t.findByText("Net sales today (ex-tax)")).toBeInTheDocument();
+    expect(await t.findByText("Net sales today (before tax)")).toBeInTheDocument();
     expect(t.getByText(/\+40\.0% vs same time on/)).toBeInTheDocument();
     expect(t.getByText(/4-week same-day average to this time/)).toBeInTheDocument();
     expect(t.getByText(/sold \(before refunds\) had a recipe cost/)).toBeInTheDocument();
     // Each card opens the detail behind it.
     expect(t.getByRole("link", { name: /Net sales today/ })).toHaveAttribute("href", "/reports/day-summary");
     expect(t.getByRole("link", { name: /Recipe coverage/ })).toHaveAttribute("href", "/recipes");
-    expect(t.getByRole("link", { name: /Collected vs billed/ })).toHaveAttribute("href", "/finance/payments");
-    expect(t.getByText("Average order value")).toBeInTheDocument();
+    expect(t.getByRole("link", { name: /Collected today \(tax included\)/ })).toHaveAttribute("href", "/finance/payments");
+    expect(t.getByText("Average order value (before tax)")).toBeInTheDocument();
     expect(t.getByText(/3 paying orders · 1 zero-value left out/)).toBeInTheDocument();
     expect(t.getByText("Complete")).toBeInTheDocument();
     expect(t.getByText("99.2%")).toBeInTheDocument();
-    expect(t.getByText("Balanced")).toBeInTheDocument();
+    expect(t.getByText(/Matches the bills \(balanced\)/)).toBeInTheDocument();
     expect(t.getByRole("status")).toHaveTextContent(/As of .* day still open/);
     expect(t.queryByText(/Some figures are incomplete/)).not.toBeInTheDocument();
     expect(state.calls[0].query.get("outletId")).toBe(OUT_A);
   });
 
-  it("a bill without a payment record: Collected vs billed reads Incomplete, no gap, and the page says why", async () => {
+  it("a bill without a payment record: Collected today (tax included) reads Incomplete, no gap, and the page says why", async () => {
     state.routes = { [GET]: () => full({ h3: { state: "INCOMPLETE", incompleteOrders: 2, ordersConsidered: 5, excludedOrders: 0 } }) };
     renderAs(<OwnerHeadlines outletId={OUT_A} />, ["dashboard.owner"]);
     expect(await screen.findByText("Incomplete")).toBeInTheDocument();
     expect(screen.getByText(/2 bills have no payment recorded, so the gap is not shown/)).toBeInTheDocument();
-    expect(screen.queryByText("Balanced")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Matches the bills/)).not.toBeInTheDocument();
     expect(screen.getByText(/Some figures are incomplete/)).toBeInTheDocument();
   });
 
@@ -81,7 +81,7 @@ describe("Owner view: figures", () => {
     renderAs(<OwnerHeadlines outletId={OUT_A} />, ["dashboard.owner"]);
     expect(await screen.findByText("No sales yet today")).toBeInTheDocument();
     expect(screen.getByText(/insufficient data \(1 of 3 closed days needed\)/)).toBeInTheDocument();
-    expect(screen.queryByText("Average order value")).not.toBeInTheDocument();
+    expect(screen.queryByText("Average order value (before tax)")).not.toBeInTheDocument();
   });
 
   it("today is a planned closure with no sales: the reason and the calendar link show above 'No sales yet today', no figures", async () => {
@@ -91,7 +91,7 @@ describe("Owner view: figures", () => {
     expect(within(note).getByRole("link", { name: "Operating calendar" })).toHaveAttribute("href", "/settings/closures");
     const empty = screen.getByText("No sales yet today");
     expect(note.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText("Net sales today (ex-tax)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Net sales today (before tax)")).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
@@ -103,7 +103,7 @@ describe("Owner view: figures", () => {
       }),
     };
     renderAs(<OwnerHeadlines outletId={OUT_A} />, ["dashboard.owner"]);
-    for (const label of ["Net sales today (ex-tax)", "Average order value", "Recipe coverage", "Collected vs billed"]) expect(await screen.findByText(label)).toBeInTheDocument();
+    for (const label of ["Net sales today (before tax)", "Average order value (before tax)", "Recipe coverage", "Collected today (tax included)"]) expect(await screen.findByText(label)).toBeInTheDocument();
     expect(screen.getByText(/was a planned closure \(Holi\)/)).toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "Net sales against today's target" })).toHaveAttribute("aria-valuenow", "70");
     expect(screen.getByText(/Expected by now .*1,000.* ahead/)).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe("Owner view: loading, refresh and errors", () => {
     const region = screen.getByRole("region", { name: "Owner view · today" });
     expect(region).toHaveAttribute("aria-busy", "true");
     expect(screen.getByText("Loading today's figures…")).toBeInTheDocument();
-    expect(await screen.findByText("Balanced")).toBeInTheDocument();
+    expect(await screen.findByText(/Matches the bills/)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Owner view · today" })).toHaveAttribute("aria-busy", "false");
   });
 
@@ -128,7 +128,7 @@ describe("Owner view: loading, refresh and errors", () => {
     let n = 0;
     state.routes = { [GET]: () => full({ asOf: ++n === 1 ? "2026-11-22T05:12:00.000Z" : "2026-11-22T06:30:00.000Z", h1: { ...full().h1, netSales: n === 1 ? 560 : 720 } }) };
     renderAs(<OwnerHeadlines outletId={OUT_A} timeZone="UTC" />, ["dashboard.owner"]);
-    await screen.findByText("Balanced");
+    await screen.findByText(/Matches the bills/);
     await userEvent.click(screen.getByRole("button", { name: "Refresh owner figures" }));
     await waitFor(() => expect(state.calls.filter((c) => c.path === OWNER_HEADLINES_PATH)).toHaveLength(2));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/06:30|6:30/));
@@ -138,10 +138,10 @@ describe("Owner view: loading, refresh and errors", () => {
     state.routes = { [GET]: () => fail(500, "InternalError", "Database unavailable") };
     renderAs(<OwnerHeadlines outletId={OUT_A} />, ["dashboard.owner"]);
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load today's owner figures.");
-    expect(screen.queryByText("Net sales today (ex-tax)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Net sales today (before tax)")).not.toBeInTheDocument();
     state.routes = { [GET]: () => full() };
     await userEvent.click(screen.getByRole("button", { name: "Refresh owner figures" }));
-    expect(await screen.findByText("Balanced")).toBeInTheDocument();
+    expect(await screen.findByText(/Matches the bills/)).toBeInTheDocument();
   });
 
   it("a forbidden answer says the view is not available to the role", async () => {

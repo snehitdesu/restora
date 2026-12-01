@@ -1,3 +1,4 @@
+import { TrainingBanner } from "@/components/layout/TrainingBanner";
 import Link from "next/link";
 import { OutletSwitcher } from "@/components/layout/OutletSwitcher";
 import { LogoutButton } from "@/components/layout/LogoutButton";
@@ -20,6 +21,7 @@ export function OperatorBar({ shell, title, children }: { shell: ShellData; titl
       <div className="min-w-0 shrink">
         <OutletSwitcher outlets={shell.outlets} outletId={shell.outletId} dark />
       </div>
+      <TrainingBanner outlet={shell.outlets.find((o) => o.id === shell.outletId)} compact />
       <div className="ml-auto flex items-center gap-2">
         {children}
         <ThemeToggle onChrome />

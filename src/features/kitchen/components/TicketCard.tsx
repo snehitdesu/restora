@@ -1,8 +1,9 @@
 "use client";
 
+import { allergenLabels, parseAllergens } from "@/domain/allergens";
 import { useState } from "react";
 import type { KdsTicket } from "@/features/kitchen/kds";
-import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand } from "@/features/kitchen/kds";
+import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand, isPaidNotStarted, paidWaitMinutes, paidWaitIsOverdue } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { formatElapsed, formatQty, shortRef } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
@@ -27,6 +28,7 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
   const action = primaryAction(ticket.status);
   const { level, expected } = ticketLateness(ticket, now, expectations);
   const band = waitBand(ticket.createdAt, now);
+  const paidWait = paidWaitMinutes(ticket, now);
   const [confirmVoid, setConfirmVoid] = useState(false);
   return (
     // The accessible name stays "KOT n, <table / channel>" (what kitchen tooling and tests address a ticket by); the token
@@ -54,6 +56,9 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
           </span>
           <span data-testid="kot-wait-band" className={`text-[11px] font-bold uppercase tracking-wide ${BAND[band].label}`}>{WAIT_BAND_LABEL[band]}</span>
           <span className="rounded-md bg-paper/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-600">{ticket.status.replace("_", " ")}</span>
+          {paidWait !== null && (paidWaitIsOverdue(paidWait)
+            ? <span data-testid="kot-paid-waiting" data-overdue="true" className="rounded-md bg-bad-600 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">Paid {paidWait} min ago: start it now</span>
+            : <span data-testid="kot-paid-waiting" className="rounded-md bg-ok-100 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ok-800">Paid: guest is waiting</span>)}
           {level === "late" && <span className="text-[11px] font-bold uppercase tracking-wide text-bad-700">Running late</span>}
           {expected !== null && ticket.status !== "READY" && <span className="text-[11px] text-ink-500" data-testid="kds-usual">usually ~{Math.round(expected)} min</span>}
         </div>
@@ -67,6 +72,7 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
               {i.name}
               {i.orderItem?.modifiers && i.orderItem.modifiers.length > 0 && <span className="block text-sm font-normal text-ink-700">{i.orderItem.modifiers.map((m) => m.name).join(" · ")}</span>}
               {(i.notes || i.orderItem?.notes) && <span className="block text-sm font-semibold italic text-warn-700">“{i.notes ?? i.orderItem?.notes}”</span>}
+              {parseAllergens(i.orderItem?.menuItem?.allergens).length > 0 && <span data-testid="kot-allergy" className="block text-sm font-bold text-bad-700">Allergy: {allergenLabels(parseAllergens(i.orderItem?.menuItem?.allergens)).join(", ")}</span>}
             </span>
           </li>
         ))}

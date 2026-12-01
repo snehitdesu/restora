@@ -556,6 +556,46 @@ describe("login", () => {
     expect(router.replace).toHaveBeenCalledWith("/dashboard");
   });
 
+  it("two-step sign-in: after the password it asks for the app's code, then signs in", async () => {
+    const user = userEvent.setup();
+    router.replace.mockClear();
+    handler = (c) => {
+      if (c.url === "/api/auth/login") return ok({ twoFactorRequired: true, challenge: "challenge-token-0123456789", expiresAt: "2026-11-30T10:05:00Z" });
+      if (c.url === "/api/auth/login/code") return (c.body as { code: string }).code === "123456" ? ok({ user: {} }) : { status: 401, error: { code: "UnauthorizedError", message: "That code is not right." } };
+      return ok({ user: {} });
+    };
+    render(<LoginForm />);
+    await toPassword(user, "owner@cafe.in");
+    await user.type(screen.getByLabelText("Password"), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    const code = await screen.findByLabelText("Code from your authenticator app");
+    expect(screen.getByText(/Two-step sign-in is on for owner@cafe.in/)).toBeInTheDocument();
+    expect(router.replace).not.toHaveBeenCalled();
+    await user.type(code, "000000");
+    await user.click(screen.getByRole("button", { name: "Verify and sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That code is not right.");
+    await user.clear(code);
+    await user.type(code, "123456");
+    await act(async () => {
+      await user.click(screen.getByRole("button", { name: "Verify and sign in" }));
+    });
+    expect(calls.filter((c) => c.url === "/api/auth/login/code").at(-1)!.body).toEqual({ challenge: "challenge-token-0123456789", code: "123456" });
+    expect(router.replace).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("two-step sign-in: an ended challenge goes back to the password", async () => {
+    const user = userEvent.setup();
+    handler = (c) => c.url === "/api/auth/login" ? ok({ twoFactorRequired: true, challenge: "challenge-token-0123456789" }) : { status: 401, error: { code: "UnauthorizedError", message: "This sign-in has ended. Enter your email and password again." } };
+    render(<LoginForm />);
+    await toPassword(user, "owner@cafe.in");
+    await user.type(screen.getByLabelText("Password"), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.type(await screen.findByLabelText("Code from your authenticator app"), "111111");
+    await user.click(screen.getByRole("button", { name: "Verify and sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This sign-in has ended");
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+  });
+
   it("does not navigate when the browser dropped the session cookie (e.g. plain-HTTP production)", async () => {
     const user = userEvent.setup();
     router.replace.mockClear();

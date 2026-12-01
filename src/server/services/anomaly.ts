@@ -114,7 +114,7 @@ async function namesById(tx: Tx, ctx: AccessContext, kind: "material" | "vendor"
 export async function detectAnomalies(ctx: AccessContext, opts: { outletId?: string } = {}, db: Client = prisma): Promise<DetectedAnomaly[]> {
   if (opts.outletId) assertOutletAccess(ctx, opts.outletId);
   assertCan(ctx, "anomaly.view", opts.outletId);
-  const outletIds = opts.outletId ? [opts.outletId] : ctx.outletIds;
+  const outletIds = opts.outletId ? [opts.outletId] : ctx.outletIds.filter((o) => !(ctx.trainingOutletIds ?? []).includes(o));
   return runInTx(db, async (tx) => {
     const found: DetectedAnomaly[] = [];
     const push = (type: string, r: RaiseResult) => found.push({ type, id: r.anomaly.id, created: r.created });
@@ -210,7 +210,7 @@ const listSchema = z.object({
 function anomalyScope(ctx: AccessContext, outletId?: string) {
   if (outletId) return { organizationId: ctx.organizationId, outletId };
   if (ctx.isSuperAdmin || ctx.isOrgWide) return { organizationId: ctx.organizationId };
-  return { organizationId: ctx.organizationId, outletId: { in: ctx.outletIds } };
+  return { organizationId: ctx.organizationId, outletId: { in: ctx.outletIds.filter((o) => !(ctx.trainingOutletIds ?? []).includes(o)) } };
 }
 
 /**

@@ -67,6 +67,8 @@ export type RatePolicy = { name: string; limit: number; windowMs: number };
 export const RATE_POLICIES = {
   loginPerEmail: { name: "login-email", limit: 10, windowMs: 15 * 60_000 },
   loginPerIp: { name: "login-ip", limit: 50, windowMs: 60_000 },
+  /** "Try the demo": a new demo session per address at most this often. */
+  demoPerIp: { name: "demo-ip", limit: 10, windowMs: 60 * 60_000 },
   passwordResetPerEmail: { name: "pwreset-email", limit: 5, windowMs: 60 * 60_000 },
   passwordResetPerIp: { name: "pwreset-ip", limit: 20, windowMs: 15 * 60_000 },
   passwordCompletePerIp: { name: "pwcomplete-ip", limit: 20, windowMs: 15 * 60_000 },
@@ -126,6 +128,9 @@ export const RATE_POLICIES = {
   // One feedback answer per order; a link or an order key being hammered is not a guest.
   guestFeedbackPerKey: { name: "guest-feedback-key", limit: 10, windowMs: 10 * 60_000 },
   guestUnsubscribePerIp: { name: "guest-unsub-ip", limit: 30, windowMs: 10 * 60_000 },
+  // Table-booking requests: a few per device per hour, and a few per phone number per day (a phone cannot flood the staff screen).
+  guestReservationPerIp: { name: "guest-resv-ip", limit: 8, windowMs: 60 * 60_000 },
+  guestReservationPerPhone: { name: "guest-resv-phone", limit: 5, windowMs: 24 * 60 * 60_000 },
 } satisfies Record<string, RatePolicy>;
 
 // One definition shared with the forwarded-host rule (originPolicy.ts), so client-address and host trust cannot diverge.
