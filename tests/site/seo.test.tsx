@@ -176,10 +176,16 @@ describe("llms.txt", () => {
 });
 
 describe("Google Search Console", () => {
-  it("the ownership file Google asked for is served from the site root, and stays (removing it unverifies the site)", () => {
-    expect(read("public/google72b82ea798a03e28.html").trim()).toBe("google-site-verification: google72b82ea798a03e28.html");
+  // One file per Google account that verified the property: google72b82... (the first owner's account) and googlee584...
+  // (restoramain@gmail.com, 2026-12-01). Removing a file unverifies that account.
+  const FILES = ["google72b82ea798a03e28.html", "googlee584a07c49347d69.html"];
+
+  it("each ownership file Google asked for is served from the site root, and stays (removing it unverifies that owner)", () => {
     const r = robots();
     const rules = (Array.isArray(r.rules) ? r.rules : [r.rules]) as Array<{ disallow?: string | string[] }>;
-    for (const x of rules) expect([x.disallow].flat().some((d) => d && "/google72b82ea798a03e28.html".startsWith(d))).toBe(false);
+    for (const f of FILES) {
+      expect(read(`public/${f}`).trim()).toBe(`google-site-verification: ${f}`);
+      for (const x of rules) expect([x.disallow].flat().some((d) => d && `/${f}`.startsWith(d))).toBe(false);
+    }
   });
 });
