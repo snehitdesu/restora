@@ -291,6 +291,8 @@ export const AuditAction = makeEnum([
   "PRICE_CHANGE",
   "STOCK_ADJUSTMENT",
   "EXPORT",
+  // a RESTORA operator command read or changed this restaurant's data (server/ops/operatorAccess.ts); `after` = { tool, reason, writes }
+  "OPERATOR_ACCESS",
   "IMPORT",
   "BOOTSTRAP",
   // a new restaurant workspace created from the website sign-up (server/auth/ownerSignup.ts); actor = the new owner

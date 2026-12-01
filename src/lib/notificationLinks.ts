@@ -12,6 +12,7 @@ const LINKS: Record<string, string> = {
   PRINT_FAILED: "/settings/printers",
   WEEKLY_SUMMARY: "/reports",
   COST_RISE: "/analytics/menu-engineering",
+  SUPPORT_ACCESS: "/audit",
 };
 
 export function notificationLink(type: string | null | undefined): string | null {

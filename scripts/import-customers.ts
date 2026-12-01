@@ -5,6 +5,7 @@
  *   IMPORT_ORGANIZATION_ID  the organization's id
  *   IMPORT_CUSTOMERS_CSV    path to a CSV with a "Name" and a "Phone Number" column (save the spreadsheet as CSV)
  *   DATABASE_URL            the database (written to a local file by the host's tooling; never printed)
+ *   OPERATOR_REASON         why (recorded in the restaurant's audit history and told to its owner: server/ops/operatorAccess.ts)
  *
  *   npx tsx scripts/import-customers.ts            preview: writes nothing, prints counts and line numbers
  *   npx tsx scripts/import-customers.ts --apply    the import, after typing the organization's exact name
@@ -16,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { directDatabaseUrl } from "./hosted-migrate.mjs";
 import { importCustomersOperator } from "@/server/services/customerImport";
+import { operatorReason, recordOperatorAccess } from "@/server/ops/operatorAccess";
 
 function fail(code: number, message: string): never {
   process.stderr.write("import-customers: " + message + "\n");
@@ -27,6 +29,8 @@ async function main(): Promise<void> {
   const id = process.env.IMPORT_ORGANIZATION_ID?.trim();
   const file = process.env.IMPORT_CUSTOMERS_CSV?.trim();
   if (!id || !file) fail(1, "set IMPORT_ORGANIZATION_ID and IMPORT_CUSTOMERS_CSV. Nothing was done.");
+  const why = operatorReason();
+  if ("error" in why) fail(1, why.error + ". Nothing was done.");
   let csv: string;
   try {
     csv = readFileSync(file, "utf8");
@@ -50,6 +54,7 @@ async function main(): Promise<void> {
       confirm = await rl.question("This adds the customers to one workspace. Type that organization's exact name: ");
       rl.close();
     }
+    await recordOperatorAccess(db, id, { tool: "import-customers", reason: why.reason, writes: apply });
     const r = await importCustomersOperator(db, { organizationId: id, confirmOrganizationName: apply ? confirm : org.name, csv, apply });
     process.stdout.write(
       `Organization: ${r.organizationName}\n` +

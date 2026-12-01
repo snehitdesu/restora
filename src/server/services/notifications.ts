@@ -34,6 +34,7 @@ export const NotificationType = [
   "DAY_CLOSE",
   "PRINT_FAILED",
   "COST_RISE",
+  "SUPPORT_ACCESS",
 ] as const;
 export type NotificationTypeT = (typeof NotificationType)[number];
 
@@ -45,6 +46,7 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   DAY_CLOSE: "finance.reconcile", // the people who can close the day are the ones told to
   PRINT_FAILED: "outlet.manage", // the people who look after the printers
   COST_RISE: "purchase.create", // the people who buy (and see the price of what they buy)
+  SUPPORT_ACCESS: "org.manage", // owners and admins: RESTORA support touched their data
   PURCHASE_APPROVAL: "purchase.approve",
   VENDOR_DUE: "vendor.pay",
   RESERVATION: "reservation.manage",
