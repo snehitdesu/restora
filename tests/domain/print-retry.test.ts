@@ -58,6 +58,9 @@ describe("the worker's pass over due retries", () => {
   it("prints a due job again, once, even when two passes run together", async () => {
     const p = await printer("SIMULATED");
     const job = await failedJob(p.id, "TEST", 1);
+    // The worker's pass scans every due job in the database: set other tests' leftover failed jobs aside, so the
+    // count below is this job's (it failed once in a multi-file run when a leftover from another file was retried too).
+    await prisma.printJob.updateMany({ where: { status: "FAILED", id: { not: job.id } }, data: { nextAttemptAt: null } });
     const [a, b] = await Promise.all([retryDuePrintJobs(prisma), retryDuePrintJobs(prisma)]);
     expect(a.retried + b.retried).toBe(1);
     const after = await prisma.printJob.findUniqueOrThrow({ where: { id: job.id } });
