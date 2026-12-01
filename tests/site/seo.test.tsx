@@ -1,0 +1,61 @@
+/**
+ * Search-engine basics of the public website (2026-12-01): Google indexed nothing because every canonical link, the
+ * sitemap and robots.txt named restora-download.antideploy.app, an address that serves nothing (404). The build's
+ * default address is now the one that serves the site, every site page names its own canonical address, and the
+ * structured data states only what the pages show.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { JsonLd } from "@/site/components/JsonLd";
+import { SITE_URL } from "@/site/config";
+import { absoluteUrl, breadcrumbs, homeStructuredData } from "@/site/structuredData";
+
+const root = process.cwd();
+const read = (p: string) => fs.readFileSync(path.join(root, p), "utf8");
+const walk = (dir: string): string[] =>
+  fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+
+describe("the address search engines are given", () => {
+  it("the image build's default public address is the one that serves the site, never the retired one", () => {
+    const arg = read("Dockerfile").match(/^ARG NEXT_PUBLIC_SITE_URL=(\S+)$/m)?.[1];
+    expect(arg).toBe("https://restora-app.antideploy.app");
+    expect(read("Dockerfile")).not.toMatch(/^ARG NEXT_PUBLIC_SITE_URL=https:\/\/restora-download/m);
+  });
+
+  it("every site page names its own canonical address; the layout names none (that would point every page at one)", () => {
+    const pages = walk(path.join(root, "src", "app", "(site)")).filter((f) => f.endsWith("page.tsx"));
+    expect(pages.length).toBeGreaterThan(8);
+    const missing = pages.filter((f) => !/alternates:\s*\{\s*canonical:/.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(root, f));
+    expect(missing).toEqual([]);
+    expect(read("src/app/(site)/page.tsx")).toMatch(/alternates:\s*\{\s*canonical:\s*"\/"\s*\}/);
+    expect(read("src/app/(site)/layout.tsx")).not.toMatch(/canonical/);
+  });
+});
+
+describe("structured data", () => {
+  it("the home page describes the organisation, the site and the product, with no invented ratings, reviews or prices", () => {
+    const data = homeStructuredData();
+    expect(data.map((d) => d["@type"])).toEqual(["Organization", "WebSite", "SoftwareApplication"]);
+    const text = JSON.stringify(data);
+    expect(text).not.toMatch(/aggregateRating|"review|"offers|"price|FAQPage/);
+    for (const d of data) expect(String(d.url)).toBe(SITE_URL);
+  });
+
+  it("breadcrumbs number their steps from 1 and use absolute addresses", () => {
+    const b = breadcrumbs([{ name: "Home", path: "/" }, { name: "Product", path: "/product" }, { name: "POS", path: "/product/pos" }]);
+    expect(b["@type"]).toBe("BreadcrumbList");
+    const items = b.itemListElement as Array<{ position: number; item: string }>;
+    expect(items.map((i) => i.position)).toEqual([1, 2, 3]);
+    expect(items.map((i) => i.item)).toEqual([SITE_URL, `${SITE_URL}/product`, `${SITE_URL}/product/pos`]);
+    expect(absoluteUrl("/")).toBe(SITE_URL);
+  });
+
+  it("the JSON-LD block cannot be closed by text inside it", () => {
+    const html = renderToStaticMarkup(<JsonLd data={{ name: "</script><script>alert(1)</script>" }} />);
+    expect(html.startsWith('<script type="application/ld+json">')).toBe(true);
+    expect(html.match(/<\/script>/g)).toHaveLength(1);
+    expect(JSON.parse(html.replace(/^<script[^>]*>|<\/script>$/g, "")).name).toBe("</script><script>alert(1)</script>");
+  });
+});

@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Screen } from "@/site/components/Screen";
 import { MoreLink } from "@/site/components/Section";
+import { JsonLd } from "@/site/components/JsonLd";
+import { breadcrumbs } from "@/site/structuredData";
 import { INTEGRATIONS, MODULES, STATUS_LABEL, moduleBySlug, type Module } from "@/site/content";
 import { SCREENS, type ScreenName } from "@/site/screens";
 
@@ -27,6 +29,7 @@ export default async function ModulePage({ params }: { params: Promise<{ slug: s
 
   return (
     <>
+      <JsonLd data={breadcrumbs([{ name: "Home", path: "/" }, { name: "Product", path: "/product" }, { name: m.name, path: `/product/${m.slug}` }])} />
       {/* Header + main visual */}
       <section aria-labelledby="module-title" className={`pb-[var(--s-section)] pt-14 sm:pt-20 ${dark ? "s-dark" : ""}`}>
         <div className="s-wrap">
