@@ -16,7 +16,7 @@ import { createNotificationTx } from "@/server/services/notifications";
 export const MIN_REASON = 10;
 
 /** The reason from the environment, or an error message saying what to set. */
-export function operatorReason(env: NodeJS.ProcessEnv = process.env): { reason: string } | { error: string } {
+export function operatorReason(env: Record<string, string | undefined> = process.env): { reason: string } | { error: string } {
   const reason = env.OPERATOR_REASON?.trim() ?? "";
   if (reason.length < MIN_REASON) return { error: `set OPERATOR_REASON to why you are touching this restaurant's data (at least ${MIN_REASON} characters, e.g. "Owner asked by phone on 1 Dec to import their guest list")` };
   return { reason: reason.slice(0, 300) };
