@@ -31,3 +31,22 @@ export function StatusFooter({ desktop, cloudSync, canSeeDevices }: { desktop: b
     </footer>
   );
 }
+
+/** Online / offline in the top bar (UI pass 7): a dot and a word, next to the outlet, so nobody bills unaware. */
+export function ConnectionPill({ desktop }: { desktop: boolean }) {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
+  return (
+    <span role="status" aria-live="polite" title={online ? "Connected" : desktop ? "No internet: billing works on this PC" : "No internet"}
+      className={`hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium sm:inline-flex ${online ? "border-ok-200 text-ok-700" : desktop ? "border-warn-300 bg-warn-50 text-warn-800" : "border-bad-300 bg-bad-50 text-bad-700"}`}>
+      <span aria-hidden className={`h-2 w-2 rounded-full ${online ? "bg-ok-500" : desktop ? "bg-warn-500" : "bg-bad-500"}`} />
+      {online ? "Online" : "Offline"}
+    </span>
+  );
+}

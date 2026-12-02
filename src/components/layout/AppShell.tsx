@@ -9,7 +9,7 @@ import { BottomBar, DrawerSections } from "@/components/layout/MobileNav";
 import { OutletSwitcher } from "@/components/layout/OutletSwitcher";
 import { AccountMenu } from "@/components/layout/AccountMenu";
 import { SearchPalette } from "@/components/layout/SearchPalette";
-import { StatusFooter } from "@/components/layout/StatusFooter";
+import { ConnectionPill, StatusFooter } from "@/components/layout/StatusFooter";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { Icon } from "@/components/ui/Icon";
 import { BrandMark, Wordmark, TAGLINE } from "@/components/layout/BrandMark";
@@ -78,6 +78,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
           <div className="min-w-0 shrink">
             <OutletSwitcher outlets={shell.outlets} outletId={shell.outletId} />
           </div>
+          <ConnectionPill desktop={shell.desktop} />
           <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2.5">
             <SearchPalette pages={nav} />
             <ThemeToggle />
