@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/Page";
+import { SectionFigures } from "@/features/hub/SectionFigures";
 import { useNavItems } from "@/lib/navContext";
 import { sectionBySlug, sectionItems, type NavItem } from "@/lib/nav";
 
@@ -26,6 +27,7 @@ export function SectionHub({ slug }: { slug: string }) {
   return (
     <>
       <PageHeader title={meta.label} subtitle={meta.description} />
+      <SectionFigures slug={meta.slug} />
       {pages.length === 0 ? (
         <p className="text-sm text-ink-600">Your role has no pages in this section at this outlet.</p>
       ) : (

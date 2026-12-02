@@ -14,6 +14,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { daySalesSummary } from "@/server/services/daySummary";
 import { ownerDashboardHeadlines } from "@/server/services/ownerDashboard";
 import { OVERVIEW_PERIODS, ownerOverview } from "@/server/services/ownerOverview";
+import { SUMMARY_SECTIONS, sectionSummary } from "@/server/services/sectionSummary";
 
 export const runtime = "nodejs";
 
@@ -91,6 +92,17 @@ export const { GET } = createRouter([
       if (!q.success) throw new ValidationError("Invalid day summary filters", q.error.flatten());
       await assertOutletInOrg(prisma, ctx, q.data.outletId);
       return daySalesSummary(prisma, ctx, q.data);
+    },
+  },
+  {
+    // A section page's key figures (UI phase 5): each section checks the permission of the pages it links to.
+    method: "GET",
+    path: "section-summary", access: "signed-in",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64), section: z.enum(SUMMARY_SECTIONS) }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid section", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return sectionSummary(prisma, ctx, q.data);
     },
   },
   {

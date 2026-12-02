@@ -29,7 +29,8 @@ describe("route gating", () => {
     expect(all.length).toBeGreaterThan(40);
   });
 
-  // A section landing page (UI phase 1) holds no data of its own: it lists only the pages the user may already open (next test).
+  // A section landing page (UI phase 1) lists only the pages the user may already open; its figures (phase 5) come from
+  // endpoints that check their own permissions (next test).
   const SECTION_PAGE = "/hub/[slug]";
 
   it.each(all.filter((p) => p.route !== "/dashboard" && p.route !== SECTION_PAGE))("$route is gated on its own path by a built nav rule", ({ route, file }) => {
@@ -41,12 +42,16 @@ describe("route gating", () => {
     expect(owner!.planned).toBeUndefined();
   });
 
-  it("a section landing page is gated (signed in, an outlet) and lists only the permission-filtered nav, fetching nothing", () => {
+  it("a section landing page is gated (signed in, an outlet), lists only the permission-filtered nav, and reads figures only from permission-checked endpoints", () => {
     expect(all.some((p) => p.route === SECTION_PAGE)).toBe(true);
     expect(fs.readFileSync(path.join(root, "hub", "[slug]", "page.tsx"), "utf8")).toContain("gated(`/hub/${slug}`");
     const hub = fs.readFileSync(path.join(process.cwd(), "src", "features", "hub", "SectionHub.tsx"), "utf8");
     expect(hub).toContain("useNavItems()");
     expect(hub).not.toMatch(/api\(|fetch\(/);
+    const figures = fs.readFileSync(path.join(process.cwd(), "src", "features", "hub", "SectionFigures.tsx"), "utf8");
+    expect([...figures.matchAll(/useQuery<.*?>\("([^"]+)"/g)].map((m) => m[1]).sort()).toEqual(["/api/analytics/section-summary", "/api/inventory/low-stock", "/api/inventory/stock"]);
+    const summary = fs.readFileSync(path.join(process.cwd(), "src", "server", "services", "sectionSummary.ts"), "utf8");
+    for (const p of ["purchase.view", "finance.view", "customer.view"]) expect(summary).toContain(`may("${p}")`);
   });
 
   it("every visible nav entry has a page", () => {
