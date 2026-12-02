@@ -32,6 +32,9 @@ function Body({ q, children }: { q: ReturnType<typeof useOverview>["q"]; childre
   return <>{children(q.data)}</>;
 }
 
+/** Payment method names as people say them (UPI, not "Upi"). */
+const METHOD_NAMES: Record<string, string> = { CASH: "Cash", CARD: "Card", UPI: "UPI", WALLET: "Wallet", ONLINE: "Online", OTHER: "Other" };
+
 const pct = (part: string, whole: string) => (Number(whole) > 0 ? Math.round((Number(part) / Number(whole)) * 100) : 0);
 
 export function OwnerOverviewCards({ outletId }: { outletId: string }) {
@@ -68,7 +71,7 @@ export function OwnerOverviewCards({ outletId }: { outletId: string }) {
             <ul className="space-y-2.5">
               {d.payments.map((p) => (
                 <li key={p.method}>
-                  <div className="flex justify-between text-sm"><span className="text-ink-800">{humanize(p.method)}</span><span className="tabular-nums font-medium text-ink-900">{formatMoney(p.amount)}</span></div>
+                  <div className="flex justify-between text-sm"><span className="text-ink-800">{METHOD_NAMES[p.method] ?? humanize(p.method)}</span><span className="tabular-nums font-medium text-ink-900">{formatMoney(p.amount)}</span></div>
                   <div className="mt-1 h-2 rounded-full bg-ink-100" aria-hidden><div className="h-2 rounded-full bg-brand-500" style={{ width: `${total ? Math.max(2, (Number(p.amount) / total) * 100) : 0}%` }} /></div>
                 </li>
               ))}

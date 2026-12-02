@@ -15,6 +15,8 @@ export type SummarySection = (typeof SUMMARY_SECTIONS)[number];
 
 const inputSchema = z.object({ outletId: z.string().min(1).max(64), section: z.enum(SUMMARY_SECTIONS) });
 const m2 = (v: Parameters<typeof D>[0]) => money(D(v)).toFixed(2);
+/** Rupees as people read them: ₹50,687.58 (Indian digit grouping). */
+const inr = (v: Parameters<typeof D>[0]) => `₹${Number(m2(v)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const DAY = 86_400_000;
 
 export async function sectionSummary(db: PrismaClient, ctx: AccessContext, input: z.input<typeof inputSchema>, now = new Date()): Promise<SummaryFigure[]> {
@@ -36,9 +38,9 @@ export async function sectionSummary(db: PrismaClient, ctx: AccessContext, input
     const due = D(unpaid._sum.total ?? 0).minus(D(unpaid._sum.paidAmount ?? 0));
     out.push(
       { key: "approve", label: "Purchase orders to approve", value: String(toApprove), href: "/procurement/purchase-orders", tone: toApprove ? "warn" : undefined },
-      { key: "onOrder", label: "On order, not yet received", value: String(onOrder._count), hint: `Worth ₹${m2(onOrder._sum.total ?? 0)}`, href: "/procurement/grns" },
+      { key: "onOrder", label: "On order, not yet received", value: String(onOrder._count), hint: `Worth ${inr(onOrder._sum.total ?? 0)}`, href: "/procurement/grns" },
       { key: "indents", label: "Indents waiting", value: String(indents), href: "/procurement/indents", tone: indents ? "warn" : undefined },
-      { key: "due", label: "Owed to vendors", value: `₹${m2(due)}`, hint: `${unpaid._count} unpaid ${unpaid._count === 1 ? "bill" : "bills"}`, href: "/procurement/payments", tone: due.gt(0) ? "warn" : undefined },
+      { key: "due", label: "Owed to vendors", value: inr(due), hint: `${unpaid._count} unpaid ${unpaid._count === 1 ? "bill" : "bills"}`, href: "/procurement/payments", tone: due.gt(0) ? "warn" : undefined },
     );
   }
 
@@ -51,9 +53,9 @@ export async function sectionSummary(db: PrismaClient, ctx: AccessContext, input
       db.purchaseBill.aggregate({ where: { ...scope, status: { in: ["OPEN", "PARTIAL"] } }, _sum: { total: true, paidAmount: true } }),
     ]);
     out.push(
-      { key: "expenses", label: "Expenses, last 30 days", value: `₹${m2(expenses._sum.amount ?? 0)}`, hint: `${expenses._count} entries`, href: "/finance/expenses" },
-      { key: "refunds", label: "Refunds, last 30 days", value: `₹${m2(refunds._sum.amount ?? 0)}`, hint: `${refunds._count} refunds`, href: "/finance/payments" },
-      { key: "due", label: "Owed to vendors", value: `₹${m2(D(unpaid._sum.total ?? 0).minus(D(unpaid._sum.paidAmount ?? 0)))}`, href: "/procurement/payments" },
+      { key: "expenses", label: "Expenses, last 30 days", value: inr(expenses._sum.amount ?? 0), hint: `${expenses._count} entries`, href: "/finance/expenses" },
+      { key: "refunds", label: "Refunds, last 30 days", value: inr(refunds._sum.amount ?? 0), hint: `${refunds._count} refunds`, href: "/finance/payments" },
+      { key: "due", label: "Owed to vendors", value: inr(D(unpaid._sum.total ?? 0).minus(D(unpaid._sum.paidAmount ?? 0))), href: "/procurement/payments" },
     );
   }
 
