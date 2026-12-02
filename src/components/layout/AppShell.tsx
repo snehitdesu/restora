@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { SideNav } from "@/components/layout/SideNav";
 import { SectionRail } from "@/components/layout/SectionRail";
 import { SectionTabs } from "@/components/layout/SectionTabs";
 import { NavProvider } from "@/lib/navContext";
+import { BottomBar, DrawerSections } from "@/components/layout/MobileNav";
 import { OutletSwitcher } from "@/components/layout/OutletSwitcher";
 import { AccountMenu } from "@/components/layout/AccountMenu";
 import { SearchPalette } from "@/components/layout/SearchPalette";
@@ -62,7 +62,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
           <SectionRail items={nav} />
         </div>
         <div className="flex-1 overflow-y-auto px-3 py-4 lg:hidden">
-          <SideNav items={nav} onNavigate={() => setOpen(false)} />
+          <DrawerSections items={nav} onNavigate={() => setOpen(false)} />
         </div>
         <div className="shrink-0 border-t border-espresso-700 px-4 py-3 lg:hidden">
           <p className="font-display text-[12.5px] italic leading-snug text-chrome-muted">{TAGLINE}</p>
@@ -70,7 +70,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
       </aside>
       {open && <div className="fixed inset-0 z-30 bg-espresso/50 backdrop-blur-sm lg:hidden" onClick={() => setOpen(false)} aria-hidden />}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col pb-16 sm:pb-0">
         <header className="print:hidden sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-ink-300 bg-paper/90 px-4 backdrop-blur supports-[backdrop-filter]:bg-paper/80 lg:px-6">
           <button type="button" className="-ml-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-600 hover:bg-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 lg:hidden" onClick={() => setOpen(true)} aria-label="Open navigation" aria-expanded={open} aria-controls="app-navigation">
             <Icon name="menu" className="h-5 w-5" />
@@ -114,6 +114,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
           </NavProvider>
           </ShellProvider>
         </main>
+        <BottomBar items={nav} onMenu={() => setOpen(true)} />
         <StatusFooter desktop={shell.desktop} cloudSync={shell.features.includes("cloudSync")} canSeeDevices={shell.permissions.includes("outlet.manage")} />
       </div>
     </div>
