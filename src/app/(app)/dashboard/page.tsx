@@ -172,21 +172,6 @@ export default async function DashboardPage() {
         </div>
       )}
 
-      {setup?.ok && setup.value.steps.some((s) => !s.done) && (
-        <section aria-label="Getting ready" data-testid="setup-card" className="rounded-lg border border-ink-200 bg-paper px-4 py-3">
-          <p className="text-sm font-medium text-ink-900">
-            Getting ready {setup.value.readyToOpen ? <Badge tone="ok">Ready to open</Badge> : <Badge tone="warn">Not ready to open</Badge>}
-          </p>
-          <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
-            {setup.value.steps.map((s) => (
-              <li key={s.id} className="flex items-start gap-2" data-done={s.done}>
-                <span aria-hidden className={s.done ? "text-ok-600" : s.required ? "text-bad-600" : "text-ink-400"}>{s.done ? "✓" : s.required ? "✗" : "○"}</span>
-                <span className={s.done ? "text-ink-500" : "text-ink-900"}>{s.label}{!s.done && <span className="text-ink-500"> ({s.required ? "needed" : "optional"}, in {s.where})</span>}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {ownerView && <OwnerHeadlines key={outlet.id} outletId={outlet.id} timeZone={outlet.timezone} />}
       {ownerView && <OwnerOverviewCards key={`ov-${outlet.id}`} outletId={outlet.id} />}
@@ -214,6 +199,23 @@ export default async function DashboardPage() {
         {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" info="Bills or kitchen tickets that did not reach a printer in the last 24 hours." value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
         {onlineRequests && <MetricCard tone={onlineRequests.ok && onlineRequests.value > 0 ? "warn" : "neutral"} icon="calendar" href="/reservations" label="Table requests to confirm" value={onlineRequests.ok ? onlineRequests.value : unavailable} hint="Sent by guests from the QR page" />}
       </section>
+
+      {/* Setup items fold away once the outlet is ready to open (UI pass 8); the day's figures come first. */}
+      {setup?.ok && setup.value.steps.some((s) => !s.done) && (
+        <details open={!setup.value.readyToOpen} aria-label="Getting ready" data-testid="setup-card" className="rounded-lg border border-ink-200 bg-paper px-4 py-3">
+          <summary className="cursor-pointer text-sm font-medium text-ink-900">
+            Getting ready {setup.value.readyToOpen ? <Badge tone="ok">Ready to open</Badge> : <Badge tone="warn">Not ready to open</Badge>}
+          </summary>
+          <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+            {setup.value.steps.map((s) => (
+              <li key={s.id} className="flex items-start gap-2" data-done={s.done}>
+                <span aria-hidden className={s.done ? "text-ok-600" : s.required ? "text-bad-600" : "text-ink-400"}>{s.done ? "✓" : s.required ? "✗" : "○"}</span>
+                <span className={s.done ? "text-ink-500" : "text-ink-900"}>{s.label}{!s.done && <span className="text-ink-500"> ({s.required ? "needed" : "optional"}, in {s.where})</span>}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {(sales || tables || stockAlerts) && (
         <section aria-label="Supporting metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
