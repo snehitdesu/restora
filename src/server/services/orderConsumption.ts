@@ -75,7 +75,8 @@ export async function explodeOrderLine(tx: Tx, ctx: AccessContext, item: LineFor
 
 /** Consume inventory for a settled/paid order. Safe to call more than once. */
 export async function consumeInventoryForOrder(tx: Tx, ctx: AccessContext, orderId: string, opts: { at?: Date } = {}): Promise<ConsumptionSummary> {
-  const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { modifiers: true } } } });
+  // Dishes only: a charge line (services/orderCharges.ts) uses no stock.
+  const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { where: { kind: "ITEM" }, include: { modifiers: true } } } });
   if (!order || order.organizationId !== ctx.organizationId) throw new Error("Order not found");
 
   if (order.stockConsumed) {

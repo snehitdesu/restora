@@ -55,6 +55,7 @@ async function findIssues(tx: Tx, t: MirrorTarget, o: WireOrder): Promise<{ issu
   for (const i of o.items) {
     const local = i.menuItemName ? byName.get(i.menuItemName) : undefined;
     itemIds.set(i.id, local?.id ?? null);
+    if (i.kind === "CHARGE") continue; // a charge is not a dish: nothing to find on the menu
     if (!local) {
       issues.push(`"${i.menuItemName ?? i.name}" is not on this desktop's menu`);
       continue;
@@ -128,7 +129,7 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
     const id = mirrorId("ORDER_ITEM", i.id, t.organizationId);
     const data = {
       menuItemId: itemIds.get(i.id) ?? null,
-      posItemCode: itemIds.get(i.id) ? null : i.menuItemName ?? i.id,
+      posItemCode: itemIds.get(i.id) || i.kind === "CHARGE" ? null : i.menuItemName ?? i.id,
       name: i.name,
       qty: i.qty,
       unitPrice: i.unitPrice,
@@ -138,6 +139,8 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
       hsnSac: i.hsnSac,
       station: i.station,
       notes: i.notes,
+      kind: i.kind === "CHARGE" ? "CHARGE" : "ITEM",
+      chargeKind: i.kind === "CHARGE" ? (i.chargeKind ?? null) : null,
     };
     if (knownItems.has(id)) {
       await tx.orderItem.update({ where: { id }, data });

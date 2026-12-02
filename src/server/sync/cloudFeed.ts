@@ -83,6 +83,8 @@ export function toWireOrder(o: OrderRow): WireOrder {
       station: i.station,
       notes: i.notes,
       hsnSac: i.hsnSac,
+      kind: i.kind,
+      chargeKind: i.chargeKind,
       modifiers: i.modifiers.map((m) => ({ name: m.name, priceDelta: dec(m.priceDelta) })),
     })),
     kots: o.kots.map((k) => ({

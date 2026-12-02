@@ -341,7 +341,8 @@ type LineAgg = { menuItemId: string | null; variantId: string | null; name: stri
 async function qLineSales(db: PrismaClient, ctx: AccessContext, ids: Ids, filter: AnalyticsFilter): Promise<LineAgg[]> {
   if (!ids.length) return [];
   const createdAt = dateRange(filter);
-  const base = { organizationId: ctx.organizationId, outletId: { in: ids } };
+  // Dishes only: a service / packaging / delivery charge line is not an item sold, and takes no share of the discount.
+  const base = { organizationId: ctx.organizationId, outletId: { in: ids }, kind: "ITEM" };
   const orderBase = createdAt ? { createdAt } : {};
   const plain = (status: string) =>
     db.orderItem.groupBy({ by: ["menuItemId", "variantId", "name"], where: { ...base, order: { ...orderBase, status, discount: 0 } }, _sum: { qty: true, lineTotal: true } });

@@ -21,6 +21,7 @@ import {
 import { listIntegrations, upsertIntegration } from "@/server/services/integrations";
 import { importMasterData } from "@/server/services/bulkImport";
 import { addVendorContact, updateVendorContact, removeVendorContact, listVendorContacts } from "@/server/services/vendorContacts";
+import { listOutletCharges, saveOutletCharge } from "@/server/services/orderCharges";
 
 export const runtime = "nodejs";
 
@@ -80,6 +81,10 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: "outlets/:id/online-pause", permission: "outlet.manage", handler: ({ ctx, params, body }) => setOnlineOrderingPaused(ctx, params.id, z.object({ paused: z.boolean() }).strict().parse(body).paused) },
   { method: "PATCH", path: "outlets/:id", permission: "outlet.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => updateOutlet(ctx, params.id, body as never) },
   // Customer token numbering (daily / cyclic range), held tokens and their release (services/orderToken.ts).
+  // Service / packaging / delivery charges (services/orderCharges.ts): the till reads them to offer the charges that
+  // apply; only the Owner or an Admin sets them (they change every bill and invoice).
+  { method: "GET", path: "outlets/:id/charges", permission: ["outlet.manage", "order.create", "order.modify"], handler: ({ ctx, params }) => listOutletCharges(prisma, ctx, params.id) },
+  { method: "POST", path: "outlets/:id/charges", permission: "outlet.structure", reauth: "settings.manage", handler: ({ ctx, params, body }) => saveOutletCharge(ctx, params.id, body as never) },
   { method: "GET", path: "outlets/:id/tokens", permission: "outlet.manage", handler: ({ ctx, params }) => getTokenSettings(prisma, ctx, params.id) },
   { method: "PATCH", path: "outlets/:id/tokens", permission: "outlet.manage", handler: ({ ctx, params, body }) => updateTokenSettings(ctx, params.id, body as never) },
   { method: "POST", path: "outlets/:id/tokens/release-settled", permission: "outlet.manage", handler: ({ ctx, params }) => releaseSettledTokens(ctx, params.id) },

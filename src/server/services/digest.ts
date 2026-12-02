@@ -98,7 +98,7 @@ export async function buildWeeklyDigest(db: PrismaClient, organizationId: string
     };
     const [cur, prev] = [await sums(now), await sums(before)];
     // tenant-scope: filtered through the order, which carries the organization and outlet
-    const top = await db.orderItem.groupBy({ by: ["name"], where: { order: paidWhere(now) }, _sum: { qty: true }, orderBy: { _sum: { qty: "desc" } }, take: 3 });
+    const top = await db.orderItem.groupBy({ by: ["name"], where: { kind: "ITEM", order: paidWhere(now) }, _sum: { qty: true }, orderBy: { _sum: { qty: "desc" } }, take: 3 });
     const failedPrints = await db.printJob.count({ where: { organizationId, outletId: o.id, status: "FAILED", createdAt: now } });
     const unhappyFeedback = await db.feedback.count({ where: { organizationId, outletId: o.id, createdAt: now, rating: { lte: settings.lowRatingMax } } });
     rows.push({

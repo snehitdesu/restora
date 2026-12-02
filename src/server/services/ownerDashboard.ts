@@ -154,7 +154,7 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
     Promise.all([analyticsInternals.salesSummary(db, ctx, ids, inclusive(today)), ...past.map((d) => analyticsInternals.salesSummary(db, ctx, ids, pastWindow(d)))]),
     db.order.findMany({
       where: { organizationId: ctx.organizationId, outletId, status: { in: SETTLED_ORDER_STATUSES }, createdAt: window },
-      select: { id: true, subtotal: true, discount: true, items: { select: { lineTotal: true, lineCost: true }, orderBy: { id: "asc" } } },
+      select: { id: true, subtotal: true, discount: true, items: { where: { kind: "ITEM" }, select: { lineTotal: true, lineCost: true }, orderBy: { id: "asc" } } },
     }),
     db.order.findMany({
       where: { organizationId: ctx.organizationId, outletId, status: { in: H3_ORDER_STATUSES }, createdAt: window },

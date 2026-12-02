@@ -80,6 +80,8 @@ export const DECIMAL_FIELDS = {
   OrderItemModifier: { priceDelta: "MONEY" },
   Payment: { amount: "MONEY", tendered: "MONEY" },
   OutletSalesTarget: { amount: "MONEY" },
+  // value: a percentage (PERCENT) or rupees per bill (FIXED), both two decimals.
+  OutletCharge: { value: "MONEY", taxPct: "PCT" },
   Refund: { amount: "MONEY" },
   GatewayRefund: { amount: "MONEY" },
   DiscountPolicy: { cashierMaxPct: "PCT", managerMaxPct: "PCT", adminMaxPct: "PCT", refundLimit: "MONEY" },

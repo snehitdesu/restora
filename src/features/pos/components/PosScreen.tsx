@@ -30,6 +30,7 @@ import { LoadingState, ErrorState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { withToken } from "@/domain/token";
 import { CounterAutoLock } from "@/features/pos/components/CounterAutoLock";
+import type { OutletChargeView } from "@/features/backoffice/outletCharges";
 
 /** `coupons`: the edition serves Growth (lib/edition.ts); RESTORA Desktop offers the manual discount only. */
 /** `modify`: split / merge running bills (order.modify). */
@@ -130,6 +131,23 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     setRunning(["PAID", "CANCELLED", "REFUNDED"].includes(o.status) ? null : o);
     return o;
   }, []);
+
+  // The outlet's service / packaging / delivery charges (services/orderCharges.ts): offered on the running bill.
+  const [outletCharges, setOutletCharges] = useState<OutletChargeView[]>([]);
+  useEffect(() => {
+    let live = true;
+    api<OutletChargeView[]>(`/api/master/outlets/${outletId}/charges`).then((r) => { if (live) setOutletCharges(r.filter((c) => c.active)); }).catch(() => { if (live) setOutletCharges([]); });
+    return () => { live = false; };
+  }, [outletId]);
+  const setCharge = useCallback(async (kind: string, on: boolean) => {
+    if (!running) return;
+    try {
+      await api(`/api/orders/${running.id}/charges`, { method: "POST", body: { kind, on } });
+      await refreshRunning(running.id);
+    } catch (e) {
+      toast.show(describeError(e), "bad");
+    }
+  }, [running, refreshRunning, toast]);
 
   // Keyboard: "/" or F1 focuses search; Ctrl/Cmd+Enter or F2 sends to the kitchen; F4 sends and pays.
   // F2 / F4 obey exactly the rules of their buttons (shortcutRef is refreshed every render): no permission, nothing
@@ -340,6 +358,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           canRemoveVoided={perms.cancel}
           onRemoveVoided={setVoidedItem}
           onRemoveSent={perms.modify ? setSentItem : undefined}
+          charges={outletCharges}
+          onSetCharge={perms.modify ? (kind, on) => void setCharge(kind, on) : undefined}
           shortcuts={[{ key: "F1 or /", label: "Search menu" }, { key: "F2 or Ctrl+Enter", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : []), { key: "?", label: "All shortcuts" }]}
         />
         <UpsellStrip

@@ -324,6 +324,8 @@ function receiptBody(bill: Bill, width: number, opts: { reprint?: boolean; at: S
   }
   doc.push(rule, ...money("Subtotal", amt(bill.subtotal)));
   if (Number(bill.discount) > 0) doc.push(...money(discountLabel(bill.discount, bill.subtotal), `-${amt(bill.discount)}`));
+  // Service / packaging / delivery charges: after the discount, before tax (services/orderCharges.ts).
+  for (const ch of bill.charges ?? []) doc.push(...money(ascii(ch.name), amt(ch.amount)));
   // As on the screen bill (BillView): a GST-registered outlet's invoice prints its own frozen split (CGST + SGST, the
   // odd paisa on SGST, or IGST); an unpaid bill or an outlet without a GSTIN prints the tax per rate, not as GST.
   if (registered) {

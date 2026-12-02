@@ -62,7 +62,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { kotItems: true } } } });
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
 
-  const pending = order.items.filter((it) => it.kotItems.length === 0);
+  // Charge lines (services/orderCharges.ts) are never cooked.
+  const pending = order.items.filter((it) => it.kotItems.length === 0 && it.kind !== "CHARGE");
   if (pending.length === 0) return [];
   await assertKitchenReleasableTx(tx, order);
   // Confirmation: the order's customer token is issued with its first kitchen ticket (kept for later rounds).

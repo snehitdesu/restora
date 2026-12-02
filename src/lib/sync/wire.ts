@@ -26,6 +26,9 @@ export type WireItem = {
   station: string;
   notes: string | null;
   hsnSac: string | null;
+  /** CHARGE: a service / packaging / delivery charge line (services/orderCharges.ts). Absent from older clouds = ITEM. */
+  kind?: string;
+  chargeKind?: string | null;
   modifiers: WireModifier[];
 };
 export type WireKot = {

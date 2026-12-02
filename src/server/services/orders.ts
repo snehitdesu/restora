@@ -41,6 +41,8 @@ import { settleOrderTx } from "@/server/services/payment";
 import { idempotentCreate, requestHashOf as roundHashOf } from "@/server/services/idempotency";
 import { createNotificationTx } from "@/server/services/notifications";
 import { WALKIN_NOTE_PREFIX } from "@/server/services/reservations";
+// Function-level cycle with orderCharges.ts (its setOrderCharge re-prices through recomputeTotals): call time only.
+import { syncChargeLinesTx } from "@/server/services/orderCharges";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -58,7 +60,19 @@ export type TotalsItem = {
   taxPct: Prisma.Decimal | number | string;
   /** Sum of modifier price deltas for ONE unit (charged per unit, i.e. × qty). */
   modifiersPerUnit?: Prisma.Decimal | number | string;
+  /** A service / packaging / delivery charge line (services/orderCharges.ts): it takes no share of the order discount. */
+  charge?: boolean;
 };
+
+/** An order line as the pricing reads it (every caller maps its rows the same way). */
+export const totalsItemOf = (it: { qty: Prisma.Decimal.Value; unitPrice: Prisma.Decimal.Value; discount: Prisma.Decimal.Value; taxPct: Prisma.Decimal.Value; kind?: string | null; modifiers?: Array<{ priceDelta: Prisma.Decimal.Value }> }): TotalsItem => ({
+  qty: D(it.qty),
+  unitPrice: D(it.unitPrice),
+  discount: D(it.discount),
+  taxPct: D(it.taxPct),
+  modifiersPerUnit: (it.modifiers ?? []).reduce((a, m) => a.plus(D(m.priceDelta)), D(0)),
+  charge: it.kind === "CHARGE",
+});
 
 /** Taxable value and tax per rate (the order's tax breakdown). */
 export type RateTax = { ratePct: Prisma.Decimal; taxable: Prisma.Decimal; tax: Prisma.Decimal };
@@ -92,7 +106,7 @@ export function apportionOrderDiscount(nets: Prisma.Decimal[], discount: Prisma.
  * Order totals — tax AFTER discount (GST is levied on the discounted value):
  *
  *   line net      = qty × (unitPrice + modifiersPerUnit) − line discount
- *   order discount is apportioned to the lines in proportion to their net,
+ *   order discount is apportioned to the dish lines (never a charge line) in proportion to their net,
  *                   each share rounded to the paisa, the rounding remainder on
  *                   the largest line (so the shares add up to the discount exactly)
  *   taxable       = line net − its share of the order discount
@@ -111,9 +125,14 @@ export function calculateOrderTotals(items: TotalsItem[], orderDiscount: Prisma.
   const subtotal = nets.reduce((a, n) => a.plus(n), D(0));
   const disc = D(orderDiscount);
   if (disc.lt(0)) throw new ValidationError("Discount cannot be negative");
-  if (disc.gt(subtotal)) throw new ValidationError("Order discount exceeds subtotal");
+  // The discount is on the dishes: a service, packaging or delivery charge takes no share of it.
+  const dishIdx = items.map((it, i) => (it.charge ? -1 : i)).filter((i) => i >= 0);
+  const dishSubtotal = dishIdx.reduce((a, i) => a.plus(nets[i]), D(0));
+  if (disc.gt(dishSubtotal)) throw new ValidationError("Order discount exceeds subtotal");
 
-  const shares = apportionOrderDiscount(nets, disc);
+  const dishShares = apportionOrderDiscount(dishIdx.map((i) => nets[i]), disc);
+  const shares = nets.map(() => D(0));
+  dishIdx.forEach((i, k) => { shares[i] = dishShares[k]; });
 
   const groups = new Map<string, { ratePct: Prisma.Decimal; taxable: Prisma.Decimal }>();
   items.forEach((it, i) => {
@@ -165,23 +184,23 @@ export async function assertTotalCoversPaymentsTx(tx: Tx, orderId: string, total
 
 /** Recompute and persist an order's totals from its current items. */
 export async function recomputeTotals(tx: Tx, orderId: string) {
-  const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { modifiers: true } } } });
+  let order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { modifiers: true } } } });
   if (!order) throw new NotFoundError("Order not found");
-  const items: TotalsItem[] = order.items.map((it) => ({
-    qty: it.qty,
-    unitPrice: it.unitPrice,
-    discount: it.discount,
-    taxPct: it.taxPct,
-    modifiersPerUnit: it.modifiers.reduce((a, m) => a.plus(D(m.priceDelta)), D(0)),
-  }));
-  // An applied coupon follows the lines: a percentage coupon is worth more after items are added, and one whose
-  // minimum is no longer met is released. The manual share of the discount is untouched.
+  // An applied coupon follows the dishes: a percentage coupon is worth more after items are added, and one whose
+  // minimum is no longer met is released. The manual share of the discount is untouched. Charges are not in its base.
+  const dishes = order.items.filter((it) => it.kind !== "CHARGE").map(totalsItemOf);
   let orderDiscount: Prisma.Decimal | number | string = order.discount;
-  const repriced = await repriceAppliedCoupon(tx, order, calculateOrderTotals(items, 0).subtotal);
+  const dishSubtotal = calculateOrderTotals(dishes, 0).subtotal;
+  const repriced = await repriceAppliedCoupon(tx, order, dishSubtotal);
   if (repriced) {
     orderDiscount = repriced.discount;
     if (!D(order.discount).eq(repriced.discount)) await tx.order.update({ where: { id: orderId }, data: { discount: repriced.discount } });
   }
+  // Charges follow the dishes while the bill is open (services/orderCharges.ts); a closed bill keeps what it was paid on.
+  if (!CLOSED_STATUSES.includes(order.status) && (await syncChargeLinesTx(tx, order, dishSubtotal.minus(D(orderDiscount))))) {
+    order = (await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { modifiers: true } } } }))!;
+  }
+  const items: TotalsItem[] = order.items.map(totalsItemOf);
   const totals = calculateOrderTotals(items, orderDiscount);
   // keep persisted lineTotal in sync (only lines whose value changed are written:
   // rewriting every line of a long-running order on each round cost a write per
@@ -454,6 +473,7 @@ export function updateOrderItem(
   return lineTx(db, orderItemId, async (tx) => {
     const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, modifiers: true, kotItems: { include: { kot: { select: { status: true } } } } } });
     if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+    if (item.kind === "CHARGE") throw new ValidationError("A charge is added or taken off with Charges on the bill, not changed as an item");
     assertOutletAccess(ctx, item.outletId);
     assertCan(ctx, "order.modify", item.outletId);
     // A line discount is a discount: the same permission as the order-level one (a captain may edit lines, not discount them).
@@ -644,6 +664,7 @@ export function removeOrderItem(ctx: AccessContext, orderItemId: string, db: Cli
   return lineTx(db, orderItemId, async (tx) => {
     const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, kotItems: { select: { id: true } } } });
     if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+    if (item.kind === "CHARGE") throw new ValidationError("A charge is added or taken off with Charges on the bill, not changed as an item");
     assertOutletAccess(ctx, item.outletId);
     assertCan(ctx, "order.modify", item.outletId);
     if (!["OPEN", "SENT", "PREPARING"].includes(item.order.status)) throw new ValidationError(`Cannot remove items from a ${item.order.status} order`);
@@ -684,6 +705,7 @@ export async function removeVoidedItem(ctx: AccessContext, orderItemId: string, 
   return orderTx(db, head.orderId, async (tx) => {
     const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, modifiers: true, kotItems: { include: { kot: { select: { number: true, status: true } } } } } });
     if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+    if (item.kind === "CHARGE") throw new ValidationError("A charge is added or taken off with Charges on the bill, not changed as an item");
     assertOutletAccess(ctx, item.outletId);
     assertCan(ctx, "order.cancel", item.outletId);
     if (CLOSED_STATUSES.includes(item.order.status)) throw new ValidationError(`This order is ${item.order.status}: its bill can no longer change. Refund the item instead.`);
@@ -757,6 +779,7 @@ export async function cancelSentItem(ctx: AccessContext, orderItemId: string, in
   const done = await orderTx(db, head.orderId, async (tx) => {
     const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: true, kotItems: { include: { kot: { select: { id: true, number: true, status: true } } } } } });
     if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Order item not found");
+    if (item.kind === "CHARGE") throw new ValidationError("A charge is added or taken off with Charges on the bill, not changed as an item");
     assertOutletAccess(ctx, item.outletId);
     assertCan(ctx, "order.modify", item.outletId);
     let approvedBy: { id: string; viaApprovalId: string | null } = { id: ctx.userId, viaApprovalId: null };
@@ -822,7 +845,7 @@ export function requestBill(ctx: AccessContext, orderId: string, db: Client = pr
     if (!canTransition(ORDER_TRANSITIONS, order.status as OrderStatus, "BILLED")) {
       throw new ValidationError(order.status === "OPEN" ? "Send the order to the kitchen before requesting the bill" : `Cannot request the bill for a ${order.status} order`);
     }
-    const unsent = order.items.filter((i) => i.kotItems.length === 0);
+    const unsent = order.items.filter((i) => i.kotItems.length === 0 && i.kind !== "CHARGE");
     if (unsent.length) throw new ValidationError(`${unsent.length} item(s) were not sent to the kitchen; send or remove them first`);
     const updated = await tx.order.update({ where: { id: orderId }, data: { status: "BILLED", billedAt: new Date() } });
     if (order.tableId) await tx.restaurantTable.update({ where: { id: order.tableId }, data: { status: "BILL_REQUESTED" } });

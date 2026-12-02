@@ -16,7 +16,7 @@ import type { PrismaClient } from "@prisma/client";
 import { type AccessContext, NotFoundError, ValidationError, assertOutletAccess } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
 import { D, money, type Decimalish } from "@/domain/money";
-import { calculateOrderTotals } from "@/server/services/orders";
+import { calculateOrderTotals, totalsItemOf } from "@/server/services/orders";
 import { fulfilmentStage, type FulfilmentStage } from "@/domain/orderProgress";
 import { getOrderInvoices } from "@/server/services/invoicing";
 
@@ -40,9 +40,13 @@ export type Bill = {
   fulfilment: FulfilmentStage;
   createdAt: string;
   paidAt: string | null;
+  /** The dishes. */
   lines: Array<{ name: string; qty: string; unitPrice: string; modifiers: Array<{ name: string; priceDelta: string }>; discount: string; taxPct: string; lineTotal: string; notes: string | null }>;
+  /** The dishes' value (Σ line amounts), before the order discount. */
   subtotal: string;
   discount: string;
+  /** Service / packaging / delivery charges (services/orderCharges.ts), after the discount and before tax. */
+  charges?: Array<{ kind: string; name: string; amount: string; taxPct: string }>;
   taxes: Array<{ ratePct: string; taxable: string; amount: string }>;
   tax: string;
   total: string;
@@ -89,7 +93,7 @@ export type BillOrder = {
   tax: Decimalish;
   total: Decimalish;
   table: { code: string } | null;
-  items: Array<{ name: string; qty: Decimalish; unitPrice: Decimalish; discount: Decimalish; taxPct: Decimalish; lineTotal: Decimalish; notes: string | null; modifiers: Array<{ name: string; priceDelta: Decimalish }> }>;
+  items: Array<{ name: string; qty: Decimalish; unitPrice: Decimalish; discount: Decimalish; taxPct: Decimalish; lineTotal: Decimalish; notes: string | null; kind?: string | null; chargeKind?: string | null; modifiers: Array<{ name: string; priceDelta: Decimalish }> }>;
   payments: Array<{ method: string; status: string; amount: Decimalish; createdAt: Date; verifiedAt: Date | null; shareIndex?: number | null; shareCount?: number | null; tendered?: Decimalish | null; providerRef?: string | null; refunds: Array<{ amount: Decimalish; createdAt: Date }> }>;
   kots: Array<{ status: string }>;
 };
@@ -111,10 +115,7 @@ export const orderRef = (id: string) => id.slice(-6).toUpperCase();
  * breakdown always sums to the order's tax.
  */
 function taxBreakdown(order: BillOrder) {
-  const totals = calculateOrderTotals(
-    order.items.map((it) => ({ qty: it.qty, unitPrice: it.unitPrice, discount: it.discount, taxPct: it.taxPct, modifiersPerUnit: it.modifiers.reduce((a, m) => a.plus(D(m.priceDelta)), D(0)) })),
-    order.discount
-  );
+  const totals = calculateOrderTotals(order.items.map(totalsItemOf), order.discount);
   const rows = totals.byRate.filter((r) => !r.ratePct.isZero()).map((r) => ({ rate: r.ratePct, taxable: r.taxable, amount: r.tax }));
   const residue = money(order.tax).minus(rows.reduce((a, r) => a.plus(r.amount), D(0)));
   if (!residue.isZero() && rows.length) {
@@ -169,7 +170,7 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
     fulfilment: fulfilmentStage(order),
     createdAt: order.createdAt.toISOString(),
     paidAt: order.paidAt?.toISOString() ?? null,
-    lines: order.items.map((it) => ({
+    lines: order.items.filter((it) => it.kind !== "CHARGE").map((it) => ({
       name: it.name,
       qty: D(it.qty).toString(),
       unitPrice: m2(it.unitPrice),
@@ -179,8 +180,10 @@ export function buildBill(order: BillOrder, venue: BillVenue, invoices: InvoiceR
       lineTotal: m2(it.lineTotal),
       notes: it.notes,
     })),
-    subtotal: m2(order.subtotal),
+    // The dishes' value: the order's subtotal also holds the charges, shown apart below the discount.
+    subtotal: m2(order.items.filter((it) => it.kind === "CHARGE").reduce((a, it) => a.minus(D(it.lineTotal)), D(order.subtotal))),
     discount: m2(order.discount),
+    charges: order.items.filter((it) => it.kind === "CHARGE").map((it) => ({ kind: it.chargeKind ?? "", name: it.name, amount: m2(it.lineTotal), taxPct: D(it.taxPct).toString() })),
     taxes: taxBreakdown(order),
     tax: m2(order.tax),
     total: m2(order.total),

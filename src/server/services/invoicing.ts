@@ -31,7 +31,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { withKeyedLock } from "@/server/services/keyedLock";
-import { calculateOrderTotals } from "@/server/services/orders";
+import { calculateOrderTotals, totalsItemOf } from "@/server/services/orders";
 import { D, money, num } from "@/domain/money";
 import { DEFAULT_RESTAURANT_SAC, creditNoteDeadline, defaultSeries, fiscalYearOf, formatInvoiceNumber, splitTax, supplyTypeOf, validateGstin, type SupplyType } from "@/domain/gst";
 import { templateSnapshot } from "@/server/services/receiptTemplates";
@@ -74,14 +74,14 @@ async function sellerOf(tx: Tx | PrismaClient, outletId: string) {
  * persisted tax (orders priced before the tax-after-discount rule keep their
  * original tax; the rounding residue goes to the largest rate).
  */
-function rateLines(order: { tax: unknown; discount: unknown; items: Array<{ qty: unknown; unitPrice: unknown; discount: unknown; taxPct: unknown; hsnSac: string | null; modifiers: Array<{ priceDelta: unknown }> }> }) {
-  const totals = calculateOrderTotals(
-    order.items.map((it) => ({ qty: it.qty as never, unitPrice: it.unitPrice as never, discount: it.discount as never, taxPct: it.taxPct as never, modifiersPerUnit: it.modifiers.reduce((a, m) => a.plus(D(m.priceDelta as never)), D(0)) })),
-    order.discount as never
-  );
+function rateLines(order: { tax: unknown; discount: unknown; items: Array<{ qty: unknown; unitPrice: unknown; discount: unknown; taxPct: unknown; hsnSac: string | null; kind?: string | null; modifiers: Array<{ priceDelta: unknown }> }> }) {
+  // Charge lines are ordinary priced lines here (services/orderCharges.ts); the discount is shared by the dishes only.
+  const totals = calculateOrderTotals(order.items.map((it) => totalsItemOf(it as never)), order.discount as never);
   const rows = totals.byRate.map((r) => {
-    const codes = new Set(order.items.filter((it) => D(it.taxPct as never).eq(r.ratePct)).map((it) => it.hsnSac ?? ""));
-    return { ratePct: r.ratePct, taxable: r.taxable, tax: r.tax, hsnSac: codes.size === 1 ? [...codes][0] || DEFAULT_RESTAURANT_SAC : null };
+    // A line without its own code is the restaurant service (996331): a dish with none and a charge marked 996331 are
+    // one code, not a mix.
+    const codes = new Set(order.items.filter((it) => D(it.taxPct as never).eq(r.ratePct)).map((it) => it.hsnSac || DEFAULT_RESTAURANT_SAC));
+    return { ratePct: r.ratePct, taxable: r.taxable, tax: r.tax, hsnSac: codes.size === 1 ? [...codes][0] : null };
   });
   const residue = money(D(order.tax as never)).minus(rows.reduce((a, r) => a.plus(r.tax), D(0)));
   if (!residue.isZero() && rows.length) {

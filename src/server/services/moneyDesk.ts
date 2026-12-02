@@ -92,7 +92,7 @@ async function systemSales(db: Db, ctx: AccessContext, outletId: string, day: Da
     where: { organizationId: ctx.organizationId, outletId, status: { in: ["PAID", "REFUNDED"] }, createdAt: { gte: day.start, lt: day.end } },
     select: {
       id: true, source: true, channel: true, subtotal: true, discount: true, tax: true, total: true,
-      items: { select: { menuItemId: true, qty: true, unitPrice: true, modifiers: { select: { priceDelta: true } } } },
+      items: { where: { kind: "ITEM" }, select: { menuItemId: true, qty: true, unitPrice: true, modifiers: { select: { priceDelta: true } } } },
     },
   });
   const itemIds = [...new Set(orders.flatMap((o) => o.items.map((i) => i.menuItemId)).filter((x): x is string => Boolean(x)))];

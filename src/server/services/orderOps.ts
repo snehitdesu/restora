@@ -341,6 +341,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
   const plan = data.lines.map((l) => {
     const item = byId.get(l.orderItemId);
     if (!item) throw new ValidationError("A line to split is not on this order");
+    if (item.kind === "CHARGE") throw new ValidationError(`${item.name} is not moved: each bill carries its own charges`);
     if (seen.has(item.id)) throw new ValidationError(`${item.name} is listed twice`);
     seen.add(item.id);
     const qty = l.qty === undefined ? D(item.qty) : D(l.qty);
@@ -349,7 +350,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
     if (item.kotItems.length && item.kotItems.every((k) => k.kot.status === "CANCELLED")) throw new ValidationError(`${item.name} was voided by the kitchen; remove it from the bill (manager approval) before splitting`);
     return { item, qty, whole: qty.eq(D(item.qty)) };
   });
-  if (plan.every((p) => p.whole) && plan.length === items.length) throw new ValidationError("Leave at least one item on the original bill (to move the whole order, move it to another table)");
+  if (plan.every((p) => p.whole) && plan.length === items.filter((i) => i.kind !== "CHARGE").length) throw new ValidationError("Leave at least one item on the original bill (to move the whole order, move it to another table)");
 
   const newOrder = await tx.order.create({
     data: {
@@ -359,6 +360,8 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
       token: source.token, tokenNo: source.tokenNo, tokenDate: source.tokenDate,
       // Cyclic tokens: both bills hold the same number; it is free again only when both are done.
       activeTokenId: source.activeTokenId,
+      // The guest's choices about charges hold for both bills (services/orderCharges.ts).
+      chargeChoices: source.chargeChoices,
     },
   });
   await tx.order.update({ where: { id: orderId }, data: { covers: Math.max(1, source.covers - (data.covers ?? 1)) } });

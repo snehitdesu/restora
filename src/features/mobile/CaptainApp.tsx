@@ -332,7 +332,8 @@ function TablePanel({ outletId, table, tables, perms, online, onSave, onChanged,
     for (const k of order?.kots ?? []) for (const it of k.items ?? []) m.set(it.orderItemId, { number: k.number, status: k.status });
     return m;
   }, [order]);
-  const unsent = order?.items.filter((i) => !kotOfItem.has(i.id)) ?? [];
+  // A charge line (services/orderCharges.ts) is never sent to the kitchen.
+  const unsent = order?.items.filter((i) => !kotOfItem.has(i.id) && i.kind !== "CHARGE") ?? [];
   const paid = (order?.payments ?? []).filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL").reduce((a, p) => a + toNumber(p.amount) - (p.refunds ?? []).reduce((r, x) => r + toNumber(x.amount), 0), 0);
   const total = order ? toNumber(order.total) : 0;
   // Every running order at this table, oldest first (several after a split bill, or beside a guest's own QR order).
@@ -383,7 +384,9 @@ function TablePanel({ outletId, table, tables, perms, online, onSave, onChanged,
                     {i.notes && <p className="text-xs italic text-ink-500">“{i.notes}”</p>}
                   </div>
                   <span className="text-sm tabular-nums">{formatMoney(i.lineTotal)}</span>
-                  {k ? (
+                  {i.kind === "CHARGE" ? (
+                    <Badge tone="neutral">Charge</Badge>
+                  ) : k ? (
                     <Badge tone={KOT_TONE[k.status] ?? "neutral"}>{KOT_LABEL[k.status] ?? k.status}</Badge>
                   ) : perms.modify && !closed ? (
                     <Button size="sm" variant="ghost" aria-label={`Remove ${i.name}`} loading={busy === `rm-${i.id}`} onClick={() => act(`rm-${i.id}`, () => api(`/api/orders/items/${i.id}`, { method: "DELETE" }), `${i.name} removed`)}><Icon name="trash" /></Button>
