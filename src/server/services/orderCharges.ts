@@ -116,10 +116,10 @@ export async function syncChargeLinesTx(
     const want = planned.find((p) => p.kind === line.chargeKind);
     // One line per kind: a merged bill brings its own charge lines, which give way to this bill's.
     if (!want || kept.has(want.kind)) {
-      await tx.orderItem.delete({ where: { id: line.id } });
+      await tx.orderItem.deleteMany({ where: { id: line.id, organizationId: order.organizationId } });
       changed = true;
     } else if (!D(line.unitPrice).eq(want.amount) || !D(line.taxPct).eq(want.taxPct) || line.name !== want.name || line.hsnSac !== want.hsnSac || !D(line.qty).eq(1)) {
-      await tx.orderItem.update({ where: { id: line.id }, data: { name: want.name, qty: 1, unitPrice: want.amount, taxPct: want.taxPct, hsnSac: want.hsnSac, lineTotal: want.amount } });
+      await tx.orderItem.updateMany({ where: { id: line.id, organizationId: order.organizationId }, data: { name: want.name, qty: 1, unitPrice: want.amount, taxPct: want.taxPct, hsnSac: want.hsnSac, lineTotal: want.amount } });
       changed = true;
     }
     if (want) kept.add(want.kind);
@@ -172,8 +172,10 @@ export async function saveOutletCharge(ctx: AccessContext, outletId: string, inp
   return runInTx(db, async (tx) => {
     const outlet = await tx.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { id: true } });
     if (!outlet) throw new NotFoundError("Outlet not found");
+    // tenant-scope: the outlet was checked to belong to the caller's organization just above
     const before = await tx.outletCharge.findUnique({ where: { outletId_kind: { outletId, kind: d.kind } } });
     const data = { label: d.label || CHARGE_LABELS[d.kind], mode: d.mode, value: d.value, taxPct: d.taxPct, hsnSac: d.hsnSac || null, channels: d.channels.join(","), auto: d.auto, active: d.active, updatedById: ctx.userId === "system" ? null : ctx.userId };
+    // tenant-scope: the outlet was checked to belong to the caller's organization just above
     const row = await tx.outletCharge.upsert({ where: { outletId_kind: { outletId, kind: d.kind } }, create: { organizationId: ctx.organizationId, outletId, kind: d.kind, ...data }, update: data });
     await writeAudit(tx, ctx, {
       action: before ? "UPDATE" : "CREATE", entityType: "OutletCharge", entityId: row.id, outletId,
@@ -202,11 +204,12 @@ export async function setOrderCharge(ctx: AccessContext, orderId: string, input:
     assertOutletAccess(ctx, order.outletId);
     assertCan(ctx, "order.modify", order.outletId);
     if (["PAID", "CANCELLED", "REFUNDED"].includes(order.status)) throw new ValidationError("This bill is closed: its charges cannot change");
-    const rule = await tx.outletCharge.findUnique({ where: { outletId_kind: { outletId: order.outletId, kind } } });
+    const rule = await tx.outletCharge.findFirst({ where: { organizationId: ctx.organizationId, outletId: order.outletId, kind } });
     if (!rule || !chargeApplies(rule, order)) throw new ValidationError(`${CHARGE_LABELS[kind]} is not offered on this kind of order`);
     const choices = parseChoices(order.chargeChoices);
     const was = chargeIsOn(rule, order, choices);
     choices[kind] = on;
+    // tenant-scope: the order was loaded and checked against the caller's organization above
     await tx.order.update({ where: { id: orderId }, data: { chargeChoices: JSON.stringify(choices) } });
     const updated = await recomputeTotals(tx, orderId);
     if (was !== on) await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { [kind]: was }, after: { [kind]: on, total: updated.total.toString() } });

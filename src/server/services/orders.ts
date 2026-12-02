@@ -198,6 +198,7 @@ export async function recomputeTotals(tx: Tx, orderId: string) {
   }
   // Charges follow the dishes while the bill is open (services/orderCharges.ts); a closed bill keeps what it was paid on.
   if (!CLOSED_STATUSES.includes(order.status) && (await syncChargeLinesTx(tx, order, dishSubtotal.minus(D(orderDiscount))))) {
+    // tenant-scope: the same order, re-read after its charge lines changed (recomputeTotals runs after the caller's check)
     order = (await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { modifiers: true } } } }))!;
   }
   const items: TotalsItem[] = order.items.map(totalsItemOf);
