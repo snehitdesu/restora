@@ -24,7 +24,7 @@ export function PageHeader({ title, subtitle, back, actions, badge }: { title: R
           <h1 className="font-display text-[1.7rem] font-semibold leading-[1.15] text-ink-900 sm:text-[1.9rem]">{title}</h1>
           {badge}
         </div>
-        {subtitle && <p className="mt-1 text-sm text-ink-500">{subtitle}</p>}
+        {subtitle && <p className="mt-1 max-w-3xl text-[0.9375rem] text-ink-700">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

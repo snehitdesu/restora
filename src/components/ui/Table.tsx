@@ -52,7 +52,7 @@ export function DataTable<T>({
     <ScrollRegion label={`${label} (scrolls sideways)`} className="relative rounded-xl border border-ink-200/70 bg-paper shadow-card">
       <table className="w-full min-w-max border-collapse text-sm" aria-label={label} aria-busy={loading || undefined}>
         <thead>
-          <tr className="sticky top-0 z-10 border-b border-ink-200 bg-ink-50 text-left text-[11px] font-semibold uppercase tracking-eyebrow text-ink-600">
+          <tr className="sticky top-0 z-10 border-b border-ink-200 bg-ink-50 text-left text-xs font-semibold uppercase tracking-eyebrow text-ink-700">
             {columns.map((c) => (
               <th key={c.key} scope="col" className={`px-3.5 py-2.5 ${c.numeric ? "text-right" : ""} ${c.className ?? ""}`}>{c.header}</th>
             ))}
