@@ -21,6 +21,7 @@ import { ErrorState, LoadingState, EmptyState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, type DateRange } from "@/components/ui/Filters";
 import { FormAlert, formError } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
+import { ReportPicker } from "@/features/backoffice/reportPicker";
 
 export type ReportMeta = { id: string; title: string; permission: string; maxRows: number; aggregate: boolean; columns: Array<{ key: string; header: string }> };
 type ReportResult = { report: string; title: string; columns: Array<{ key: string; header: string }>; rows: Array<Record<string, unknown>>; rowCount: number; truncated: boolean; offset: number; nextOffset: number | null };
@@ -96,8 +97,12 @@ export function ReportsScreen() {
           </div>
         )} />
       <FormAlert message={exportError} />
+      {/* UI phase 6: the report list (groups, search, favourites) beside the chosen report. */}
+      <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
+      <ReportPicker reports={reports.data} selectedId={selected?.id} onPick={pick} />
+      <div className="min-w-0">
+      {selected && <h2 className="mb-2 font-display text-lg font-semibold text-ink-900">{selected.title}</h2>}
       <FilterBar>
-        <SelectFilter label="Report" value={selected?.id ?? ""} onChange={(v) => v && pick(v)} options={reports.data.map((x) => ({ value: x.id, label: x.title }))} anyLabel="Select report…" />
         <DateRangeFilter value={range} onChange={setRangeReset} />
       </FilterBar>
       {invalid ? <p className="text-sm text-bad-500">The start date must be on or before the end date.</p> : result.error ? <ErrorState error={result.error} onRetry={result.reload} /> : (
@@ -109,6 +114,8 @@ export function ReportsScreen() {
           <Pager page={offset.length} hasPrev={offset.length > 1 && !result.loading} hasNext={Boolean(r?.nextOffset) && !result.loading} prev={() => setOffset((o) => o.slice(0, -1))} next={() => r?.nextOffset && setOffset((o) => [...o, r.nextOffset!])} />
         </>
       )}
+      </div>
+      </div>
     </>
   );
 }
