@@ -185,3 +185,44 @@ export function sideNavCurrent(pathname: string, items: NavItem[]): string | und
   const owner = navFor(pathname, items);
   return owner?.hub ? "/settings" : owner?.href;
 }
+
+// ------------------------------------------------------------ sections (UI phase 1, 2026-12-02)
+
+/**
+ * The icon rail: one entry per section, each opening its own landing page of tiles (/hub/<slug>), with the
+ * section's pages as tabs above every page inside it. Home is the dashboard; Setup is the Settings page.
+ */
+export type SectionMeta = { section: NavSection; slug: string; label: string; icon: IconName; description: string };
+export const SECTIONS: SectionMeta[] = [
+  { section: "Operations", slug: "service", label: "Service", icon: "pos", description: "Take orders, run the floor and the kitchen" },
+  { section: "Menu", slug: "menu", label: "Menu", icon: "menuBook", description: "Dishes, categories, add-ons and recipes" },
+  { section: "Stock", slug: "stock", label: "Stock", icon: "box", description: "What is on the shelf, counts, wastage and production" },
+  { section: "Buying", slug: "buying", label: "Buying", icon: "cart", description: "From what to buy to paying the vendor" },
+  { section: "Guests & marketing", slug: "guests", label: "Guests", icon: "users", description: "Customers, feedback, loyalty, coupons and campaigns" },
+  { section: "People", slug: "people", label: "People", icon: "user", description: "Team, shifts, attendance, leave and tasks" },
+  { section: "Money", slug: "money", label: "Money", icon: "wallet", description: "Close the day, payments, expenses and cash" },
+  { section: "Insights", slug: "insights", label: "Insights", icon: "chart", description: "Reports, analytics and alerts" },
+  { section: "Setup", slug: "settings", label: "Settings", icon: "sliders", description: "Restaurant, devices, people and access" },
+];
+export const sectionBySlug = (slug: string) => SECTIONS.find((s) => s.slug === slug);
+
+/** Where a rail entry goes: Settings to its own page, every other section to its landing page. */
+export const sectionHref = (s: SectionMeta) => (s.section === "Setup" ? "/settings" : `/hub/${s.slug}`);
+
+/** The section a path belongs to (a settings page belongs to Setup), or null (the dashboard, unknown pages). */
+export function sectionOf(pathname: string, items: NavItem[]): NavSection | null {
+  if (pathname.startsWith("/hub/")) return sectionBySlug(pathname.slice(5).split("/")[0])?.section ?? null;
+  const owner = navFor(pathname, items);
+  if (!owner || owner.href === "/dashboard") return null;
+  return owner.hub ? "Setup" : owner.section ?? null;
+}
+
+/** The pages of a section the user can open, as listed on its landing page and in its tabs (settings pages excluded). */
+export function sectionItems(section: NavSection, items: NavItem[]): NavItem[] {
+  return items.filter((i) => i.section === section && !i.hub && i.href !== "/dashboard");
+}
+
+/** Rail entries for the sections the user has at least one page in. */
+export function railSections(items: NavItem[]): SectionMeta[] {
+  return SECTIONS.filter((s) => (s.section === "Setup" ? items.some((i) => i.href === "/settings") : sectionItems(s.section, items).length > 0));
+}

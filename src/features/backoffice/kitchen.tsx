@@ -38,12 +38,8 @@ type Worksheet = { outletId: string; businessDate: string; showCost: boolean; ro
 type MenuItemRow = { id: string; name: string; active: boolean; station: string };
 
 export function ProductionNav() {
-  return (
-    <SubNav label="Production" items={[
-      { href: "/inventory/worksheet", label: "Dish worksheet" },
-      { href: "/inventory/production", label: "Sub-recipe batches" },
-    ]} />
-  );
+  // The section's pages are tabs in the app frame now (components/layout/SectionTabs.tsx, UI phase 1).
+  return null;
 }
 
 function useToday() {

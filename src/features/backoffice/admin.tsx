@@ -249,7 +249,7 @@ export function OutletsScreen() {
                     success={r.onlineOrderingPaused ? "Online ordering resumed" : "Online ordering paused"} onDone={list.reload}>{r.onlineOrderingPaused ? "Resume online ordering" : "Pause online ordering"}</ActionButton>
                 )}
                 {can("outlet.structure") && (
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "The outlet disappears from outlet pickers; its history is kept.", danger: true, confirmLabel: "Deactivate" } : undefined}
                     success={r.active ? "Outlet deactivated" : "Outlet reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 )}
@@ -428,7 +428,7 @@ export function DepartmentsScreen() {
               manage ? (
                 <div className="flex justify-end gap-1">
                   <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/departments/${r.id}`, { method: "PATCH", body: { active: !r.active } })} success={r.active ? "Department deactivated" : "Department reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/master/departments/${r.id}`, { method: "PATCH", body: { active: !r.active } })} success={r.active ? "Department deactivated" : "Department reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 </div>
               ) : null,
           },

@@ -292,7 +292,7 @@ function StaffPanel({ outletId }: { outletId: string }) {
               </div>
               {u.id === me.id ? <p className="mt-2 text-xs text-ink-500">This is you — your own access is changed by someone above you.</p> : <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => setManaging(u.id)} disabled={!roles.data}>Roles</Button>
-                <ActionButton size="sm" variant={u.active ? "danger" : "success"} action={() => api(`/api/staff/users/${u.id}/active`, { method: "POST", body: { active: !u.active } })}
+                <ActionButton size="sm" variant={u.active ? "ghost" : "success"} action={() => api(`/api/staff/users/${u.id}/active`, { method: "POST", body: { active: !u.active } })}
                   confirm={u.active ? { title: `Deactivate ${u.name}?`, message: "They can no longer sign in; their sessions end now.", danger: true, confirmLabel: "Deactivate" } : undefined}
                   success={u.active ? "Deactivated" : "Reactivated"} onDone={list.reload}>{u.active ? "Deactivate" : "Activate"}</ActionButton>
               </div>}

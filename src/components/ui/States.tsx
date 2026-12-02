@@ -37,16 +37,15 @@ export function LoadingState({ label = "Loading…" }: { label?: string }) {
   );
 }
 
-export function EmptyState({ title, hint, action, icon }: { title: string; hint?: string; action?: React.ReactNode; icon?: IconName }) {
+/** An empty list or page: a picture, what it is, what it is for and the first step (UI phase 1: always an icon, readable text). */
+export function EmptyState({ title, hint, action, icon = "inbox" }: { title: string; hint?: string; action?: React.ReactNode; icon?: IconName }) {
   return (
-    <div className="flex h-full min-h-32 flex-col items-center justify-center gap-1.5 p-8 text-center">
-      {icon && (
-        <span className="mb-1 inline-flex h-12 w-12 items-center justify-center rounded-full border border-dashed border-ink-300 bg-paper-warm text-brand-600">
-          <Icon name={icon} className="h-5 w-5" />
-        </span>
-      )}
-      <p className="font-display text-[1.05rem] font-semibold text-ink-800">{title}</p>
-      {hint && <p className="max-w-sm text-sm text-ink-600">{hint}</p>}
+    <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 p-8 text-center">
+      <span className="mb-1 inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-dashed border-ink-300 bg-paper-warm text-brand-600">
+        <Icon name={icon} className="h-6 w-6" />
+      </span>
+      <p className="font-display text-lg font-semibold text-ink-900">{title}</p>
+      {hint && <p className="max-w-md text-[0.9375rem] leading-relaxed text-ink-700">{hint}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );
