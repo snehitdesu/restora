@@ -14,6 +14,7 @@ import { ModifierDialog } from "@/features/pos/components/ModifierDialog";
 import { TablePicker } from "@/features/pos/components/TablePicker";
 import { CustomerPicker } from "@/features/pos/components/CustomerPicker";
 import { PaymentDialog, type PaymentMode } from "@/features/pos/components/PaymentDialog";
+import { COUNTER_METHODS, type CounterMethod } from "@/features/pos/paymentMath";
 import { SplitBillDialog } from "@/features/pos/components/SplitBillDialog";
 import { MergeBillsDialog } from "@/features/pos/components/MergeBillsDialog";
 import { DiscountDialog } from "@/features/pos/components/DiscountDialog";
@@ -82,6 +83,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [sentItem, setSentItem] = useState<OrderDTO["items"][number] | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
   const [payMode, setPayMode] = useState<PaymentMode>("amount");
+  // The "Pay by" row (UI phase 3): one tap opens payment with that method chosen.
+  const [payMethod, setPayMethod] = useState<CounterMethod>("CASH");
   const [busy, setBusy] = useState<Action>(null);
   const [reason, setReason] = useState("");
   const guard = useRef(createSubmitGuard());
@@ -383,6 +386,17 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
             {perms.pay && <Button onClick={() => { setPayMode("shares"); void pay(); }} disabled={busy !== null} title="Share the bill equally; each person pays their share">Equal shares</Button>}
           </div>
         )}
+        {perms.pay && (
+          <div className="flex items-center gap-1.5 border-t border-ink-200 bg-paper px-2 py-1.5" role="group" aria-label="Pay by">
+            <span className="px-1 text-xs font-semibold uppercase tracking-eyebrow text-ink-500">Pay by</span>
+            {COUNTER_METHODS.filter((m) => m.value === "CASH" || m.value === "CARD" || m.value === "UPI").map((m) => (
+              <Button key={m.value} size="lg" className="flex-1" disabled={(!hasLines && !running) || busy !== null}
+                onClick={() => { setPayMethod(m.value); setPayMode("amount"); void pay(); }}>
+                {m.label}
+              </Button>
+            ))}
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2 border-t border-ink-200 bg-ink-50 p-2" role="toolbar" aria-label="Order actions">
           <Button size="lg" onClick={() => setDialog("orders")} aria-label={openOrdersLabel}>
             Open orders
@@ -487,6 +501,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
         <PaymentDialog
           orderId={payingOrderId}
           initialMode={payMode}
+          initialMethod={payMethod}
           onClose={() => { setPayingOrderId(null); setPayMode("amount"); if (running) void refreshRunning(running.id).catch(() => undefined); }}
           onSettled={() => {
             setRunning(null);

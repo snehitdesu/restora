@@ -5,7 +5,13 @@ import { notFound } from "next/navigation";
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/Page";
 import { useNavItems } from "@/lib/navContext";
-import { sectionBySlug, sectionItems } from "@/lib/nav";
+import { sectionBySlug, sectionItems, type NavItem } from "@/lib/nav";
+
+/**
+ * The counter's other jobs, gathered on the Service page (UI phase 4, the reference POS's "Operations" screen): what a
+ * cashier or manager does besides billing, wherever it lives in the menu. Only the ones the user can open are shown.
+ */
+const COUNTER_TASKS = ["/finance/drawer", "/finance/petty-cash", "/finance/expenses", "/finance/money-desk", "/reports/day-summary", "/customers", "/settings/printers", "/staff/checklists", "/notifications"];
 
 /**
  * A section's landing page (UI phase 1): every page of the section the user can open, as tiles with what each is for.
@@ -16,6 +22,7 @@ export function SectionHub({ slug }: { slug: string }) {
   const meta = sectionBySlug(slug);
   if (!meta || meta.section === "Setup") notFound();
   const pages = sectionItems(meta.section, items);
+  const counter: NavItem[] = meta.slug === "service" ? COUNTER_TASKS.map((h) => items.find((i) => i.href === h)).filter((i): i is NavItem => Boolean(i)) : [];
   return (
     <>
       <PageHeader title={meta.label} subtitle={meta.description} />
@@ -23,8 +30,24 @@ export function SectionHub({ slug }: { slug: string }) {
         <p className="text-sm text-ink-600">Your role has no pages in this section at this outlet.</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={`${meta.label} pages`}>
-          {pages.map((p) => (
-            <li key={p.href}>
+          {pages.map((p) => <Tile key={p.href} p={p} />)}
+        </ul>
+      )}
+      {counter.length > 0 && (
+        <>
+          <h2 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-eyebrow text-ink-500">At the counter</h2>
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Counter tasks">
+            {counter.map((p) => <Tile key={p.href} p={p} />)}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+function Tile({ p }: { p: NavItem }) {
+  return (
+    <li>
               <Link href={p.href}
                 className="group flex h-full items-start gap-3 rounded-xl border border-ink-200 bg-paper p-4 shadow-card outline-none transition-colors hover:border-brand-300 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500">
                 <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700"><Icon name={p.icon} className="h-5 w-5" /></span>
@@ -34,9 +57,5 @@ export function SectionHub({ slug }: { slug: string }) {
                 </span>
               </Link>
             </li>
-          ))}
-        </ul>
-      )}
-    </>
   );
 }
