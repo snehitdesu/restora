@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
 import { useChimeOnIncrease } from "@/lib/sound";
-import { POS_DEFAULT_ORDER_TYPE, cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine } from "@/features/pos/cart";
+import { POS_DEFAULT_ORDER_TYPE, cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine, type CartState } from "@/features/pos/cart";
 import { needsConfiguration } from "@/features/pos/modifiers";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
 import type { MenuItemDTO, OrderDTO, TableDTO } from "@/features/pos/types";
@@ -85,6 +85,13 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [payMode, setPayMode] = useState<PaymentMode>("amount");
   // The "Pay by" row (UI phase 3): one tap opens payment with that method chosen.
   const [payMethod, setPayMethod] = useState<CounterMethod>("CASH");
+  // The cart as it was before Clear, offered back for 5 seconds.
+  const [undoCart, setUndoCart] = useState<CartState | null>(null);
+  useEffect(() => {
+    if (!undoCart) return;
+    const t = setTimeout(() => setUndoCart(null), 5000);
+    return () => clearTimeout(t);
+  }, [undoCart]);
   const [busy, setBusy] = useState<Action>(null);
   const [reason, setReason] = useState("");
   const guard = useRef(createSubmitGuard());
@@ -397,13 +404,24 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
             ))}
           </div>
         )}
+        {undoCart && (
+          <div role="status" className="flex items-center justify-between gap-2 border-t border-ink-200 bg-vanilla-100 px-3 py-2 text-sm text-ink-900">
+            <span>Cart cleared ({undoCart.lines.length} {undoCart.lines.length === 1 ? "item" : "items"})</span>
+            <Button size="md" onClick={() => { dispatch({ type: "restore", state: undoCart }); setUndoCart(null); }}>Undo</Button>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2 border-t border-ink-200 bg-ink-50 p-2" role="toolbar" aria-label="Order actions">
           <Button size="lg" onClick={() => setDialog("orders")} aria-label={openOrdersLabel}>
             Open orders
             {incoming > 0 && <span aria-hidden className="ml-1.5 inline-block min-w-[1.5rem] rounded-full bg-warn-500 px-2 text-center text-xs font-bold text-white tabular-nums">{incoming}</span>}
             {held > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-ink-200 px-2 text-xs font-semibold text-ink-700 tabular-nums">{held} held</span>}
           </Button>
-          <Button size="lg" onClick={() => (running ? (setRunning(null), dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE })) : dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE }))} disabled={!hasLines && !running}>
+          <Button size="lg" onClick={() => {
+            // Clear keeps the cart for 5 seconds so a mis-tap can be undone (UI pass 1); a running order just closes.
+            if (!running && hasLines) setUndoCart(cart);
+            if (running) setRunning(null);
+            dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
+          }} disabled={!hasLines && !running}>
             {running ? "Close" : "Clear"}
           </Button>
           {running ? (

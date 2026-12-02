@@ -223,6 +223,8 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
             )}
           </div>
         ) : (
+          <>
+          <div aria-hidden className="flex justify-between border-b border-ink-200 bg-ink-50 px-3 py-1.5 text-xs font-semibold uppercase tracking-eyebrow text-ink-600"><span>Item · Qty</span><span>Price</span></div>
           <ul aria-label="New items" className="divide-y divide-ink-100">
             {state.lines.map((l) => {
               const selected = state.selectedKey === l.key;
@@ -237,15 +239,15 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
                     <span className="shrink-0 text-sm font-semibold tabular-nums">{formatMoney(l.qty * (l.unitPrice + l.modifiersPerUnit))}</span>
                   </div>
                   <div className="mt-1.5 flex items-center gap-1.5">
-                    <Button size="sm" onClick={() => dispatch({ type: "dec", key: l.key })} aria-label={`Decrease ${l.name}`}><Icon name="minus" /></Button>
+                    <Button size="md" onClick={() => dispatch({ type: "dec", key: l.key })} aria-label={`Decrease ${l.name}`}><Icon name="minus" /></Button>
                     <input
                       aria-label={`Quantity of ${l.name}`}
                       inputMode="numeric"
                       value={l.qty}
                       onChange={(e) => dispatch({ type: "setQty", key: l.key, qty: Number(e.target.value) })}
-                      className="h-8 w-12 rounded border border-ink-300 text-center text-sm tabular-nums"
+                      className="h-10 w-12 rounded border border-ink-300 text-center text-base tabular-nums"
                     />
-                    <Button size="sm" onClick={() => dispatch({ type: "inc", key: l.key })} aria-label={`Increase ${l.name}`}><Icon name="plus" /></Button>
+                    <Button size="md" onClick={() => dispatch({ type: "inc", key: l.key })} aria-label={`Increase ${l.name}`}><Icon name="plus" /></Button>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -262,6 +264,7 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
               );
             })}
           </ul>
+          </>
         )}
       </ScrollRegion>
 
