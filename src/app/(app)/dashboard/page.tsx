@@ -200,18 +200,18 @@ export default async function DashboardPage() {
               hint={sales.ok ? `${sales.value.orders} settled orders${salesTrend ? ` \u00B7 vs ${VS}` : ""}` : undefined} />
           </div>
         )}
-        {openOrderCount && <MetricCard tone="brand" icon="receipt" label="Open orders" value={openOrderCount.ok ? openOrderCount.value : unavailable} hint="Not yet paid or cancelled" />}
+        {openOrderCount && <MetricCard tone="brand" icon="receipt" label="Open orders" info="Orders taken and not yet paid or cancelled, at the counter, at tables and from guests' QR codes." value={openOrderCount.ok ? openOrderCount.value : unavailable} hint="Not yet paid or cancelled" />}
         {kitchen && <MetricCard tone={kitchen.ok && kitchen.value.ready > 0 ? "ok" : "brand"} icon="kitchen" href={has.has("kot.view") ? "/kitchen" : undefined} label="Kitchen tickets" value={kitchen.ok ? kitchen.value.total : unavailable} hint={kitchen.ok ? `${kitchen.value.ready} ready to serve` : undefined} />}
-        {openBookings && <MetricCard tone="neutral" icon="calendar" href="/reservations" label="Reservations today" value={openBookings.ok ? openBookings.value : unavailable} hint="Booked, confirmed or seated" />}
-        {wait && <MetricCard tone="neutral" icon="clock" href="/analytics/prep-times" label="Takeaway order to bill" value={wait.ok ? (wait.value.averageMinutes === null ? <span className="text-base font-normal text-ink-600">No takeaway orders yet</span> : `${wait.value.averageMinutes} min`) : unavailable}
+        {openBookings && <MetricCard tone="neutral" icon="calendar" href="/reservations" label="Reservations today" info="Table bookings for today that are booked, confirmed or seated. Open Reservations to see them." value={openBookings.ok ? openBookings.value : unavailable} hint="Booked, confirmed or seated" />}
+        {wait && <MetricCard tone="neutral" icon="clock" href="/analytics/prep-times" label="Takeaway order to bill" info="How long takeaway guests wait, from the order to the paid bill, on average today." value={wait.ok ? (wait.value.averageMinutes === null ? <span className="text-base font-normal text-ink-600">No takeaway orders yet</span> : `${wait.value.averageMinutes} min`) : unavailable}
           hint={wait.ok && wait.value.count > 0 ? `${wait.value.count} paid takeaway ${wait.value.count === 1 ? "order" : "orders"} · 9 in 10 done within ${wait.value.p90Minutes} min` : "Average, today"} />}
         {soldOut?.ok && soldOut.value.count > 0 && <MetricCard tone="warn" icon="box" href="/menu" label="Sold out now" value={soldOut.value.count}
           hint={`${soldOut.value.names.join(", ")}${soldOut.value.more ? ` and ${soldOut.value.more} more` : ""}`} />}
-        {dataQuality?.ok && dataQuality.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/menu" label="Menu data to fix" value={dataQuality.value.problems}
+        {dataQuality?.ok && dataQuality.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/menu" label="Menu data to fix" info="Dishes that cannot be costed or taxed correctly yet: for example no approved recipe, an unusual GST rate, or ingredients without a cost. Fixing them makes food cost and stock right." value={dataQuality.value.problems}
           hint={dataQuality.value.checks.map((c) => `${c.count} ${DATA_CHECK_WORDS[c.key]}`).join("; ")} />}
         {devices?.ok && devices.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Devices need attention" value={devices.value.problems}
           hint={devices.value.devices.filter((x) => x.state === "problem").map((x) => x.name).join(", ")} />}
-        {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
+        {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" info="Bills or kitchen tickets that did not reach a printer in the last 24 hours." value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
         {onlineRequests && <MetricCard tone={onlineRequests.ok && onlineRequests.value > 0 ? "warn" : "neutral"} icon="calendar" href="/reservations" label="Table requests to confirm" value={onlineRequests.ok ? onlineRequests.value : unavailable} hint="Sent by guests from the QR page" />}
       </section>
 

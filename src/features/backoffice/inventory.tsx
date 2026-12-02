@@ -148,9 +148,9 @@ export function StockScreen() {
       {dialog === "adjust" && <AdjustStockDialog onClose={() => setDialog(null)} onDone={stock.reload} />}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Materials with stock history" value={stock.data ? rows.length : "…"} />
-        {showCost && <Stat label="Stock value" value={stock.data ? formatMoney(totalValue) : "…"} hint="Quantity × weighted average cost" />}
-        <Stat label="At / below reorder level" value={low.data ? low.data.length : "…"} tone={low.data?.length ? "bad" : undefined} />
-        <Stat label="Negative balances" value={stock.data ? negative.length : "…"} tone={negative.length ? "bad" : undefined} hint={negative.length ? "Needs a stock count" : undefined} />
+        {showCost && <Stat label="Stock value" value={stock.data ? formatMoney(totalValue) : "…"} hint="Quantity × weighted average cost" info="What the stock on hand cost to buy: each material's quantity times its average purchase cost. Negative quantities count as zero worth." />}
+        <Stat label="At / below reorder level" value={low.data ? low.data.length : "…"} tone={low.data?.length ? "bad" : undefined} info="Materials whose quantity is at or under the reorder level set on the material. Open Reorder to raise purchase orders for them." />
+        <Stat label="Negative balances" value={stock.data ? negative.length : "…"} tone={negative.length ? "bad" : undefined} hint={negative.length ? "Needs a stock count" : undefined} info="Sales used more than the system thought was there, usually because a purchase was not received or opening stock was not entered. A stock count fixes the numbers." />
       </div>
       <Tabs label="Stock view" value={view} onChange={setView} options={[{ value: "all", label: "All" }, { value: "low", label: `Low stock${low.data ? ` (${low.data.length})` : ""}` }, { value: "negative", label: `Negative (${negative.length})` }]} />
       <FilterBar><SearchInput value={search} onChange={setSearch} placeholder="Search name or SKU…" /></FilterBar>

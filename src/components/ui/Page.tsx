@@ -159,13 +159,14 @@ export function TrendBadge({ trend }: { trend: Trend }) {
   );
 }
 
-export function MetricCard({ label, value, hint, icon, tone = "neutral", emphasis = false, href, trend }: { label: string; value: ReactNode; hint?: ReactNode; icon?: IconName; tone?: MetricTone; emphasis?: boolean; href?: string; trend?: Trend }) {
+/** `info`: what the figure means (UI pass 6): an ⓘ button, or on a linked card (a button cannot sit inside a link) the card's tooltip. */
+export function MetricCard({ label, value, hint, icon, tone = "neutral", emphasis = false, href, trend, info }: { label: string; value: ReactNode; hint?: ReactNode; icon?: IconName; tone?: MetricTone; emphasis?: boolean; href?: string; trend?: Trend; info?: string }) {
   const body = (
     <div
       className={`relative h-full overflow-hidden rounded-xl border bg-paper p-4 transition-[box-shadow,transform] before:absolute before:inset-y-0 before:left-0 before:w-1 before:content-[''] ${METRIC_ACCENT[tone]} ${emphasis ? "border-brand-200 shadow-raised sm:p-5" : "border-ink-200/70 shadow-card"} ${href ? "hover:-translate-y-px hover:shadow-raised" : ""}`}
     >
       <header className="flex items-start justify-between gap-3 pl-1.5">
-        <p className="eyebrow">{label}</p>
+        <p className="eyebrow flex items-center gap-1">{label}{info && !href && <InfoTip text={info} label={`About ${label}`} />}</p>
         {icon && (
           <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${METRIC_ICON[tone]}`}>
             <Icon name={icon} className="h-4 w-4" />
@@ -176,11 +177,11 @@ export function MetricCard({ label, value, hint, icon, tone = "neutral", emphasi
         <p className={`font-display font-semibold tabular-nums text-ink-900 ${emphasis ? "text-[2.1rem] leading-[2.4rem]" : "text-[1.65rem] leading-8"}`}>{value}</p>
         {trend && <TrendBadge trend={trend} />}
       </div>
-      {hint && <p className="mt-1 pl-1.5 text-xs text-ink-500">{hint}</p>}
+      {hint && <p className="mt-1 pl-1.5 text-xs text-ink-600">{hint}</p>}
     </div>
   );
   return href ? (
-    <Link href={href} className="block h-full rounded-xl outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
+    <Link href={href} title={info} className="block h-full rounded-xl outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
       {body}
     </Link>
   ) : (
