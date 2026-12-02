@@ -13,6 +13,7 @@ import { normalizeDates } from "@/server/services/reports";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { daySalesSummary } from "@/server/services/daySummary";
 import { ownerDashboardHeadlines } from "@/server/services/ownerDashboard";
+import { OVERVIEW_PERIODS, ownerOverview } from "@/server/services/ownerOverview";
 
 export const runtime = "nodejs";
 
@@ -90,6 +91,17 @@ export const { GET } = createRouter([
       if (!q.success) throw new ValidationError("Invalid day summary filters", q.error.flatten());
       await assertOutletInOrg(prisma, ctx, q.data.outletId);
       return daySalesSummary(prisma, ctx, q.data);
+    },
+  },
+  {
+    // Owner overview (UI phase 2): sales by order type, payment modes, tax and the watch list over a period.
+    method: "GET",
+    path: "owner-overview", permission: "dashboard.owner",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64), period: z.enum(OVERVIEW_PERIODS).optional() }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid overview filters", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return ownerOverview(prisma, ctx, q.data);
     },
   },
   {

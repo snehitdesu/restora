@@ -113,10 +113,10 @@ export function Details({ items, cols = 3 }: { items: Array<[ReactNode, ReactNod
   );
 }
 
-export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "bad" | "ok" }) {
+export function Stat({ label, value, hint, tone, info }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "bad" | "ok"; info?: string }) {
   return (
     <div className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
-      <p className="eyebrow">{label}</p>
+      <p className="eyebrow flex items-center gap-1">{label}{info && <InfoTip text={info} label={`About ${label}`} />}</p>
       <p className={`mt-1.5 font-display text-[1.65rem] font-semibold tabular-nums leading-8 ${tone === "bad" ? "text-bad-600" : tone === "ok" ? "text-ok-600" : "text-ink-900"}`}>{value}</p>
       {hint && <p className="mt-1 text-xs text-ink-500">{hint}</p>}
     </div>
@@ -218,4 +218,61 @@ export function StatusBadge({ status }: { status: string | null | undefined }) {
 
 export function ActiveBadge({ active }: { active: boolean }) {
   return <StatusBadge status={active ? "ACTIVE" : "INACTIVE"} />;
+}
+
+/**
+ * An ⓘ next to a figure (UI phase 1): what the number means, on hover, on keyboard focus and on tap. The text is also
+ * the button's accessible description, so screen readers read it.
+ */
+export function InfoTip({ text, label = "What is this?" }: { text: string; label?: string }) {
+  return (
+    <span className="group/tip relative inline-flex">
+      <button type="button" aria-label={label} title={text}
+        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-400 hover:text-ink-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500">
+        <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2}><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" strokeLinecap="round" /></svg>
+      </button>
+      <span role="tooltip" className="pointer-events-none absolute left-1/2 top-full z-30 mt-1 hidden w-64 -translate-x-1/2 rounded-lg bg-ink-900 px-3 py-2 text-xs font-normal normal-case leading-snug tracking-normal text-white shadow-pop group-focus-within/tip:block group-hover/tip:block">
+        {text}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The one card for figures and charts (UI phase 1, the pattern of the reference POS): a title with an ⓘ, its own period
+ * choice and a refresh button in the corner, then the content. Empty / loading / error states go inside `children`.
+ */
+export function DataCard<P extends string>({ title, info, period, onRefresh, refreshing = false, actions, children, className = "" }: {
+  title: ReactNode;
+  info?: string;
+  period?: { value: P; onChange: (p: P) => void; options: Array<{ value: P; label: string }> };
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={`flex flex-col rounded-xl border border-ink-200/70 bg-paper shadow-card ${className}`}>
+      <header className="flex flex-wrap items-center gap-2 border-b border-ink-100 px-4 py-2.5">
+        <h2 className="flex min-w-0 items-center gap-1 text-sm font-semibold text-ink-900">{title}{info && <InfoTip text={info} label={`About ${typeof title === "string" ? title : "this figure"}`} />}</h2>
+        <div className="ml-auto flex items-center gap-1.5">
+          {actions}
+          {period && (
+            <select aria-label={`Period for ${typeof title === "string" ? title : "this card"}`} value={period.value} onChange={(e) => period.onChange(e.target.value as P)}
+              className="h-9 rounded-md border border-ink-300 bg-paper px-2 text-sm text-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500">
+              {period.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          )}
+          {onRefresh && (
+            <button type="button" onClick={onRefresh} disabled={refreshing} aria-label={`Refresh ${typeof title === "string" ? title : "this card"}`}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-ink-300 text-ink-600 hover:bg-ink-100 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500">
+              <svg aria-hidden viewBox="0 0 24 24" className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} fill="none" stroke="currentColor" strokeWidth={2}><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </button>
+          )}
+        </div>
+      </header>
+      <div className="flex-1 p-4">{children}</div>
+    </section>
+  );
 }
