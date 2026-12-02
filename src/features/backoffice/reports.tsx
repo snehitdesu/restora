@@ -21,7 +21,7 @@ import { ErrorState, LoadingState, EmptyState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, type DateRange } from "@/components/ui/Filters";
 import { FormAlert, formError } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
-import { ReportPicker } from "@/features/backoffice/reportPicker";
+import { REPORT_NOTES, ReportPicker } from "@/features/backoffice/reportPicker";
 
 export type ReportMeta = { id: string; title: string; permission: string; maxRows: number; aggregate: boolean; columns: Array<{ key: string; header: string }> };
 type ReportResult = { report: string; title: string; columns: Array<{ key: string; header: string }>; rows: Array<Record<string, unknown>>; rowCount: number; truncated: boolean; offset: number; nextOffset: number | null };
@@ -101,13 +101,15 @@ export function ReportsScreen() {
       <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
       <ReportPicker reports={reports.data} selectedId={selected?.id} onPick={pick} />
       <div className="min-w-0">
-      {selected && <h2 className="mb-2 font-display text-lg font-semibold text-ink-900">{selected.title}</h2>}
+      {selected && <h2 className="font-display text-lg font-semibold text-ink-900">{selected.title}</h2>}
+      {selected && REPORT_NOTES[selected.id] && <p className="mb-2 mt-0.5 text-sm text-ink-700">{REPORT_NOTES[selected.id]}</p>}
       <FilterBar>
         <DateRangeFilter value={range} onChange={setRangeReset} />
       </FilterBar>
       {invalid ? <p className="text-sm text-bad-500">The start date must be on or before the end date.</p> : result.error ? <ErrorState error={result.error} onRetry={result.reload} /> : (
         <>
           {r?.report === "COUNT_VARIANCE_TREND" && r.rows.length > 0 && <VarianceTrendChart rows={r.rows as unknown as VarianceRow[]} />}
+          {r && r.rows.length > 0 && <ReportTotals columns={r.columns} rows={r.rows} partial={r.truncated} />}
           {r?.truncated && <p className="mb-2 text-xs text-ink-500">Showing rows {r.offset + 1}–{r.offset + r.rowCount}. More rows are available.</p>}
           <DataTable<Record<string, unknown>> label={selected?.title ?? "Report"} rows={r?.rows ?? []} rowKey={(row) => JSON.stringify(row)} loading={result.loading} empty="No rows for this period. Try a wider date range, or check that the days you picked had settled orders."
             columns={(r?.columns ?? selected?.columns ?? []).map((c) => ({ key: c.key, header: c.header, numeric: r?.rows.some((row) => typeof row[c.key] === "number"), cell: (row) => renderCell(c.key, row[c.key], outlet?.timezone) }))} />
@@ -162,5 +164,25 @@ export function ExportsScreen() {
         ]} />
       <Pager {...list} />
     </>
+  );
+}
+
+/**
+ * Totals of a report's money columns above its table (UI pass 5): up to four, summed over the rows shown. When the
+ * report has more rows than one page, the cards say so (the CSV export has all of them).
+ */
+function ReportTotals({ columns, rows, partial }: { columns: Array<{ key: string; header: string }>; rows: Array<Record<string, unknown>>; partial: boolean }) {
+  const money = columns.filter((c) => MONEY_KEYS.test(c.key) && !/count|qty|orders|points|covers|pct|rate/i.test(c.key) && rows.every((r) => r[c.key] === null || r[c.key] === undefined || typeof r[c.key] === "number")).slice(0, 4);
+  if (money.length === 0) return null;
+  return (
+    <ul aria-label="Totals" className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {money.map((c) => (
+        <li key={c.key} className="rounded-xl border border-ink-200/70 bg-paper p-3 shadow-card">
+          <p className="text-xs font-semibold uppercase tracking-eyebrow text-ink-600">{c.header}</p>
+          <p className="mt-1 font-display text-xl font-semibold tabular-nums text-ink-900">{formatMoney(rows.reduce((a, r) => a + (typeof r[c.key] === "number" ? (r[c.key] as number) : 0), 0))}</p>
+          {partial && <p className="text-xs text-ink-600">Rows on this page</p>}
+        </li>
+      ))}
+    </ul>
   );
 }

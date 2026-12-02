@@ -74,3 +74,30 @@ export function ReportPicker({ reports, selectedId, onPick }: { reports: ReportM
     </nav>
   );
 }
+
+/** What a report is for, in one line (UI pass 5). Reports without a line show none. */
+export const REPORT_NOTES: Record<string, string> = {
+  DAILY_SALES: "Each business day's bills: orders, covers, sales before and after discounts, tax and total.",
+  ITEM_SALES: "How many of each dish sold and what it brought in, after its share of discounts.",
+  CATEGORY_SALES: "Sales by menu category, to see which part of the menu earns.",
+  SALES_TREND: "Sales by day, week or month, to spot growth or a slow patch.",
+  ORDERS: "Every settled order with its amounts, for checking one bill.",
+  DISCOUNTS: "Discounts given on paid orders, by reason and by who gave them.",
+  TAX_SUMMARY: "Tax on invoices and credit notes, by rate: the starting point for the GST return.",
+  GSTR1_B2B: "Invoices to GST-registered buyers, as the GSTR-1 B2B table needs them.",
+  GSTR1_B2C: "Sales to consumers by place of supply and rate, for GSTR-1 B2C (small).",
+  GSTR1_CREDIT_NOTES: "Credit notes for refunds, for the GSTR-1 credit and debit notes table.",
+  GSTR1_HSN: "Sales by HSN / SAC code and rate, net of credit notes, for the GSTR-1 HSN summary.",
+  INVOICES: "Every tax invoice issued, in number order: the invoice register.",
+  PAYMENTS: "Every payment taken, by method, to match with the bank and the cash drawer.",
+  REFUNDS: "Every refund, with its reason.",
+  EXPENSES: "Outlet spending (gas, repairs, rent) recorded in Expenses.",
+  PNL: "Profit and loss: sales less food cost and expenses.",
+  INVENTORY: "What is in stock now and what it is worth.",
+  WASTAGE: "What was thrown away, how much and what it cost.",
+  STOCK_MOVEMENT: "Every stock movement: purchases, sales use, transfers, wastage and counts.",
+  PURCHASES: "Goods received from vendors (posted GRNs) and their value.",
+  VENDOR_DUES: "What is owed to each vendor.",
+  CUSTOMERS: "Guests on record with their visits and spending (Owner only).",
+  STAFF_HOURS: "Hours worked and overtime by staff member.",
+};
