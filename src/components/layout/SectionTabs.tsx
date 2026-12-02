@@ -12,7 +12,15 @@ import { navFor, sectionItems, sectionOf, SECTIONS, sectionHref, type NavItem } 
 export function SectionTabs({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
   const section = sectionOf(pathname, items);
-  if (!section || section === "Setup" || pathname.startsWith("/hub/")) return null;
+  // A settings page leads back to the Settings page, where all of them are grouped (UI pass 9).
+  if (section === "Setup") {
+    return pathname === "/settings" ? null : (
+      <nav aria-label="Settings" className="print:hidden mb-3">
+        <Link href="/settings" className="inline-flex items-center gap-1 text-sm font-medium text-ink-600 hover:text-brand-700">← Settings</Link>
+      </nav>
+    );
+  }
+  if (!section || pathname.startsWith("/hub/")) return null;
   const meta = SECTIONS.find((s) => s.section === section)!;
   const pages = sectionItems(section, items);
   if (pages.length < 2) return null;
