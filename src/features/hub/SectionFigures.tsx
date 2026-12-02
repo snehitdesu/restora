@@ -9,7 +9,14 @@ import Link from "next/link";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
 import { formatMoney } from "@/lib/format";
-import type { SummaryFigure } from "@/server/services/sectionSummary";
+import type { PageCount, SummaryFigure } from "@/server/services/sectionSummary";
+
+/** What waits on each page (UI pass 4), for the badges on a section's tiles; empty while loading or on error. */
+export function usePageCounts(): Record<string, PageCount> {
+  const { outletId } = useShell();
+  const q = useQuery<Record<string, PageCount>>(outletId ? "/api/analytics/page-counts" : null, { outletId: outletId ?? undefined });
+  return q.data ?? {};
+}
 import type { StockRow } from "@/features/backoffice/inventory";
 
 function Figures({ figures, actions }: { figures: SummaryFigure[]; actions?: React.ReactNode }) {

@@ -14,7 +14,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { daySalesSummary } from "@/server/services/daySummary";
 import { ownerDashboardHeadlines } from "@/server/services/ownerDashboard";
 import { OVERVIEW_PERIODS, ownerOverview } from "@/server/services/ownerOverview";
-import { SUMMARY_SECTIONS, sectionSummary } from "@/server/services/sectionSummary";
+import { SUMMARY_SECTIONS, pageCounts, sectionSummary } from "@/server/services/sectionSummary";
 
 export const runtime = "nodejs";
 
@@ -92,6 +92,17 @@ export const { GET } = createRouter([
       if (!q.success) throw new ValidationError("Invalid day summary filters", q.error.flatten());
       await assertOutletInOrg(prisma, ctx, q.data.outletId);
       return daySalesSummary(prisma, ctx, q.data);
+    },
+  },
+  {
+    // Badges on the section tiles (UI pass 4): what waits on each page the user may open.
+    method: "GET",
+    path: "page-counts", access: "signed-in",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64) }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid outlet", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return pageCounts(prisma, ctx, q.data.outletId);
     },
   },
   {

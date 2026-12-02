@@ -49,7 +49,7 @@ describe("route gating", () => {
     expect(hub).toContain("useNavItems()");
     expect(hub).not.toMatch(/api\(|fetch\(/);
     const figures = fs.readFileSync(path.join(process.cwd(), "src", "features", "hub", "SectionFigures.tsx"), "utf8");
-    expect([...figures.matchAll(/useQuery<.*?>\("([^"]+)"/g)].map((m) => m[1]).sort()).toEqual(["/api/analytics/section-summary", "/api/inventory/low-stock", "/api/inventory/stock"]);
+    expect([...figures.matchAll(/useQuery<.*?>\([^"]*"(\/api\/[^"]+)"/g)].map((m) => m[1]).sort()).toEqual(["/api/analytics/page-counts", "/api/analytics/section-summary", "/api/inventory/low-stock", "/api/inventory/stock"]);
     const summary = fs.readFileSync(path.join(process.cwd(), "src", "server", "services", "sectionSummary.ts"), "utf8");
     for (const p of ["purchase.view", "finance.view", "customer.view"]) expect(summary).toContain(`may("${p}")`);
   });

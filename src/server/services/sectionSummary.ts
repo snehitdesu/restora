@@ -78,3 +78,36 @@ export async function sectionSummary(db: PrismaClient, ctx: AccessContext, input
   }
   return out;
 }
+
+// ---------------------------------------------------------------- counts on the section tiles (UI pass 4)
+
+export type PageCount = { count: number; label: string; tone?: "warn" };
+
+/**
+ * What is waiting on each page, for the badges on the section tiles ("3 to approve"). Each count only for a user who
+ * may open that page; a zero is left out. One outlet; one cheap count query per page.
+ */
+export async function pageCounts(db: PrismaClient, ctx: AccessContext, outletId: string): Promise<Record<string, PageCount>> {
+  assertOutletAccess(ctx, outletId);
+  if (!(await db.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { id: true } }))) throw new NotFoundError("Outlet not found");
+  const scope = { organizationId: ctx.organizationId, outletId };
+  const may = (p: Parameters<typeof can>[1]) => can(ctx, p, outletId);
+  const jobs: Array<Promise<[string, PageCount]>> = [];
+  const add = (href: string, label: string, q: Promise<number>, tone?: "warn") => jobs.push(q.then((count) => [href, { count, label, ...(tone ? { tone } : {}) }]));
+  if (may("purchase.view")) {
+    add("/procurement/purchase-orders", "to approve", db.purchaseOrder.count({ where: { ...scope, status: "SUBMITTED" } }), "warn");
+    add("/procurement/indents", "waiting", db.purchaseIndent.count({ where: { ...scope, status: "SUBMITTED" } }), "warn");
+    add("/procurement/bills", "unpaid", db.purchaseBill.count({ where: { ...scope, status: { in: ["OPEN", "PARTIAL"] } } }));
+  }
+  if (may("inventory.view")) {
+    add("/inventory/counts", "open", db.stockCount.count({ where: { ...scope, status: { in: ["DRAFT", "COUNTING", "REVIEW"] } } }));
+    add("/inventory/transfers", "to receive", db.inventoryTransfer.count({ where: { organizationId: ctx.organizationId, toOutletId: outletId, status: "DISPATCHED" } }), "warn");
+  }
+  if (may("anomaly.view")) add("/anomalies", "open", db.anomaly.count({ where: { ...scope, status: "OPEN" } }), "warn");
+  if (may("task.view")) add("/staff/tasks", "open", db.task.count({ where: { ...scope, status: { in: ["OPEN", "IN_PROGRESS"] } } }));
+  if (may("staff.manage")) add("/staff/leave", "to decide", db.leaveRequest.count({ where: { ...scope, status: "PENDING" } }), "warn");
+  if (may("customer.view")) add("/customers/feedback", "new", db.feedback.count({ where: { organizationId: ctx.organizationId, outletId, status: "NEW" } }));
+  const out: Record<string, PageCount> = {};
+  for (const [href, c] of await Promise.all(jobs)) if (c.count > 0) out[href] = c;
+  return out;
+}
