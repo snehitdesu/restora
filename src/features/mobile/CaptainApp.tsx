@@ -181,6 +181,14 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
             ))}
           </div>
           {boardError && !board ? <ErrorState error={boardError} onRetry={refreshBoard} /> : !board ? <LoadingState label="Loading tables…" /> : (
+            <>
+            {/* UI phase 7: what the colours mean. */}
+            <ul aria-label="What the colours mean" className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-600">
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-ok-200 bg-paper" />Free</li>
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-brand-300 bg-brand-50" />Eating</li>
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-ok-500 bg-ok-50" />Food ready</li>
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-warn-500 bg-warn-50" />Bill / payment</li>
+            </ul>
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {board.tables.filter((t) => filter === "all" || t.tags.includes(filter as Exclude<TableFilter, "all">)).map((t) => (
                 <li key={t.id}>
@@ -209,6 +217,7 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
                 </li>
               ))}
             </ul>
+            </>
           )}
         </section>
       )}

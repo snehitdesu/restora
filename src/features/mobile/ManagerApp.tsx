@@ -111,8 +111,13 @@ function TodayPanel({ d }: { d: Summary }) {
   const s = d.sales.summary;
   return (
     <section aria-label="Today's sales" className="space-y-3">
+      {/* UI phase 7: the day's figure first and large, as an owner checks it on the phone. */}
+      <div className="rounded-2xl bg-espresso p-4 text-chrome shadow-card">
+        <p className="text-xs font-semibold uppercase tracking-wider text-chrome-muted">Net sales today</p>
+        <p className="mt-1 font-display text-4xl font-semibold tabular-nums" data-testid="manager-net-sales">{formatMoney(s.netSales)}</p>
+        <p className="mt-1 text-xs text-chrome-muted">Before tax, after discounts and refunds · {s.orders} {s.orders === 1 ? "order" : "orders"}</p>
+      </div>
       <div className="grid grid-cols-2 gap-3">
-        <Tile label="Net sales" value={formatMoney(s.netSales)} hint="Ex tax, after discounts & refunds" />
         <Tile label="Orders" value={s.orders} hint={`AOV ${formatMoney(s.aov)}`} />
         <Tile label="Discounts" value={formatMoney(s.discounts)} />
         <Tile label="Refunds" value={formatMoney(s.refunds)} tone={s.refunds > 0 ? "warn" : undefined} hint={s.refundedOrders ? `${s.refundedOrders} fully refunded` : undefined} />
