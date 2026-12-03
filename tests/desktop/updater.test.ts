@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { cleanOldInstallers, compareVersions, DEFAULT_UPDATE_ORIGIN, downloadInstaller, fetchLatest, INSTALLER_ARGS, newerRelease, parseLatest, updateOrigin, UpdateVerificationError, type LatestRelease } from "../../desktop/main/updater";
+import { cleanOldInstallers, compareVersions, shouldPrompt, SNOOZE_MS, DEFAULT_UPDATE_ORIGIN, downloadInstaller, fetchLatest, INSTALLER_ARGS, newerRelease, parseLatest, updateOrigin, UpdateVerificationError, type LatestRelease } from "../../desktop/main/updater";
 
 const ORIGIN = "https://restora-app.antideploy.app";
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -136,5 +136,25 @@ describe("main process wiring", () => {
   it("a local restaurant is backed up before the installer runs, and the installer starts only after RESTORA has closed", () => {
     expect(main).toMatch(/The backup before the update failed, so nothing was installed/);
     expect(main).toMatch(/app\.on\("will-quit"[\s\S]{0,200}spawn\(file, \[\.\.\.INSTALLER_ARGS\]/);
+  });
+});
+
+describe("cloud mode pop-up", () => {
+  const now = new Date("2026-12-10T10:00:00Z");
+  it("asks for a new version; after Later, not again for a day; a newer version asks at once", () => {
+    expect(shouldPrompt("1.0.0-rc.10", undefined, now)).toBe(true);
+    const later = { snoozedVersion: "1.0.0-rc.10", snoozedUntil: new Date(now.getTime() + SNOOZE_MS).toISOString() };
+    expect(shouldPrompt("1.0.0-rc.10", later, now)).toBe(false);
+    expect(shouldPrompt("1.0.0-rc.10", later, new Date(now.getTime() + SNOOZE_MS))).toBe(true);
+    expect(shouldPrompt("1.0.0-rc.11", later, now)).toBe(true);
+    expect(shouldPrompt("1.0.0-rc.10", { snoozedVersion: "1.0.0-rc.10", snoozedUntil: "garbage" }, now)).toBe(true);
+    expect(SNOOZE_MS).toBe(24 * 60 * 60_000);
+  });
+
+  it("the pop-up is the install confirmation, only in cloud mode, and Later is remembered", () => {
+    const main = fs.readFileSync(path.join(process.cwd(), "desktop/main/main.ts"), "utf8");
+    expect(main).toMatch(/const popUp = !manual && newer && cloud\(\) && !updating && shouldPrompt\(newer\.version, config\?\.updates\)/);
+    expect(main).toMatch(/if \(popUp && newer\) \{\s*const r = await installUpdate\(\);/);
+    expect(main).toMatch(/snoozedUntil: new Date\(Date\.now\(\) \+ SNOOZE_MS\)/);
   });
 });

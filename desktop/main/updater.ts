@@ -156,3 +156,13 @@ export function cleanOldInstallers(dir: string, keepFile?: string) {
     /* no folder yet */
   }
 }
+
+/** "Later" on the update pop-up hides it for this long (per version). */
+export const SNOOZE_MS = 24 * 60 * 60_000;
+
+/** Whether to show the update pop-up for `version` now: not while it was put off with "Later" less than a day ago. */
+export function shouldPrompt(version: string, snooze: { snoozedVersion?: string; snoozedUntil?: string } | undefined, now: Date = new Date()): boolean {
+  if (!snooze?.snoozedVersion || snooze.snoozedVersion !== version || !snooze.snoozedUntil) return true;
+  const until = Date.parse(snooze.snoozedUntil);
+  return !Number.isFinite(until) || now.getTime() >= until;
+}

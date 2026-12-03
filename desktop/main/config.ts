@@ -60,7 +60,7 @@ export type DesktopConfig = {
    */
   backup?: { intervalHours?: number; secondaryDir?: string };
   /** Where to look for RESTORA updates (https origin of the RESTORA website); default DEFAULT_UPDATE_ORIGIN. */
-  updates?: { origin?: string };
+  updates?: { origin?: string; snoozedVersion?: string; snoozedUntil?: string };
   window?: WindowBounds;
   printer?: { driver: "mock" | "system"; deviceName?: string };
   /**

@@ -23,7 +23,7 @@ import { applyOutcome, BackupLock, BackupScheduler, intervalHours, readStatusFil
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
 import type { FirstRunResult } from "../runtime/firstRun";
-import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, INSTALLER_ARGS, cleanOldInstallers, downloadInstaller, fetchLatest, newerRelease, updateOrigin, type LatestRelease } from "./updater";
+import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, INSTALLER_ARGS, SNOOZE_MS, cleanOldInstallers, shouldPrompt, downloadInstaller, fetchLatest, newerRelease, updateOrigin, type LatestRelease } from "./updater";
 import { DATA_OWNERSHIP_TEXT, cloudStartUrl, needsModeChoice, nextPrintStation, reconnectDelayMs, resolveDesktopMode, validateModeChoice, type ResolvedMode } from "./cloudMode";
 
 const T0 = Date.now();
@@ -1069,11 +1069,22 @@ async function checkForUpdates(manual: boolean): Promise<LatestRelease | null> {
     if (newer) log.info(`Update available: ${newer.version} (running ${app.getVersion()})`);
   }
   if (newer && mainWindow && !mainWindow.isDestroyed() && !cloud()) mainWindow.webContents.send("aharos:updateAvailable", { version: newer.version });
-  if (newer && notifiedVersion !== newer.version && Notification.isSupported()) {
+  const popUp = !manual && newer && cloud() && !updating && shouldPrompt(newer.version, config?.updates);
+  if (newer && !popUp && notifiedVersion !== newer.version && Notification.isSupported()) {
     notifiedVersion = newer.version;
     const n = new Notification({ title: "RESTORA update available", body: `Version ${newer.version} is ready. The Owner can install it from the RESTORA menu when the restaurant is quiet.` });
     n.on("click", () => void installUpdate());
     n.show();
+  }
+  // Cloud mode has no in-app banner (the window shows the hosted site), so it asks with a pop-up: once per version,
+  // and again a day after "Later". The pop-up is installUpdate()'s own confirmation.
+  if (popUp && newer) {
+    const r = await installUpdate();
+    if (!r.started && r.reason === "Cancelled") {
+      config.updates = { ...config.updates, snoozedVersion: newer.version, snoozedUntil: new Date(Date.now() + SNOOZE_MS).toISOString() };
+      saveConfig(paths.config, config);
+      log.info(`Update ${newer.version}: "Later"; asking again after ${config.updates.snoozedUntil}`);
+    }
   }
   if (manual && !newer) await dialog.showMessageBox({ type: "info", title: "Check for Updates", message: "RESTORA is up to date.", detail: `This computer runs ${app.getVersion()}${latest ? `; the latest release is ${latest.version}.` : "."}` });
   if (manual && newer) await installUpdate();
