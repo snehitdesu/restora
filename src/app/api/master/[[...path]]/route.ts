@@ -61,7 +61,7 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "PATCH", path: "materials/:id", permission: "master.manage", handler: ({ ctx, params, body }) => updateMaterial(ctx, params.id, body as never) },
   // vendors
   // bulk import from a CSV (audit MD-21): a dry run by default; `commit: true` writes, all or nothing
-  { method: "POST", path: "import/:kind", permission: ["master.manage", "vendor.manage"], handler: ({ ctx, params, body }) => importMasterData(ctx, z.enum(["materials", "vendors"]).parse(params.kind), body as never) },
+  { method: "POST", path: "import/:kind", permission: ["master.manage", "vendor.manage"], rateLimit: RATE_POLICIES.importPerUser, handler: ({ ctx, params, body }) => importMasterData(ctx, z.enum(["materials", "vendors"]).parse(params.kind), body as never) },
   // vendor contacts: several people to call per vendor (audit MD-15)
   { method: "GET", path: "vendors/:id/contacts", permission: "vendor.view", handler: ({ ctx, params }) => listVendorContacts(prisma, ctx, params.id) },
   { method: "POST", path: "vendors/:id/contacts", permission: "vendor.manage", handler: ({ ctx, params, body }) => addVendorContact(ctx, params.id, body as never) },
