@@ -59,6 +59,8 @@ export type DesktopConfig = {
    * RESTORA menu. Edited by the menu; a value outside the range falls back to the default.
    */
   backup?: { intervalHours?: number; secondaryDir?: string };
+  /** Where to look for RESTORA updates (https origin of the RESTORA website); default DEFAULT_UPDATE_ORIGIN. */
+  updates?: { origin?: string };
   window?: WindowBounds;
   printer?: { driver: "mock" | "system"; deviceName?: string };
   /**

@@ -10,6 +10,7 @@ import { OutletSwitcher } from "@/components/layout/OutletSwitcher";
 import { AccountMenu } from "@/components/layout/AccountMenu";
 import { SearchPalette } from "@/components/layout/SearchPalette";
 import { ConnectionPill, StatusFooter } from "@/components/layout/StatusFooter";
+import { DesktopUpdateBanner } from "@/components/layout/DesktopUpdateBanner";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { Icon } from "@/components/ui/Icon";
 import { BrandMark, Wordmark, TAGLINE } from "@/components/layout/BrandMark";
@@ -98,6 +99,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
           <NavProvider items={nav}>
             <BackupHealthBanner shell={shell} />
             <TrainingBanner outlet={shell.outlets.find((o) => o.id === shell.outletId)} />
+            <DesktopUpdateBanner visible={shell.desktop && shell.permissions.includes("outlet.manage")} />
             {shell.demo && (
               <p role="status" className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm font-medium text-ink-900">
                 Demo restaurant: everyone trying RESTORA shares this sample café, and it is rebuilt every night. Nothing is sent out and no payment is real. Please do not type real guest details.

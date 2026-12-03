@@ -199,6 +199,23 @@ describe("downloads", () => {
     expect((await GET(new NextRequest("https://localhost:3000/download/nope"), { params: Promise.resolve({ target: "nope" }) })).status).toBe(404);
   });
 
+  it("/download/latest.json tells installed desktops the published version and installer checksum, or 404", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "");
+    const { GET } = await import("@/app/(site)/download/[target]/route");
+    const { NextRequest } = await import("next/server");
+    const ask = () => GET(new NextRequest("https://localhost:3000/download/latest.json"), { params: Promise.resolve({ target: "latest.json" }) });
+    expect((await ask()).status).toBe(404); // nothing published: installed copies are not told about it
+    vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "https://downloads.example.net/r");
+    vi.resetModules();
+    const fresh = await import("@/app/(site)/download/[target]/route");
+    const res = await fresh.GET(new NextRequest("https://localhost:3000/download/latest.json"), { params: Promise.resolve({ target: "latest.json" }) });
+    expect(res.status).toBe(200);
+    const r = await load();
+    const a = r.TARGETS.windows.artifact!;
+    expect(await res.json()).toEqual({ version: r.release.version, testBuild: r.release.testBuild, windows: { file: a.file, bytes: a.bytes, sha256: a.sha256 } });
+  });
+
   // The website advertises the release the owner approved, which may be older
   // than the candidate in package.json (rc.5 is advertised while newer code is unreleased).
   // It must never advertise a version the source has not reached, and every

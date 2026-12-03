@@ -6,8 +6,9 @@
  * the unchanged Next.js server, which the app window talks to over loopback HTTP.
  * See docs/desktop-architecture.md.
  */
-import { app, BrowserWindow, Menu, dialog, ipcMain, net, powerMonitor, safeStorage, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, Menu, Notification, dialog, ipcMain, net, powerMonitor, safeStorage, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
 import { randomBytes, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,6 +23,7 @@ import { applyOutcome, BackupLock, BackupScheduler, intervalHours, readStatusFil
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
 import type { FirstRunResult } from "../runtime/firstRun";
+import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, INSTALLER_ARGS, cleanOldInstallers, downloadInstaller, fetchLatest, newerRelease, updateOrigin, type LatestRelease } from "./updater";
 import { DATA_OWNERSHIP_TEXT, cloudStartUrl, needsModeChoice, nextPrintStation, reconnectDelayMs, resolveDesktopMode, validateModeChoice, type ResolvedMode } from "./cloudMode";
 
 const T0 = Date.now();
@@ -354,6 +356,7 @@ function runModeChoice(firstRun: boolean): Promise<void> {
 }
 
 function createMainWindow() {
+  startUpdateChecks();
   const b = config.window;
   mainWindow = new BrowserWindow({
     width: b?.width ?? 1366, height: b?.height ?? 820, x: b?.x, y: b?.y,
@@ -1027,6 +1030,112 @@ async function openOwnerRecovery() {
   await mainWindow.loadURL(`${origin}/recover/support`).catch((e) => log.warn(`Owner recovery page could not be opened: ${e instanceof Error ? e.message : String(e)}`));
 }
 
+// ---------------- updates ----------------
+// desktop/main/updater.ts: the website says which version is current; installing is always the Owner's choice.
+
+let availableUpdate: LatestRelease | null = null;
+let updateTimer: NodeJS.Timeout | null = null;
+let updating = false;
+let notifiedVersion = "";
+let pendingInstaller: string | null = null;
+const updatesDir = () => path.join(paths.root, "updates");
+const updateSource = () => updateOrigin(config?.updates?.origin ?? (cloud() ? origin : undefined));
+
+function startUpdateChecks() {
+  if (updateTimer || !app.isPackaged) return; // a development run is not an installed copy
+  cleanOldInstallers(updatesDir());
+  const run = () => void checkForUpdates(false);
+  updateTimer = setTimeout(function tick() {
+    run();
+    updateTimer = setTimeout(tick, CHECK_INTERVAL_MS);
+  }, FIRST_CHECK_DELAY_MS);
+}
+
+/** Asks the website for the current version. Manual checks always answer; background checks are silent unless newer. */
+async function checkForUpdates(manual: boolean): Promise<LatestRelease | null> {
+  let latest: LatestRelease | null = null;
+  try {
+    latest = await fetchLatest(updateSource());
+  } catch (e) {
+    log.warn(`Update check failed: ${e instanceof Error ? e.message : String(e)}`);
+    if (manual) await dialog.showMessageBox({ type: "warning", title: "Check for Updates", message: "RESTORA could not reach the update service.", detail: "Check the internet connection and try again." });
+    return null;
+  }
+  const newer = newerRelease(app.getVersion(), latest);
+  const changed = (newer?.version ?? "") !== (availableUpdate?.version ?? "");
+  availableUpdate = newer;
+  if (changed) {
+    buildMenu();
+    if (newer) log.info(`Update available: ${newer.version} (running ${app.getVersion()})`);
+  }
+  if (newer && mainWindow && !mainWindow.isDestroyed() && !cloud()) mainWindow.webContents.send("aharos:updateAvailable", { version: newer.version });
+  if (newer && notifiedVersion !== newer.version && Notification.isSupported()) {
+    notifiedVersion = newer.version;
+    const n = new Notification({ title: "RESTORA update available", body: `Version ${newer.version} is ready. The Owner can install it from the RESTORA menu when the restaurant is quiet.` });
+    n.on("click", () => void installUpdate());
+    n.show();
+  }
+  if (manual && !newer) await dialog.showMessageBox({ type: "info", title: "Check for Updates", message: "RESTORA is up to date.", detail: `This computer runs ${app.getVersion()}${latest ? `; the latest release is ${latest.version}.` : "."}` });
+  if (manual && newer) await installUpdate();
+  return newer;
+}
+
+/** Owner-confirmed: download, verify, back up (local mode), then quit and let the installer replace RESTORA and reopen it. */
+async function installUpdate(): Promise<{ started: boolean; reason?: string }> {
+  const update = availableUpdate;
+  if (!update) return { started: false, reason: "No update is available" };
+  if (updating) return { started: false, reason: "An update is already being installed" };
+  if (process.platform !== "win32") {
+    await shell.openExternal(`${updateSource()}/download`);
+    return { started: false, reason: "Opened the download page" };
+  }
+  if (!cloud()) {
+    if (!server || restoring) return { started: false, reason: "RESTORA is still starting" };
+    if (!(await signedInOwner())) {
+      await dialog.showMessageBox({ type: "info", title: "Owner sign-in required", message: "Only the restaurant Owner can install an update.", detail: "Sign in to RESTORA as the Owner on this computer, then choose Install Update again." });
+      return { started: false, reason: "Owner sign-in required" };
+    }
+  }
+  const choice = await dialog.showMessageBox({
+    type: "question", buttons: ["Install now", "Later"], defaultId: 1, cancelId: 1, title: "Install RESTORA update",
+    message: `Install RESTORA ${update.version}? (this computer runs ${app.getVersion()})`,
+    detail: `Do this when the restaurant is quiet: settle open bills first. RESTORA will ${cloud() ? "" : "take a backup, "}close, install the update and open again by itself, in about two minutes.${update.testBuild ? "\n\nThis release is a labelled test build." : ""}`,
+  });
+  if (choice.response !== 0) return { started: false, reason: "Cancelled" };
+  updating = true;
+  try {
+    const file = await downloadInstaller(update, updatesDir(), { onProgress: (f) => mainWindow?.setProgressBar(Math.min(1, f)) });
+    mainWindow?.setProgressBar(-1);
+    log.info(`Update ${update.version}: installer ${path.basename(file)} downloaded and verified (SHA-256 ${update.installer.sha256})`);
+    if (!cloud()) {
+      const b = await backupLock.run(() => takeBackup("manual"));
+      if (!b.ok) throw new Error(`The backup before the update failed, so nothing was installed: ${b.error}`);
+    }
+    cleanOldInstallers(updatesDir(), path.basename(file));
+    // Started from will-quit, after the local server has stopped and the closing backup is done (before-quit).
+    pendingInstaller = file;
+    log.info(`Update ${update.version}: quitting; the installer starts once RESTORA has closed`);
+    app.quit();
+    return { started: true };
+  } catch (e) {
+    updating = false;
+    mainWindow?.setProgressBar(-1);
+    const message = e instanceof Error ? e.message : String(e);
+    log.error(`Update ${update.version} failed: ${message}`);
+    dialog.showErrorBox("Update not installed", `${message}\n\nRESTORA keeps running on ${app.getVersion()}; nothing was changed.\nLogs: ${paths.logs}`);
+    return { started: false, reason: message };
+  }
+}
+
+ipcMain.handle("aharos:updateStatus", (e) => {
+  fromApp(e);
+  return { current: app.getVersion(), available: availableUpdate ? { version: availableUpdate.version, testBuild: availableUpdate.testBuild } : null };
+});
+ipcMain.handle("aharos:installUpdate", async (e) => {
+  fromApp(e);
+  return installUpdate();
+});
+
 // ---------------- menu & lifecycle ----------------
 
 function buildMenu() {
@@ -1035,6 +1144,9 @@ function buildMenu() {
       label: "RESTORA",
       submenu: [
         { label: "About RESTORA", click: () => void dialog.showMessageBox({ type: "info", title: "About RESTORA", message: `RESTORA ${app.getVersion()}`, detail: "The Operating System for Restaurants" }) },
+        availableUpdate
+          ? { label: `Install Update (${availableUpdate.version})…`, click: () => void installUpdate() }
+          : { label: "Check for Updates…", enabled: app.isPackaged, click: () => void checkForUpdates(true) },
         { type: "separator" },
         { label: "Restaurant Mode…", click: () => void runModeChoice(false).catch(() => undefined) },
         ...(cloud() ? ([{ label: "Printing Status…", click: () => void showPrintingStatus() }] as MenuItemConstructorOptions[]) : []),
@@ -1095,6 +1207,17 @@ app.on("activate", () => {
   if (w && !w.isDestroyed()) {
     if (w.isMinimized()) w.restore();
     w.show();
+  }
+});
+app.on("will-quit", () => {
+  if (!pendingInstaller) return;
+  const file = pendingInstaller;
+  pendingInstaller = null;
+  try {
+    spawn(file, [...INSTALLER_ARGS], { detached: true, stdio: "ignore" }).unref();
+    log?.info(`Installer ${path.basename(file)} started`);
+  } catch (e) {
+    log?.error(`The installer could not be started: ${e instanceof Error ? e.message : String(e)}`);
   }
 });
 app.on("before-quit", (e) => {

@@ -159,3 +159,14 @@ export function downloadState() {
     portable: targetStatus("windows-portable"),
   };
 }
+
+/**
+ * What an installed RESTORA Desktop needs to offer its update button (served as /download/latest.json): the version and
+ * the Windows installer's size and SHA-256, which the desktop checks before running it. Null when no installer is
+ * published for download, so installed copies are never told about a version they cannot get.
+ */
+export function latestForDesktop(): { version: string; testBuild: boolean; windows: { file: string; bytes: number; sha256: string } } | null {
+  const s = targetStatus("windows");
+  if (!s.available || !s.artifact) return null;
+  return { version: release.version, testBuild: release.testBuild, windows: { file: s.artifact.file, bytes: s.artifact.bytes, sha256: s.artifact.sha256 } };
+}
