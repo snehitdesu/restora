@@ -15,7 +15,6 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import {
   AdjustmentReason,
-  InventoryTransactionType,
   InventorySourceType,
   INVENTORY_INFLOW_TYPES,
   type InventoryTransactionType as TxnType,

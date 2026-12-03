@@ -536,19 +536,6 @@ export type KotData = {
   items: KotLine[];
 };
 
-/** "x3" at the end of an item's first line (Owner format); decimals as entered ("x0.5"). */
-const qtyTag = (qty: string | number) => `x${qtyText(qty)}`;
-
-/** "KITCHEN ORDER", "BAR ORDER", ... from the station the ticket was sent to. */
-const ticketTitle = (station: string | null) => `${kotText(station?.trim() || "KITCHEN").toUpperCase()} ORDER`;
-
-/**
- * Where the order goes: "Table: 6" (with its token, if any); without a table, the token AND the channel
- * ("Token: 12  Takeaway"), so the kitchen always knows a parcel from a plate.
- */
-const kotPlace = (kot: KotData) =>
-  [kot.table ? `Table: ${kotText(kot.table)}` : "", kot.token ? `Token: ${kotText(kot.token)}` : "", kot.table ? "" : channelText(kot.channel)].filter(Boolean).join("  ");
-
 /** The waiter as the kitchen calls them: the first name ("Raj"), at most 16 characters. */
 const waiterName = (name: string) => kotText(name).trim().split(/\s+/)[0].slice(0, 16);
 

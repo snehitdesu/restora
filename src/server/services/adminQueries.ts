@@ -18,7 +18,7 @@ import { gstinSchema } from "@/domain/gst";
 import { DepartmentKind, Role } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
-import { assertCan, can, ROLE_PERMISSIONS, PERMISSIONS } from "@/server/auth/rbac";
+import { assertCan, can } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, runInTx } from "@/server/services/_workflow";
 import { authorizedOutletIds } from "@/server/services/analytics";

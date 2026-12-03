@@ -4,7 +4,7 @@
  * validation, permission + scope checks, and audit rows. Ledger writes carry a
  * unique sourceRef so re-running a posting cannot double-move stock.
  */
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import {
   TRANSFER_TRANSITIONS,

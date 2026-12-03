@@ -51,7 +51,7 @@ import { createPayment, verifyPayment } from "@/server/services/payment";
 import { isAwaitingOnlinePayment, isPastFulfilmentWindow, verifiedOnlineTotalTx } from "@/server/services/kitchenGate";
 import { buildBill, billOrderInclude, loadBillVenue, orderRef, type Bill } from "@/server/services/bill";
 import { getOrderInvoices } from "@/server/services/invoicing";
-import { type IntegrationMode, type PaymentProvider } from "@/integrations/payment";
+import { type IntegrationMode } from "@/integrations/payment";
 import { healthCacheKey, resolveCheckoutGateway } from "@/server/services/paymentRouting";
 import { IntegrationError } from "@/integrations/http";
 import { ProviderUnavailableError } from "@/integrations/policy";

@@ -24,7 +24,6 @@
  * the stock comes off the outlet's unassigned stock, as before.
  */
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/server/db/client";
 import type { AccessContext } from "@/server/db/scope";
 import { getActiveVersionForMenuItem, explodeRecipe, convertToBase } from "@/server/services/recipe";
 import { appendLedger, getAvgCost } from "@/server/services/inventory";

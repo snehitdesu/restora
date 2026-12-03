@@ -3,7 +3,6 @@ import Link from "next/link";
 import { OutletSwitcher } from "@/components/layout/OutletSwitcher";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { BrandMark, Wordmark } from "@/components/layout/BrandMark";
-import { Icon } from "@/components/ui/Icon";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import type { ShellData } from "@/lib/auth/shell";
 

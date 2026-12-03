@@ -36,7 +36,7 @@ import { type AccessContext, assertOutletAccess, ConflictError, NotFoundError, V
 import { assertCan } from "@/server/auth/rbac";
 import { writeAudit } from "@/server/audit/log";
 import { releaseSettledTokensTx } from "@/server/services/orderToken";
-import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
+import { type Client, runInTx } from "@/server/services/_workflow";
 import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { raiseAnomaly } from "@/server/services/anomaly";
 import { saveReconciliationTx, completeReconciliationTx, reopenReconciliationTx, RECON_RULES } from "@/server/services/reconciliation";

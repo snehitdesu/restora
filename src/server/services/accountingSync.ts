@@ -31,7 +31,7 @@ import { connectionCredentials, effectiveMode, recordHealth } from "@/server/ser
 import { applyAccountingMap, ordered, type AccountingMap, type Voucher } from "@/integrations/accounting";
 import { TallyGatewayClient, ZohoBooksClient } from "@/integrations/accounting/sync";
 import { IntegrationError, UnauthorizedIntegrationError, nextAttemptAt, safeMessage, type FetchLike } from "@/integrations/http";
-import { isSyncProvider, tallyConfig, validateSyncConnection, zohoConfig, zohoCreds, ACCOUNTING_SYNC_PROVIDERS } from "@/server/integrations/accountingConfig";
+import { tallyConfig, validateSyncConnection, zohoConfig, zohoCreds, ACCOUNTING_SYNC_PROVIDERS } from "@/server/integrations/accountingConfig";
 
 export { validateSyncConnection };
 

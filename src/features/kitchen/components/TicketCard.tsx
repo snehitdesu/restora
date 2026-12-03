@@ -3,7 +3,7 @@
 import { allergenLabels, parseAllergens } from "@/domain/allergens";
 import { useState } from "react";
 import type { KdsTicket } from "@/features/kitchen/kds";
-import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand, isPaidNotStarted, paidWaitMinutes, paidWaitIsOverdue } from "@/features/kitchen/kds";
+import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand, paidWaitMinutes, paidWaitIsOverdue } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { formatElapsed, formatQty, shortRef } from "@/lib/format";
 import { Button } from "@/components/ui/Button";

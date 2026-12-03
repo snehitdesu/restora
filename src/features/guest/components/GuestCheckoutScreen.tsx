@@ -49,7 +49,7 @@ export const phoneValid = (raw: string) => !raw.trim() || /^\+?\d{10,15}$/.test(
  * allowed to run.
  */
 export function GuestCheckoutScreen({ navigate = (url: string) => window.location.assign(url), timing }: { navigate?: (url: string) => void; timing?: OrderSubmitTiming }) {
-  const { token, cart, cartReady, data, base, estimate, dispatch, refreshMenu, couponCode, setCouponCode } = useStorefront();
+  const { token, cart, cartReady, data, base, estimate, dispatch, refreshMenu, setCouponCode } = useStorefront();
   const online = data.payment.online;
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");

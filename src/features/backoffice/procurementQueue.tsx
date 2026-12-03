@@ -12,7 +12,6 @@ import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
 import { formatDateTime, formatElapsed, formatMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { ActionButton } from "@/components/ui/Confirm";
 import { DataTable, Pager } from "@/components/ui/Table";

@@ -19,7 +19,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Field, FormDialog, FormAlert, Input, Select, Textarea, formError, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
-import { Card, Details, PageHeader, StatusBadge, Stat, SubNav, Tabs } from "@/components/ui/Page";
+import { Card, Details, PageHeader, StatusBadge, Stat, Tabs } from "@/components/ui/Page";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";

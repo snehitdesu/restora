@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager, type Column } from "@/components/ui/Table";
-import { Card, Details, PageHeader, StatusBadge, Stat, SubNav } from "@/components/ui/Page";
+import { Card, Details, PageHeader, StatusBadge, Stat } from "@/components/ui/Page";
 import { LoadingState, ErrorState } from "@/components/ui/States";
 import { FilterBar, SelectFilter } from "@/components/ui/Filters";
 import { DocumentList, TransitionBar, cancelConfirm, type Doc } from "@/features/backoffice/documents";
