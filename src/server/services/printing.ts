@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import { daySalesSummary } from "@/server/services/daySummary";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { patchOf } from "@/server/zodPatch";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
@@ -123,7 +124,7 @@ const printerSchema = z
     active: z.boolean().default(true),
   })
   .strict();
-const patchSchema = printerSchema.omit({ outletId: true }).partial().strict();
+const patchSchema = patchOf(printerSchema.omit({ outletId: true })).strict();
 
 type PrinterRow = Awaited<ReturnType<PrismaClient["printer"]["findUniqueOrThrow"]>>;
 

@@ -62,7 +62,7 @@ type ReportDef<F extends Base, Row> = {
   id: string;
   title: string;
   permission: Permission;
-  schema: z.ZodType<F, z.ZodTypeDef, unknown>;
+  schema: z.ZodType<F, unknown>;
   /** Hard cap on rows returned/exported per request. */
   maxRows: number;
   /** true = rows are aggregates computed in the DB (the whole set is small). */

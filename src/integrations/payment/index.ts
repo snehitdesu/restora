@@ -100,7 +100,7 @@ export const razorpayCredentialsSchema = z.object({
  */
 export type RazorpayConfig = { keyId?: string; keySecret?: string; webhookSecret?: string; fetch?: FetchLike; timeoutMs?: number; backoffMs?: number; useEnvironment?: boolean };
 
-const rzpPayment = z.object({ id: z.string(), amount: z.number(), currency: z.string().optional(), status: z.string(), order_id: z.string().nullish(), notes: z.union([z.record(z.unknown()), z.array(z.unknown()).max(50)]).nullish(), created_at: z.number().optional() });
+const rzpPayment = z.object({ id: z.string(), amount: z.number(), currency: z.string().optional(), status: z.string(), order_id: z.string().nullish(), notes: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown()).max(50)]).nullish(), created_at: z.number().optional() });
 const rzpOrder = z.object({ id: z.string(), amount: z.number(), amount_paid: z.number().default(0), currency: z.string().optional(), status: z.string() });
 /** RESTORA creates every checkout in INR (guestOrdering.startGuestPayment); a payment in anything else is not ours. */
 const CHECKOUT_CURRENCY = "INR";
@@ -176,7 +176,7 @@ export class RazorpayPaymentProvider implements PaymentProvider {
     if (!this.keyId || !this.keySecret) throw new ProviderUnavailableError("Razorpay is not configured (key id / key secret)");
     return { Authorization: basicAuth(this.keyId, this.keySecret), "Content-Type": "application/json" };
   }
-  private get<T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>) {
+  private get<T>(path: string, schema: z.ZodType<T, unknown>) {
     return requestJson<unknown>(this.fetchImpl, `${this.api}${path}`, { headers: this.auth(), attempts: 3, timeoutMs: this.timeoutMs, backoffMs: this.backoffMs }).then((r) => {
       const p = schema.safeParse(r);
       if (!p.success) throw new IntegrationError("MALFORMED", "Razorpay returned an unexpected response", false);

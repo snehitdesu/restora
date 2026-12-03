@@ -155,7 +155,7 @@ function assertOpen(env: NodeJS.ProcessEnv = process.env): { send: SignupMailer;
 
 const name = (label: string) =>
   z
-    .string({ required_error: `Enter ${label}`, invalid_type_error: `Enter ${label}` })
+    .string({ error: `Enter ${label}` })
     .transform((v) => v.normalize("NFC").replace(/\s+/g, " ").trim())
     .pipe(z.string().min(1, `Enter ${label}`).max(120, `Use at most 120 characters for ${label}`).regex(/^[^\u0000-\u001f\u007f<>]+$/, `Use letters, numbers and ordinary punctuation for ${label}`));
 
@@ -166,7 +166,7 @@ export const signupRequestSchema = z
     outletName: name("the first outlet name"),
     ownerName: name("your name"),
     email: z
-      .string({ required_error: "Enter your email address" })
+      .string({ error: "Enter your email address" })
       .trim()
       .toLowerCase()
       .pipe(z.string().min(1, "Enter your email address").max(200, "That email address is too long").email("Enter a valid email address")),

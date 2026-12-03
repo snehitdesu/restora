@@ -15,6 +15,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { patchOf } from "@/server/zodPatch";
 import { ALLERGEN_CODES } from "@/domain/allergens";
 import { Station } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
@@ -70,7 +71,7 @@ export async function createMenuCategory(ctx: AccessContext, input: z.input<type
 }
 
 export async function updateMenuCategory(ctx: AccessContext, categoryId: string, patch: { name?: string; sortOrder?: number; active?: boolean }, db: Client = prisma) {
-  const data = categorySchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  const data = patchOf(categorySchema).extend({ active: z.boolean().optional() }).parse(patch);
   assertMenuManager(ctx);
   return runInTx(db, async (tx) => {
     const cat = await tx.menuCategory.findUnique({ where: { id: categoryId } });
@@ -129,7 +130,7 @@ export async function createMenuItem(ctx: AccessContext, input: z.input<typeof i
 }
 
 export async function updateMenuItem(ctx: AccessContext, menuItemId: string, patch: Partial<z.input<typeof itemSchema>>, db: Client = prisma) {
-  const data = itemSchema.partial().parse(patch);
+  const data = patchOf(itemSchema).parse(patch);
   const { cuisineTags, allergens, ...rest } = data;
   assertMenuManager(ctx);
   return runInTx(db, async (tx) => {

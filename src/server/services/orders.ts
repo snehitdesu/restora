@@ -963,7 +963,7 @@ export async function listOrders(db: PrismaClient, ctx: AccessContext, input: z.
 // ------------------------------------------------------------
 
 const placeSchema = createOrderSchema.extend({
-  items: z.array(z.record(z.unknown())).min(1).max(100),
+  items: z.array(z.record(z.string(), z.unknown())).min(1).max(100),
   /** true = also send to the kitchen (KOTs) in the same transaction. */
   submit: z.boolean().default(false),
 });

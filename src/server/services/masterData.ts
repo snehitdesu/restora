@@ -22,6 +22,7 @@ import { TOKEN_PREFIX_RE } from "@/domain/token";
 import { closeStaleTicketsTx } from "@/server/services/kitchenDisplay";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { patchOf } from "@/server/zodPatch";
 import { gstinSchema } from "@/domain/gst";
 import { UnitKind, TableStatus, VendorStatus, VENDOR_STATUS_TRANSITIONS } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
@@ -90,7 +91,7 @@ async function unitInUse(tx: Tx, unitId: string) {
 }
 
 export async function updateUnit(ctx: AccessContext, unitId: string, patch: { code?: string; name?: string; kind?: string; active?: boolean }, db: Client = prisma) {
-  const data = unitSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  const data = patchOf(unitSchema).extend({ active: z.boolean().optional() }).parse(patch);
   assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
     const unit = await loadOrg(await tx.unit.findUnique({ where: { id: unitId } }), ctx, "Unit");
@@ -194,7 +195,7 @@ export async function createMaterial(ctx: AccessContext, input: z.input<typeof m
 }
 
 export async function updateMaterial(ctx: AccessContext, materialId: string, patch: Partial<z.input<typeof materialInputSchema>> & { active?: boolean }, db: Client = prisma) {
-  const data = materialInputSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  const data = patchOf(materialInputSchema).extend({ active: z.boolean().optional() }).parse(patch);
   assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
     const m = await loadOrg(await tx.material.findUnique({ where: { id: materialId } }), ctx, "Material");
@@ -324,7 +325,7 @@ export async function setVendorStatus(ctx: AccessContext, vendorId: string, inpu
 export async function updateVendor(ctx: AccessContext, vendorId: string, patch: Partial<z.input<typeof vendorInputSchema>> & { active?: boolean }, db: Client = prisma) {
   // A form that shows the masked placeholder sends it back unchanged: that is "no change", never a new value.
   const unmasked = Object.fromEntries(Object.entries(patch ?? {}).filter(([k, v]) => !((VENDOR_PAYMENT_FIELDS as readonly string[]).includes(k) && v === VENDOR_DETAIL_ON_FILE)));
-  const { active, ...data } = vendorInputSchema.partial().extend({ active: z.boolean().optional() }).parse(unmasked);
+  const { active, ...data } = patchOf(vendorInputSchema).extend({ active: z.boolean().optional() }).parse(unmasked);
   assertCatalogue(ctx, "vendor.manage");
   if (VENDOR_PAYMENT_FIELDS.some((f) => data[f] !== undefined)) {
     // Compare with the stored values so re-sending an unchanged form never needs an approver.
@@ -470,7 +471,7 @@ export async function createOutlet(ctx: AccessContext, input: z.input<typeof cre
  * closes, tokens and reports keep their dates.
  */
 export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean; onlineOrderingPaused?: boolean }, db: Client = prisma) {
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional(), onlineOrderingPaused: z.boolean().optional() }).parse(patch);
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = patchOf(outletSchema).extend({ active: z.boolean().optional(), onlineOrderingPaused: z.boolean().optional() }).parse(patch);
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.

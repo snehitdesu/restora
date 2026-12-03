@@ -47,7 +47,7 @@ export const MOCK_PROVIDERS = new Set(["mock"]);
 export const messagingConfigSchema = z.object({
   /** Channel of order messages (confirmed / ready / paid); other messages name their own channel. */
   channel: z.enum(["SMS", "WHATSAPP"]).default("SMS"),
-  templates: z.object({ ORDER_CONFIRMED: z.boolean().default(false), ORDER_READY: z.boolean().default(false), PAYMENT_RECEIVED: z.boolean().default(false) }).default({}),
+  templates: z.object({ ORDER_CONFIRMED: z.boolean().default(false), ORDER_READY: z.boolean().default(false), PAYMENT_RECEIVED: z.boolean().default(false) }).prefault({}),
   /** E-mail connections: e-mail the guest their bill when it is paid (Owner, 2026-11-19). Off unless ticked. */
   emailBill: z.boolean().default(false),
 }).strict();
@@ -61,9 +61,9 @@ const upsertSchema = z.object({
   /** Write-only. Omit to keep the current secret; null clears it (falls back to the deployment secret). */
   webhookSecret: z.string().min(16).max(500).nullish(),
   /** Write-only provider API credentials (validated per provider). Omit to keep; null clears. */
-  credentials: z.record(z.string().max(500)).nullish(),
+  credentials: z.record(z.string(), z.string().max(500)).nullish(),
   mode: z.enum(["SANDBOX", "LIVE"]).default("SANDBOX"),
-  config: z.record(z.unknown()).nullish(),
+  config: z.record(z.string(), z.unknown()).nullish(),
   status: z.enum(["CONNECTED", "DISCONNECTED"]).default("CONNECTED"),
 }).strict();
 

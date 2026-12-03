@@ -797,7 +797,7 @@ const confirmSchema = z
     /** The gateway's payment reference from its checkout (verified with the gateway, not trusted). */
     providerRef: z.string().trim().min(1).max(100).optional(),
     /** The gateway checkout's response, handed to the provider adapter for server-side verification. */
-    gateway: z.record(z.string().max(512)).refine((r) => Object.keys(r).length <= 10, "Too many fields").optional(),
+    gateway: z.record(z.string(), z.string().max(512)).refine((r) => Object.keys(r).length <= 10, "Too many fields").optional(),
   })
   .strict();
 

@@ -4,6 +4,7 @@
  */
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import "@/server/zodConfig";
 import { Prisma } from "@prisma/client";
 import { isDatabaseBusy, isDatabaseUnavailable, isSerializationConflict } from "@/server/db/conflict";
 import { log } from "@/server/observability/log";

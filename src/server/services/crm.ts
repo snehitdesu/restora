@@ -7,6 +7,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { patchOf } from "@/server/zodPatch";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ValidationError, NotFoundError, assertOutletAccess } from "@/server/db/scope";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
@@ -73,7 +74,7 @@ export async function createCustomer(ctx: AccessContext, input: z.input<typeof c
 }
 
 export async function updateCustomer(ctx: AccessContext, customerId: string, patch: Partial<z.input<typeof customerSchema>>, db: Client = prisma) {
-  const data = customerSchema.partial().parse(patch);
+  const data = patchOf(customerSchema).parse(patch);
   assertCan(ctx, "customer.manage");
   return runInTx(db, async (tx) => {
     const before = await loadCustomer(tx, ctx, customerId);

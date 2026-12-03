@@ -4,6 +4,7 @@
  * ordinary business details (a name, a phone, an e-mail): bank and UPI details stay on the vendor and stay masked.
  */
 import { z } from "zod";
+import { patchOf } from "@/server/zodPatch";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
@@ -49,7 +50,7 @@ export async function addVendorContact(ctx: AccessContext, vendorId: string, inp
 }
 
 export async function updateVendorContact(ctx: AccessContext, contactId: string, patch: Partial<z.input<typeof contactSchema>>, db: Client = prisma) {
-  const data = contactSchema.partial().parse(patch);
+  const data = patchOf(contactSchema).parse(patch);
   assertCatalogue(ctx, "vendor.manage");
   return runInTx(db, async (tx) => {
     const c = await tx.vendorContact.findUnique({ where: { id: contactId } });
