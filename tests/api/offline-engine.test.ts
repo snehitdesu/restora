@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { prisma } from "@/server/db/client";
+import { desktopSync } from "@/server/sync/desktopDb";
 import { createPrintStation, setStationOffline } from "@/server/services/printStations";
 import { authenticateCounter, receiveOfflineOrder, type OfflineOrderInput } from "@/server/services/offlineOrders";
 import { buildOfflineSnapshot, OFFLINE_NO_PASSWORD } from "@/server/services/offlineSnapshot";
@@ -179,15 +180,15 @@ describe("the outbox and the round trip to the cloud", () => {
     expect(q.items.some((i) => i.payload.orderId === y)).toBe(false);
     expect(await outboxPending(env.orgId)).toBeGreaterThanOrEqual(2);
     // A network failure is a retry, not a refusal: it does not halt anything.
-    const oy = (await prisma.syncOperation.findFirstOrThrow({ where: { localOrderId: y } })).id;
+    const oy = (await desktopSync(prisma).syncOperation.findFirst({ where: { localOrderId: y } }))!.id;
     await recordOutboxResult(env.orgId, oy, { outcome: "RETRY", error: "offline" });
-    expect((await prisma.syncOperation.findUniqueOrThrow({ where: { id: oy } })).status).toBe("PENDING");
+    expect((await desktopSync(prisma).syncOperation.findUniqueOrThrow({ where: { id: oy } })).status).toBe("PENDING");
   });
 
   it("the payload is exactly what the cloud's schema accepts (no extra or missing fields)", async () => {
     const id = await counterBill(3);
     await buildOutbox(env.orgId);
-    const op = await prisma.syncOperation.findFirstOrThrow({ where: { localOrderId: id } });
+    const op = (await desktopSync(prisma).syncOperation.findFirst({ where: { localOrderId: id } }))!;
     const p = JSON.parse(op.payload) as OfflineOrderInput;
     const { offlineOrderSchema } = await import("@/server/services/offlineOrders");
     const parsedP = offlineOrderSchema.safeParse(p);

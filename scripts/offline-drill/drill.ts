@@ -12,7 +12,7 @@
  * ALREADY -> exactly one order, one invoice and one payment per bill; invoice numbers CT1/.../00001-2; the counter
  * reports 0 pending. Run from the repo root:  npx tsx scripts/offline-drill/drill.ts
  */
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -49,7 +49,8 @@ function runScript(script: string, db: string, args: string[] = [], extra: Recor
 const tag = (out: string, t: string) => JSON.parse(out.split("\n").find((l) => l.startsWith(t + " "))!.slice(t.length + 1));
 
 function startServer(name: string, port: number, env: Record<string, string>): ChildProcess {
-  const c = spawn(process.execPath, ["server.js"], { cwd: SERVER, env: { ...env, PORT: String(port), HOSTNAME: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"] });
+  const options: SpawnOptions = { cwd: SERVER, env: { ...env, PORT: String(port), HOSTNAME: "127.0.0.1" } as unknown as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] };
+  const c = spawn(process.execPath, ["server.js"], options);
   const log = fs.createWriteStream(path.join(SCRATCH, `${name}.log`), { flags: "a" });
   c.stdout?.pipe(log); c.stderr?.pipe(log);
   children.push(c);
@@ -99,7 +100,7 @@ async function main() {
   }) as unknown as typeof fetch;
 
   const notices: string[] = [];
-  let where: "cloud" | "local" = "cloud";
+  let where = "cloud" as "cloud" | "local"; // changed by the controller's callbacks (TypeScript cannot see that)
   const engine = async (body: Record<string, unknown>) => {
     const r = await fetch(`${engineOrigin}/api/desktop/offline-engine`, { method: "POST", headers: { authorization: `Bearer ${engineToken}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = (await r.json()) as { ok?: boolean; data?: unknown; error?: { message?: string } };

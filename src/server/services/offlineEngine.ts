@@ -18,6 +18,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { ConflictError, ValidationError } from "@/server/db/scope";
 import { createSession } from "@/server/auth/session";
+import { desktopSync } from "@/server/sync/desktopDb"; // SyncOperation is a desktop-only table: the hosted PostgreSQL client has no such model
 import { num } from "@/domain/money";
 import { SNAPSHOT_TABLES, type OfflineSnapshot, type SnapshotTable } from "@/server/services/offlineSnapshot";
 import type { OfflineOrderInput } from "@/server/services/offlineOrders";
@@ -159,13 +160,13 @@ async function payloadOf(db: PrismaClient, organizationId: string, orderId: stri
 /** Freeze every finished offline order that has no operation yet. Returns how many were added. */
 export async function buildOutbox(organizationId: string, db: PrismaClient = prisma): Promise<number> {
   const done = await db.order.findMany({ where: { organizationId, status: { in: ["PAID", "CANCELLED"] } }, select: { id: true } });
-  const queued = new Set((await db.syncOperation.findMany({ where: { organizationId, action: OUTBOX_ACTION }, select: { localOrderId: true } })).map((r) => r.localOrderId));
+  const queued = new Set((await desktopSync(db).syncOperation.findMany({ where: { organizationId, action: OUTBOX_ACTION }, select: { localOrderId: true } })).map((r) => r.localOrderId));
   let added = 0;
   for (const { id } of done) {
     if (queued.has(id)) continue;
     const opId = randomUUID();
     const payload = await payloadOf(db, organizationId, id, opId);
-    await db.syncOperation.create({ data: { id: opId, organizationId, localOrderId: id, cloudOrderId: "", action: OUTBOX_ACTION, payload: JSON.stringify(payload), status: "PENDING" } });
+    await desktopSync(db).syncOperation.create({ data: { id: opId, organizationId, localOrderId: id, cloudOrderId: "", action: OUTBOX_ACTION, payload: JSON.stringify(payload), status: "PENDING" } });
     added++;
   }
   return added;
@@ -181,7 +182,7 @@ export type OutboxItem = { opId: string; payload: OfflineOrderInput };
  * cloud refused (CONFLICT) halts the paid queue: nothing after it is offered until the Owner resolves it.
  */
 export async function nextOutbox(organizationId: string, db: PrismaClient = prisma, limit = 50): Promise<{ items: OutboxItem[]; halted: { opId: string; invoiceNumber: string; error: string } | null; pending: number }> {
-  const open = await db.syncOperation.findMany({ where: { organizationId, action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } }, orderBy: { createdAt: "asc" } });
+  const open = await desktopSync(db).syncOperation.findMany({ where: { organizationId, action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } }, orderBy: { createdAt: "asc" } });
   const parsed = open.map((r) => ({ row: r, payload: JSON.parse(r.payload) as OfflineOrderInput }));
   const cancelled = parsed.filter((p) => p.payload.status === "CANCELLED" && p.row.status === "PENDING");
   const paid = parsed.filter((p) => p.payload.status === "PAID").sort((a, b) => (invoiceSeq(a.payload) ?? 0) - (invoiceSeq(b.payload) ?? 0));
@@ -196,27 +197,27 @@ export async function nextOutbox(organizationId: string, db: PrismaClient = pris
 
 /** The cloud's answer to one operation. APPLIED / ALREADY close it; CONFLICT keeps it (and halts paid bills behind it). */
 export async function recordOutboxResult(organizationId: string, opId: string, result: { outcome: "APPLIED" | "ALREADY" | "CONFLICT" | "RETRY"; cloudOrderId?: string; error?: string }, db: PrismaClient = prisma) {
-  const op = await db.syncOperation.findFirst({ where: { id: opId, organizationId } });
+  const op = await desktopSync(db).syncOperation.findFirst({ where: { id: opId, organizationId } });
   if (!op || op.action !== OUTBOX_ACTION) throw new ValidationError("Unknown offline operation");
   if (result.outcome === "APPLIED" || result.outcome === "ALREADY") {
-    await db.syncOperation.updateMany({ where: { id: opId, organizationId }, data: { status: "DONE", outcome: result.outcome, cloudOrderId: result.cloudOrderId ?? op.cloudOrderId, completedAt: new Date(), lastError: null } });
+    await desktopSync(db).syncOperation.updateMany({ where: { id: opId, organizationId }, data: { status: "DONE", outcome: result.outcome, cloudOrderId: result.cloudOrderId ?? op.cloudOrderId, completedAt: new Date(), lastError: null } });
   } else if (result.outcome === "CONFLICT") {
-    await db.syncOperation.updateMany({ where: { id: opId, organizationId }, data: { status: "CONFLICT", outcome: "CONFLICT", lastError: (result.error ?? "refused").slice(0, 500), attempts: { increment: 1 } } });
+    await desktopSync(db).syncOperation.updateMany({ where: { id: opId, organizationId }, data: { status: "CONFLICT", outcome: "CONFLICT", lastError: (result.error ?? "refused").slice(0, 500), attempts: { increment: 1 } } });
   } else {
-    await db.syncOperation.updateMany({ where: { id: opId, organizationId }, data: { attempts: { increment: 1 }, lastError: (result.error ?? "network").slice(0, 500), nextAttemptAt: new Date(Date.now() + 30_000) } });
+    await desktopSync(db).syncOperation.updateMany({ where: { id: opId, organizationId }, data: { attempts: { increment: 1 }, lastError: (result.error ?? "network").slice(0, 500), nextAttemptAt: new Date(Date.now() + 30_000) } });
   }
   return { recorded: true };
 }
 
 /** The Owner recorded the stuck number as cancelled in the cloud: the counter drops that bill from the paid queue. */
 export async function dismissOutboxItem(organizationId: string, opId: string, db: PrismaClient = prisma) {
-  await db.syncOperation.updateMany({ where: { id: opId, organizationId, action: OUTBOX_ACTION, status: "CONFLICT" }, data: { status: "RESOLVED", completedAt: new Date() } });
+  await desktopSync(db).syncOperation.updateMany({ where: { id: opId, organizationId, action: OUTBOX_ACTION, status: "CONFLICT" }, data: { status: "RESOLVED", completedAt: new Date() } });
   return { dismissed: true };
 }
 
 /** How many offline bills the counter still holds (reported to the cloud for the day close). */
 export async function outboxPending(organizationId: string, db: PrismaClient = prisma): Promise<number> {
   await buildOutbox(organizationId, db);
-  return db.syncOperation.count({ where: { organizationId, action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } } });
+  return desktopSync(db).syncOperation.count({ where: { organizationId, action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } } });
 }
 
