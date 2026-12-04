@@ -58,13 +58,13 @@ const lineSchema = z.object({
   modifiers: z.array(z.object({ name: z.string().trim().min(1).max(200), optionId: z.string().max(64).nullable().optional(), priceDelta: z.number().finite().min(-100_000).max(100_000) }).strict()).max(30).default([]),
 }).strict();
 
-const paymentSchema = z.object({ method: z.enum(["CASH", "UPI"]), amount: rupees.refine((v) => v > 0, "A payment is more than zero"), at: isoTime, tendered: rupees.optional() }).strict();
+const paymentSchema = z.object({ method: z.enum(["CASH", "UPI", "CARD"]), amount: rupees.refine((v) => v > 0, "A payment is more than zero"), at: isoTime, tendered: rupees.optional() }).strict();
 
 export const offlineOrderSchema = z.object({
   /** The operation id: one per bill, made on the counter; the exactly-once key. */
   opId: z.string().uuid(),
-  /** The counter's own id for the order (externalRef `offline:<orderId>`). */
-  orderId: z.string().uuid(),
+  /** The counter's own id for the order (externalRef `offline:<orderId>`): its engine's order id. */
+  orderId: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/, "Invalid order id"),
   channel: z.enum(["DINE_IN", "TAKEAWAY"]),
   status: z.enum(["PAID", "CANCELLED"]),
   createdAt: isoTime,

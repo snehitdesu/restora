@@ -43,6 +43,7 @@ import { createNotificationTx } from "@/server/services/notifications";
 import { WALKIN_NOTE_PREFIX } from "@/server/services/reservations";
 // Function-level cycle with orderCharges.ts (its setOrderCharge re-prices through recomputeTotals): call time only.
 import { syncChargeLinesTx } from "@/server/services/orderCharges";
+import { assertMayBillOffline } from "@/server/services/offlineEngine";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -1013,6 +1014,7 @@ export async function placeOrder(
   const data = placeSchema.parse(input);
   assertOutletAccess(ctx, data.outletId);
   assertCan(ctx, "order.create", data.outletId);
+  assertMayBillOffline(); // rc.10: an offline counter stops new orders at the end of its business day
   const { items, submit, ...orderInput } = data;
   if (submit && (data.hold || data.holdLabel)) throw new ValidationError("A held bill is not sent to the kitchen; resume it first");
   if (opts.customer && data.customerId) throw new ValidationError("Give either a customer or a customer phone, not both");
