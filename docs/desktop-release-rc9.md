@@ -1,14 +1,20 @@
 # RESTORA Desktop 1.0.0-rc.9: install and rollback at the counter PC
 
-Built 2026-12-04 from `chore/deps-security` @ `7de0b6e` (Electron 44.12.1, zod 4, UI phases 1-8, order charges).
-Packaged-app check: 44/44. Google sign-in in the exe: on.
+Built 2026-12-04 from `chore/deps-security` @ `d303f6a` (Electron 44.12.1, zod 4, UI phases 1-8, order charges,
+update button + cloud-mode update pop-up). UNVERIFIED test build, offered on the download page like rc.8.
 
-| File | Size | SHA-256 |
-|---|---|---|
-| `RESTORA-Setup-1.0.0-rc.9.exe` | 140 MB | `27f27e9d43f8b761dc2a86f3fa46aca47ef992a9b79bc7012feee1946df6c274` |
-| `RESTORA-Portable-1.0.0-rc.9.exe` | 140 MB | `0d0bca4a79f54680960f16b0890d7f59fddffc6798fbce7d4ce326b40c4f2dab` |
+| | |
+|---|---|
+| Installer | `RESTORA-Setup-1.0.0-rc.9.exe`, 140,740,569 bytes, SHA-256 `53ec1902909f75e956475c65b3a6ac0f83fc57ea02621b5b3c8727ad9285306a` |
+| Portable (not published) | `RESTORA-Portable-1.0.0-rc.9.exe`, 140,527,865 bytes, SHA-256 `e211b6739c87e955e520e48cb75c90654afe5ffc03340d1241da289e781b3191` |
+| Published | Antideploy bucket of restora-app, key `releases/1.0.0-rc.9/RESTORA-Setup-1.0.0-rc.9.exe` (size and SHA-256 verified by reading it back) |
+| Checks run | full suite on the dependency updates (4895 passed); desktop + screen + website suites with the update button (1216 passed); updater tests; 44/44 packaged-app checks; owner tried it in cloud mode on a separate data folder (`AHAROS_DATA_DIR`) |
+| Checks NOT run | clean Windows machine checklist; installing over a live restaurant; paper test on a real receipt printer; a real update from rc.9 to a later version |
+| Updates | from rc.9 on, RESTORA checks `/download/latest.json` 2 min after start and every 6 h: in-app banner (local mode), pop-up (cloud mode, Later = ask again after 24 h), Windows notification, menu "Install Update (x)...". Installing is always the Owner's choice; the installer is checked against the published size and SHA-256 before it runs |
 
-Files are in `deps-security/dist-desktop-rc9/` on the build laptop. Use **Setup**, not Portable, at the counter.
+Not code-signed: Windows SmartScreen asks for confirmation (More info, then Run anyway).
+Files are in `deps-security/dist-desktop-rc9/` on the build laptop, or download from `https://restora-app.antideploy.app/download`.
+Use **Setup**, not Portable, at the counter.
 
 Time needed: about 30 minutes. Do it when the restaurant is closed or quiet: the counter cannot bill
 while RESTORA is being replaced.
@@ -16,9 +22,10 @@ while RESTORA is being replaced.
 ## Before you go (on the laptop)
 
 1. Copy `RESTORA-Setup-1.0.0-rc.9.exe` to a USB drive (or Google Drive).
-2. Also put the **current** installer on the same drive, for rollback: download it from
-   `https://restora-app.antideploy.app/download` (it offers rc.8). If the counter PC runs an older
-   build than rc.8, take that build's installer instead (step 1 below shows the version).
+2. Also put the **current** installer on the same drive, for rollback. The website now offers rc.9, so take
+   rc.8 from the build laptop: `restora-worktrees/signin-timing/dist-desktop-ux/RESTORA-Setup-1.0.0-rc.8.exe`
+   (SHA-256 `913ad57a...b4976`). If the counter PC runs an older build than rc.8, take that build's installer
+   instead (step 1 below shows the version).
 3. Optional check that the copy is not damaged, in PowerShell on the counter PC:
    `Get-FileHash E:\RESTORA-Setup-1.0.0-rc.9.exe` must show the SHA-256 above (E: = the USB drive).
 
