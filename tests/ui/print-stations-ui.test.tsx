@@ -86,4 +86,19 @@ describe("Print stations section", () => {
     expect(within(table).getByText(/Offline since/)).toBeInTheDocument();
     expect(within(table).getByRole("button", { name: "Turn off offline" })).toBeInTheDocument();
   });
+
+  it("a counter holding refused bills: the Owner records the stuck invoice number as cancelled, with a reason", async () => {
+    state.routes = {
+      [`GET ${PRINT_STATIONS_PATH}`]: () => ({ enabled: true, stations: [{ ...ROW, offline: { enabled: true, series: "CT1", lastSyncAt: null, pending: 2, offlineSince: "2026-12-10T08:35:00Z" } }] }),
+      [`POST ${PRINT_STATIONS_PATH}/s1/skip-invoice`]: () => ({ number: "CT1/2627/00012", cancelled: true }),
+    };
+    renderAs(<PrintStationsSection />, ["org.manage"]);
+    const table = await screen.findByRole("table", { name: "Print stations" });
+    await userEvent.click(within(table).getByRole("button", { name: "Record invoice number as cancelled" }));
+    const dialog = await screen.findByRole("dialog", { name: /as cancelled/ });
+    await userEvent.type(within(dialog).getByLabelText(/^Invoice number/), "ct1/2627/00012");
+    await userEvent.type(within(dialog).getByLabelText(/^Reason/), "bill did not add up on the counter");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Record as cancelled" }));
+    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ path: `${PRINT_STATIONS_PATH}/s1/skip-invoice`, body: { number: "CT1/2627/00012", reason: "bill did not add up on the counter" } })]));
+  });
 });

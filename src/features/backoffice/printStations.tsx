@@ -32,6 +32,9 @@ export function PrintStationsSection() {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
+  const [skipping, setSkipping] = useState<PrintStationRow | null>(null);
+  const [skipNumber, setSkipNumber] = useState("");
+  const [skipReason, setSkipReason] = useState("");
   const [copied, setCopied] = useState(false);
 
   if (!manage || !list.data?.enabled) return null;
@@ -76,6 +79,9 @@ export function PrintStationsSection() {
           {
             key: "a", header: "", cell: (r) => !r.revoked ? (
               <div className="flex justify-end gap-2">
+                {r.offline?.series && (r.offline.pending > 0 || r.offline.offlineSince) ? (
+                  <Button size="sm" variant="ghost" onClick={() => { setSkipping(r); setSkipNumber(""); setSkipReason(""); }}>Record invoice number as cancelled</Button>
+                ) : null}
                 {r.offline?.enabled ? (
                   <ActionButton size="sm" variant="secondary" action={() => api(`${PRINT_STATIONS_PATH}/${r.id}/offline`, { method: "POST", body: { enabled: false } })}
                     confirm={{ title: `Turn off offline billing on ${r.name}?`, message: `This counter stops billing when the internet is down. Its series ${r.offline.series ?? ""} is kept for later.`, confirmLabel: "Turn off" }}
@@ -92,6 +98,23 @@ export function PrintStationsSection() {
             ) : null,
           },
         ]} />
+      <FormDialog
+        open={skipping !== null}
+        onClose={() => setSkipping(null)}
+        title={`Record an invoice number of ${skipping?.name ?? ""} as cancelled`}
+        description="Use this only when RESTORA cloud refused one of this counter's offline bills and it cannot be fixed. That number is then recorded as cancelled, with your reason, and the counter's later bills can be sent. You will be asked for your password."
+        submitLabel="Record as cancelled"
+        size="sm"
+        onSubmit={() => api(`${PRINT_STATIONS_PATH}/${skipping!.id}/skip-invoice`, { method: "POST", body: { number: skipNumber.trim().toUpperCase(), reason: skipReason.trim() } })}
+        onDone={() => { setSkipping(null); list.reload(); }}
+      >
+        <Field label="Invoice number" name="skipNumber" required hint={`As shown in the counter's notice, e.g. ${skipping?.offline?.series ?? "CT1"}/2627/00012`}>
+          <Input name="skipNumber" value={skipNumber} onChange={(e) => setSkipNumber(e.target.value)} maxLength={16} required />
+        </Field>
+        <Field label="Reason" name="skipReason" required hint="At least 10 characters; kept in the audit log">
+          <Input name="skipReason" value={skipReason} onChange={(e) => setSkipReason(e.target.value)} maxLength={500} required />
+        </Field>
+      </FormDialog>
       <FormDialog
         open={adding}
         onClose={() => { setAdding(false); setName(""); }}
