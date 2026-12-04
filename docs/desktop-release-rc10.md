@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | Source | `dad6994` on `feat/offline-billing` (offline billing slices 1-7 on top of rc.9's update button, zod 4 and Electron 44.12.1) |
+| Source note | The installer was built from `dad6994`. The first website deploy of this release failed at the hosted build (PostgreSQL type-check); fix `5f44cac` changes only how the counter engine's queue table is typed (`desktopSync(db)`, an identity cast): desktop behaviour is identical, so the installer was not rebuilt. |
 | Built | 2026-12-04, `dist-desktop-rc10/` (`node desktop/scripts/build.mjs` + `electron-builder --win`), Electron 44.12.1 |
 | Installer | `RESTORA-Setup-1.0.0-rc.10.exe`, 140,813,078 bytes, SHA-256 `55993be28ec2c561ed345ed15de1371c7979c37e0ea8f6184eb18a685215462e` |
 | Portable (not published) | `RESTORA-Portable-1.0.0-rc.10.exe`, 140,600,471 bytes, SHA-256 `f570b93f53439f4ae348` (first 20 characters recorded; the portable file is not offered) |
