@@ -1,26 +1,27 @@
 {
-  "version": "1.0.0-rc.9",
+  "version": "1.0.0-rc.10",
   "generatedAt": "2026-12-04",
   "verified": false,
-  "verifiedNote": "rc.9 (source d303f6a on chore/deps-security, built 2026-12-04, unsigned; record: docs/desktop-release-rc9.md) has passed the full automated suite and 44 packaged-app checks, and was tried by the owner in cloud mode on a test data folder, but not the clean Windows machine checklist.",
+  "verifiedNote": "rc.10 (source dad6994 on feat/offline-billing, built 2026-12-04, unsigned; record: docs/desktop-release-rc10.md) has passed the automated tests for the changed areas, 44 packaged-app checks and an automated offline-billing drill (14/14), but not the clean Windows machine checklist or a real counter test.",
   "unverifiedTestBuild": {
     "offered": true,
-    "approvedBy": "owner, 2026-12-04: try rc.9 on the dev PC and publish it in this deploy (offered as a clearly labelled unverified test build, as rc.8)",
+    "approvedBy": "owner, 2026-12-04: publish rc.10 (offered as a clearly labelled unverified test build, as rc.8 and rc.9)",
     "targets": [
       "windows"
     ],
     "knownLimits": [
       "It has not passed release verification: the clean installation, upgrade and data-preservation checklist has not been completed for this exact build on a fresh Windows computer.",
+      "Offline billing for cloud counters (new in this build) passed an automated drill on scratch data, but has not yet been tried with a real internet outage and a paper print at a counter.",
       "Printing from a counter PC for a cloud-hosted restaurant (print stations) has been tested in software only, not yet on a real receipt printer.",
       "The installer is not code-signed, so Windows SmartScreen asks for confirmation (More info, then Run anyway)."
     ]
   },
   "windows": {
     "installer": {
-      "file": "RESTORA-Setup-1.0.0-rc.9.exe",
-      "bytes": 140740569,
-      "sha256": "53ec1902909f75e956475c65b3a6ac0f83fc57ea02621b5b3c8727ad9285306a",
-      "builtAt": "2026-12-03"
+      "file": "RESTORA-Setup-1.0.0-rc.10.exe",
+      "bytes": 140813078,
+      "sha256": "55993be28ec2c561ed345ed15de1371c7979c37e0ea8f6184eb18a685215462e",
+      "builtAt": "2026-12-04"
     },
     "portable": null
   }
