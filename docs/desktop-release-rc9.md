@@ -16,6 +16,24 @@ Not code-signed: Windows SmartScreen asks for confirmation (More info, then Run 
 Files are in `deps-security/dist-desktop-rc9/` on the build laptop, or download from `https://restora-app.antideploy.app/download`.
 Use **Setup**, not Portable, at the counter.
 
+## Coders' Cafe (cloud-mode counter): the short version
+
+A cloud-mode counter keeps no restaurant data on the PC (everything is on restora-app), so there is nothing to back
+up or restore on it. About 10 minutes:
+
+1. Download `RESTORA-Setup-1.0.0-rc.9.exe` from `https://restora-app.antideploy.app/download` on the counter PC.
+2. In RESTORA: **Alt → RESTORA → Quit RESTORA**.
+3. Run the installer (SmartScreen: **More info → Run anyway**), accept the defaults. Do not uninstall first.
+4. RESTORA opens. **Alt → RESTORA → About RESTORA** shows `1.0.0-rc.9`. Sign in if asked.
+5. Check: today's orders are there; **Printing Status…** shows the printer; print a test KOT and bill.
+6. **Alt → RESTORA → Check for Updates…** says "RESTORA is up to date".
+
+Rollback (only if something fails): quit RESTORA and run the rc.8 installer
+(`restora-worktrees/signin-timing/dist-desktop-ux/RESTORA-Setup-1.0.0-rc.8.exe` on the build laptop). Nothing else to
+restore: the data is on the server.
+
+The rest of this file is for a **local-mode** counter (data on the PC).
+
 Time needed: about 30 minutes. Do it when the restaurant is closed or quiet: the counter cannot bill
 while RESTORA is being replaced.
 
