@@ -22,7 +22,8 @@ import { Card } from "@/components/ui/Page";
 import { ActionButton } from "@/components/ui/Confirm";
 
 export const PRINT_STATIONS_PATH = "/api/print/stations";
-export type PrintStationRow = { id: string; outletId: string; name: string; createdAt: string; lastSeenAt: string | null; revoked: boolean };
+export type OfflineInfo = { enabled: boolean; series: string | null; lastSyncAt: string | null; pending: number; offlineSince: string | null };
+export type PrintStationRow = { id: string; outletId: string; name: string; createdAt: string; lastSeenAt: string | null; revoked: boolean; offline?: OfflineInfo };
 
 export function PrintStationsSection() {
   const { outletId, outlet, can } = useShell();
@@ -59,8 +60,31 @@ export function PrintStationsSection() {
           { key: "c", header: "Created", cell: (r) => formatDateTime(r.createdAt, outlet?.timezone) },
           { key: "st", header: "Status", cell: (r) => (r.revoked ? <Badge tone="bad">Revoked</Badge> : <Badge tone="ok">Active</Badge>) },
           {
+            key: "o", header: "Offline billing", cell: (r) => {
+              if (r.revoked) return <span className="text-ink-400">—</span>;
+              const o = r.offline;
+              if (!o?.enabled) return <span className="text-ink-500">Off{o?.series ? ` (series ${o.series})` : ""}</span>;
+              return (
+                <span className="flex flex-col gap-0.5">
+                  <span><Badge tone="ok">On</Badge> <span className="font-medium text-ink-900">Series {o.series}</span></span>
+                  {o.offlineSince ? <span className="text-xs font-medium text-warn-700">Offline since {formatDateTime(o.offlineSince, outlet?.timezone)}</span> : null}
+                  {o.pending > 0 ? <span className="text-xs text-warn-700">{o.pending} bill(s) not sent yet</span> : null}
+                </span>
+              );
+            },
+          },
+          {
             key: "a", header: "", cell: (r) => !r.revoked ? (
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                {r.offline?.enabled ? (
+                  <ActionButton size="sm" variant="secondary" action={() => api(`${PRINT_STATIONS_PATH}/${r.id}/offline`, { method: "POST", body: { enabled: false } })}
+                    confirm={{ title: `Turn off offline billing on ${r.name}?`, message: `This counter stops billing when the internet is down. Its series ${r.offline.series ?? ""} is kept for later.`, confirmLabel: "Turn off" }}
+                    success="Offline billing turned off" onDone={list.reload}>Turn off offline</ActionButton>
+                ) : (
+                  <ActionButton size="sm" variant="secondary" action={() => api(`${PRINT_STATIONS_PATH}/${r.id}/offline`, { method: "POST", body: { enabled: true } })}
+                    confirm={{ title: `Turn on offline billing on ${r.name}?`, message: `When the internet is down, this counter keeps billing and sends the bills when it is back. Its offline bills get their own invoice series${r.offline?.series ? ` (${r.offline.series})` : ", e.g. CT1/2627/00001"}.`, confirmLabel: "Turn on" }}
+                    success="Offline billing turned on" onDone={list.reload}>Turn on offline</ActionButton>
+                )}
                 <ActionButton size="sm" variant="danger" action={() => api(`${PRINT_STATIONS_PATH}/${r.id}/revoke`, { method: "POST", body: {} })}
                   confirm={{ title: `Revoke ${r.name}?`, message: "That counter PC stops printing at once. To print from it again, add a new station and paste the new token there.", danger: true, confirmLabel: "Revoke" }}
                   success="Print station revoked" onDone={list.reload}>Revoke</ActionButton>

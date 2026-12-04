@@ -3536,8 +3536,19 @@ model PrintStation {
   createdAt      DateTime  @default(now())
   lastSeenAt     DateTime?
   revokedAt      DateTime?
+  /// rc.10 offline billing (docs/rc10-offline-billing-plan.md): this counter's own invoice series (CT1, CT2, ...), used
+  /// only for bills it makes while offline. Never equal to the outlet's series; fixed once an invoice used it.
+  offlineSeries     String?
+  /// When the Owner turned offline billing on for this counter (null = off).
+  offlineEnabledAt  DateTime?
+  /// Reported by the counter: when its last offline bills reached the cloud, how many are still waiting, and since when
+  /// it has been offline (null = online). Read by the day close.
+  offlineLastSyncAt DateTime?
+  offlinePending    Int       @default(0)
+  offlineSince      DateTime?
 
   @@unique([outletId, name])
+  @@unique([outletId, offlineSeries])
   @@index([organizationId, outletId])
 }
 

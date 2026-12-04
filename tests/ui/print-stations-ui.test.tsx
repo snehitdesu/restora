@@ -57,4 +57,33 @@ describe("Print stations section", () => {
     await userEvent.click(within(confirm).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ method: "POST", path: `${PRINT_STATIONS_PATH}/s1/revoke` })]));
   });
+
+  it("offline billing: shows Off, turns on after asking, and shows the series and unsent bills", async () => {
+    const OFF = { enabled: false, series: null, lastSyncAt: null, pending: 0, offlineSince: null };
+    state.routes = {
+      [`GET ${PRINT_STATIONS_PATH}`]: () => ({ enabled: true, stations: [{ ...ROW, offline: OFF }] }),
+      [`POST ${PRINT_STATIONS_PATH}/s1/offline`]: () => ({ ...ROW, offline: { ...OFF, enabled: true, series: "CT1" } }),
+    };
+    renderAs(<PrintStationsSection />, ["org.manage"]);
+    const table = await screen.findByRole("table", { name: "Print stations" });
+    expect(within(table).getByText("Off")).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole("button", { name: "Turn on offline" }));
+    const confirm = await screen.findByRole("dialog", { name: /Turn on offline billing on Counter till/ });
+    expect(within(confirm).getByText(/CT1\/2627\/00001/)).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+    await userEvent.click(within(confirm).getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ method: "POST", path: `${PRINT_STATIONS_PATH}/s1/offline`, body: { enabled: true } })]));
+  });
+
+  it("a counter that is offline with unsent bills says so", async () => {
+    state.routes = {
+      [`GET ${PRINT_STATIONS_PATH}`]: () => ({ enabled: true, stations: [{ ...ROW, offline: { enabled: true, series: "CT2", lastSyncAt: null, pending: 3, offlineSince: "2026-12-10T08:35:00Z" } }] }),
+    };
+    renderAs(<PrintStationsSection />, ["org.manage"]);
+    const table = await screen.findByRole("table", { name: "Print stations" });
+    expect(within(table).getByText("Series CT2")).toBeInTheDocument();
+    expect(within(table).getByText("3 bill(s) not sent yet")).toBeInTheDocument();
+    expect(within(table).getByText(/Offline since/)).toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: "Turn off offline" })).toBeInTheDocument();
+  });
 });

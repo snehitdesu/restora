@@ -23,7 +23,8 @@ import { closeStaleTicketsTx } from "@/server/services/kitchenDisplay";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { patchOf } from "@/server/zodPatch";
-import { gstinSchema } from "@/domain/gst";
+import { defaultSeries, gstinSchema } from "@/domain/gst";
+import { assertNotCounterSeries } from "@/server/services/printStations";
 import { UnitKind, TableStatus, VendorStatus, VENDOR_STATUS_TRANSITIONS } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
@@ -481,6 +482,11 @@ export async function updateOutlet(ctx: AccessContext, outletId: string, patch: 
   if (structural) assertCan(ctx, "outlet.structure", outletId);
   return runInTx(db, async (tx) => {
     const o = await loadOrg(await tx.outlet.findUnique({ where: { id: outletId } }), ctx, "Outlet");
+    if (data.invoiceSeries !== undefined || data.code !== undefined) {
+      // rc.10: invoice numbers stay unique only if the outlet's series never equals one of its counters' offline series.
+      const series = (data.invoiceSeries ?? o.invoiceSeries) || defaultSeries(data.code ?? o.code);
+      await assertNotCounterSeries(tx, ctx.organizationId, outletId, series);
+    }
     // The calendar change is scheduled first, while the outlet still has its old zone (it pins the past in that zone).
     const dayChange = businessDayStartsAt !== undefined || (data.timezone !== undefined && data.timezone !== o.timezone)
       ? await scheduleDayRuleTx(tx, ctx, outletId, { startsAt: businessDayStartsAt, timezone: data.timezone !== o.timezone ? data.timezone : undefined }, { effectiveFrom: businessDayEffectiveFrom })
