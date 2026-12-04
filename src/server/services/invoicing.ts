@@ -98,7 +98,14 @@ const invoiceInclude = { lines: { orderBy: { ratePct: "asc" as const } } };
  * unique sourceKey "inv:<orderId>" means at most one invoice per order.
  * Returns null for orders invoiced by an external platform.
  */
-export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string) {
+/**
+ * rc.10 offline billing: an invoice a counter already printed while offline, in its own series (CT1/2627/00001). The
+ * caller (services/offlineOrders.ts) has checked that `seq` is exactly the next number of that series; the invoice
+ * keeps the time and financial year of the sale, not of the sync.
+ */
+export type CounterInvoice = { series: string; fiscalYear: string; seq: number; at: Date };
+
+export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string, opts: { counter?: CounterInvoice } = {}) {
   const sourceKey = `inv:${orderId}`;
   const existing = await tx.taxInvoice.findUnique({ where: { sourceKey }, include: invoiceInclude });
   if (existing) return existing;
@@ -111,9 +118,10 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
   const buyer = order.buyerGstin ? validateGstin(order.buyerGstin) : null;
   if (buyer && !buyer.valid) throw new ValidationError(`Buyer GSTIN: ${buyer.reason}`);
   const supplyType: SupplyType = supplyTypeOf(seller.stateCode, seller.stateCode); // restaurant service: place of supply = the outlet
-  const fiscalYear = fiscalYearOf(isoDayIn(new Date(), seller.outlet.timezone));
-  const seq = await nextSeq(tx, ctx.organizationId, order.outletId, fiscalYear, "INVOICE");
-  const number = formatInvoiceNumber(seller.series, fiscalYear, seq);
+  const counter = opts.counter;
+  const fiscalYear = counter ? counter.fiscalYear : fiscalYearOf(isoDayIn(new Date(), seller.outlet.timezone));
+  const seq = counter ? counter.seq : await nextSeq(tx, ctx.organizationId, order.outletId, fiscalYear, "INVOICE");
+  const number = formatInvoiceNumber(counter ? counter.series : seller.series, fiscalYear, seq);
   const rows = rateLines(order);
   // Without a seller GSTIN the tax charged is not GST: it stays per rate as unclassified tax (splitTax gives 0 CGST /
   // SGST / IGST), so the invoice still adds up to what the customer paid. Registered outlets: always 0.
@@ -126,7 +134,7 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
       sellerName: seller.name, sellerAddress: seller.outlet.address, sellerGstin: seller.gstin, sellerStateCode: seller.stateCode,
       buyerName: order.buyerName, buyerAddress: order.buyerAddress, buyerGstin: buyer?.valid ? buyer.gstin : null, placeOfSupply: seller.stateCode, supplyType,
       taxableValue: money(rows.reduce((a, r) => a.plus(r.taxable), D(0))), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), unclassifiedTax: sum("unclassifiedTax"),
-      totalTax: money(D(order.tax)), total: money(D(order.total)), createdById: actor(ctx),
+      totalTax: money(D(order.tax)), total: money(D(order.total)), createdById: actor(ctx), ...(counter ? { issuedAt: counter.at } : {}),
       // V6 increment 8: the receipt layout in force at issue, so this invoice always reprints as issued.
       templateSnapshot: await templateSnapshot(tx, ctx.organizationId, order.outletId),
       lines: { create: parts.map((p) => ({ organizationId: ctx.organizationId, ratePct: p.ratePct, hsnSac: p.hsnSac, taxableValue: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, unclassifiedTax: p.unclassifiedTax })) },

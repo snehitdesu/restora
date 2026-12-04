@@ -264,6 +264,9 @@ export const AnomalyType = makeEnum([
   "RECONCILIATION_MISMATCH",
   // A guest's online payment verified after the fulfilment window: recorded, order held for staff (kitchenGate.ts).
   "LATE_PAYMENT_HELD",
+  // rc.10: an offline counter's bill reached the cloud and differs from today's menu, came after its day closed, or was
+  // made by someone who no longer has POS access. Kept as billed; the Owner reviews (services/offlineOrders.ts).
+  "OFFLINE_BILL_REVIEW",
 ] as const);
 export type AnomalyType = (typeof AnomalyType.values)[number];
 
