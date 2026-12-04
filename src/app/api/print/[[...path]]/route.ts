@@ -4,6 +4,7 @@ import { createRouter, outletQuery } from "@/server/api/router";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
 import { createPrinter, kickCashDrawer, listPrinters, listPrintJobs, printA4Receipt, printDaySummary, printerStatus, printKot, printPaymentAck, printReceipt, retryPrintJob, testPrint, updatePrinter, printCapabilities } from "@/server/services/printing";
 import { listTemplates, listTemplateVersions, saveTemplate } from "@/server/services/receiptTemplates";
+import { skipCounterInvoiceNumber } from "@/server/services/offlineOrders";
 import { assertPrintStationsEnabled, createPrintStation, listPrintStations, revokePrintStation, setStationOffline } from "@/server/services/printStations";
 
 export const runtime = "nodejs";
@@ -22,6 +23,7 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "POST", path: "stations", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, body }) => { assertPrintStationsEnabled(); return createPrintStation(ctx, body); } },
   { method: "POST", path: "stations/:id/revoke", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, params }) => revokePrintStation(ctx, params.id) },
   // rc.10 offline billing: turn it on/off for a counter and choose its invoice series (CT1, ...).
+  { method: "POST", path: "stations/:id/skip-invoice", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => skipCounterInvoiceNumber(ctx, params.id, body) },
   { method: "POST", path: "stations/:id/offline", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => { assertPrintStationsEnabled(); return setStationOffline(ctx, params.id, body); } },
   { method: "GET", path: "jobs", permission: ["outlet.manage", "order.view"], handler: ({ ctx, query }) => listPrintJobs(prisma, ctx, query as never) },
   { method: "POST", path: "jobs/:id/retry", permission: ["outlet.manage", "order.view", "payment.take"], rateLimit: RATE_POLICIES.integrationAction, handler: ({ ctx, params }) => retryPrintJob(ctx, params.id) },

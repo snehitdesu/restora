@@ -171,6 +171,9 @@ async function receiveTx(counter: CounterScope, d: z.infer<typeof offlineOrderSc
     const createdAt = new Date(d.createdAt);
     const paidAt = d.paidAt ? new Date(d.paidAt) : null;
     const review: string[] = [];
+    // The bill's time comes from the counter: one that arrives after its counter was revoked is taken (the money was
+    // probably taken) but always reviewed (docs/rc10-offline-billing-plan.md §3.6).
+    if (counter.revokedAt) review.push(`counter ${counter.name} was revoked at ${counter.revokedAt.toISOString()} before this bill arrived; check its time`);
 
     // Who: the signed-in person, if they still may sell here; otherwise the bill is kept and flagged.
     const sys = systemContext(org, [outlet.id]);
@@ -269,9 +272,9 @@ async function receiveTx(counter: CounterScope, d: z.infer<typeof offlineOrderSc
       after: { source: "POS", offline: true, counter: counter.name, status: d.status, total: d.totals.total, invoiceNumber, token: d.token ?? null, kotNumbers: d.kotNumbers, cancelReason: d.cancelReason ?? null, actorName: d.actor.name },
     });
     if (review.length) {
-      const closed = review.some((r) => r.includes("already closed"));
+      const high = review.some((r) => r.includes("already closed") || r.includes("was revoked"));
       await raiseAnomaly(tx, sys, {
-        type: "OFFLINE_BILL_REVIEW", severity: closed ? "HIGH" : "MEDIUM", outletId: outlet.id, entityType: "Order", entityId: order.id,
+        type: "OFFLINE_BILL_REVIEW", severity: high ? "HIGH" : "MEDIUM", outletId: outlet.id, entityType: "Order", entityId: order.id,
         message: `Offline bill ${invoiceNumber ?? `(cancelled, ${d.token ?? d.orderId.slice(0, 8)})`} from counter ${counter.name}, kept as billed: ${review.join("; ")}.`,
       });
     }
@@ -303,4 +306,37 @@ export async function reportCounterStatus(counter: CounterScope, input: unknown,
   // tenant-scope: by the counter's own station id, from a token that was just authenticated.
   await db.printStation.updateMany({ where: { id: counter.stationId }, data: { lastSeenAt: new Date(), offlinePending: d.pending, offlineSince: since } });
   return { recorded: true };
+}
+
+// ---------------- a refused bill must not stop the series (Owner) ----------------
+
+const skipSchema = z.object({
+  number: z.string().trim().min(1).max(16),
+  reason: z.string().trim().min(10, "Say why this invoice number is recorded as cancelled (at least 10 characters)").max(500),
+}).strict();
+
+/**
+ * The counter sends paid bills in invoice order and stops at one the cloud refuses (§3.4), so the next numbers cannot
+ * arrive. The Owner records that number as cancelled, with a reason: the series moves on, the gap is documented in the
+ * audit log, and the counter can send the rest. Only the exact next number of the counter's series can be recorded.
+ */
+export async function skipCounterInvoiceNumber(ctx: AccessContext, stationId: string, input: unknown, db: PrismaClient = prisma) {
+  const d = skipSchema.parse(input);
+  if (!can(ctx, "org.manage")) throw new ConflictError("Only the Owner can record an invoice number as cancelled");
+  return runInTx(db, async (tx) => {
+    // tenant-scope: by the station's id and the caller's organization together.
+    const st = await tx.printStation.findFirst({ where: { id: stationId, organizationId: ctx.organizationId }, select: { id: true, name: true, outletId: true, offlineSeries: true } });
+    if (!st) throw new NotFoundError("Print station not found");
+    if (!ctx.isOrgWide && !ctx.outletIds.includes(st.outletId)) throw new NotFoundError("Print station not found");
+    const inv = parseCounterInvoice(d.number);
+    if (!inv || !st.offlineSeries || inv.series !== st.offlineSeries) throw new ValidationError(`${d.number} is not in counter ${st.name}'s series${st.offlineSeries ? ` (${st.offlineSeries})` : ""}`);
+    const kind = sequenceKind(inv.series);
+    const seq = await tx.invoiceSequence.findUnique({ where: { outletId_fiscalYear_kind: { outletId: st.outletId, fiscalYear: inv.fiscalYear, kind } } });
+    const next = (seq?.lastNumber ?? 0) + 1;
+    if (inv.seq !== next) throw new ConflictError(`Only the next number can be recorded as cancelled: ${formatInvoiceNumber(inv.series, inv.fiscalYear, next)}`);
+    if (seq) await tx.invoiceSequence.update({ where: { id: seq.id }, data: { lastNumber: next } });
+    else await tx.invoiceSequence.create({ data: { organizationId: ctx.organizationId, outletId: st.outletId, fiscalYear: inv.fiscalYear, kind, lastNumber: next } });
+    await writeAudit(tx, ctx, { action: "VOID", entityType: "CounterInvoiceNumber", entityId: d.number, outletId: st.outletId, after: { number: d.number, counter: st.name, reason: d.reason } });
+    return { number: d.number, cancelled: true };
+  });
 }

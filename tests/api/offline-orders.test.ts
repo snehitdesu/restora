@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "@/server/db/client";
 import { POST } from "@/app/api/desktop/offline-orders/route";
 import { createPrintStation, revokePrintStation, setStationOffline } from "@/server/services/printStations";
-import { authenticateCounter, parseCounterInvoice, receiveOfflineOrder, type OfflineOrderInput } from "@/server/services/offlineOrders";
+import { authenticateCounter, parseCounterInvoice, receiveOfflineOrder, skipCounterInvoiceNumber, type OfflineOrderInput } from "@/server/services/offlineOrders";
 import { createMenuItem } from "@/server/services/menu";
 import { calculateOrderTotals, totalsItemOf } from "@/server/services/orders";
 import { outletBusinessDay } from "@/server/services/businessDay";
@@ -236,7 +236,10 @@ describe("who may send", () => {
     await revokePrintStation(env.owner, s.station.id);
     const c = (await authenticateCounter(s.token))!;
     expect(c.revokedAt).not.toBeNull();
-    expect((await receiveOfflineOrder(c, madeBefore)).outcome).toBe("APPLIED");
+    const taken = await receiveOfflineOrder(c, madeBefore);
+    expect(taken.outcome).toBe("APPLIED");
+    const flagged = await prisma.anomaly.findFirstOrThrow({ where: { type: "OFFLINE_BILL_REVIEW", entityId: taken.orderId } });
+    expect(flagged.severity).toBe("HIGH"); // its time comes from the counter: always reviewed
     const madeAfter = bill([{ id: teaId, name: "Tea", qty: 1, price: 40 }], { invoiceNumber: "CT9/2627/00002", createdAt: new Date().toISOString(), paidAt: new Date().toISOString() });
     seq--;
     await expect(receiveOfflineOrder(c, madeAfter)).rejects.toThrow(/revoked/);
@@ -249,5 +252,21 @@ describe("who may send", () => {
     const b = bill([{ id: teaId, name: "Tea", qty: 1, price: 40 }], { invoiceNumber: "CT1/2627/00001" });
     seq--;
     await expect(receiveOfflineOrder(c, b)).rejects.toThrow(/not part of this restaurant/);
+  });
+});
+
+describe("a refused bill does not stop the series for ever (Owner)", () => {
+  it("the Owner records the stuck number as cancelled with a reason; the next bill then goes through", async () => {
+    const next = seq + 1;
+    const stuck = `CT1/2627/${String(next).padStart(5, "0")}`;
+    await expect(skipCounterInvoiceNumber(env.cashier, stationId, { number: stuck, reason: "bill did not add up on the counter" })).rejects.toThrow();
+    await expect(skipCounterInvoiceNumber(env.owner, stationId, { number: `CT1/2627/${String(next + 1).padStart(5, "0")}`, reason: "bill did not add up on the counter" })).rejects.toThrow(/Only the next number/);
+    await expect(skipCounterInvoiceNumber(env.owner, stationId, { number: stuck, reason: "short" })).rejects.toThrow();
+    await expect(skipCounterInvoiceNumber(env.owner, stationId, { number: stuck, reason: "bill did not add up on the counter" })).resolves.toEqual({ number: stuck, cancelled: true });
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "CounterInvoiceNumber", entityId: stuck } });
+    expect(JSON.parse(audit.after!)).toMatchObject({ reason: "bill did not add up on the counter", counter: "Till 1" });
+    seq++; // that number is used up
+    const r = await receiveOfflineOrder(await counter(), bill([{ id: teaId, name: "Tea", qty: 1, price: 40 }]));
+    expect(r.invoiceNumber).toBe(`CT1/2627/${String(next + 1).padStart(5, "0")}`);
   });
 });

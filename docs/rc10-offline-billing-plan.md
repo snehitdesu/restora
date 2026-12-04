@@ -79,8 +79,13 @@ hosted site (can be wiped, cannot print to the local printer reliably).
   current menu and writes a **difference note** (price changed, item removed, tax rate changed) to an Owner review list.
 - Stock is posted at sync time, with the original sale time recorded on the movement.
 - Cancelled offline orders are sent too (with reason), for the audit trail. They have no invoice number.
-- Order of sending: oldest first, one at a time; a refused bill stops nothing else but is listed on the counter and for
-  the Owner.
+- Order of sending: paid bills strictly in invoice-number order, one at a time. Because the cloud only accepts the next
+  number, a refused paid bill **halts** that counter's queue: the counter shows it, the Owner gets a HIGH alert, and the
+  Owner either fixes the cause or records that number as cancelled with a reason (Print stations -> the counter ->
+  "Record invoice number as cancelled"; audited). Cancelled bills (no invoice number) keep flowing.
+- The update button refuses to install while the counter still holds offline bills.
+- A bill that arrives after its counter was revoked is taken (the money was probably taken) but always flagged HIGH:
+  its time comes from the counter.
 
 ### 3.5 Day close
 
