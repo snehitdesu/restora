@@ -267,6 +267,8 @@ async function computeDay(db: Db, ctx: AccessContext, outletId: string, business
   if (!paymentsRecon) blockers.push("money counted per payment method has not been entered");
   if (!salesRecon) blockers.push("revenue per channel has not been declared");
   if (day.start.getTime() > Date.now()) blockers.push("this day has not started");
+  const offline = await offlineCounterChecks(db, ctx, outletId, day);
+  blockers.push(...offline.blockers);
 
   return {
     outletId,
@@ -311,10 +313,40 @@ async function computeDay(db: Db, ctx: AccessContext, outletId: string, business
     },
     unsettledOrders: unsettled,
     blockers,
+    /** rc.10: counters that may still hold this day's offline bills (blockers are also in `blockers`). */
+    offlineCounters: offline,
     readyToClose: status !== "CLOSED" && blockers.length === 0,
     closes: closes.map((c) => ({ id: c.id, revision: c.revision, status: c.status, closedAt: c.closedAt.toISOString(), closedById: c.closedById, notes: c.notes, reopenedAt: c.reopenedAt?.toISOString() ?? null, reopenedById: c.reopenedById, reopenReason: c.reopenReason })),
     lineIds: [...(paymentsRecon?.lines ?? []), ...(salesRecon?.lines ?? [])].map((l) => l.id),
   };
+}
+
+/** A counter with offline billing not heard from for this long is mentioned at the day close (a warning, not a blocker). */
+export const COUNTER_SILENT_MS = 5 * 60_000;
+
+/**
+ * rc.10 offline billing (docs/rc10-offline-billing-plan.md §3.5): what the counters of this outlet say about the day.
+ * Blockers: a counter reported unsent offline bills, or reported being offline (since before the day ended) and has not
+ * caught up. Warnings: a counter with offline billing that has not been heard from for a while; it may just be switched
+ * off, so it does not block, and any bill it sends later is flagged for review (services/offlineOrders.ts).
+ */
+async function offlineCounterChecks(db: Db, ctx: AccessContext, outletId: string, day: { end: Date; tz: string }) {
+  const rows = await db.printStation.findMany({
+    where: { organizationId: ctx.organizationId, outletId, revokedAt: null, OR: [{ offlineEnabledAt: { not: null } }, { offlinePending: { gt: 0 } }] },
+    select: { name: true, offlinePending: true, offlineSince: true, lastSeenAt: true, offlineEnabledAt: true },
+    orderBy: { name: "asc" },
+  });
+  const hhmm = (d: Date) => new Intl.DateTimeFormat("en-IN", { timeZone: day.tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  for (const r of rows) {
+    if (r.offlinePending > 0) blockers.push(`counter "${r.name}" has ${r.offlinePending} offline bill(s) not sent yet`);
+    else if (r.offlineSince && r.offlineSince < day.end) blockers.push(`counter "${r.name}" has been offline since ${hhmm(r.offlineSince)} and has not sent its bills yet`);
+    else if (r.offlineEnabledAt && (!r.lastSeenAt || Date.now() - r.lastSeenAt.getTime() > COUNTER_SILENT_MS)) {
+      warnings.push(`counter "${r.name}" was last heard from ${r.lastSeenAt ? `at ${hhmm(r.lastSeenAt)}` : "never"}: if it billed offline after that, those bills arrive later and are flagged for review`);
+    }
+  }
+  return { blockers, warnings };
 }
 
 /** The figures a close freezes, and that "changed since close" compares. */
@@ -459,7 +491,11 @@ export async function voidBankDeposit(ctx: AccessContext, depositId: string, rea
 
 // ---------------------------------------------------------------- close / reopen
 
-const closeSchema = z.object({ outletId: z.string().min(1), businessDate: dateStr, notes: z.string().max(500).optional() }).strict();
+const closeSchema = z.object({
+  outletId: z.string().min(1), businessDate: dateStr, notes: z.string().max(500).optional(),
+  /** rc.10: the Owner closes although a counter may still hold offline bills (e.g. the counter PC is broken). */
+  offlineOverride: z.object({ reason: z.string().trim().min(10, "Say why the day is closed without that counter's bills (at least 10 characters)").max(500) }).strict().optional(),
+}).strict();
 
 /**
  * Close the day: complete the payments and sales reconciliations (exception
@@ -484,7 +520,11 @@ function closeDayTx(ctx: AccessContext, data: z.infer<typeof closeSchema>, db: C
     const { day, close: latest } = await latestDayClose(tx, ctx, data.outletId, data.businessDate);
     if (latest?.status === "CLOSED") throw new ConflictError(`Business day ${day.date} is already closed`);
     let figures = await computeDay(tx, ctx, data.outletId, day.date);
-    if (figures.blockers.length) throw new ValidationError(`The day cannot be closed yet: ${figures.blockers.join("; ")}`);
+    const counterBlockers = figures.offlineCounters.blockers;
+    const overridden = data.offlineOverride && counterBlockers.length > 0;
+    if (overridden) assertCan(ctx, "org.manage"); // only the Owner closes past a counter's offline bills
+    const remaining = overridden ? figures.blockers.filter((b) => !counterBlockers.includes(b)) : figures.blockers;
+    if (remaining.length) throw new ValidationError(`The day cannot be closed yet: ${remaining.join("; ")}`);
     for (const r of [figures.reconciliations.payments, figures.reconciliations.sales]) {
       if (r && r.status !== "COMPLETED") await completeReconciliationTx(tx, ctx, r.id);
     }
@@ -493,6 +533,13 @@ function closeDayTx(ctx: AccessContext, data: z.infer<typeof closeSchema>, db: C
     const row = await tx.dayClose.create({
       data: { organizationId: ctx.organizationId, outletId: data.outletId, businessDate: day.key, revision: (latest?.revision ?? 0) + 1, status: "CLOSED", snapshot: JSON.stringify(snapshot), notes: data.notes, closedById: actor(ctx) },
     });
+    if (overridden) {
+      await writeAudit(tx, ctx, { action: "UPDATE", entityType: "DayClose", entityId: row.id, outletId: data.outletId, after: { offlineOverride: true, reason: data.offlineOverride!.reason, counters: counterBlockers } });
+      await raiseAnomaly(tx, ctx, {
+        type: "OFFLINE_BILL_REVIEW", severity: "HIGH", outletId: data.outletId, entityType: "DayClose", entityId: row.id,
+        message: `Business day ${day.date} was closed while ${counterBlockers.join("; ")}. Reason given: ${data.offlineOverride!.reason}. Bills that arrive later are flagged and change the closed day's figures.`,
+      });
+    }
     const gap = D(figures.bank.gap);
     if (gap.abs().gt(RECON_RULES.mismatchTolerance)) {
       await raiseAnomaly(tx, ctx, {

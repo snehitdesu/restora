@@ -285,3 +285,22 @@ function isoDay(at: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
 
+
+// ---------------- counter status (slice 3): what the day close reads ----------------
+
+export const counterStatusSchema = z.object({
+  /** Offline bills on the counter not yet accepted by the cloud. */
+  pending: z.number().int().min(0).max(100_000),
+  /** When the counter lost the connection, if it has offline bills of that outage still to send; null once caught up. */
+  offlineSince: isoTime.nullable(),
+}).strict();
+
+/** A counter reports in (every minute while online, and right after it catches up). Also counts as "seen". */
+export async function reportCounterStatus(counter: CounterScope, input: unknown, db: PrismaClient = prisma) {
+  const d = counterStatusSchema.parse(input);
+  const since = d.offlineSince ? new Date(d.offlineSince) : null;
+  if (since && since.getTime() > Date.now() + 5 * 60_000) throw new ValidationError("offlineSince is in the future; check the counter's clock");
+  // tenant-scope: by the counter's own station id, from a token that was just authenticated.
+  await db.printStation.updateMany({ where: { id: counter.stationId }, data: { lastSeenAt: new Date(), offlinePending: d.pending, offlineSince: since } });
+  return { recorded: true };
+}

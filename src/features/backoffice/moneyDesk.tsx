@@ -43,6 +43,8 @@ export type MoneyDesk = {
   drawers: { open: number; closedVariance: number };
   reconciliations: { payments: { id: string; status: string } | null; sales: { id: string; status: string } | null };
   unsettledOrders: number; blockers: string[]; readyToClose: boolean;
+  /** rc.10: counters that may still hold this day's offline bills. */
+  offlineCounters?: { blockers: string[]; warnings: string[] };
   closes: CloseRow[]; discrepancies: Discrepancy[];
   changedSinceClose: Array<{ figure: string; atClose: number | null; now: number | null }>;
 };
@@ -369,6 +371,7 @@ export function MoneyDeskScreen() {
   const [selling, setSelling] = useState(false);
   const menu = useQuery<Array<{ id: string; name: string; active: boolean; station: string }>>(selling ? "/api/menu" : null, { activeOnly: "true" });
   const [closeNotes, setCloseNotes] = useState("");
+  const [overrideReason, setOverrideReason] = useState("");
   const q = useQuery<MoneyDesk>(outletId ? "/api/finance/money-desk" : null, { outletId: outletId ?? undefined, businessDate: day });
   const history = useQuery<CloseHistory[]>(outletId ? "/api/finance/money-desk/closes" : null, { outletId: outletId ?? undefined });
   const canWrite = can("finance.reconcile");
@@ -474,12 +477,30 @@ export function MoneyDeskScreen() {
                   <ul className="mt-1 list-disc pl-5 text-ink-700">{d.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
                 </div>
               ) : <p className="text-sm text-ink-700">Everything is counted and declared. Closing locks the day; differences beyond ₹1 become discrepancies to review.</p>}
+              {(d.offlineCounters?.warnings.length ?? 0) > 0 && (
+                <div role="note" className="mt-2 rounded-md border border-warn-300 bg-warn-50 px-3 py-2 text-sm text-ink-900">
+                  <p className="font-medium">Counters with offline billing:</p>
+                  <ul className="mt-1 list-disc pl-5">{d.offlineCounters!.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap items-end gap-2 print:hidden">
                 <div className="min-w-64 flex-1"><Field label="Closing note" name="closeNotes"><Input maxLength={500} value={closeNotes} onChange={(e) => setCloseNotes(e.target.value)} /></Field></div>
                 <ActionButton variant="primary" disabled={!d.readyToClose} action={() => api("/api/finance/money-desk/close", { method: "POST", body: { outletId, businessDate: d.businessDate, notes: opt(closeNotes) } })}
                   confirm={{ title: `Close ${formatDate(d.businessDate)}?`, message: "The day's figures are frozen and the day is locked. Corrections need the day to be reopened, with a reason." }}
                   success="Day closed" onDone={() => { setCloseNotes(""); reload(); }}>Close day</ActionButton>
               </div>
+              {can("org.manage") && (d.offlineCounters?.blockers.length ?? 0) > 0 && d.blockers.every((b) => d.offlineCounters!.blockers.includes(b)) && (
+                <div className="mt-4 border-t border-ink-100 pt-3 print:hidden">
+                  <p className="text-sm text-ink-700">Only counters are holding the close. If a counter cannot send its bills (for example the PC is broken), the Owner can close without them: their bills are flagged when they arrive and change this day&apos;s figures.</p>
+                  <div className="mt-2 flex flex-wrap items-end gap-2">
+                    <div className="min-w-64 flex-1"><Field label="Why close without the counter's bills" name="overrideReason"><Input maxLength={500} value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="e.g. counter T1 PC broken; bills 12-18 entered by hand" /></Field></div>
+                    <ActionButton variant="danger" disabled={overrideReason.trim().length < 10}
+                      action={() => api("/api/finance/money-desk/close", { method: "POST", body: { outletId, businessDate: d.businessDate, notes: opt(closeNotes), offlineOverride: { reason: overrideReason.trim() } } })}
+                      confirm={{ title: `Close ${formatDate(d.businessDate)} without the counter's bills?`, message: "The day is closed now. Bills that counter sends later are flagged for review and change the closed day's figures.", danger: true, confirmLabel: "Close anyway" }}
+                      success="Day closed" onDone={() => { setOverrideReason(""); setCloseNotes(""); reload(); }}>Close without the counter</ActionButton>
+                  </div>
+                </div>
+              )}
             </Card>
           )}
           {d.closes.length > 0 && (
