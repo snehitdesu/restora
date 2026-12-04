@@ -88,6 +88,12 @@ const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = 
   "cron/payments/route.ts": { access: "machine", how: "Bearer CRON_SECRET" },
   "webhooks/[kind]/[provider]/route.ts": { access: "machine", how: "provider signature (svix / messaging provider), rate limited" },
   "desktop/print-agent/route.ts": { access: "machine", how: "Bearer print-agent token (constant-time comparison)" },
+  // rc.10 offline billing (docs/rc10-offline-billing-plan.md): counters authenticate with their print-station token (SHA-256 lookup), only with PRINT_STATIONS_ENABLED=1.
+  "desktop/offline-orders/route.ts": { access: "machine", how: "Bearer print-station token (hash lookup); 404 unless PRINT_STATIONS_ENABLED=1" },
+  "desktop/offline-status/route.ts": { access: "machine", how: "Bearer print-station token (hash lookup); 404 unless PRINT_STATIONS_ENABLED=1" },
+  "desktop/offline-snapshot/route.ts": { access: "machine", how: "Bearer print-station token (hash lookup); 404 unless PRINT_STATIONS_ENABLED=1" },
+  // The counter's own engine, driven by the desktop main process only: 404 unless AHAROS_OFFLINE_COUNTER=1, then the per-launch desktop token.
+  "desktop/offline-engine/route.ts": { access: "machine", how: "Bearer per-launch desktop token (constant-time comparison); 404 unless AHAROS_OFFLINE_COUNTER=1" },
 };
 
 /** createRouter / createGuestRouter routes that are allowed to run without a session. Anything new fails this test. */

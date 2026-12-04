@@ -60,22 +60,25 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ ok: false, error: { code: "ValidationError", message: "Invalid request" } }, { status: 400, headers });
   }
   try {
+    // The counter's engine database holds exactly one restaurant (its own snapshot); every query below is scoped to it.
+    const organizationId = (await prisma.organization.findFirst({ select: { id: true }, orderBy: { createdAt: "asc" } }))?.id ?? null;
+    if (!organizationId && body.action !== "import") return Response.json({ ok: false, error: { code: "ConflictError", message: "No snapshot has been imported yet" } }, { status: 409, headers });
     switch (body.action) {
       case "import":
         return ok(await importSnapshot(body.snapshot as unknown as OfflineSnapshot, prisma));
       case "session": {
-        const s = await openOfflineSession(body.userId, prisma);
+        const s = await openOfflineSession(organizationId!, body.userId, prisma);
         return ok({ token: s.token, expiresAt: s.expiresAt.toISOString() });
       }
       case "outbox":
-        await buildOutbox(prisma);
-        return ok(await nextOutbox(prisma));
+        await buildOutbox(organizationId!, prisma);
+        return ok(await nextOutbox(organizationId!, prisma));
       case "result":
-        return ok(await recordOutboxResult(body.opId, { outcome: body.outcome, cloudOrderId: body.cloudOrderId, error: body.error }, prisma));
+        return ok(await recordOutboxResult(organizationId!, body.opId, { outcome: body.outcome, cloudOrderId: body.cloudOrderId, error: body.error }, prisma));
       case "dismiss":
-        return ok(await dismissOutboxItem(body.opId, prisma));
+        return ok(await dismissOutboxItem(organizationId!, body.opId, prisma));
       case "pending":
-        return ok({ pending: await outboxPending(prisma) });
+        return ok({ pending: await outboxPending(organizationId!, prisma) });
     }
   } catch (e) {
     return fail(e);

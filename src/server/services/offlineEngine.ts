@@ -100,11 +100,10 @@ export async function importSnapshot(snapshot: OfflineSnapshot, db: PrismaClient
     await tx.menuItem.updateMany({ where: { organizationId: counter.organizationId, id: { notIn: ids } }, data: { active: false } });
 
     // The counter's invoice numbers: never below the cloud's last number, never back down.
-    const where = { outletId_fiscalYear_kind: { outletId: counter.outletId, fiscalYear: snapshot.invoice.fiscalYear, kind: "INVOICE" } };
-    const local = await tx.invoiceSequence.findUnique({ where });
+    const local = await tx.invoiceSequence.findFirst({ where: { organizationId: counter.organizationId, outletId: counter.outletId, fiscalYear: snapshot.invoice.fiscalYear, kind: "INVOICE" } });
     const last = Math.max(local?.lastNumber ?? 0, snapshot.invoice.lastNumber);
     if (local) {
-      if (last !== local.lastNumber) await tx.invoiceSequence.update({ where: { id: local.id }, data: { lastNumber: last } });
+      if (last !== local.lastNumber) await tx.invoiceSequence.updateMany({ where: { id: local.id, organizationId: counter.organizationId }, data: { lastNumber: last } });
     } else {
       await tx.invoiceSequence.create({ data: { organizationId: counter.organizationId, outletId: counter.outletId, fiscalYear: snapshot.invoice.fiscalYear, kind: "INVOICE", lastNumber: last } });
     }
@@ -115,8 +114,8 @@ export async function importSnapshot(snapshot: OfflineSnapshot, db: PrismaClient
 
 // ---------------- the person signed in when the internet dropped ----------------
 
-export async function openOfflineSession(userId: string, db: PrismaClient = prisma) {
-  const user = await db.user.findUnique({ where: { id: userId }, select: { id: true, active: true } });
+export async function openOfflineSession(organizationId: string, userId: string, db: PrismaClient = prisma) {
+  const user = await db.user.findFirst({ where: { id: userId, organizationId }, select: { id: true, active: true } });
   if (!user?.active) throw new ConflictError("That person is not on this counter's staff list; they must sign in while online first");
   return createSession(db, userId, { userAgent: "RESTORA offline counter" }, { authMethod: "OFFLINE", ttlSeconds: 36 * 3600 });
 }
@@ -126,16 +125,16 @@ export async function openOfflineSession(userId: string, db: PrismaClient = pris
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : undefined);
 
 /** One frozen OFFLINE_ORDER payload from a finished local order. */
-async function payloadOf(db: PrismaClient, orderId: string, opId: string): Promise<OfflineOrderInput> {
-  const o = await db.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: { include: { modifiers: true } }, payments: true, kots: true } });
-  const user = o.createdById ? await db.user.findUnique({ where: { id: o.createdById }, select: { id: true, name: true } }) : null;
+async function payloadOf(db: PrismaClient, organizationId: string, orderId: string, opId: string): Promise<OfflineOrderInput> {
+  const o = await db.order.findFirstOrThrow({ where: { id: orderId, organizationId }, include: { items: { include: { modifiers: true } }, payments: true, kots: true } });
+  const user = o.createdById ? await db.user.findFirst({ where: { id: o.createdById, organizationId }, select: { id: true, name: true } }) : null;
   const discountAudit = Number(o.discount) > 0
-    ? await db.auditLog.findFirst({ where: { entityType: "Order", entityId: o.id, action: "UPDATE", after: { contains: "\"reason\"" } }, orderBy: { createdAt: "desc" } })
+    ? await db.auditLog.findFirst({ where: { organizationId, entityType: "Order", entityId: o.id, action: "UPDATE", after: { contains: "\"reason\"" } }, orderBy: { createdAt: "desc" } })
     : null;
   const discountMeta = discountAudit?.after ? (JSON.parse(discountAudit.after) as { reason?: string; note?: string | null }) : {};
   // cancelOrder writes a VOID audit row with the reason (services/orders.ts).
-  const cancelAudit = o.status === "CANCELLED" ? await db.auditLog.findFirst({ where: { entityType: "Order", entityId: o.id, action: "VOID" }, orderBy: { createdAt: "desc" } }) : null;
-  const series = (await db.outlet.findUnique({ where: { id: o.outletId }, select: { invoiceSeries: true } }))?.invoiceSeries ?? "K";
+  const cancelAudit = o.status === "CANCELLED" ? await db.auditLog.findFirst({ where: { organizationId, entityType: "Order", entityId: o.id, action: "VOID" }, orderBy: { createdAt: "desc" } }) : null;
+  const series = (await db.outlet.findFirst({ where: { id: o.outletId, organizationId }, select: { invoiceSeries: true } }))?.invoiceSeries ?? "K";
   const cancelReason = cancelAudit?.after ? ((JSON.parse(cancelAudit.after) as { reason?: string }).reason ?? "cancelled at the counter") : "cancelled at the counter";
   const success = o.payments.filter((p) => p.status === "SUCCESS");
   return {
@@ -158,16 +157,15 @@ async function payloadOf(db: PrismaClient, orderId: string, opId: string): Promi
 }
 
 /** Freeze every finished offline order that has no operation yet. Returns how many were added. */
-export async function buildOutbox(db: PrismaClient = prisma): Promise<number> {
-  const done = await db.order.findMany({ where: { status: { in: ["PAID", "CANCELLED"] } }, select: { id: true } });
-  const queued = new Set((await db.syncOperation.findMany({ where: { action: OUTBOX_ACTION }, select: { localOrderId: true } })).map((r) => r.localOrderId));
+export async function buildOutbox(organizationId: string, db: PrismaClient = prisma): Promise<number> {
+  const done = await db.order.findMany({ where: { organizationId, status: { in: ["PAID", "CANCELLED"] } }, select: { id: true } });
+  const queued = new Set((await db.syncOperation.findMany({ where: { organizationId, action: OUTBOX_ACTION }, select: { localOrderId: true } })).map((r) => r.localOrderId));
   let added = 0;
   for (const { id } of done) {
     if (queued.has(id)) continue;
     const opId = randomUUID();
-    const payload = await payloadOf(db, id, opId);
-    const o = await db.order.findUniqueOrThrow({ where: { id }, select: { organizationId: true } });
-    await db.syncOperation.create({ data: { id: opId, organizationId: o.organizationId, localOrderId: id, cloudOrderId: "", action: OUTBOX_ACTION, payload: JSON.stringify(payload), status: "PENDING" } });
+    const payload = await payloadOf(db, organizationId, id, opId);
+    await db.syncOperation.create({ data: { id: opId, organizationId, localOrderId: id, cloudOrderId: "", action: OUTBOX_ACTION, payload: JSON.stringify(payload), status: "PENDING" } });
     added++;
   }
   return added;
@@ -182,8 +180,8 @@ export type OutboxItem = { opId: string; payload: OfflineOrderInput };
  * The operations to send next, in order: cancelled bills (any order), then paid bills by invoice number. A paid bill the
  * cloud refused (CONFLICT) halts the paid queue: nothing after it is offered until the Owner resolves it.
  */
-export async function nextOutbox(db: PrismaClient = prisma, limit = 50): Promise<{ items: OutboxItem[]; halted: { opId: string; invoiceNumber: string; error: string } | null; pending: number }> {
-  const open = await db.syncOperation.findMany({ where: { action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } }, orderBy: { createdAt: "asc" } });
+export async function nextOutbox(organizationId: string, db: PrismaClient = prisma, limit = 50): Promise<{ items: OutboxItem[]; halted: { opId: string; invoiceNumber: string; error: string } | null; pending: number }> {
+  const open = await db.syncOperation.findMany({ where: { organizationId, action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } }, orderBy: { createdAt: "asc" } });
   const parsed = open.map((r) => ({ row: r, payload: JSON.parse(r.payload) as OfflineOrderInput }));
   const cancelled = parsed.filter((p) => p.payload.status === "CANCELLED" && p.row.status === "PENDING");
   const paid = parsed.filter((p) => p.payload.status === "PAID").sort((a, b) => (invoiceSeq(a.payload) ?? 0) - (invoiceSeq(b.payload) ?? 0));
@@ -197,28 +195,28 @@ export async function nextOutbox(db: PrismaClient = prisma, limit = 50): Promise
 }
 
 /** The cloud's answer to one operation. APPLIED / ALREADY close it; CONFLICT keeps it (and halts paid bills behind it). */
-export async function recordOutboxResult(opId: string, result: { outcome: "APPLIED" | "ALREADY" | "CONFLICT" | "RETRY"; cloudOrderId?: string; error?: string }, db: PrismaClient = prisma) {
-  const op = await db.syncOperation.findUnique({ where: { id: opId } });
+export async function recordOutboxResult(organizationId: string, opId: string, result: { outcome: "APPLIED" | "ALREADY" | "CONFLICT" | "RETRY"; cloudOrderId?: string; error?: string }, db: PrismaClient = prisma) {
+  const op = await db.syncOperation.findFirst({ where: { id: opId, organizationId } });
   if (!op || op.action !== OUTBOX_ACTION) throw new ValidationError("Unknown offline operation");
   if (result.outcome === "APPLIED" || result.outcome === "ALREADY") {
-    await db.syncOperation.update({ where: { id: opId }, data: { status: "DONE", outcome: result.outcome, cloudOrderId: result.cloudOrderId ?? op.cloudOrderId, completedAt: new Date(), lastError: null } });
+    await db.syncOperation.updateMany({ where: { id: opId, organizationId }, data: { status: "DONE", outcome: result.outcome, cloudOrderId: result.cloudOrderId ?? op.cloudOrderId, completedAt: new Date(), lastError: null } });
   } else if (result.outcome === "CONFLICT") {
-    await db.syncOperation.update({ where: { id: opId }, data: { status: "CONFLICT", outcome: "CONFLICT", lastError: (result.error ?? "refused").slice(0, 500), attempts: { increment: 1 } } });
+    await db.syncOperation.updateMany({ where: { id: opId, organizationId }, data: { status: "CONFLICT", outcome: "CONFLICT", lastError: (result.error ?? "refused").slice(0, 500), attempts: { increment: 1 } } });
   } else {
-    await db.syncOperation.update({ where: { id: opId }, data: { attempts: { increment: 1 }, lastError: (result.error ?? "network").slice(0, 500), nextAttemptAt: new Date(Date.now() + 30_000) } });
+    await db.syncOperation.updateMany({ where: { id: opId, organizationId }, data: { attempts: { increment: 1 }, lastError: (result.error ?? "network").slice(0, 500), nextAttemptAt: new Date(Date.now() + 30_000) } });
   }
   return { recorded: true };
 }
 
 /** The Owner recorded the stuck number as cancelled in the cloud: the counter drops that bill from the paid queue. */
-export async function dismissOutboxItem(opId: string, db: PrismaClient = prisma) {
-  await db.syncOperation.updateMany({ where: { id: opId, action: OUTBOX_ACTION, status: "CONFLICT" }, data: { status: "RESOLVED", completedAt: new Date() } });
+export async function dismissOutboxItem(organizationId: string, opId: string, db: PrismaClient = prisma) {
+  await db.syncOperation.updateMany({ where: { id: opId, organizationId, action: OUTBOX_ACTION, status: "CONFLICT" }, data: { status: "RESOLVED", completedAt: new Date() } });
   return { dismissed: true };
 }
 
 /** How many offline bills the counter still holds (reported to the cloud for the day close). */
-export async function outboxPending(db: PrismaClient = prisma): Promise<number> {
-  await buildOutbox(db);
-  return db.syncOperation.count({ where: { action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } } });
+export async function outboxPending(organizationId: string, db: PrismaClient = prisma): Promise<number> {
+  await buildOutbox(organizationId, db);
+  return db.syncOperation.count({ where: { organizationId, action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } } });
 }
 

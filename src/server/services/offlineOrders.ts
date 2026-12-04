@@ -163,7 +163,7 @@ async function receiveTx(counter: CounterScope, d: z.infer<typeof offlineOrderSc
       return { outcome: "ALREADY", orderId: prior.orderId, invoiceNumber: o?.invoiceNo ?? null, reviewItems: 0 };
     }
     const externalRef = `offline:${d.orderId}`;
-    const dup = await tx.order.findUnique({ where: { outletId_source_externalRef: { outletId: counter.outletId, source: "POS", externalRef } }, select: { id: true } });
+    const dup = await tx.order.findFirst({ where: { organizationId: org, outletId: counter.outletId, source: "POS", externalRef }, select: { id: true } });
     if (dup) throw new ConflictError("This counter order was already received under another operation id");
 
     const outlet = await tx.outlet.findFirst({ where: { id: counter.outletId, organizationId: org }, select: { id: true, timezone: true } });
@@ -197,12 +197,12 @@ async function receiveTx(counter: CounterScope, d: z.infer<typeof offlineOrderSc
       const expectedFy = fiscalYearOf(isoDay(paidAt!, outlet.timezone));
       if (inv.fiscalYear !== expectedFy) throw new ConflictError(`Invoice ${d.invoiceNumber} is for ${inv.fiscalYear}, but the bill was paid in ${expectedFy}`);
       const kind = sequenceKind(inv.series);
-      const seq = await tx.invoiceSequence.findUnique({ where: { outletId_fiscalYear_kind: { outletId: outlet.id, fiscalYear: inv.fiscalYear, kind } } });
+      const seq = await tx.invoiceSequence.findFirst({ where: { organizationId: org, outletId: outlet.id, fiscalYear: inv.fiscalYear, kind } });
       const next = (seq?.lastNumber ?? 0) + 1;
       if (inv.seq !== next) {
         throw new ConflictError(`Invoice ${d.invoiceNumber} is out of order: the next number of ${inv.series} is ${formatInvoiceNumber(inv.series, inv.fiscalYear, next)}`);
       }
-      if (seq) await tx.invoiceSequence.update({ where: { id: seq.id }, data: { lastNumber: next } });
+      if (seq) await tx.invoiceSequence.updateMany({ where: { id: seq.id, organizationId: org }, data: { lastNumber: next } });
       else await tx.invoiceSequence.create({ data: { organizationId: org, outletId: outlet.id, fiscalYear: inv.fiscalYear, kind, lastNumber: next } });
       counterInvoice = { ...inv, at: paidAt! };
     }
@@ -279,7 +279,7 @@ async function receiveTx(counter: CounterScope, d: z.infer<typeof offlineOrderSc
       });
     }
     await tx.syncOpReceipt.create({ data: { organizationId: org, outletId: outlet.id, opId: d.opId, action: ACTION, orderId: order.id, outcome: "APPLIED", actorId: d.actor.userId, actorLabel: d.actor.name } });
-    await tx.printStation.update({ where: { id: counter.stationId }, data: { offlineLastSyncAt: new Date() } });
+    await tx.printStation.updateMany({ where: { id: counter.stationId, organizationId: org }, data: { offlineLastSyncAt: new Date() } });
     return { outcome: "APPLIED", orderId: order.id, invoiceNumber, reviewItems: review.length };
   });
 }
@@ -331,10 +331,10 @@ export async function skipCounterInvoiceNumber(ctx: AccessContext, stationId: st
     const inv = parseCounterInvoice(d.number);
     if (!inv || !st.offlineSeries || inv.series !== st.offlineSeries) throw new ValidationError(`${d.number} is not in counter ${st.name}'s series${st.offlineSeries ? ` (${st.offlineSeries})` : ""}`);
     const kind = sequenceKind(inv.series);
-    const seq = await tx.invoiceSequence.findUnique({ where: { outletId_fiscalYear_kind: { outletId: st.outletId, fiscalYear: inv.fiscalYear, kind } } });
+    const seq = await tx.invoiceSequence.findFirst({ where: { organizationId: ctx.organizationId, outletId: st.outletId, fiscalYear: inv.fiscalYear, kind } });
     const next = (seq?.lastNumber ?? 0) + 1;
     if (inv.seq !== next) throw new ConflictError(`Only the next number can be recorded as cancelled: ${formatInvoiceNumber(inv.series, inv.fiscalYear, next)}`);
-    if (seq) await tx.invoiceSequence.update({ where: { id: seq.id }, data: { lastNumber: next } });
+    if (seq) await tx.invoiceSequence.updateMany({ where: { id: seq.id, organizationId: ctx.organizationId }, data: { lastNumber: next } });
     else await tx.invoiceSequence.create({ data: { organizationId: ctx.organizationId, outletId: st.outletId, fiscalYear: inv.fiscalYear, kind, lastNumber: next } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "CounterInvoiceNumber", entityId: d.number, outletId: st.outletId, after: { number: d.number, counter: st.name, reason: d.reason } });
     return { number: d.number, cancelled: true };

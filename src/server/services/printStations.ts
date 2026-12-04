@@ -132,6 +132,7 @@ export async function setStationOffline(ctx: AccessContext, id: string, input: u
     if (s.revokedAt) throw new ConflictError("This counter's station was revoked; create a new one");
     const before = { enabled: Boolean(s.offlineEnabledAt), series: s.offlineSeries };
     if (!d.enabled) {
+      // tenant-scope: the station was just loaded by its id and this organization (setStationOffline, above)
       const off = await tx.printStation.update({ where: { id: s.id }, data: { offlineEnabledAt: null } });
       await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PrintStation", entityId: s.id, outletId: s.outletId, before, after: { enabled: false, series: s.offlineSeries } });
       return view(off);
@@ -146,6 +147,7 @@ export async function setStationOffline(ctx: AccessContext, id: string, input: u
       if (other) throw new ConflictError(`Counter series ${series} belongs to "${other.name}"`);
       if (await seriesUsed(tx, ctx.organizationId, s.outletId, series)) throw new ConflictError(`Earlier invoices at this outlet already use ${series}; choose another`);
     }
+    // tenant-scope: the station was just loaded by its id and this organization (setStationOffline, above)
     const on = await tx.printStation.update({ where: { id: s.id }, data: { offlineSeries: series, offlineEnabledAt: s.offlineEnabledAt ?? new Date() } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PrintStation", entityId: s.id, outletId: s.outletId, before, after: { enabled: true, series } });
     return view(on);

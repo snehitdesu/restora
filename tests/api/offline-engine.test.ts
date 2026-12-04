@@ -95,11 +95,12 @@ describe("importing it into the counter's engine", () => {
   });
 
   it("an offline session is only for a person on the counter's staff list", async () => {
-    const sess = await openOfflineSession(staffId);
+    const sess = await openOfflineSession(env.orgId, staffId);
     expect(sess.token).toMatch(/.{20,}/);
     const row = await prisma.session.findFirstOrThrow({ where: { id: sess.sessionId } });
     expect(row.authMethod).toBe("OFFLINE");
-    await expect(openOfflineSession("someone-else")).rejects.toThrow(/staff list/);
+    await expect(openOfflineSession(env.orgId, "someone-else")).rejects.toThrow(/staff list/);
+    await expect(openOfflineSession(env.foreign.organizationId, staffId)).rejects.toThrow(/staff list/); // another restaurant's person is not on this list
   });
 });
 
@@ -141,9 +142,9 @@ describe("the outbox and the round trip to the cloud", () => {
     const c = await placeOrder(env.owner, { outletId: counterOutlet, channel: "TAKEAWAY", submit: false, items: [{ menuItemId: teaId, qty: 1 }] } as never);
     await prisma.order.update({ where: { id: c.id }, data: { createdById: staffId } });
     await cancelOrder(env.owner, c.id, "guest changed their mind");
-    expect(await buildOutbox()).toBeGreaterThanOrEqual(3);
-    expect(await buildOutbox()).toBe(0); // frozen once
-    const { items, halted } = await nextOutbox();
+    expect(await buildOutbox(env.orgId)).toBeGreaterThanOrEqual(3);
+    expect(await buildOutbox(env.orgId)).toBe(0); // frozen once
+    const { items, halted } = await nextOutbox(env.orgId);
     expect(halted).toBeNull();
     const mine = items.filter((i) => [a, b, c.id].includes(i.payload.orderId));
     expect(mine.map((i) => i.payload.status)).toEqual(["CANCELLED", "PAID", "PAID"]);
@@ -155,7 +156,7 @@ describe("the outbox and the round trip to the cloud", () => {
     for (const it of mine) {
       const r = await receiveOfflineOrder(cloudCounter!, it.payload);
       expect(r.outcome).toBe("APPLIED");
-      await recordOutboxResult(it.opId, { outcome: r.outcome, cloudOrderId: r.orderId });
+      await recordOutboxResult(env.orgId, it.opId, { outcome: r.outcome, cloudOrderId: r.orderId });
     }
     const cloudOrder = await prisma.order.findFirstOrThrow({ where: { outletId: cloudOutlet, externalRef: `offline:${b}` } });
     const local = await prisma.order.findUniqueOrThrow({ where: { id: b } });
@@ -163,29 +164,29 @@ describe("the outbox and the round trip to the cloud", () => {
     expect(cloudOrder.invoiceNo).toBe(local.invoiceNo);
     // Sent again after a lost answer: the cloud says ALREADY.
     expect((await receiveOfflineOrder(cloudCounter!, second.payload)).outcome).toBe("ALREADY");
-    expect((await nextOutbox()).items.filter((i) => [a, b, c.id].includes(i.payload.orderId))).toEqual([]);
+    expect((await nextOutbox(env.orgId)).items.filter((i) => [a, b, c.id].includes(i.payload.orderId))).toEqual([]);
   });
 
   it("a refused paid bill halts the paid queue (later bills wait); pending counts what is still on the counter", async () => {
     const x = await counterBill(1);
     const y = await counterBill(1);
-    await buildOutbox();
-    let q = await nextOutbox();
+    await buildOutbox(env.orgId);
+    let q = await nextOutbox(env.orgId);
     const ox = q.items.find((i) => i.payload.orderId === x)!;
-    await recordOutboxResult(ox.opId, { outcome: "CONFLICT", error: "out of order" });
-    q = await nextOutbox();
+    await recordOutboxResult(env.orgId, ox.opId, { outcome: "CONFLICT", error: "out of order" });
+    q = await nextOutbox(env.orgId);
     expect(q.halted).toMatchObject({ opId: ox.opId, error: "out of order" });
     expect(q.items.some((i) => i.payload.orderId === y)).toBe(false);
-    expect(await outboxPending()).toBeGreaterThanOrEqual(2);
+    expect(await outboxPending(env.orgId)).toBeGreaterThanOrEqual(2);
     // A network failure is a retry, not a refusal: it does not halt anything.
     const oy = (await prisma.syncOperation.findFirstOrThrow({ where: { localOrderId: y } })).id;
-    await recordOutboxResult(oy, { outcome: "RETRY", error: "offline" });
+    await recordOutboxResult(env.orgId, oy, { outcome: "RETRY", error: "offline" });
     expect((await prisma.syncOperation.findUniqueOrThrow({ where: { id: oy } })).status).toBe("PENDING");
   });
 
   it("the payload is exactly what the cloud's schema accepts (no extra or missing fields)", async () => {
     const id = await counterBill(3);
-    await buildOutbox();
+    await buildOutbox(env.orgId);
     const op = await prisma.syncOperation.findFirstOrThrow({ where: { localOrderId: id } });
     const p = JSON.parse(op.payload) as OfflineOrderInput;
     const { offlineOrderSchema } = await import("@/server/services/offlineOrders");
