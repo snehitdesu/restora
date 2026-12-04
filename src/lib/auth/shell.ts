@@ -39,6 +39,8 @@ export type ShellData = {
   accessScope: "organization" | "outlets";
   /** Installed desktop app (loopback Next.js), not the hosted deployment. */
   desktop: boolean;
+  /** rc.10: this is a cloud-mode counter's own engine, billing offline (AHAROS_OFFLINE_COUNTER=1). */
+  offlineCounter?: boolean;
   /** Features this edition serves (lib/edition.ts): deferred ones are hidden; their APIs answer 404 anyway. */
   features: Feature[];
 };
@@ -58,7 +60,7 @@ const loadShell = cache(async (): Promise<{ shell: ShellData; ctx: AccessContext
   });
   const preferred = (await cookies()).get(OUTLET_COOKIE)?.value;
   const outletId = outlets.find((o) => o.id === preferred)?.id ?? outlets[0]?.id ?? null;
-  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, ...shellPermissions(ctx, outletId), desktop: process.env.AHAROS_DESKTOP === "1", features: servedFeatures(), ...((await isDemoOrganization(prisma, ctx.organizationId)) ? { demo: true } : {}) } };
+  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, ...shellPermissions(ctx, outletId), desktop: process.env.AHAROS_DESKTOP === "1", ...(process.env.AHAROS_OFFLINE_COUNTER === "1" ? { offlineCounter: true } : {}), features: servedFeatures(), ...((await isDemoOrganization(prisma, ctx.organizationId)) ? { demo: true } : {}) } };
 });
 
 /** Resolve the session or send the user to /login (with a return path). */

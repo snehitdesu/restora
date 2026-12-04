@@ -135,7 +135,7 @@ describe("main process wiring", () => {
   });
   it("a local restaurant is backed up before the installer runs, and the installer starts only after RESTORA has closed", () => {
     expect(main).toMatch(/The backup before the update failed, so nothing was installed/);
-    expect(main).toMatch(/app\.on\("will-quit"[\s\S]{0,200}spawn\(file, \[\.\.\.INSTALLER_ARGS\]/);
+    expect(main).toMatch(/app\.on\("will-quit"[\s\S]{0,400}spawn\(file, \[\.\.\.INSTALLER_ARGS\]/);
   });
 });
 

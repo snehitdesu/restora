@@ -23,6 +23,7 @@ import { applyOutcome, BackupLock, BackupScheduler, intervalHours, readStatusFil
 import { sqliteUrl } from "../runtime/backup";
 import { swapInDatabase } from "../runtime/restore";
 import type { FirstRunResult } from "../runtime/firstRun";
+import { HEALTH_INTERVAL_MS, OfflineCounter, STATUS_INTERVAL_MS, type Person } from "./offlineCounter";
 import { CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, INSTALLER_ARGS, SNOOZE_MS, cleanOldInstallers, shouldPrompt, downloadInstaller, fetchLatest, newerRelease, updateOrigin, type LatestRelease } from "./updater";
 import { DATA_OWNERSHIP_TEXT, cloudStartUrl, needsModeChoice, nextPrintStation, reconnectDelayMs, resolveDesktopMode, validateModeChoice, type ResolvedMode } from "./cloudMode";
 
@@ -93,6 +94,11 @@ const allowLoopbackHttp = () => !app.isPackaged;
 let quitting = false;
 let restoring = false;
 let printAgent: PrintAgent | null = null;
+/** rc.10: the cloud restaurant's address (cloud mode); `origin` becomes the counter engine's while billing offline. */
+let cloudHome = "";
+let offlineBilling: OfflineCounter | null = null;
+let offlineEngine: AharosServer | null = null;
+let offlinePrintAgent: PrintAgent | null = null;
 /** The OS key store (DPAPI on Windows) used for the install secret and the print-station token. */
 let codec: SecretCodec;
 /** One backup at a time: scheduled, manual, on quit, and the restore flow. */
@@ -424,13 +430,13 @@ function watchCloudConnection(win: BrowserWindow) {
   const offlineUrl = staticUrl("offline.html");
   const retry = () => {
     timer = null;
-    if (win.isDestroyed()) return;
-    void net.fetch(cloudStartUrl(origin), { method: "HEAD", cache: "no-store" }).then(
+    if (win.isDestroyed() || offlineBilling?.isOffline) return; // offline billing owns the window until it is back
+    void net.fetch(cloudStartUrl(cloudHome), { method: "HEAD", cache: "no-store" }).then(
       (r) => {
         if (r.status < 500) {
           attempt = 0;
           log.info("RESTORA cloud reachable again");
-          void win.loadURL(cloudStartUrl(origin)).catch(() => undefined);
+          void win.loadURL(cloudStartUrl(cloudHome)).catch(() => undefined);
         } else schedule();
       },
       () => schedule(),
@@ -442,6 +448,7 @@ function watchCloudConnection(win: BrowserWindow) {
   };
   win.webContents.on("did-fail-load", (_e, code, description, url, isMainFrame) => {
     if (!isMainFrame || code === -3 || url.startsWith("file:")) return; // -3: aborted by a newer navigation
+    if (offlineBilling?.isOffline) return; // the counter engine's page, not the cloud
     log.warn(`RESTORA cloud not reachable (${description}); showing the offline page and retrying`);
     void win.loadURL(offlineUrl).catch(() => undefined);
     schedule();
@@ -506,10 +513,12 @@ ${DATA_OWNERSHIP_TEXT.switching}`,
   if (desktopMode.mode === "cloud") {
     // Thin client: no secret, no database, no migrations, no local server, no backups, no print agent.
     origin = desktopMode.origin;
+    cloudHome = origin;
     log.info(`Cloud mode: ${origin} (nothing is stored on this computer)`);
     buildMenu();
     createMainWindow();
     startStationPrintAgent();
+    startOfflineBilling();
     buildMenu(); // "Printing Status…" reflects whether this PC prints
     return;
   }
@@ -941,7 +950,7 @@ function startStationPrintAgent() {
     else log.info("Cloud mode without a print station: this computer does not print");
     return;
   }
-  printAgent = new PrintAgent(printAgentDeps(agentCaller(() => origin, token)), { recoverOnStart: false });
+  printAgent = new PrintAgent(printAgentDeps(agentCaller(() => cloudHome || origin, token)), { recoverOnStart: false });
   printAgent.start();
   log.info(`Print station active: printing this outlet's jobs from ${origin}`);
 }
@@ -1030,6 +1039,102 @@ async function openOwnerRecovery() {
   await mainWindow.loadURL(`${origin}/recover/support`).catch((e) => log.warn(`Owner recovery page could not be opened: ${e instanceof Error ? e.message : String(e)}`));
 }
 
+// ---------------- rc.10 offline billing (cloud mode) ----------------
+// desktop/main/offlineCounter.ts decides; this wires it to the engine, the window and the printer. The counter's engine
+// runs on its OWN database (<data>/offline/offline.db), never a local-mode restaurant's.
+
+function offlinePaths() {
+  const root = path.join(paths.root, "offline");
+  return { root, dbFile: path.join(root, "data", "offline.db"), backups: path.join(root, "backups"), state: path.join(root, "state.json"), person: path.join(root, "person.json") };
+}
+
+function startOfflineBilling() {
+  const token = openPrintStationToken(config, codec);
+  if (!token || (!app.isPackaged && !process.env.AHAROS_OFFLINE_DEV)) return; // a counter without a station never bills offline
+  const op = offlinePaths();
+  for (const d of [path.dirname(op.dbFile), op.backups]) fs.mkdirSync(d, { recursive: true });
+  const engineToken = randomBytes(32).toString("hex");
+  const engineSecret = randomBytes(32).toString("hex");
+  const engineEnv = (extra: Record<string, string> = {}) => childEnv(process.env, {
+    NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", DATABASE_URL: sqliteUrl(op.dbFile), ...prismaEngineEnv(),
+    AHAROS_DB_FILE: op.dbFile, AHAROS_MIGRATIONS_DIR: path.join(serverDir, "migrations"), AHAROS_APP_VERSION: app.getVersion(), ...extra,
+  });
+  let starting: Promise<string> | null = null;
+  const ensureEngine = () => (starting ??= (async () => {
+    const tool = new DbTool(serverDir, engineEnv(), log);
+    try {
+      await tool.call("migrate", { backupDir: op.backups });
+    } finally {
+      await tool.close().catch(() => undefined);
+    }
+    const port = await anyFreePort();
+    offlineEngine = new AharosServer(serverDir, engineEnv({
+      AUTH_SECRET: engineSecret, RATE_LIMIT_STORE: "memory", AHAROS_DESKTOP: "1", AHAROS_OFFLINE_COUNTER: "1",
+      AHAROS_PRINT_AGENT_TOKEN: engineToken, AHAROS_OFFLINE_STATE_FILE: op.state, AHAROS_INSTALL_ID: config.installId, AHAROS_SECURE_STORAGE: codec.available ? "1" : "0", EXPORT_DIR: path.join(op.root, "exports"),
+    }), port, log, (restarted) => log.error(`Offline billing engine stopped (${restarted ? "restarted" : "not restarted"})`));
+    await offlineEngine.start();
+    log.info(`Offline billing engine ready on loopback (${offlineEngine.origin})`);
+    return offlineEngine.origin;
+  })().catch((e) => { starting = null; throw e; }));
+  const engine = async (body: Record<string, unknown>) => {
+    const base = offlineEngine?.origin ?? (await ensureEngine());
+    const res = await fetch(`${base}/api/desktop/offline-engine`, { method: "POST", headers: { authorization: `Bearer ${engineToken}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+    const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: unknown; error?: { message?: string } } | null;
+    if (!res.ok || !json?.ok) throw new Error(`offline engine answered ${res.status}${json?.error?.message ? `: ${json.error.message}` : ""}`);
+    return json.data;
+  };
+  const readPerson = (): Person | null => {
+    try {
+      if (!fs.existsSync(op.person)) return null;
+      const raw = fs.readFileSync(op.person, "utf8");
+      return JSON.parse(codec.available ? codec.decrypt(raw) : raw) as Person;
+    } catch {
+      return null;
+    }
+  };
+  offlineBilling = new OfflineCounter({
+    cloudOrigin: cloudHome, stationToken: token, ensureEngine, engine,
+    cloudPerson: async () => {
+      const [cookie] = await session.defaultSession.cookies.get({ url: cloudHome, name: SESSION_COOKIE });
+      if (!cookie?.value) return null;
+      const res = await net.fetch(`${cloudHome}/api/auth/me`, { headers: { cookie: `${SESSION_COOKIE}=${cookie.value}` } }).catch(() => null);
+      if (!res?.ok) return null;
+      const body = (await res.json()) as { data?: { user?: { id?: string; name?: string } } };
+      return body.data?.user?.id ? { userId: body.data.user.id, name: body.data.user.name ?? "Staff" } : null;
+    },
+    loadPerson: readPerson,
+    savePerson: (p) => {
+      const raw = JSON.stringify(p);
+      fs.writeFileSync(op.person, codec.available ? codec.encrypt(raw) : raw);
+    },
+    writeState: (st) => fs.writeFileSync(op.state, JSON.stringify(st)),
+    switchToLocal: async (engineOrigin, sess) => {
+      await session.defaultSession.cookies.set({ url: engineOrigin, name: SESSION_COOKIE, value: sess.token, httpOnly: true, sameSite: "lax", expirationDate: Date.parse(sess.expiresAt) / 1000 });
+      origin = engineOrigin; // the window guards now allow the engine (and nothing else)
+      offlinePrintAgent = new PrintAgent(printAgentDeps(agentCaller(() => offlineEngine?.origin ?? null, engineToken)), { recoverOnStart: false });
+      offlinePrintAgent.start();
+      if (mainWindow && !mainWindow.isDestroyed()) await mainWindow.loadURL(`${engineOrigin}/pos`).catch(() => undefined);
+    },
+    switchToCloud: async () => {
+      void offlinePrintAgent?.stop();
+      offlinePrintAgent = null;
+      origin = cloudHome;
+      if (mainWindow && !mainWindow.isDestroyed()) await mainWindow.loadURL(cloudStartUrl(cloudHome)).catch(() => undefined);
+    },
+    notify: (message) => {
+      log.info(`Offline billing: ${message}`);
+      if (Notification.isSupported()) new Notification({ title: "RESTORA", body: message }).show();
+    },
+    log,
+  });
+  const tick = () => void offlineBilling?.tick().catch((e) => log.warn(`Offline billing check failed: ${(e as Error).message}`));
+  setTimeout(() => {
+    void offlineBilling?.refreshWhileOnline(true).catch((e) => log.warn(`Offline billing setup: ${(e as Error).message}`));
+    setInterval(tick, HEALTH_INTERVAL_MS);
+    setInterval(() => { if (!offlineBilling?.isOffline) void offlineBilling?.reportStatus(); }, STATUS_INTERVAL_MS);
+  }, 20_000);
+}
+
 // ---------------- updates ----------------
 // desktop/main/updater.ts: the website says which version is current; installing is always the Owner's choice.
 
@@ -1099,6 +1204,10 @@ async function installUpdate(): Promise<{ started: boolean; reason?: string }> {
   if (process.platform !== "win32") {
     await shell.openExternal(`${updateSource()}/download`);
     return { started: false, reason: "Opened the download page" };
+  }
+  if (offlineBilling && (offlineBilling.isOffline || (await offlineBilling.pendingBills()) > 0)) {
+    await dialog.showMessageBox({ type: "info", title: "Update later", message: "This counter still has offline bills to send.", detail: "Install the update once the internet is back and every offline bill has been sent." });
+    return { started: false, reason: "Offline bills are still on this counter" };
   }
   if (!cloud()) {
     if (!server || restoring) return { started: false, reason: "RESTORA is still starting" };
@@ -1221,6 +1330,8 @@ app.on("activate", () => {
   }
 });
 app.on("will-quit", () => {
+  void offlinePrintAgent?.stop();
+  void offlineEngine?.stop().catch(() => undefined);
   if (!pendingInstaller) return;
   const file = pendingInstaller;
   pendingInstaller = null;
