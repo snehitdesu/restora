@@ -1,6 +1,6 @@
 # rc.10 plan: offline billing for cloud-mode counters
 
-Status: **plan for owner review** (2026-12-04). Nothing here is built yet.
+Status: **approved by the owner 2026-12-04** (answers in §6). Building starts with slice 1.
 Base: `docs/cloud-sync-status.md` §4 (why full two-way sync is a multi-month project) and the owner's decisions of
 2026-12-04 below. This plan deliberately does **much less** than full sync: only new sales made at a counter while
 the internet is down, sent to the cloud once it is back.
@@ -9,7 +9,7 @@ the internet is down, sent to the cloud once it is back.
 
 | Question | Decision |
 |---|---|
-| Invoice numbers offline | A **separate invoice series per counter**, printed on the bill at once (e.g. `CT1/2627/00001`). GST allows several series; the accountant confirms before rc.10 ships. |
+| Invoice numbers offline | A **separate invoice series per counter**, `CT1`, `CT2`, ... printed on the bill at once (`CT1/2627/00001`). The accountant confirmed this is fine for GST (owner, 2026-12-04). |
 | What works offline | New orders + KOT print; bill + cash / counter UPI (cashier confirms the shop QR payment); discounts (with reason) and charges; cancel/void of an offline order before it syncs. |
 | What stays online-only | Razorpay links, guest QR ordering, refunds and voids of synced bills, menu / price / stock edits, reports, day close. |
 | How long offline | Until the **end of the business day** the counter went offline in. The day close waits until every counter has synced. |
@@ -18,7 +18,7 @@ the internet is down, sent to the cloud once it is back.
 
 1. Internet drops. Within ~10 seconds the counter shows **"Offline billing: bills are saved on this counter and sent
    when the internet is back"** and switches to the offline POS screen. Nothing is lost from orders already sent.
-2. The cashier signs in with their **staff PIN** (the PIN they already have; see §6).
+2. Whoever was signed in on the counter when the internet dropped **stays signed in** and bills offline as themselves.
 3. They take orders from the menu as it was when the counter was last online, print KOTs, bill, take cash or UPI.
    The bill shows the counter's invoice number (`CT1/2627/00001`) and the words "Billed offline at counter T1".
 4. Internet returns. The counter sends each offline bill once, shows **"12 offline bills sent"**, and switches back to
@@ -52,7 +52,7 @@ What the counter keeps (refreshed every 15 minutes while online, and on every si
 |---|---|---|
 | Menu, prices, modifiers, tax rates, charges, discount rules | to bill | read-only offline |
 | Outlet details, receipt template, printer settings | to print | read-only |
-| Staff list + **PIN hashes** of staff with POS access at this outlet | offline sign-in | bcrypt hashes, stored encrypted with the OS key store (like the print-station token); removed when a person is deactivated |
+| The signed-in person (id, name, permissions at this outlet) when the internet dropped | to bill as them | encrypted with the OS key store; no passwords or PIN hashes are stored |
 | Business-day rule and current day | the offline limit | |
 | Last invoice number used in this counter's series | gap-free numbering | the counter is the only writer of its series |
 
@@ -94,12 +94,11 @@ hosted site (can be wiped, cannot print to the local printer reliably).
 
 - Offline mode never stores the cloud session cookie, other outlets' data, customer lists, reports or anything not in
   §3.2. The offline database is a normal SQLite file in the Windows user's profile: the current database engine has no
-  whole-file encryption, so the sensitive part (PIN hashes) is encrypted separately with the OS key store.
-- Honest limit: staff PINs are short (4-6 digits). Anyone who can sign in to that Windows account could decrypt the PIN
-  cache and guess PINs offline. Mitigations: the cache holds only this outlet's POS staff; a PIN only opens the offline
-  POS (no refunds, reports or settings); the Owner can revoke the counter and reset PINs.
-- PIN sign-in offline is limited to staff with POS access at that outlet; 5 wrong PINs lock that person on that
-  counter until it is online again.
+  whole-file encryption, so the sensitive part (who is signed in) is encrypted separately with the OS key store.
+- Offline, nobody new can sign in: the person signed in when the internet dropped keeps working as themselves. If
+  RESTORA is closed and reopened while still offline, it reopens as that same person (identity kept encrypted with
+  the OS key store) until the counter is online again; signing out offline ends offline billing on that counter.
+- No passwords or PIN hashes are ever copied to the counter.
 - The station token can be revoked from the cloud; a revoked counter's pending bills are still accepted once (so
   money is not lost), then it is refused.
 
@@ -110,7 +109,7 @@ hosted site (can be wiped, cannot print to the local printer reliably).
 | 1 | Cloud: counter identity and series | `PrintStation` fields + migration; Owner screen; series validation (≤ 4 chars, unique per outlet) | migration; RBAC (Owner only); series uniqueness | 2 days |
 | 2 | Cloud: offline-order ingest | `/api/sync/offline-orders`; as-billed storage; invoice from counter series; receipts; difference notes; stock at sync | same op twice = one order; invoice gap/repeat refused; price changed -> note, order kept as billed; cancelled order audited; revoked counter accepted once; tenant isolation | 4-5 days |
 | 3 | Cloud: day close and counter status | blockers; "changed after close"; counter list with last sync / pending | close refused with pending bills; forced close needs reason; late bill flags the day | 2 days |
-| 4 | Counter: offline engine | `offline.db`; snapshot download + refresh; PIN cache; offline detection (health checks, not one failed request) | snapshot round-trip; PIN cache removes deactivated staff; detection does not flap on one timeout | 4-5 days |
+| 4 | Counter: offline engine | `offline.db`; snapshot download + refresh; keep the signed-in person; offline detection (health checks, not one failed request) | snapshot round-trip; restart offline keeps the same person; sign-out offline ends offline billing; detection does not flap on one timeout | 4-5 days |
 | 5 | Counter: offline POS and printing | offline screen (order, KOT, bill, payment, discount, charges, cancel); local printing; end-of-day stop | bill totals equal the cloud's for the same cart (shared code); KOT and bill print on the mock and a real printer; day-end stop | 4-5 days |
 | 6 | Counter: sync and review | queue, retry with back-off, counter-side list of refused bills; Owner review list | interrupted sync resumes without duplicates; 200 offline bills sync in order; network cut mid-request | 3 days |
 | 7 | Release | packaging, 44 checks + new offline checks, an end-to-end drill (unplug the network for an hour of test sales, reconnect, close the day), paper test, rc.10 via the update button | | 2-3 days |
@@ -126,15 +125,13 @@ Total: about **3.5-4 weeks** of work.
 | Counter and cloud price the same cart differently | same domain code; test compares totals for the same carts |
 | Day closed while bills are still on a counter | close blocker; forced close only with a reason; late bills flag the day |
 | Counter offline for days | stops billing at end of business day |
-| Staff use the offline screen to dodge controls | offline scope excludes refunds, voids of synced bills, price edits; every offline action is audited with the person's PIN identity |
-| Lost or stolen counter | PIN cache encrypted with the OS key store; token revocable from the cloud; reset staff PINs (see §3.6 limit) |
+| Staff use the offline screen to dodge controls | offline scope excludes refunds, voids of synced bills, price edits; every offline action is audited as the signed-in person |
+| Lost or stolen counter | no passwords or PINs on it; token revocable from the cloud; that person's session can be ended from the cloud |
 
-## 6. Open questions for the owner
+## 6. Owner's answers (2026-12-04)
 
-1. **Offline sign-in:** use the existing staff PINs (recommended), or only "the person signed in when the internet
-   dropped stays signed in"?
-2. **Counter series name:** `CT1`, `CT2`, ... per counter (recommended), or the outlet code + counter number (`CC1`)?
-3. **Accountant:** confirm a separate invoice series per counter is fine for Coders' Cafe's GST filing.
-4. **"Some more changes" for rc.10:** which other changes should ship with offline billing?
-5. **Coders' Cafe:** offline billing helps only cloud-mode counters. The counter PC is still a local-mode restaurant
-   with its own data; moving it to cloud is a separate one-time migration (`docs/cloud-sync-status.md` §5).
+1. Offline sign-in: **whoever was signed in stays signed in** (no PINs on the counter).
+2. Counter series: **`CT1`, `CT2`, ...**
+3. Accountant: **a separate invoice series per counter is fine.**
+4. Other rc.10 changes: the owner will list them over time.
+5. Coders' Cafe already runs **cloud-only**, so no migration is needed before rc.10.
