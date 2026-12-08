@@ -22,6 +22,9 @@
  *    (gross − discounts: the same basis as the numerator, so it never exceeds 100%; finding F1). Coverage reads
  *    the order line itself, never the inventory ledger: SALE_CONSUMPTION rows are not reliably linked to their order
  *    (finding V-14, see OWNER_DASHBOARD_IMPLEMENTATION_STATUS.md).
+ *  - H2 gaps (roadmap G-24): the dishes behind the uncovered value, largest first (TOP_COVERAGE_GAPS of them), each with
+ *    why it carries no cost: NO_RECIPE (the dish has no approved recipe), NOT_COSTED (it has one, but the sale did not
+ *    record a cost: stock not consumed), OPEN_ITEM (typed at the counter, not on the menu: it can never carry a cost).
  *  - H3: orders of the day that reached the bill (BILLED, PAID, REFUNDED), excluding aggregator and manual orders and
  *    zero-due orders; their payments and the refunds on them dated in the day (domain collectedAgainstBilled).
  */
@@ -55,6 +58,11 @@ export const H3_ORDER_STATUSES = ["BILLED", "PAID", "REFUNDED"];
 /** Excluded from H3: money for these is collected elsewhere (aggregator payouts) or entered as already settled. */
 export const H3_EXCLUDED_CHANNELS = ["AGGREGATOR"];
 export const H3_EXCLUDED_SOURCES = ["ZOMATO", "SWIGGY", "MANUAL"];
+/** Dishes listed behind the recipe-coverage figure (roadmap G-24). */
+export const TOP_COVERAGE_GAPS = 5;
+export type CoverageGapReason = "NO_RECIPE" | "NOT_COSTED" | "OPEN_ITEM";
+export type CoverageGap = { menuItemId: string | null; name: string; lines: number; value: number; reason: CoverageGapReason };
+
 /** Weeks looked back for the trailing same-weekday average. */
 export const TRAILING_WEEKS = 4;
 
@@ -101,6 +109,9 @@ export type OwnerDashboardHeadlines = {
     soldValue: number;
     /** Settled lines with no recorded cost (no recipe, unmapped, or stock not consumed). */
     uncoveredLines: number;
+    /** The dishes behind the uncovered value, largest first (at most TOP_COVERAGE_GAPS), and how many there are in all. */
+    gaps: CoverageGap[];
+    gapDishes: number;
   };
   h3: H3Result & { ordersConsidered: number; excludedOrders: number };
   /** Slice 1C: today's net sales (H1) against the day's sales target; NONE when no target is set. */
@@ -154,7 +165,7 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
     Promise.all([analyticsInternals.salesSummary(db, ctx, ids, inclusive(today)), ...past.map((d) => analyticsInternals.salesSummary(db, ctx, ids, pastWindow(d)))]),
     db.order.findMany({
       where: { organizationId: ctx.organizationId, outletId, status: { in: SETTLED_ORDER_STATUSES }, createdAt: window },
-      select: { id: true, subtotal: true, discount: true, items: { where: { kind: "ITEM" }, select: { lineTotal: true, lineCost: true }, orderBy: { id: "asc" } } },
+      select: { id: true, subtotal: true, discount: true, items: { where: { kind: "ITEM" }, select: { lineTotal: true, lineCost: true, menuItemId: true, name: true }, orderBy: { id: "asc" } } },
     }),
     db.order.findMany({
       where: { organizationId: ctx.organizationId, outletId, status: { in: H3_ORDER_STATUSES }, createdAt: window },
@@ -191,14 +202,32 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
   // H2: covered line value after each line's share of the order discount.
   let covered = D(0);
   let uncoveredLines = 0;
+  const gapBy = new Map<string, { menuItemId: string | null; name: string; lines: number; value: ReturnType<typeof D> }>();
   for (const o of settled) {
     const nets = o.items.map((it) => D(it.lineTotal));
     const shares = apportionOrderDiscount(nets, o.discount);
     o.items.forEach((it, i) => {
-      if (it.lineCost === null) uncoveredLines++;
-      else covered = covered.plus(nets[i].minus(shares[i]));
+      if (it.lineCost === null) {
+        uncoveredLines++;
+        // G-24: which dish the uncovered value belongs to (an open item is grouped by the name typed for it).
+        const key = it.menuItemId ?? `open:${it.name}`;
+        const g = gapBy.get(key) ?? gapBy.set(key, { menuItemId: it.menuItemId, name: it.name, lines: 0, value: D(0) }).get(key)!;
+        g.lines++;
+        g.value = g.value.plus(nets[i].minus(shares[i]));
+      } else covered = covered.plus(nets[i].minus(shares[i]));
     });
   }
+  const topGaps = [...gapBy.values()].sort((a, b) => b.value.comparedTo(a.value) || a.name.localeCompare(b.name)).slice(0, TOP_COVERAGE_GAPS);
+  const gapMenuIds = topGaps.flatMap((g) => (g.menuItemId ? [g.menuItemId] : []));
+  const withRecipe = new Set(
+    gapMenuIds.length
+      ? (await db.recipe.findMany({ where: { organizationId: ctx.organizationId, menuItemId: { in: gapMenuIds }, active: true, versions: { some: { status: "APPROVED" } } }, select: { menuItemId: true } })).map((r) => r.menuItemId)
+      : [],
+  );
+  const gaps: CoverageGap[] = topGaps.map((g) => ({
+    menuItemId: g.menuItemId, name: g.name, lines: g.lines, value: money(g.value).toNumber(),
+    reason: g.menuItemId === null ? "OPEN_ITEM" : withRecipe.has(g.menuItemId) ? "NOT_COSTED" : "NO_RECIPE",
+  }));
   // Same basis on both sides (finding F1): sales before refunds. Refunds are not attributed to lines.
   const soldValue = D(todaySummary.grossSales).minus(D(todaySummary.discounts));
   const pct = coverageRatio(covered, soldValue);
@@ -235,6 +264,8 @@ export async function ownerDashboardHeadlines(db: PrismaClient, ctx: AccessConte
       coveredValue: money(covered).toNumber(),
       soldValue: money(soldValue).toNumber(),
       uncoveredLines,
+      gaps,
+      gapDishes: gapBy.size,
     },
     h3: { ...h3, ordersConsidered: eligibleCount, excludedOrders: h3Input.length - eligibleCount },
     target: targetProgress(todaySummary.netSales, dayTarget, paceDays),

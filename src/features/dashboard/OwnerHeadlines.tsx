@@ -137,6 +137,7 @@ export function OwnerHeadlines({ outletId, timeZone }: { outletId: string; timeZ
               hint={h.h2.state === "NO_SALES" ? "No sales to cover yet" : `${formatMoney(h.h2.coveredValue)} of ${formatMoney(h.h2.soldValue)} sold (before refunds) had a recipe cost${h.h2.uncoveredLines ? ` · ${h.h2.uncoveredLines} line${h.h2.uncoveredLines === 1 ? "" : "s"} without` : ""}`} />
           </div>
           <TargetStrip target={h.target} open={h.dayStatus === "OPEN"} />
+          <CoverageNudge h2={h.h2} />
           {incomplete && (
             <p className="flex items-start gap-2 rounded-lg border border-warn-200 bg-warn-50 px-3 py-2 text-xs text-warn-700">
               <Icon name="alert" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -148,6 +149,47 @@ export function OwnerHeadlines({ outletId, timeZone }: { outletId: string; timeZ
           )}
         </>
       )}
+    </section>
+  );
+}
+
+const GAP_REASON: Record<OwnerDashboardHeadlines["h2"]["gaps"][number]["reason"], { text: string; action: string | null }> = {
+  NO_RECIPE: { text: "no recipe yet", action: "Add recipe" },
+  NOT_COSTED: { text: "has a recipe, but the sale recorded no cost (check its stock and ingredients)", action: "Check recipe" },
+  OPEN_ITEM: { text: "typed at the counter, not on the menu: add it to the menu to cost it", action: null },
+};
+
+/**
+ * Roadmap G-24: when today's food-cost figures rest on part of the sales, name the dishes that sold without a recipe cost,
+ * largest first, and what to do about each. Shown only while coverage is Partial or Incomplete.
+ */
+export function CoverageNudge({ h2 }: { h2: OwnerDashboardHeadlines["h2"] }) {
+  if ((h2.state !== "PARTIAL" && h2.state !== "INCOMPLETE") || !h2.gaps?.length) return null;
+  const more = h2.gapDishes - h2.gaps.length;
+  return (
+    <section aria-labelledby="coverage-nudge-h" data-testid="coverage-nudge" className="rounded-xl border border-warn-200 bg-warn-50 p-4">
+      <h3 id="coverage-nudge-h" className="text-sm font-semibold text-ink-900">
+        Firm up food cost: {h2.displayPct}% of today&apos;s sales carry a recipe cost
+      </h3>
+      <p className="mt-0.5 text-xs text-ink-600">
+        These dishes sold today without one, largest first. Each one you fix makes the food-cost and margin figures more complete.
+      </p>
+      <ul className="mt-2 divide-y divide-warn-200/70">
+        {h2.gaps.map((g) => {
+          const reason = GAP_REASON[g.reason];
+          return (
+            <li key={g.menuItemId ?? `open:${g.name}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5 text-sm">
+              <span className="min-w-0">
+                <span className="font-semibold text-ink-900">{g.name}</span>{" "}
+                <span className="text-ink-700">{formatMoney(g.value)} today · {g.lines} line{g.lines === 1 ? "" : "s"}</span>
+                <span className="block text-xs text-ink-600">{reason.text}</span>
+              </span>
+              {reason.action && <Link href="/recipes" className="shrink-0 text-xs font-semibold text-ink-900 underline underline-offset-2">{reason.action}</Link>}
+            </li>
+          );
+        })}
+      </ul>
+      {more > 0 && <p className="mt-1 text-xs text-ink-600">…and {more} more dish{more === 1 ? "" : "es"}.</p>}
     </section>
   );
 }
