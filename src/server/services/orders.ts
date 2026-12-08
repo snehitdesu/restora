@@ -159,7 +159,9 @@ export function calculateOrderTotals(items: TotalsItem[], orderDiscount: Prisma.
  * made the table picker and the floor screens offer an occupied table.
  */
 export async function releaseTableTx(tx: Tx, tableId: string, closingOrderId: string) {
+  // tenant-scope: the table and the closing order were loaded and checked by the caller
   const others = await tx.order.count({ where: { tableId, id: { not: closingOrderId }, status: { notIn: ["PAID", "CANCELLED", "REFUNDED"] } } });
+  // tenant-scope: the table and the closing order were loaded and checked by the caller
   if (others === 0) await tx.restaurantTable.update({ where: { id: tableId }, data: { status: "AVAILABLE" } });
 }
 
@@ -172,6 +174,7 @@ const CLOSED_STATUSES = ["PAID", "CANCELLED", "REFUNDED"];
  * full amount; for "may this order be cancelled / repriced" the refunds matter.)
  */
 async function heldTx(tx: Tx, orderId: string) {
+  // tenant-scope: payments of the order the caller loaded and checked
   const payments = await tx.payment.findMany({ where: { orderId, status: { in: ["SUCCESS", "PARTIAL"] } }, include: { refunds: { select: { amount: true } } } });
   const gross = payments.reduce((a, p) => a.plus(D(p.amount)), D(0));
   const net = payments.reduce((a, p) => a.plus(D(p.amount)).minus(p.refunds.reduce((r, x) => r.plus(D(x.amount)), D(0))), D(0));
@@ -196,6 +199,7 @@ export async function recomputeTotals(tx: Tx, orderId: string) {
   const repriced = await repriceAppliedCoupon(tx, order, dishSubtotal);
   if (repriced) {
     orderDiscount = repriced.discount;
+    // tenant-scope: the order the caller loaded and checked
     if (!D(order.discount).eq(repriced.discount)) await tx.order.update({ where: { id: orderId }, data: { discount: repriced.discount } });
   }
   // Charges follow the dishes while the bill is open (services/orderCharges.ts); a closed bill keeps what it was paid on.
@@ -211,8 +215,10 @@ export async function recomputeTotals(tx: Tx, orderId: string) {
   for (const it of order.items) {
     const modTotal = it.modifiers.reduce((a, m) => a.plus(D(m.priceDelta)), D(0));
     const net = money(dMul(it.qty, D(it.unitPrice).plus(modTotal)).minus(D(it.discount)));
+    // tenant-scope: a line of the order the caller loaded and checked
     if (!net.eq(D(it.lineTotal))) await tx.orderItem.update({ where: { id: it.id }, data: { lineTotal: net } });
   }
+  // tenant-scope: the order the caller loaded and checked
   return tx.order.update({
     where: { id: orderId },
     data: { subtotal: totals.subtotal, tax: totals.tax, total: totals.total },
@@ -328,6 +334,7 @@ async function kitchenSend<T>(db: Client, orderId: string, fn: () => Promise<T>)
 }
 /** orderTx for a change to one line (the line's order is looked up first; a missing line is the caller's 404). */
 const lineTx = async <T>(db: Client, orderItemId: string, fn: (tx: Tx) => Promise<T>) => {
+  // tenant-scope: only finds which order's lock to take; the caller checks the line's organization inside the transaction
   const head = await db.orderItem.findUnique({ where: { id: orderItemId }, select: { orderId: true } });
   return head ? orderTx(db, head.orderId, fn) : runInTx(db, fn);
 };
@@ -370,7 +377,7 @@ function createOrderTx(ctx: AccessContext, data: z.infer<typeof createOrderSchem
         createdById: ctx.userId === "system" ? null : ctx.userId,
       },
     });
-    if (data.tableId) await tx.restaurantTable.update({ where: { id: data.tableId }, data: { status: "OCCUPIED" } });
+    if (data.tableId) await tx.restaurantTable.update({ where: { organizationId: ctx.organizationId, id: data.tableId }, data: { status: "OCCUPIED" } });
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "Order", entityId: order.id, outletId: data.outletId });
     return order;
   }, NEW_ORDER_TX);
@@ -497,7 +504,7 @@ export function updateOrderItem(
     }
     const guard = await discountGuardTx(tx, ctx, item.orderId, item.outletId);
     await tx.orderItem.update({
-      where: { id: orderItemId },
+      where: { organizationId: ctx.organizationId, id: orderItemId },
       data: {
         qty: patch.qty !== undefined ? D(patch.qty) : undefined,
         discount: patch.discount !== undefined ? money(patch.discount) : undefined,
@@ -528,13 +535,13 @@ export function applyDiscount(ctx: AccessContext, orderId: string, amount: numbe
     moneyAmount(z.number().nonnegative("Discount cannot be negative")).parse(amount);
     // `amount` is the order's TOTAL discount. With a coupon on the order it must keep covering the coupon's share, and
     // a coupon that does not stack refuses any other discount (take the coupon off first).
-    const coupon = await tx.couponRedemption.findFirst({ where: { orderId, status: "APPLIED" }, include: { coupon: { select: { stackable: true, code: true } } } });
+    const coupon = await tx.couponRedemption.findFirst({ where: { organizationId: ctx.organizationId, orderId, status: "APPLIED" }, include: { coupon: { select: { stackable: true, code: true } } } });
     if (coupon) {
       if (!coupon.coupon.stackable && D(amount).gt(D(coupon.amount))) throw new ValidationError(`Coupon ${coupon.coupon.code} does not combine with another discount; remove the coupon first`);
       if (D(amount).lt(D(coupon.amount))) throw new ValidationError(`The discount cannot be lower than coupon ${coupon.coupon.code}'s ${money(coupon.amount).toString()}; remove the coupon to take it off`);
     }
     const guard = await discountGuardTx(tx, ctx, orderId, order.outletId, opts.approvalToken);
-    await tx.order.update({ where: { id: orderId }, data: { discount: money(amount) } });
+    await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { discount: money(amount) } });
     const updated = await recomputeTotals(tx, orderId);
     await assertTotalCoversPaymentsTx(tx, orderId, D(updated.total));
     const policy = await guard.check();
@@ -552,7 +559,7 @@ export function submitOrder(ctx: AccessContext, orderId: string, db: Client = pr
       throw new ValidationError(`Cannot submit an order in status ${order.status}`);
     }
     if (order.items.length === 0) throw new ValidationError("Cannot submit an empty order");
-    const updated = await tx.order.update({ where: { id: orderId }, data: { status: "SENT" } });
+    const updated = await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { status: "SENT" } });
     // Route every item to its preparation station (one KOT per station). For a guest QR order the
     // kitchen gate passes only when verified online payments cover it (kitchenGate.ts).
     const kots = await createKOTsForOrder(tx, ctx, orderId);
@@ -563,7 +570,7 @@ export function submitOrder(ctx: AccessContext, orderId: string, db: Client = pr
       await assertKitchenReleasableTx(tx, order);
       await settleOrderTx(tx, ctx, order);
       await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { status: order.status }, after: { status: "PAID", kots: kots.map((k) => k.number), via: "held-release" } });
-      return tx.order.findUniqueOrThrow({ where: { id: orderId } });
+      return tx.order.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: orderId } });
     }
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { status: order.status }, after: { status: "SENT", kots: kots.map((k) => k.number) } });
     return updated;
@@ -634,7 +641,7 @@ export async function addOrderRound(ctx: AccessContext, orderId: string, input: 
         if (data.fire) {
           if (order.status === "OPEN") {
             await submitOrder(ctx, orderId, tx);
-            kots = await tx.kot.findMany({ where: { orderId }, select: { number: true } });
+            kots = await tx.kot.findMany({ where: { organizationId: ctx.organizationId, orderId }, select: { number: true } });
           } else {
             kots = await createKOTsForOrder(tx, ctx, orderId);
           }
@@ -673,7 +680,7 @@ export function removeOrderItem(ctx: AccessContext, orderItemId: string, db: Cli
     if (!["OPEN", "SENT", "PREPARING"].includes(item.order.status)) throw new ValidationError(`Cannot remove items from a ${item.order.status} order`);
     if (item.kotItems.length) throw new ValidationError("This item was already sent to the kitchen; it cannot be removed here");
     const guard = await discountGuardTx(tx, ctx, item.orderId, item.outletId);
-    await tx.orderItem.delete({ where: { id: orderItemId } });
+    await tx.orderItem.delete({ where: { organizationId: ctx.organizationId, id: orderItemId } });
     const updated = await recomputeTotals(tx, item.orderId);
     await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
     await guard.check();
@@ -732,7 +739,7 @@ export async function removeVoidedItem(ctx: AccessContext, orderItemId: string, 
       }
     }
 
-    await tx.orderItem.delete({ where: { id: orderItemId } });
+    await tx.orderItem.delete({ where: { organizationId: ctx.organizationId, id: orderItemId } });
     const updated = await recomputeTotals(tx, item.orderId);
     await assertTotalCoversPaymentsTx(tx, item.orderId, D(updated.total));
     const policy = await guard.check();
@@ -845,14 +852,14 @@ export function requestBill(ctx: AccessContext, orderId: string, db: Client = pr
     if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
     assertOutletAccess(ctx, order.outletId);
     assertCan(ctx, "order.modify", order.outletId);
-    if (order.status === "BILLED") return tx.order.findUniqueOrThrow({ where: { id: orderId } });
+    if (order.status === "BILLED") return tx.order.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: orderId } });
     if (!canTransition(ORDER_TRANSITIONS, order.status as OrderStatus, "BILLED")) {
       throw new ValidationError(order.status === "OPEN" ? "Send the order to the kitchen before requesting the bill" : `Cannot request the bill for a ${order.status} order`);
     }
     const unsent = order.items.filter((i) => i.kotItems.length === 0 && i.kind !== "CHARGE");
     if (unsent.length) throw new ValidationError(`${unsent.length} item(s) were not sent to the kitchen; send or remove them first`);
-    const updated = await tx.order.update({ where: { id: orderId }, data: { status: "BILLED", billedAt: new Date() } });
-    if (order.tableId) await tx.restaurantTable.update({ where: { id: order.tableId }, data: { status: "BILL_REQUESTED" } });
+    const updated = await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { status: "BILLED", billedAt: new Date() } });
+    if (order.tableId) await tx.restaurantTable.update({ where: { organizationId: ctx.organizationId, id: order.tableId }, data: { status: "BILL_REQUESTED" } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { status: order.status }, after: { status: "BILLED", billRequested: true } });
     await createNotificationTx(tx, ctx, {
       outletId: order.outletId,
@@ -878,13 +885,13 @@ export async function cancelOrder(ctx: AccessContext, orderId: string, reason: s
     // Voiding an order that holds the guest's money would strand that money.
     const held = await heldTx(tx, orderId);
     if (held.net.gt(0)) throw new ValidationError(`This order holds ${money(held.net).toString()} in payments; refund them before cancelling`);
-    const updated = await tx.order.update({ where: { id: orderId }, data: { status: "CANCELLED", notes: reason } });
+    const updated = await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { status: "CANCELLED", notes: reason } });
     await releaseOrderTokenTx(tx, ctx, orderId, "cancelled");
-    await tx.couponRedemption.updateMany({ where: { orderId, status: "APPLIED" }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Order cancelled" } });
+    await tx.couponRedemption.updateMany({ where: { organizationId: ctx.organizationId, orderId, status: "APPLIED" }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Order cancelled" } });
     // Stop the kitchen: tickets not yet READY are cancelled (READY food already exists; KOT_TRANSITIONS lets it be served/cleared).
-    const live = await tx.kot.findMany({ where: { orderId, status: { in: ["NEW", "ACCEPTED", "PREPARING"] } }, select: { id: true, number: true } });
+    const live = await tx.kot.findMany({ where: { organizationId: ctx.organizationId, orderId, status: { in: ["NEW", "ACCEPTED", "PREPARING"] } }, select: { id: true, number: true } });
     if (live.length) {
-      await tx.kot.updateMany({ where: { id: { in: live.map((k) => k.id) } }, data: { status: "CANCELLED" } });
+      await tx.kot.updateMany({ where: { organizationId: ctx.organizationId, id: { in: live.map((k) => k.id) } }, data: { status: "CANCELLED" } });
       await tx.kotItem.updateMany({ where: { kotId: { in: live.map((k) => k.id) } }, data: { status: "CANCELLED" } });
       ticketsCancelled = true;
       signalKitchen(order.outletId); // roadmap G-13
@@ -1052,7 +1059,7 @@ export async function placeOrder(
       for (const item of items) await addOrderItem(ctx, order.id, item as AddItemInput, tx, { order, recompute: false });
       if (items.length) await recomputeTotals(tx, order.id);
       if (submit) await submitOrder(ctx, order.id, tx);
-      const placed = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: placedInclude });
+      const placed = await tx.order.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: order.id }, include: placedInclude });
       if (opts.afterCreate) await opts.afterCreate(tx, placed);
       return { ...placed, replayed: false };
     }, NEW_ORDER_TX);

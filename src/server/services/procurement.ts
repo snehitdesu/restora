@@ -95,7 +95,7 @@ export function transitionIndent(ctx: AccessContext, indentId: string, to: Inden
     assertCan(ctx, to === "APPROVED" ? "purchase.approve" : raiserMove ? "indent.create" : "purchase.create", indent.outletId);
     assertTransition(INDENT_TRANSITIONS, indent.status as IndentStatus, to, "indent");
     const updated = await tx.purchaseIndent.update({
-      where: { id: indentId },
+      where: { organizationId: ctx.organizationId, id: indentId },
       data: { status: to, approvedById: to === "APPROVED" ? actor(ctx) : undefined },
     });
     await writeAudit(tx, ctx, { action: to === "APPROVED" ? "APPROVE" : "UPDATE", entityType: "PurchaseIndent", entityId: indentId, outletId: indent.outletId, before: { status: indent.status }, after: { status: to } });
@@ -173,7 +173,7 @@ export async function createPurchaseOrderInTx(tx: Tx, ctx: AccessContext, data: 
     },
   });
   if (data.indentId) {
-    await tx.purchaseIndent.update({ where: { id: data.indentId }, data: { status: "CLOSED" } });
+    await tx.purchaseIndent.update({ where: { organizationId: ctx.organizationId, id: data.indentId }, data: { status: "CLOSED" } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PurchaseIndent", entityId: data.indentId, outletId: data.outletId, before: { status: "APPROVED" }, after: { status: "CLOSED", purchaseOrderId: po.id } });
   }
   await writeAudit(tx, ctx, { action: "CREATE", entityType: "PurchaseOrder", entityId: po.id, outletId: data.outletId, after: { indentId: data.indentId, ...meta.audit } });
@@ -206,7 +206,7 @@ export function transitionPurchaseOrder(ctx: AccessContext, poId: string, to: Pu
     assertTransition(PURCHASE_ORDER_TRANSITIONS, po.status as PurchaseOrderStatus, to, "purchase order");
     if (to === "CANCELLED") {
       if (po.lines.some((l) => D(l.receivedQty).gt(0))) throw new ValidationError("Goods were received against this PO; close it instead of cancelling");
-      const posted = await tx.goodsReceipt.count({ where: { poId, status: "POSTED" } });
+      const posted = await tx.goodsReceipt.count({ where: { organizationId: ctx.organizationId, poId, status: "POSTED" } });
       if (posted > 0) throw new ValidationError("A posted GRN exists for this PO; close it instead of cancelling");
     }
     // A vendor dropped after the PO was raised cannot be bought from.
@@ -216,7 +216,7 @@ export function transitionPurchaseOrder(ctx: AccessContext, poId: string, to: Pu
     if (to === "APPROVED" && rules && approvalPlan(po.total, { autoApproveBelow: rules.autoApproveBelow, dualApprovalAtOrAbove: rules.dualApprovalAtOrAbove }) === "DUAL") {
       // Two different people: the first approval waits, the second one completes it.
       if (!po.firstApprovedById) {
-        const first = await tx.purchaseOrder.update({ where: { id: poId }, data: { firstApprovedById: ctx.userId, firstApprovedAt: new Date() } });
+        const first = await tx.purchaseOrder.update({ where: { organizationId: ctx.organizationId, id: poId }, data: { firstApprovedById: ctx.userId, firstApprovedAt: new Date() } });
         await writeAudit(tx, ctx, { action: "APPROVE", entityType: "PurchaseOrder", entityId: poId, outletId: po.outletId, before: { status: po.status }, after: { status: po.status, approval: "1 of 2", limit: rules.dualApprovalAtOrAbove } });
         await notify.purchaseApproval(tx, ctx, po.outletId, `${po.number}: second approval needed`);
         return first;
@@ -225,14 +225,14 @@ export function transitionPurchaseOrder(ctx: AccessContext, poId: string, to: Pu
     }
 
     const updated = await tx.purchaseOrder.update({
-      where: { id: poId },
+      where: { organizationId: ctx.organizationId, id: poId },
       data: { status: to, approvedById: to === "APPROVED" ? actor(ctx) : undefined, approvedAt: to === "APPROVED" ? new Date() : undefined },
     });
     await writeAudit(tx, ctx, { action: to === "APPROVED" ? "APPROVE" : to === "CANCELLED" ? "VOID" : "UPDATE", entityType: "PurchaseOrder", entityId: poId, outletId: po.outletId, before: { status: po.status }, after: { status: to, ...(to === "APPROVED" && po.firstApprovedById ? { approval: "2 of 2", firstApprovedById: po.firstApprovedById } : {}) } });
 
     // Small order: nobody has to approve it by hand.
     if (to === "SUBMITTED" && rules && approvalPlan(po.total, { autoApproveBelow: rules.autoApproveBelow, dualApprovalAtOrAbove: rules.dualApprovalAtOrAbove }) === "AUTO") {
-      const auto = await tx.purchaseOrder.update({ where: { id: poId }, data: { status: "APPROVED", approvedAt: new Date(), autoApproved: true } });
+      const auto = await tx.purchaseOrder.update({ where: { organizationId: ctx.organizationId, id: poId }, data: { status: "APPROVED", approvedAt: new Date(), autoApproved: true } });
       await writeAudit(tx, ctx, { action: "APPROVE", entityType: "PurchaseOrder", entityId: poId, outletId: po.outletId, before: { status: "SUBMITTED" }, after: { status: "APPROVED", auto: true, limit: rules.autoApproveBelow } });
       return auto;
     }
@@ -287,18 +287,18 @@ export async function reviewPurchaseOrder(ctx: AccessContext, poId: string, inpu
         if (!line.requestedQty) patch.requestedQty = D(line.qty);
       }
       if (!Object.keys(patch).length) continue;
-      await tx.purchaseOrderLine.update({ where: { id: line.id }, data: patch });
+      await tx.purchaseOrderLine.update({ where: { organizationId: ctx.organizationId, id: line.id }, data: patch });
       changes.push({ lineId: line.id, materialId: line.materialId, ...(patch.lineStatus ? { status: patch.lineStatus } : {}), ...(patch.qty ? { qty: { from: D(line.qty).toString(), to: patch.qty.toString() } } : {}) });
     }
     if (!changes.length) throw new ValidationError("Nothing to change");
-    const lines = await tx.purchaseOrderLine.findMany({ where: { poId } });
+    const lines = await tx.purchaseOrderLine.findMany({ where: { organizationId: ctx.organizationId, poId } });
     const active = lines.filter(isActiveLine);
     if (!active.length) throw new ValidationError("At least one line has to stay on the order; to turn it down altogether, cancel it");
     const totals = poTotals(active.map((l) => ({ qty: Number(l.qty), rate: Number(l.rate), taxPct: Number(l.taxPct) })));
     const clearedFirst = Boolean(po.firstApprovedById);
-    const updated = await tx.purchaseOrder.update({ where: { id: poId }, data: { subtotal: totals.subtotal, tax: totals.tax, total: totals.total, firstApprovedById: null, firstApprovedAt: null } });
+    const updated = await tx.purchaseOrder.update({ where: { organizationId: ctx.organizationId, id: poId }, data: { subtotal: totals.subtotal, tax: totals.tax, total: totals.total, firstApprovedById: null, firstApprovedAt: null } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PurchaseOrder", entityId: poId, outletId: po.outletId, before: { total: money(po.total).toFixed(2) }, after: { review: changes, total: money(updated.total).toFixed(2), note: data.note, ...(clearedFirst ? { firstApprovalCleared: true } : {}) } });
-    return tx.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: true } });
+    return tx.purchaseOrder.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: poId }, include: { lines: true } });
   });
 }
 
@@ -427,7 +427,7 @@ export function postGRN(ctx: AccessContext, grnId: string, db: Client = prisma) 
 
     if (grn.poId) await updatePoOnReceipt(tx, ctx, grn.poId, byMaterial);
 
-    const updated = await tx.goodsReceipt.update({ where: { id: grnId }, data: { status: "POSTED", postedAt: new Date() } });
+    const updated = await tx.goodsReceipt.update({ where: { organizationId: ctx.organizationId, id: grnId }, data: { status: "POSTED", postedAt: new Date() } });
     await writeAudit(tx, ctx, {
       action: "INVENTORY_MOVEMENT", entityType: "GoodsReceipt", entityId: grnId, outletId: grn.outletId,
       after: { status: "POSTED", lines: converted.map((c) => ({ materialId: c.line.materialId, accepted: c.good.toString(), rejected: D(c.line.damagedQty).toString(), baseQty: c.base.qty.toString() })) },
@@ -451,17 +451,17 @@ async function updatePoOnReceipt(tx: Tx, ctx: AccessContext, poId: string, recei
       const openBase = D(line.qty).minus(D(line.receivedQty)).times(factor);
       if (openBase.lte(0)) continue;
       const take = Prisma.Decimal.min(left, openBase);
-      await tx.purchaseOrderLine.update({ where: { id: line.id }, data: { receivedQty: roundQty(D(line.receivedQty).plus(take.div(factor))) } });
+      await tx.purchaseOrderLine.update({ where: { organizationId: ctx.organizationId, id: line.id }, data: { receivedQty: roundQty(D(line.receivedQty).plus(take.div(factor))) } });
       left = left.minus(take);
     }
   }
-  const fresh = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: true } });
+  const fresh = await tx.purchaseOrder.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: poId }, include: { lines: true } });
   const live = fresh.lines.filter(isActiveLine);
   const allReceived = live.every((l) => D(l.receivedQty).gte(D(l.qty)));
   const anyReceived = live.some((l) => D(l.receivedQty).gt(0));
   const next = allReceived ? "RECEIVED" : anyReceived ? "PARTIAL" : fresh.status;
   if (next !== fresh.status) {
-    await tx.purchaseOrder.update({ where: { id: poId }, data: { status: next } });
+    await tx.purchaseOrder.update({ where: { organizationId: ctx.organizationId, id: poId }, data: { status: next } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PurchaseOrder", entityId: poId, outletId: fresh.outletId, before: { status: fresh.status }, after: { status: next, via: "goods receipt" } });
   }
 }
@@ -498,7 +498,7 @@ async function assertBillableAgainstGrn(tx: Tx, ctx: AccessContext, grnId: strin
     accepted.set(l.materialId, (accepted.get(l.materialId) ?? D(0)).plus(D(l.qty).minus(D(l.damagedQty))));
     units.set(l.materialId, (units.get(l.materialId) ?? new Set()).add(l.unitId ?? ""));
   }
-  const billed = await tx.purchaseBillLine.findMany({ where: { bill: { grnId, status: { not: "CANCELLED" } } }, select: { materialId: true, qty: true } });
+  const billed = await tx.purchaseBillLine.findMany({ where: { organizationId: ctx.organizationId, bill: { grnId, status: { not: "CANCELLED" } } }, select: { materialId: true, qty: true } });
   const already = new Map<string, Prisma.Decimal>();
   for (const b of billed) already.set(b.materialId, (already.get(b.materialId) ?? D(0)).plus(D(b.qty)));
   const asked = new Map<string, Prisma.Decimal>();
@@ -540,9 +540,9 @@ export async function createPurchaseBill(ctx: AccessContext, input: z.input<type
       });
       // Billing state of the PO is derived: BILLED once received in full and billed.
       if (grn?.poId) {
-        const po = await tx.purchaseOrder.findUnique({ where: { id: grn.poId } });
+        const po = await tx.purchaseOrder.findUnique({ where: { organizationId: ctx.organizationId, id: grn.poId } });
         if (po && po.status === "RECEIVED") {
-          await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "BILLED" } });
+          await tx.purchaseOrder.update({ where: { organizationId: ctx.organizationId, id: po.id }, data: { status: "BILLED" } });
           await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PurchaseOrder", entityId: po.id, outletId: po.outletId, before: { status: "RECEIVED" }, after: { status: "BILLED", via: "purchase bill" } });
         }
       }
@@ -564,7 +564,7 @@ export function cancelPurchaseBill(ctx: AccessContext, billId: string, db: Clien
     assertCan(ctx, "bill.manage", bill.outletId);
     assertTransition(PURCHASE_BILL_TRANSITIONS, bill.status as PurchaseBillStatus, "CANCELLED", "bill");
     if (bill.payments.some((p) => !p.reversedAt)) throw new ValidationError("Cannot cancel a bill that has payments (reverse them first)");
-    const updated = await tx.purchaseBill.update({ where: { id: billId }, data: { status: "CANCELLED" } });
+    const updated = await tx.purchaseBill.update({ where: { organizationId: ctx.organizationId, id: billId }, data: { status: "CANCELLED" } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "PurchaseBill", entityId: billId, outletId: bill.outletId });
     return updated;
   });
@@ -610,7 +610,7 @@ export async function payVendor(ctx: AccessContext, input: z.input<typeof vendor
       billStatus = newPaid.gte(D(bill.total)) ? "PAID" : "PARTIAL";
       // A further partial payment leaves a PARTIAL bill PARTIAL (not a transition).
       if (billStatus !== bill.status) assertTransition(PURCHASE_BILL_TRANSITIONS, bill.status as PurchaseBillStatus, billStatus, "bill");
-      await tx.purchaseBill.update({ where: { id: data.billId }, data: { paidAmount: money(newPaid), status: billStatus } });
+      await tx.purchaseBill.update({ where: { organizationId: ctx.organizationId, id: data.billId }, data: { paidAmount: money(newPaid), status: billStatus } });
     }
     // paidAt from the JavaScript clock, not the Prisma engine's @default(now()): vendorAging counts payments with
     // paidAt <= a JavaScript "now", and on Windows the engine clock runs a few ms ahead of it.
@@ -667,7 +667,9 @@ export async function vendorDues(
     ...(filter.vendorId ? { vendorId: filter.vendorId } : {}),
   };
   const [all, overdue] = await Promise.all([
+    // tenant-scope: the where object above carries organizationId
     db.purchaseBill.groupBy({ by: ["vendorId"], where, _sum: { total: true, paidAmount: true }, _count: true }),
+    // tenant-scope: the where object above carries organizationId
     db.purchaseBill.groupBy({ by: ["vendorId"], where: { ...where, dueDate: { lt: filter.asOf ?? new Date() } }, _sum: { total: true, paidAmount: true } }),
   ]);
   const overdueMap = new Map(overdue.map((o) => [o.vendorId, D(o._sum.total ?? 0).minus(D(o._sum.paidAmount ?? 0))]));
