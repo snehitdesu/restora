@@ -53,6 +53,8 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   const [told, setTold] = useState<Set<string>>(new Set());
   /** The live stream is connected: changes arrive as they happen. */
   const [live, setLive] = useState(false);
+  /** Tickets still to cook per station (UX plan §5), read with every board update. */
+  const [counts, setCounts] = useState<{ total: number; byStation: Record<string, number> } | null>(null);
 
   useEffect(() => {
     api<Station[]>("/api/kitchen/stations", { query: { outletId } }).then(setStations).catch(() => setStations([]));
@@ -88,6 +90,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
         setArrivals((prev) => trackArrivals(prev, data, Date.now()));
         setError(null);
         setLastUpdated(Date.now());
+        void api<{ total: number; byStation: Record<string, number> }>("/api/kitchen/station-counts", { query: { outletId }, headers: { [BACKGROUND_HEADER]: "1" } }).then(setCounts).catch(() => undefined);
       },
       onError: (e) => setError(e),
     });
@@ -211,15 +214,19 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-3 border-b border-ink-200 bg-paper px-3 py-2">
-        <label className="flex items-center gap-2 text-sm">
-          Station
-          <select id="kds-station" name="station" value={stationId} onChange={(e) => setStationId(e.target.value)} className="h-10 rounded-lg border border-ink-200 bg-ink-100 px-2.5 text-sm text-ink-900 focus:bg-paper">
-            <option value="all">All stations</option>
-            {stations.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </label>
+        {/* UX plan §5: one button per station with what is still to cook there, so a cook can stay on their own station. */}
+        <div role="group" aria-label="Stations" className="flex max-w-full gap-1 overflow-x-auto">
+          {[{ id: "all", name: "All stations" }, ...stations].map((s) => {
+            const n = s.id === "all" ? counts?.total : counts ? counts.byStation[s.id] ?? 0 : undefined;
+            return (
+              <button key={s.id} type="button" aria-pressed={stationId === s.id} onClick={() => setStationId(s.id)}
+                className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${stationId === s.id ? "bg-ink-900 text-paper" : "bg-ink-100 text-ink-800 hover:bg-ink-200"}`}>
+                {s.name}
+                {n !== undefined && <span data-testid={`station-count-${s.id}`} className={`rounded-full px-1.5 text-xs tabular-nums ${stationId === s.id ? "bg-paper/20" : "bg-paper"}`}>{n}<span className="sr-only"> to cook</span></span>}
+              </button>
+            );
+          })}
+        </div>
         <SoundToggle />
         <label className="flex items-center gap-2 text-sm">
           Refresh
