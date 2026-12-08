@@ -56,6 +56,17 @@ describe("hosted-build check", () => {
     expect(fs.readFileSync(path.join(f.repo, "node_modules", "marker", "keep.txt"), "utf8")).toBe("must survive");
   });
 
+  it("a build stopped by the system (low memory) is reported as stopped, not as a code error", () => {
+    const f = fixture();
+    const logs: string[] = [];
+    const run = (_cmd: string, args: string[]) => (args[1] === "build" ? { status: null, signal: "SIGKILL", stdout: "", stderr: "" } : { status: 0, stdout: "", stderr: "" });
+    const res = checkHostedBuild({ stage: f.stage, repo: f.repo, run, log: (s: string) => logs.push(s) });
+    expect(res).toMatchObject({ ok: false, killed: true });
+    const text = logs.join(" | ");
+    expect(text).toMatch(/STOPPED \(SIGKILL\)[\s\S]*not a code error/);
+    expect(text).not.toMatch(/FAILED/);
+  });
+
   it("finds the stage from an upload folder, an archive path or the stage itself; refuses a folder that is not an upload", () => {
     expect(stageDirOf("/x/upload-abc/restora-upload.tgz")).toBe(path.resolve("/x/upload-abc/stage"));
     expect(stageDirOf("/x/upload-abc")).toBe(path.resolve("/x/upload-abc/stage"));
@@ -71,6 +82,7 @@ describe("hosted-build check", () => {
     expect(check).toBeGreaterThan(0);
     expect(check).toBeLessThan(src.indexOf("c.deploy(app, archive)"));
     expect(src).toMatch(/refused: the upload does not build with the PostgreSQL client/);
+    expect(src).toMatch(/refused: the hosted-build check was stopped/);
     expect(src).toMatch(/--skip-hosted-build-check/);
   });
 });

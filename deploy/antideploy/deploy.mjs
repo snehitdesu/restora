@@ -182,7 +182,9 @@ export async function main(argv = process.argv.slice(2)) {
     else {
       const { checkHostedBuild, stageDirOf } = await import("../../scripts/ops/hosted-build-check.mjs");
       const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-      if (!checkHostedBuild({ stage: stageDirOf(archive), repo }).ok) throw new DeployError("refused: the upload does not build with the PostgreSQL client (see the errors above); nothing was uploaded");
+      const hb = checkHostedBuild({ stage: stageDirOf(archive), repo });
+      if (hb.killed) throw new DeployError("refused: the hosted-build check was stopped before it finished (see above); nothing was uploaded");
+      if (!hb.ok) throw new DeployError("refused: the upload does not build with the PostgreSQL client (see the errors above); nothing was uploaded");
     }
     const smokeBase = arg("--smoke", argv);
     if (smokeBase && !/^https:\/\//.test(smokeBase)) throw new DeployError("--smoke needs the site's https address");

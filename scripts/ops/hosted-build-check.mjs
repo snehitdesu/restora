@@ -37,9 +37,9 @@ function removeLink(p) {
 }
 
 /**
- * @typedef {(cmd: string, args: string[], opts: { cwd: string, env: NodeJS.ProcessEnv }) => { status: number | null, stdout?: string, stderr?: string }} Runner
+ * @typedef {(cmd: string, args: string[], opts: { cwd: string, env: NodeJS.ProcessEnv }) => { status: number | null, signal?: string | null, stdout?: string, stderr?: string }} Runner
  * @param {{ stage: string, repo: string, run?: Runner, log?: (s: string) => void, siteUrl?: string }} o
- * @returns {{ ok: boolean, output: string }}
+ * @returns {{ ok: boolean, killed: boolean, output: string }}
  */
 export function checkHostedBuild({ stage, repo, run = defaultRun, log = (s) => console.log(s), siteUrl = "https://restora-app.antideploy.app" }) {
   if (!fs.existsSync(path.join(stage, "package.json"))) throw new Error(`no upload stage at ${stage}: build it with deploy/antideploy/build-upload.mjs first`);
@@ -64,11 +64,14 @@ export function checkHostedBuild({ stage, repo, run = defaultRun, log = (s) => c
   }
   const output = `${result?.stdout ?? ""}${result?.stderr ?? ""}`;
   const ok = result?.status === 0;
-  if (!ok) {
+  // A build the system stopped (status null + a signal: on this laptop, usually low memory) has no type errors to show.
+  const killed = !ok && (result?.status === null || result?.status === undefined || Boolean(result?.signal));
+  if (killed) log(`hosted-build: the build was STOPPED${result?.signal ? ` (${result.signal})` : ""}, probably for lack of memory: close other programs and run the check again. This is not a code error.`);
+  else if (!ok) {
     const errors = output.split("\n").filter((l) => /Type error|error TS|Failed to compile|Error:/.test(l)).slice(0, 12);
     log(`hosted-build: FAILED${errors.length ? `\n  ${errors.join("\n  ")}` : ""}`);
   } else log("hosted-build: the upload builds with the PostgreSQL client");
-  return { ok, output };
+  return { ok, killed, output };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
