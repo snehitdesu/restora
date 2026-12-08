@@ -304,7 +304,11 @@ describe("opening stock, status and completion", () => {
 
   it("status is per organization; only an org-wide owner completes; completion is idempotent and ends the redirect", async () => {
     const s = await call("GET", "/api/setup/status", { token: owner });
-    expect(s.json.data).toEqual({ setupCompleted: false, menuItems: (await counts(orgId)).items, recipes: 3, approvedRecipes: 1, draftRecipes: 2, openingStockLines: 2, people: expect.any(Number) });
+    expect(s.json.data).toEqual({
+      setupCompleted: false, menuItems: (await counts(orgId)).items, recipes: 3, approvedRecipes: 1, draftRecipes: 2, openingStockLines: 2, people: expect.any(Number),
+      // Roadmap G-40: the path to a first bill.
+      tables: expect.any(Number), printers: expect.any(Number), firstBillAt: null, startedAt: expect.any(String),
+    });
     expect((await call("GET", "/api/setup/status", { token: foreignOwner })).json.data).toMatchObject({ setupCompleted: false, menuItems: 0, openingStockLines: 0 });
 
     expect(await setupRedirectFor(ownerCtx, "/dashboard")).toBe("/setup?next=%2Fdashboard");
