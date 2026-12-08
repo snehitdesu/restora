@@ -40,6 +40,7 @@ import { countVarianceTrend, vendorNames } from "@/server/services/inventoryInsi
 import { staffHours, salesByStaff } from "@/server/services/staffOps";
 import { outletCalendar } from "@/server/services/businessDay";
 import { wastageTrend } from "@/server/services/wastageTrend";
+import { vendorScorecard } from "@/server/services/vendorScorecard";
 import { businessDayRange } from "@/domain/time";
 
 // ---------------- filters ----------------
@@ -965,6 +966,19 @@ export const REPORTS: Record<string, AnyReport> = {
       { key: "receivedAt", header: "Received at", value: (r) => r.receivedAt }, { key: "vendor", header: "Vendor", value: (r) => r.vendor ?? "" }, { key: "document", header: "Document", value: (r) => r.document ?? "" },
       { key: "qty", header: "Quantity", value: (r) => r.qty }, { key: "rate", header: "Rate per base unit", value: (r) => r.rate }, { key: "change", header: "Change from previous receipt %", value: (r) => r.change ?? "" },
     ]),
+
+  // Roadmap G-22: how each vendor served the outlet (value, on time, damaged, price rises).
+  VENDOR_SCORECARD: define({
+    id: "VENDOR_SCORECARD", title: "Vendor scorecard", permission: "purchase.view", maxRows: 2000, aggregate: true,
+    schema: baseFilter.extend({ outletId: z.string().min(1, "Choose an outlet") }).refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, ...w }) => windowed(await vendorScorecard(db, ctx, f), w),
+  })([
+    { key: "vendor", header: "Vendor", value: (r) => r.vendor }, { key: "receipts", header: "Receipts", value: (r) => r.receipts },
+    { key: "value", header: "Received value", value: (r) => r.value }, { key: "sharePct", header: "Share of value %", value: (r) => r.sharePct },
+    { key: "onTimePct", header: "On time %", value: (r) => r.onTimePct ?? "" }, { key: "onTimeOf", header: "Receipts with an expected date", value: (r) => r.onTimeOf },
+    { key: "damagedPct", header: "Damaged %", value: (r) => r.damagedPct ?? "" },
+    { key: "priceRises", header: "Price rises", value: (r) => r.priceRises }, { key: "comparedOf", header: "Receipt lines compared", value: (r) => r.comparedOf },
+  ]),
 
   // Proposal p. 6: "variance trends over time tell you whether the leak is closing".
   COUNT_VARIANCE_TREND: define({

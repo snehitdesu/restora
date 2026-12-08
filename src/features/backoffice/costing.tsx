@@ -26,6 +26,7 @@ import { DateRangeFilter, FilterBar, SelectFilter, type DateRange } from "@/comp
 import { QrCode } from "@/components/ui/QrCode";
 import { useToast } from "@/components/ui/Toast";
 import { useDepartments } from "@/features/backoffice/lookups";
+import { PriceHistoryChart } from "@/components/charts/Charts";
 
 // ---------------------------------------------------------------- shared
 
@@ -370,6 +371,8 @@ function PriceDetailDialog({ row, onClose }: { row: PriceRow; onClose: () => voi
       {h.error ? <ErrorState error={h.error} onRetry={h.reload} compact /> : !h.data ? <LoadingState /> : h.data.receipts.length === 0 ? <p className="text-sm text-ink-500">Nothing received at this outlet yet.</p> : (
         <>
           {h.data.window && <p className="mb-2 text-sm text-ink-700">{h.data.window.receipts} receipts · {formatPrecise(h.data.window.qty)} {h.data.unit} · weighted {formatMoney(h.data.window.weightedRate)} · low {formatMoney(h.data.window.low)} · high {formatMoney(h.data.window.high)}</p>}
+          {/* Roadmap G-22: the same receipts drawn over time; the table below stays the full record. */}
+          <PriceHistoryChart receipts={h.data.receipts} unit={h.data.unit} formatDay={(t) => formatDate(new Date(t).toISOString(), outlet?.timezone)} />
           <DataTable label={`Price history for ${row.name}`} rows={h.data.receipts} rowKey={(r) => r.id}
             columns={[
               { key: "d", header: "Received", cell: (r) => formatDateTime(r.receivedAt, outlet?.timezone) },
