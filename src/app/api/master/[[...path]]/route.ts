@@ -12,7 +12,7 @@ import {
   createMaterial, updateMaterial, listMaterials, getMaterial,
   createVendor, updateVendor, setVendorStatus, listVendors, getVendor, linkVendorMaterial,
   createOutlet, updateOutlet, listOutlets, getOnlineOrderingState, setOnlineOrderingPaused,
-  createFloor, createTable, updateTable, setTableStatus, rotateTableQr, revokeTableQr, getOutletCommonQr, rotateOutletCommonQr, revokeOutletCommonQr, listTables, saveFloorPlan,
+  createFloor, createTable, updateTable, setTableStatus, rotateTableQr, revokeTableQr, getOutletCommonQr, rotateOutletCommonQr, revokeOutletCommonQr, listTables,
 } from "@/server/services/masterData";
 import {
   getOrganization, updateOrganization, listDepartments, createDepartment, updateDepartment,
@@ -97,8 +97,6 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: "floors", permission: "outlet.manage", handler: ({ ctx, body }) => createFloor(ctx, body as never) },
   { method: "GET", path: "tables", permission: ["order.view", "reservation.manage", "outlet.manage"], handler: ({ ctx, query }) => listTables(prisma, ctx, outletQuery.parse(query).outletId) },
   { method: "POST", path: "tables", permission: "outlet.manage", handler: ({ ctx, body }) => createTable(ctx, body as never) },
-  // Floor plan (roadmap G-26): save where one floor's tables stand.
-  { method: "POST", path: "tables/layout", permission: "outlet.manage", handler: ({ ctx, body }) => saveFloorPlan(ctx, body as never) },
   { method: "PATCH", path: "tables/:id", permission: "outlet.manage", handler: ({ ctx, params, body }) => updateTable(ctx, params.id, body as never) },
   { method: "POST", path: "tables/:id/status", permission: ["outlet.manage", "order.modify"], handler: ({ ctx, params, body }) => setTableStatus(ctx, params.id, z.object({ status: z.string() }).parse(body).status) },
   { method: "POST", path: "tables/:id/qr", permission: "outlet.manage", feature: "guestQr", handler: ({ ctx, params }) => rotateTableQr(ctx, params.id) },
