@@ -37,6 +37,23 @@ const METHOD_NAMES: Record<string, string> = { CASH: "Cash", CARD: "Card", UPI: 
 
 const pct = (part: string, whole: string) => (Number(whole) > 0 ? Math.round((Number(part) / Number(whole)) * 100) : 0);
 
+type WatchRow = { label: string; value: number; hint: string; href: string; rupees: number };
+/**
+ * UX plan §2: the watch list, largest rupee impact first (discounts, free bills, cancelled orders and refunds carry a
+ * value; cancelled tickets and reprints, which have none, follow by count).
+ */
+export function watchRows(d: Pick<Overview, "watch" | "refunds">): WatchRow[] {
+  const rows: WatchRow[] = [
+    { label: "Bills with a discount", value: d.watch.discountedBills, hint: formatMoney(d.watch.discountTotal), href: "/reports/discounts", rupees: Number(d.watch.discountTotal) },
+    { label: "Complimentary bills", value: d.watch.complimentaryBills, hint: d.watch.complimentaryValue !== undefined ? `${formatMoney(d.watch.complimentaryValue)} given free` : "₹0 with items", href: "/reports/discounts", rupees: Number(d.watch.complimentaryValue ?? 0) },
+    { label: "Cancelled orders", value: d.watch.cancelledOrders, hint: d.watch.cancelledValue !== undefined ? `${formatMoney(d.watch.cancelledValue)} of orders` : "Whole order", href: "/audit", rupees: Number(d.watch.cancelledValue ?? 0) },
+    { label: "Refunds", value: d.refunds.count, hint: formatMoney(d.refunds.amount), href: "/finance/payments", rupees: Number(d.refunds.amount) },
+    { label: "Cancelled KOTs", value: d.watch.cancelledKots, hint: "Kitchen tickets", href: "/audit", rupees: -1 },
+    { label: "Reprints", value: d.watch.reprints, hint: "Bills and tickets", href: "/settings/printers", rupees: -2 },
+  ];
+  return rows.sort((a, b) => b.rupees - a.rupees || b.value - a.value);
+}
+
 export function OwnerOverviewCards({ outletId }: { outletId: string }) {
   const sales = useOverview(outletId);
   const pay = useOverview(outletId);
@@ -98,14 +115,7 @@ export function OwnerOverviewCards({ outletId }: { outletId: string }) {
       <DataCard title="Watch list" info="Things worth a second look: discounts given, bills made free, cancelled orders and kitchen tickets, reprinted bills and tickets. A high number is not wrong in itself; open the report to see who and why." {...card(watch)} className="lg:col-span-2">
         <Body q={watch.q}>{(d) => (
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {[
-              { label: "Bills with a discount", value: d.watch.discountedBills, hint: formatMoney(d.watch.discountTotal), href: "/reports/discounts" },
-              { label: "Complimentary bills", value: d.watch.complimentaryBills, hint: "₹0 with items", href: "/reports/discounts" },
-              { label: "Cancelled orders", value: d.watch.cancelledOrders, hint: "Whole order", href: "/audit" },
-              { label: "Cancelled KOTs", value: d.watch.cancelledKots, hint: "Kitchen tickets", href: "/audit" },
-              { label: "Reprints", value: d.watch.reprints, hint: "Bills and tickets", href: "/settings/printers" },
-              { label: "Refunds", value: d.refunds.count, hint: formatMoney(d.refunds.amount), href: "/finance/payments" },
-            ].map((w) => (
+            {watchRows(d).map((w) => (
               <li key={w.label}>
                 <Link href={w.href} className="block rounded-lg border border-ink-200 p-3 hover:border-brand-300 hover:bg-ink-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500">
                   <p className={`font-display text-2xl font-semibold tabular-nums ${w.value > 0 ? "text-warn-700" : "text-ink-900"}`}>{w.value}</p>
