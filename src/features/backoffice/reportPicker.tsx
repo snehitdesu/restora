@@ -11,7 +11,7 @@ const GROUPS: Array<{ name: string; ids: string[] }> = [
   { name: "Sales", ids: ["DAILY_SALES", "ITEM_SALES", "CATEGORY_SALES", "CUISINE_SALES", "SALES_TREND", "OUTLET_COMPARISON", "VARIANT_SALES", "MODIFIER_SALES", "ORDERS", "SALES_BY_STAFF", "MENU_ENGINEERING", "DISCOUNTS", "OUTSTANDING_ORDERS"] },
   { name: "GST and tax", ids: ["TAX_SUMMARY", "GSTR1_B2B", "GSTR1_B2C", "GSTR1_CREDIT_NOTES", "GSTR1_HSN", "INVOICES"] },
   { name: "Money", ids: ["PAYMENTS", "REFUNDS", "EXPENSES", "SALES_VS_PAYMENTS", "CASH_DRAWER", "PNL", "FINANCE_AUDIT"] },
-  { name: "Stock and kitchen", ids: ["INVENTORY", "STOCK_MOVEMENT", "WASTAGE", "STOCK_COUNT_VARIANCE", "STOCK_ADJUSTMENTS", "MATERIAL_CONSUMPTION", "STOCK_AGEING", "CONSUMPTION_VARIANCE", "COUNT_VARIANCE_TREND", "STOCK_BY_DEPARTMENT", "DEPARTMENT_PNL", "DAILY_COSTING"] },
+  { name: "Stock and kitchen", ids: ["INVENTORY", "STOCK_MOVEMENT", "WASTAGE", "WASTAGE_TREND", "STOCK_COUNT_VARIANCE", "STOCK_ADJUSTMENTS", "MATERIAL_CONSUMPTION", "STOCK_AGEING", "CONSUMPTION_VARIANCE", "COUNT_VARIANCE_TREND", "STOCK_BY_DEPARTMENT", "DEPARTMENT_PNL", "DAILY_COSTING"] },
   { name: "Buying", ids: ["PURCHASES", "PURCHASE_TREND", "VENDOR_PURCHASING", "VENDOR_DUES", "VENDOR_AGING", "SUPPLIER_PRICES", "PURCHASE_PRICE_HISTORY"] },
   { name: "Guests and staff", ids: ["CUSTOMERS", "LOYALTY", "STAFF_HOURS"] },
 ];
@@ -81,6 +81,7 @@ export const REPORT_NOTES: Record<string, string> = {
   ITEM_SALES: "How many of each dish sold and what it brought in, after its share of discounts.",
   CATEGORY_SALES: "Sales by menu category, to see which part of the menu earns.",
   SALES_TREND: "Sales by day, week or month, to spot growth or a slow patch.",
+  WASTAGE_TREND: "What wastage, spoilage and staff meals cost by day, week (Monday to Sunday) or month, with the item that cost the most each time.",
   ORDERS: "Every settled order with its amounts, for checking one bill.",
   DISCOUNTS: "Discounts given on paid orders, by reason and by who gave them.",
   TAX_SUMMARY: "Tax on invoices and credit notes, by rate: the starting point for the GST return.",

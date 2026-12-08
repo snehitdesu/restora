@@ -28,6 +28,8 @@ type ReportResult = { report: string; title: string; columns: Array<{ key: strin
 type ExportJob = { id: string; kind: string; status: string; outletId: string | null; rowCount: number | null; error: string | null; downloadable: boolean; createdAt: string; finishedAt: string | null; expiresAt: string | null };
 
 const PAGE = 200;
+/** Reports that group by day, week or month: they get a "Group by" choice (sent as `granularity`). */
+export const TREND_REPORTS: Record<string, "day" | "week" | "month"> = { SALES_TREND: "day", PURCHASE_TREND: "month", WASTAGE_TREND: "week" };
 const MONEY_KEYS = /amount|sales|total|value|cost|revenue|paid|due|spend|profit|margin|refund|discount|tax/i;
 
 /** Render a report cell: numbers in money-like columns as currency, ISO dates as local dates. */
@@ -49,9 +51,12 @@ export function ReportsScreen() {
   const [offset, setOffset] = useState<number[]>([0]);
   const [exporting, setExporting] = useState<"inline" | "background" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [groupBy, setGroupBy] = useState<Record<string, string>>({});
   const selected = reports.data?.find((r) => r.id === reportId) ?? reports.data?.[0];
+  const trendDefault = selected ? TREND_REPORTS[selected.id] : undefined;
+  const granularity = selected && trendDefault ? groupBy[selected.id] ?? trendDefault : undefined;
   // Date-only strings: the server turns them into the outlet's business days.
-  const filters = { outletId: outletId ?? undefined, from: range.from || undefined, to: range.to || undefined };
+  const filters = { outletId: outletId ?? undefined, from: range.from || undefined, to: range.to || undefined, ...(granularity ? { granularity } : {}) };
   const invalid = Boolean(range.from && range.to && range.from > range.to);
   const result = useQuery<ReportResult>(selected && !invalid ? `/api/reports/${selected.id}` : null, { ...filters, limit: PAGE, offset: offset.at(-1) });
   const pick = (id: string) => { setReportId(id); setOffset([0]); };
@@ -105,6 +110,11 @@ export function ReportsScreen() {
       {selected && REPORT_NOTES[selected.id] && <p className="mb-2 mt-0.5 text-sm text-ink-700">{REPORT_NOTES[selected.id]}</p>}
       <FilterBar>
         <DateRangeFilter value={range} onChange={setRangeReset} />
+        {selected && granularity && (
+          <SelectFilter label="Group by" value={granularity} anyLabel={null}
+            onChange={(g) => { setGroupBy((m) => ({ ...m, [selected.id]: g || TREND_REPORTS[selected.id] })); setOffset([0]); }}
+            options={[{ value: "day", label: "Day" }, { value: "week", label: "Week (Mon–Sun)" }, { value: "month", label: "Month" }]} />
+        )}
       </FilterBar>
       {invalid ? <p className="text-sm text-bad-500">The start date must be on or before the end date.</p> : result.error ? <ErrorState error={result.error} onRetry={result.reload} /> : (
         <>
