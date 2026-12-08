@@ -36,6 +36,7 @@ import { CALENDAR_ORIGIN, DEFAULT_DAY_START, isValidTimeZone } from "@/domain/ti
 import { calendarSummary, loadDayCalendars, outletDayCalendar, scheduleDayRuleTx } from "@/server/services/businessDay";
 import { D, money, qty as roundQty, type Decimalish } from "@/domain/money";
 import { textContains } from "@/server/db/search";
+import { TABLE_SHAPES, planProblems, type PlanRect } from "@/domain/floorPlan";
 
 /** The shared catalogue: master.manage / vendor.manage in catalogue scope (see the header). */
 export function assertCatalogue(ctx: AccessContext, permission: Extract<Permission, "master.manage" | "vendor.manage">) {
@@ -677,6 +678,47 @@ export async function revokeOutletCommonQr(ctx: AccessContext, outletId: string,
     await tx.outlet.update({ where: { id: o.id }, data: { guestQrToken: null } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: o.id, outletId: o.id, before: { commonQrIssued: Boolean(o.guestQrToken) }, after: { commonQrIssued: false, commonQrRevoked: true } });
     return commonQrView(o.id, null);
+  });
+}
+
+const floorPlanSchema = z.object({
+  outletId: z.string().min(1),
+  /** The floor being arranged; null = the tables without a floor. */
+  floorId: z.string().min(1).nullable(),
+  tables: z
+    .array(z.object({ id: z.string().min(1), x: z.number().int().nullable(), y: z.number().int().nullable(), w: z.number().int(), h: z.number().int(), shape: z.enum(TABLE_SHAPES) }))
+    .min(1)
+    .max(300),
+});
+
+/**
+ * Save one floor's arrangement (roadmap G-26; outlet.manage). Every table named must be on that floor of that outlet.
+ * Placed tables (x and y given) must stay inside the grid and not overlap, counting the floor's other placed tables
+ * that are not in the request; a table with x/y null is taken off the plan. One audit row for the whole floor.
+ */
+export async function saveFloorPlan(ctx: AccessContext, input: z.input<typeof floorPlanSchema>, db: Client = prisma) {
+  const data = floorPlanSchema.parse(input);
+  assertOutletManager(ctx, data.outletId);
+  if (new Set(data.tables.map((t) => t.id)).size !== data.tables.length) throw new ValidationError("A table is named twice");
+  return runInTx(db, async (tx) => {
+    await outletInOrg(tx, ctx, data.outletId);
+    await assertFloor(tx, ctx, data.floorId, data.outletId);
+    const onFloor = await tx.restaurantTable.findMany({ where: { organizationId: ctx.organizationId, outletId: data.outletId, floorId: data.floorId }, select: { id: true, code: true, planX: true, planY: true, planW: true, planH: true } });
+    const byId = new Map(onFloor.map((t) => [t.id, t]));
+    const missing = data.tables.filter((t) => !byId.has(t.id));
+    if (missing.length) throw new ValidationError(`${missing.length === 1 ? "A table is" : `${missing.length} tables are`} not on this floor`);
+    if (data.tables.some((t) => (t.x === null) !== (t.y === null))) throw new ValidationError("A table needs both a column and a row, or neither");
+    const named = new Set(data.tables.map((t) => t.id));
+    const placed: PlanRect[] = [
+      ...data.tables.filter((t) => t.x !== null).map((t) => ({ id: t.id, label: `Table ${byId.get(t.id)!.code}`, x: t.x!, y: t.y!, w: t.w, h: t.h })),
+      ...onFloor.filter((t) => !named.has(t.id) && t.planX !== null && t.planY !== null).map((t) => ({ id: t.id, label: `Table ${t.code}`, x: t.planX!, y: t.planY!, w: t.planW, h: t.planH })),
+    ];
+    const problems = planProblems(placed);
+    if (problems.length) throw new ValidationError(`The plan cannot be saved: ${problems.join("; ")}`, { problems });
+    // tenant-scope: every id was loaded above from this organization's outlet and floor
+    for (const t of data.tables) await tx.restaurantTable.update({ where: { id: t.id }, data: { planX: t.x, planY: t.y, planW: t.w, planH: t.h, planShape: t.shape } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "FloorPlan", entityId: data.floorId ?? data.outletId, outletId: data.outletId, after: { placed: data.tables.filter((t) => t.x !== null).length, offPlan: data.tables.filter((t) => t.x === null).length } });
+    return { saved: data.tables.length };
   });
 }
 
