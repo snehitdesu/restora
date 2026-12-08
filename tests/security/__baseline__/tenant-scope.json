@@ -72,7 +72,6 @@
   "src/server/services/replenishmentAlerts.ts": 4,
   "src/server/services/reports.ts": 3,
   "src/server/services/reservations.ts": 17,
-  "src/server/services/rfq.ts": 39,
   "src/server/services/sheetsSync.ts": 5,
   "src/server/services/staff.ts": 14,
   "src/server/services/staffInvite.ts": 4,
