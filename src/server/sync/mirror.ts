@@ -158,7 +158,8 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
     const existing = await tx.kot.findUnique({ where: { id }, select: { id: true } });
     if (existing) {
       await tx.kot.update({ where: { id }, data: { status: k.status, ...stamps } });
-      await tx.kotItem.updateMany({ where: { kotId: id }, data: { status: k.status } });
+      // As in kot.updateKOTStatus: a dish cancelled on its own stays cancelled whatever the ticket does next.
+      await tx.kotItem.updateMany({ where: { kotId: id, status: { not: "CANCELLED" } }, data: { status: k.status } });
       continue;
     }
     const station = k.station ? await tx.kitchenStation.findFirst({ where: { outletId: t.localOutletId, name: k.station }, select: { id: true } }) : null;
