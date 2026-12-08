@@ -36,7 +36,8 @@ export type OwnerOverview = {
   payments: Array<{ method: string; amount: string }>;
   refunds: { count: number; amount: string };
   taxes: Array<{ ratePct: string; amount: string; registered: boolean }>;
-  watch: { discountedBills: number; discountTotal: string; complimentaryBills: number; cancelledOrders: number; cancelledKots: number; reprints: number };
+  /** Values in rupees (UX plan §2): what was given away on complimentary bills and what cancelled orders were worth. */
+  watch: { discountedBills: number; discountTotal: string; complimentaryBills: number; complimentaryValue?: string; cancelledOrders: number; cancelledValue?: string; cancelledKots: number; reprints: number };
 };
 
 const AGGREGATOR_SOURCES = new Set(["ZOMATO", "SWIGGY", "PETPOOJA"]);
@@ -69,13 +70,13 @@ export async function ownerOverview(db: PrismaClient, ctx: AccessContext, input:
     db.payment.groupBy({ by: ["method"], where: { ...scope, status: { in: ["SUCCESS", "PARTIAL", "REFUNDED"] }, createdAt: window }, _sum: { amount: true } }),
     db.refund.aggregate({ where: { ...scope, createdAt: window }, _sum: { amount: true }, _count: true }),
     db.taxInvoice.findMany({ where: { ...scope, kind: "INVOICE", issuedAt: window }, select: { lines: { select: { ratePct: true, cgst: true, sgst: true, igst: true, unclassifiedTax: true } } } }),
-    db.order.count({ where: { ...scope, status: "CANCELLED", createdAt: window } }),
+    db.order.aggregate({ where: { ...scope, status: "CANCELLED", createdAt: window }, _count: true, _sum: { subtotal: true } }),
     db.kot.count({ where: { ...scope, status: "CANCELLED", createdAt: window } }),
     db.printJob.count({ where: { ...scope, reprintOfId: { not: null }, createdAt: window } }),
   ]);
 
   const byChannel = new Map<string, { orders: number; net: ReturnType<typeof D> }>();
-  let net = D(0), tax = D(0), billed = D(0), discountTotal = D(0), discountedBills = 0, complimentaryBills = 0;
+  let net = D(0), tax = D(0), billed = D(0), discountTotal = D(0), discountedBills = 0, complimentaryBills = 0, complimentaryValue = D(0);
   for (const o of orders) {
     const k = channelKey(o);
     const n = D(o.subtotal).minus(D(o.discount));
@@ -87,7 +88,7 @@ export async function ownerOverview(db: PrismaClient, ctx: AccessContext, input:
     tax = tax.plus(D(o.tax));
     billed = billed.plus(D(o.total));
     if (D(o.discount).gt(0)) { discountedBills++; discountTotal = discountTotal.plus(D(o.discount)); }
-    if (D(o.total).isZero() && D(o.subtotal).gt(0)) complimentaryBills++;
+    if (D(o.total).isZero() && D(o.subtotal).gt(0)) { complimentaryBills++; complimentaryValue = complimentaryValue.plus(D(o.subtotal)); }
   }
 
   const rates = new Map<string, { amount: ReturnType<typeof D>; registered: boolean }>();
@@ -109,6 +110,6 @@ export async function ownerOverview(db: PrismaClient, ctx: AccessContext, input:
     payments: payments.map((p) => ({ method: p.method, amount: m2(p._sum.amount ?? 0) })).filter((p) => D(p.amount).gt(0)).sort((a, b) => Number(b.amount) - Number(a.amount)),
     refunds: { count: refunds._count, amount: m2(refunds._sum.amount ?? 0) },
     taxes: [...rates].filter(([k]) => D(k).gt(0)).map(([k, r]) => ({ ratePct: k, amount: m2(r.amount), registered: r.registered })).sort((a, b) => Number(a.ratePct) - Number(b.ratePct)),
-    watch: { discountedBills, discountTotal: m2(discountTotal), complimentaryBills, cancelledOrders, cancelledKots, reprints },
+    watch: { discountedBills, discountTotal: m2(discountTotal), complimentaryBills, complimentaryValue: m2(complimentaryValue), cancelledOrders: cancelledOrders._count, cancelledValue: m2(cancelledOrders._sum.subtotal ?? 0), cancelledKots, reprints },
   };
 }
