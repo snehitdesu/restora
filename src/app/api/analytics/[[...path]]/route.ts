@@ -13,6 +13,7 @@ import { normalizeDates } from "@/server/services/reports";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { daySalesSummary } from "@/server/services/daySummary";
 import { ownerDashboardHeadlines } from "@/server/services/ownerDashboard";
+import { profitCockpit } from "@/server/services/profitCockpit";
 import { OVERVIEW_PERIODS, ownerOverview } from "@/server/services/ownerOverview";
 import { SUMMARY_SECTIONS, pageCounts, sectionSummary } from "@/server/services/sectionSummary";
 
@@ -135,6 +136,17 @@ export const { GET } = createRouter([
       if (!q.success) throw new ValidationError("Invalid dashboard filters", q.error.flatten());
       await assertOutletInOrg(prisma, ctx, q.data.outletId);
       return ownerDashboardHeadlines(prisma, ctx, { outletId: q.data.outletId });
+    },
+  },
+  {
+    // Owner profit cockpit (roadmap G-20): the last 7 completed days' food cost, dishes, count loss, wastage, price rises.
+    method: "GET",
+    path: "owner-profit", permission: "dashboard.owner",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64) }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid dashboard filters", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return profitCockpit(prisma, ctx, { outletId: q.data.outletId });
     },
   },
   {

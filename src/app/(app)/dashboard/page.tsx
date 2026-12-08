@@ -22,6 +22,7 @@ import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes
 import { taxWithoutGstin } from "@/server/services/invoicing";
 import { OwnerHeadlines } from "@/features/dashboard/OwnerHeadlines";
 import { OwnerOverviewCards } from "@/features/dashboard/OwnerOverview";
+import { ProfitCockpit } from "@/features/dashboard/ProfitCockpit";
 import { OnlineOrderingSwitch } from "@/features/dashboard/OnlineOrderingSwitch";
 import { outletSetupStatus } from "@/server/services/outletSetup";
 import { takeawayWaitSummary } from "@/server/services/waitTimes";
@@ -174,6 +175,7 @@ export default async function DashboardPage() {
 
 
       {ownerView && <OwnerHeadlines key={outlet.id} outletId={outlet.id} timeZone={outlet.timezone} />}
+      {ownerView && <ProfitCockpit key={`pc-${outlet.id}`} outletId={outlet.id} timeZone={outlet.timezone} />}
       {ownerView && <OwnerOverviewCards key={`ov-${outlet.id}`} outletId={outlet.id} />}
 
       {onlinePause?.ok && <OnlineOrderingSwitch key={`${outlet.id}:${onlinePause.value.paused}`} outletId={outlet.id} initialPaused={onlinePause.value.paused} />}
