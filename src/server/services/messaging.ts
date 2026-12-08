@@ -17,7 +17,7 @@
  *  - A timed-out send may still have reached the provider; it is retried only
  *    by an explicit retry (documented at-least-once risk).
  */
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
@@ -27,7 +27,8 @@ import { writeAudit } from "@/server/audit/log";
 import { maskEmail, maskPhone, normalizeEmail, normalizePhone, parseResendEvent, verifyResendWebhook, type MessageChannel } from "@/integrations/messaging";
 import { assertJsonBounds } from "@/server/api/jsonBounds";
 import { IntegrationError, nextAttemptAt, safeMessage } from "@/integrations/http";
-import { effectiveMode, messagingFor, recordHealth } from "@/server/services/integrations";
+import { effectiveMode, messagingFor, messagingProviderFor, recordHealth } from "@/server/services/integrations";
+import { WHATSAPP_CLOUD, parseWhatsAppStatuses, verifyWhatsAppWebhook, type WhatsAppCloudProvider } from "@/integrations/messaging/whatsappCloud";
 import { mayMessage, setConsent, type Purpose } from "@/server/services/consent";
 import { systemContext } from "@/server/auth/context";
 import { getGrowthSettings } from "@/server/services/growthSettings";
@@ -193,6 +194,59 @@ export async function handleEmailWebhook(db: PrismaClient, rawBody: string, head
     await setConsent(systemContext(d.organizationId), d.sourceId, [{ channel: "EMAIL", marketing: false }], "GUEST_REPLY", db).catch((e) => log.warn("could not withdraw consent after a spam complaint", { event: "consent_withdraw_failed", error: e }));
   }
   return { httpStatus: 200, status: "PROCESSED" };
+}
+
+/**
+ * WhatsApp Cloud delivery receipts (roadmap G-35): JSON signed X-Hub-Signature-256 with the app secret. Each receipt's
+ * delivery is found by its WhatsApp message id, and the signature is checked with THAT organization's app secret before
+ * anything changes, so a forged receipt for another restaurant's message is refused. Status only moves forward.
+ */
+export async function handleWhatsAppWebhook(db: PrismaClient, rawBody: string, signature: string | undefined): Promise<{ httpStatus: number; status: string }> {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawBody);
+    assertJsonBounds(payload);
+  } catch (e) {
+    if (e instanceof ValidationError || e instanceof SyntaxError) return { httpStatus: 400, status: "MALFORMED" };
+    throw e;
+  }
+  const updates = parseWhatsAppStatuses(payload);
+  if (!updates.length) return { httpStatus: 200, status: "IGNORED" };
+  const verified = new Map<string, boolean>();
+  let processed = 0;
+  for (const update of updates) {
+    // tenant-scope: found by the provider's own message id; the organization is then bound by its signature check below
+    const d = await db.integrationDelivery.findFirst({ where: { provider: WHATSAPP_CLOUD, providerRef: update.providerRef, kind: "MESSAGE" } });
+    if (!d) continue;
+    if (!verified.has(d.organizationId)) {
+      const m = await messagingFor(db, d.organizationId, "WHATSAPP");
+      const secret = m && m.provider.name === WHATSAPP_CLOUD ? (m.provider as WhatsAppCloudProvider).appSecret : undefined;
+      verified.set(d.organizationId, Boolean(secret && verifyWhatsAppWebhook(secret, rawBody, signature)));
+    }
+    if (!verified.get(d.organizationId)) return { httpStatus: 401, status: "INVALID_SIGNATURE" };
+    if ((statusRank[update.status] ?? 0) <= (statusRank[d.status] ?? 0) && !(update.status === "FAILED" && (d.status === "SENT" || d.status === "DELIVERED"))) continue;
+    await db.integrationDelivery.update({ where: { id: d.id, organizationId: d.organizationId }, data: { status: update.status, lastError: update.error ?? null } });
+    processed++;
+  }
+  return { httpStatus: 200, status: processed ? "PROCESSED" : verified.size ? "DUPLICATE" : "UNKNOWN_MESSAGE" };
+}
+
+/**
+ * The webhook subscription handshake: Meta calls GET with hub.mode=subscribe, hub.verify_token and hub.challenge. The
+ * challenge is echoed when the token matches one of the connected WhatsApp Cloud numbers' verify tokens.
+ */
+export async function verifyWhatsAppSubscription(db: PrismaClient, q: { mode: string | null; token: string | null; challenge: string | null }): Promise<string | null> {
+  if (q.mode !== "subscribe" || !q.token || !q.challenge || !/^[\w-]{1,128}$/.test(q.challenge)) return null;
+  // tenant-scope: the handshake carries no tenant; it is answered only when a restaurant's own verify token matches
+  const rows = await db.integrationConnection.findMany({ where: { kind: "MESSAGING", provider: WHATSAPP_CLOUD, status: "CONNECTED" }, take: 500 });
+  const given = Buffer.from(q.token);
+  for (const c of rows) {
+    const h = messagingProviderFor(c);
+    if (!h || h.provider.name !== WHATSAPP_CLOUD) continue;
+    const expected = Buffer.from((h.provider as WhatsAppCloudProvider).verifyToken);
+    if (expected.length === given.length && timingSafeEqual(expected, given)) return q.challenge;
+  }
+  return null;
 }
 
 export type CustomerMessageInput = {

@@ -29,6 +29,7 @@ import { livePaymentsStatus } from "@/server/config/livePayments";
 import { getAggregatorProvider } from "@/integrations/aggregator";
 import { getPOSProvider } from "@/integrations/pos";
 import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, smtpCredentialsSchema, SmtpEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
+import { WHATSAPP_CLOUD, WhatsAppCloudProvider, whatsAppCloudCredentialsSchema } from "@/integrations/messaging/whatsappCloud";
 import { safeMessage } from "@/integrations/http";
 import { mockProvidersAllowed } from "@/integrations/policy";
 import { ACCOUNTING_FILE_PROVIDERS, ACCOUNTING_SYNC_PROVIDERS, isSyncProvider, validateSyncConnection } from "@/server/integrations/accountingConfig";
@@ -91,7 +92,7 @@ function validateFor(d: z.output<typeof upsertSchema>) {
   if (WEBHOOK_KINDS.has(d.kind) && !d.externalRef) throw new ValidationError("This integration needs the provider's account / store id", { fieldErrors: { externalRef: ["Required"] } });
   if (d.kind !== "PAYMENT" && WEBHOOK_KINDS.has(d.kind) && !d.outletId) throw new ValidationError("POS and aggregator connections must be bound to an outlet", { fieldErrors: { outletId: ["Choose the outlet these orders belong to"] } });
   if ((d.kind === "MESSAGING" || d.kind === "ACCOUNTING" || d.kind === "SHEETS") && d.outletId) throw new ValidationError("Messaging, accounting and spreadsheet connections are organization-wide");
-  if (d.kind === "MESSAGING" && !["mock", "twilio", "resend", "smtp"].includes(d.provider)) throw new ValidationError(`Unsupported messaging provider "${d.provider}" (mock, twilio for SMS / WhatsApp, smtp or resend for e-mail)`);
+  if (d.kind === "MESSAGING" && !["mock", "twilio", WHATSAPP_CLOUD, "resend", "smtp"].includes(d.provider)) throw new ValidationError(`Unsupported messaging provider "${d.provider}" (mock, twilio for SMS / WhatsApp, whatsapp_cloud for WhatsApp, smtp or resend for e-mail)`);
   if (d.kind === "ACCOUNTING" && ![...ACCOUNTING_FILE_PROVIDERS, ...ACCOUNTING_SYNC_PROVIDERS].includes(d.provider as never)) throw new ValidationError(`Unsupported accounting provider "${d.provider}" (${[...ACCOUNTING_FILE_PROVIDERS, ...ACCOUNTING_SYNC_PROVIDERS].join(", ")})`);
   if (d.kind === "ACCOUNTING" && isSyncProvider(d.provider)) validateSyncConnection(d.provider, d.config, d.credentials);
   if (d.kind === "SHEETS") {
@@ -118,6 +119,10 @@ function validateFor(d: z.output<typeof upsertSchema>) {
   if (d.credentials && d.kind === "MESSAGING" && d.provider === "twilio") {
     const r = twilioCredentialsSchema.safeParse(d.credentials);
     if (!r.success) throw new ValidationError("Invalid Twilio credentials", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
+  }
+  if (d.credentials && d.kind === "MESSAGING" && d.provider === WHATSAPP_CLOUD) {
+    const r = whatsAppCloudCredentialsSchema.safeParse(d.credentials);
+    if (!r.success) throw new ValidationError("Invalid WhatsApp Cloud settings", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
   }
   if (d.credentials && d.kind === "MESSAGING" && d.provider === "resend") {
     const r = resendCredentialsSchema.safeParse(d.credentials);
@@ -242,6 +247,11 @@ export function messagingProviderFor(c: ConnectionRow): MessagingHandle | null {
     const creds = connectionCredentials(c);
     if (!creds) return null;
     return { connection: c, provider: new TwilioMessagingProvider(twilioCredentialsSchema.parse(creds), effectiveMode(c)), config };
+  }
+  if (c.provider === WHATSAPP_CLOUD) {
+    const creds = connectionCredentials(c);
+    if (!creds) return null;
+    return { connection: c, provider: new WhatsAppCloudProvider(whatsAppCloudCredentialsSchema.parse(creds), effectiveMode(c)), config };
   }
   if (c.provider === "resend") {
     const creds = connectionCredentials(c);
