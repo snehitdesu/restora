@@ -25,7 +25,7 @@ export default async function PosPage() {
           <SoundToggle />
           <LockTerminalButton />
         </OperatorBar>
-        <OfflineBillingBanner active={shell.offlineCounter} />
+        <OfflineBillingBanner active={shell.offlineCounter} outletId={shell.outletId} />
         {!shell.offlineCounter && <ConnectionBanner desktop={shell.desktop} />}
         {!shell.outletId ? (
           <ForbiddenPage title="No outlet" reason="You don't have access to any active outlet." />
