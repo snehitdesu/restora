@@ -3,6 +3,10 @@
  * the previous business day: paid orders, revenue, average order, new unhappy feedback, items at or below their
  * reorder level, open anomalies. Built from the same tables the reports read; shown in the app (notification and a
  * preview screen) and, if the owner set a number, sent as one message. Revenue is paid orders net of refunds.
+ *
+ * Roadmap G-32: each outlet also carries the profit cockpit's week (the 7 business days ending on the digest's day):
+ * food cost % with the share of sales it rests on (or "not enough recipes yet"), wastage at cost, stock found missing at
+ * counts, and supplier price rises. A cockpit that cannot be read leaves the line out; it never stops the summary.
  */
 import type { PrismaClient } from "@prisma/client";
 import { assertCan } from "@/server/auth/rbac";
@@ -13,8 +17,41 @@ import { loadDayCalendars, orgDayZone } from "@/server/services/businessDay";
 import { lowStock } from "@/server/services/inventory";
 import { getGrowthSettings } from "@/server/services/growthSettings";
 import { D, money } from "@/domain/money";
+import { profitCockpit } from "@/server/services/profitCockpit";
 
-export type DigestOutlet = { outletId: string; name: string; orders: number; revenue: number; averageOrder: number; unhappyFeedback: number; itemsToReorder: number; openAnomalies: number };
+/** The week behind the day (roadmap G-32). foodCostPct is null when too little of the sales carry a recipe cost. */
+export type DigestProfit = { foodCostPct: number | null; coveragePct: number | null; wastage: number | null; countLoss: number | null; priceRises: number | null };
+export type DigestOutlet = { outletId: string; name: string; orders: number; revenue: number; averageOrder: number; unhappyFeedback: number; itemsToReorder: number; openAnomalies: number; profit: DigestProfit | null };
+
+const rs = (n: number) => `Rs.${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** The week ending on business date `date` at one outlet, from the profit cockpit; null when there is nothing to say. */
+async function weekProfit(db: PrismaClient, organizationId: string, outletId: string, dayEnd: Date): Promise<DigestProfit | null> {
+  try {
+    const c = await profitCockpit(db, systemContext(organizationId, [outletId]), { outletId, now: dayEnd });
+    if (c.foodCost.state === "NO_SALES") return null;
+    return {
+      foodCostPct: c.foodCost.state === "OK" ? c.foodCost.pct : null,
+      coveragePct: c.foodCost.coveragePct,
+      wastage: c.wastage.state === "OK" ? c.wastage.cost : c.wastage.state === "NONE" ? 0 : null,
+      countLoss: c.countLoss.state === "OK" ? c.countLoss.totalCost : c.countLoss.state === "NO_LOSS" ? 0 : null,
+      priceRises: c.priceRises.state === "OK" ? c.priceRises.count : c.priceRises.state === "NONE" ? 0 : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** "Last 7 days: food cost 30% (70% of sales costed), wastage Rs.70.00, ..." */
+export function profitLine(p: DigestProfit): string {
+  const parts = [
+    p.foodCostPct !== null ? `food cost ${p.foodCostPct}% (${p.coveragePct}% of sales costed)` : `food cost: not enough recipes yet (${p.coveragePct}% of sales costed)`,
+    p.wastage ? `wastage ${rs(p.wastage)}` : null,
+    p.countLoss ? `stock missing at counts ${rs(p.countLoss)}` : null,
+    p.priceRises ? `${p.priceRises} supplier price rise${p.priceRises === 1 ? "" : "s"}` : null,
+  ].filter(Boolean);
+  return `  Last 7 days: ${parts.join(", ")}`;
+}
 export type Digest = { date: string; restaurant: string; outlets: DigestOutlet[]; text: string };
 
 /**
@@ -37,10 +74,14 @@ export async function buildDigest(db: PrismaClient, organizationId: string, date
     const unhappy = await db.feedback.count({ where: { organizationId, outletId: o.id, createdAt: { gte: start, lt: end }, rating: { lte: settings.lowRatingMax } } });
     const itemsToReorder = (await lowStock(db, ctx, o.id)).length;
     const anomalies = await db.anomaly.count({ where: { organizationId, outletId: o.id, status: "OPEN" } });
-    rows.push({ outletId: o.id, name: o.name, orders, revenue: revenue.toNumber(), averageOrder: orders ? money(revenue.div(orders)).toNumber() : 0, unhappyFeedback: unhappy, itemsToReorder, openAnomalies: anomalies });
+    const profit = await weekProfit(db, organizationId, o.id, end);
+    rows.push({ outletId: o.id, name: o.name, orders, revenue: revenue.toNumber(), averageOrder: orders ? money(revenue.div(orders)).toNumber() : 0, unhappyFeedback: unhappy, itemsToReorder, openAnomalies: anomalies, profit });
   }
-  const inr = (n: number) => `Rs.${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const lines = rows.map((r) => `${r.name}: ${r.orders} orders, ${inr(r.revenue)}${r.orders ? ` (avg ${inr(r.averageOrder)})` : ""}${r.unhappyFeedback ? `, ${r.unhappyFeedback} unhappy feedback` : ""}${r.itemsToReorder ? `, ${r.itemsToReorder} items to reorder` : ""}${r.openAnomalies ? `, ${r.openAnomalies} open alerts` : ""}`);
+  const inr = rs;
+  const lines = rows.flatMap((r) => [
+    `${r.name}: ${r.orders} orders, ${inr(r.revenue)}${r.orders ? ` (avg ${inr(r.averageOrder)})` : ""}${r.unhappyFeedback ? `, ${r.unhappyFeedback} unhappy feedback` : ""}${r.itemsToReorder ? `, ${r.itemsToReorder} items to reorder` : ""}${r.openAnomalies ? `, ${r.openAnomalies} open alerts` : ""}`,
+    ...(r.profit ? [profitLine(r.profit)] : []),
+  ]);
   return { date, restaurant: org?.name ?? "", outlets: rows, text: [`${org?.name ?? "RESTORA"} summary for ${date}`, ...lines].join("\n") };
 }
 

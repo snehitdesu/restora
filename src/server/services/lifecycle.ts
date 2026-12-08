@@ -13,7 +13,7 @@ import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { claimJobRun, finishJobRun } from "@/server/ops/scheduled";
 import { getGrowthSettings, type GrowthSettingsView } from "@/server/services/growthSettings";
-import { inQuietHours, queueCustomerMessage, queueDigestMessage, type QueueResult } from "@/server/services/messaging";
+import { inQuietHours, queueCustomerMessage, queueDigestEmails, queueDigestMessage, type QueueResult } from "@/server/services/messaging";
 import { marketingFooter, renderBody, runCampaigns, type CampaignRunResult } from "@/server/services/campaigns";
 import { runFeedbackRequests, type FeedbackRunResult } from "@/server/services/feedbackLoop";
 import { buildDigest, buildWeeklyDigest, mondayOf } from "@/server/services/digest";
@@ -188,8 +188,10 @@ export async function sendDigest(db: PrismaClient, organizationId: string, today
     const r = await queueDigestMessage(ctx, { date: y, channel, body: digest.text.slice(0, 900) }, db);
     if (r.status === "QUEUED" || r.status === "DUPLICATE") { message = r.status; break; }
   }
+  // Roadmap G-32: and by e-mail to the Owners, when e-mail is connected.
+  const emailed = (await queueDigestEmails(ctx, { date: y, subject: `${digest.restaurant || "RESTORA"} summary for ${y}`, body: digest.text }, db)).queued;
   void now;
-  return { outlets: digest.outlets.length, notified, message };
+  return { outlets: digest.outlets.length, notified, message, emailed };
 }
 
 /** The weekly digest for the week before Monday `monday`: one bell note per outlet, and one message to the summary number. */

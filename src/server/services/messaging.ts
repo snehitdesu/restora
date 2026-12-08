@@ -237,6 +237,38 @@ export async function queueDigestMessage(ctx: AccessContext, input: { date: stri
   return { status: "QUEUED", deliveryId: delivery.id };
 }
 
+/**
+ * Roadmap G-32: the morning summary by e-mail to each active Owner of the organization (their sign-in address), when
+ * e-mail is connected (Integrations > Messaging). Once per Owner per day; the address is masked in the outbox.
+ */
+export async function queueDigestEmails(ctx: AccessContext, input: { date: string; subject: string; body: string }, db: PrismaClient = prisma): Promise<{ queued: number; reason?: string }> {
+  const m = await messagingFor(db, ctx.organizationId, "EMAIL");
+  if (!m) return { queued: 0, reason: "E-mail is not connected" };
+  const owners = await db.membership.findMany({
+    where: { organizationId: ctx.organizationId, role: "OWNER", active: true, user: { active: true } },
+    select: { user: { select: { id: true, email: true } } },
+  });
+  let queued = 0;
+  for (const { user } of owners) {
+    const address = normalizeEmail(user.email);
+    if (!address) continue;
+    const key = `digest-email:${ctx.organizationId}:${input.date}:${user.id}`;
+    if (await db.integrationDelivery.findUnique({ where: { organizationId_idempotencyKey: { organizationId: ctx.organizationId, idempotencyKey: key } } })) continue;
+    let delivery;
+    try {
+      delivery = await db.integrationDelivery.create({
+        data: { organizationId: ctx.organizationId, kind: "MESSAGE", provider: m.connection.provider, mode: effectiveMode(m.connection), idempotencyKey: key, target: maskEmail(address), payload: JSON.stringify({ template: "DAILY_SUMMARY", channel: "EMAIL", purpose: "TRANSACTIONAL", subject: input.subject, body: input.body }), sourceType: "Digest", sourceId: ctx.organizationId, maxAttempts: 3 },
+      });
+    } catch (e) {
+      if ((e as { code?: string })?.code === "P2002") continue;
+      throw e;
+    }
+    await deliverMessage(ctx, delivery.id, db, address);
+    queued++;
+  }
+  return { queued };
+}
+
 /** Marketing quiet hours in the organization's time zone: start inclusive, end exclusive, wrapping midnight. */
 export function inQuietHours(now: Date, tz: string, start: number, end: number): boolean {
   if (start === end) return false;
