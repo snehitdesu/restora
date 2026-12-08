@@ -16,6 +16,7 @@ import { runAfterCommit, isRootClient } from "@/server/services/afterCommit";
 import { assertKitchenReleasableTx } from "@/server/services/kitchenGate";
 import { nextCounter, KOT_PERIOD } from "@/server/services/counters";
 import { assignOrderTokenTx, reacquireTokenTx, releaseIfCompleteTx } from "@/server/services/orderToken";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -104,6 +105,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
     });
     created.push(kot);
   }
+  // Open kitchen boards read again (roadmap G-13; the signal is delayed until after this transaction commits).
+  if (created.length) signalKitchen(order.outletId);
   return created;
 }
 
@@ -200,6 +203,7 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
   // A ticket the kitchen printer already printed gets a VOID slip (V6 3b), after the commit.
   const voidedOrder = cancelledOrder as string | null;
   if (voidedOrder && isRootClient(db)) runAfterCommit("kots-cancelled", async () => (await import("@/server/services/integrationHooks")).afterKotsCancelled(ctx, voidedOrder));
+  signalKitchen(updated.outletId);
   return updated;
 }
 
@@ -232,6 +236,7 @@ export async function setKotItemDone(ctx: AccessContext, kotId: string, kotItemI
     }
     return { remaining: await tx.kotItem.count({ where: { kotId, status: { notIn: ["READY", "CANCELLED"] } } }), outletId: item.kot.outletId };
   });
+  signalKitchen(outletId);
   // The last dish is done: the whole ticket is ready.
   const ticket = done && remaining === 0 ? await updateKOTStatus(ctx, kotId, "READY", db) : await db.kot.findFirstOrThrow({ where: { id: kotId, organizationId: ctx.organizationId, outletId } });
   return { kotId, kotItemId, itemStatus: to, ticketStatus: ticket.status, remaining };
@@ -313,5 +318,7 @@ export async function routeKOTToStation(ctx: AccessContext, kotId: string, stati
   assertCan(ctx, "kot.update", kot.outletId);
   const station = await db.kitchenStation.findUnique({ where: { id: stationId } });
   if (!station || station.outletId !== kot.outletId) throw new ValidationError("Station not in this outlet");
-  return db.kot.update({ where: { id: kotId }, data: { stationId } });
+  const moved = await db.kot.update({ where: { id: kotId }, data: { stationId } });
+  signalKitchen(kot.outletId);
+  return moved;
 }

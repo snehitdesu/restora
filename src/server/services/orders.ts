@@ -44,6 +44,7 @@ import { WALKIN_NOTE_PREFIX } from "@/server/services/reservations";
 // Function-level cycle with orderCharges.ts (its setOrderCharge re-prices through recomputeTotals): call time only.
 import { syncChargeLinesTx } from "@/server/services/orderCharges";
 import { assertMayBillOffline } from "@/server/services/offlineEngine";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -801,6 +802,7 @@ export async function cancelSentItem(ctx: AccessContext, orderItemId: string, in
     // tenant-scope: these kitchen lines belong to the order item loaded and checked above, in this transaction
     const moved = await tx.kotItem.updateMany({ where: { id: { in: kotItemIds }, status: { in: NOT_STARTED } }, data: { status: "CANCELLED" } });
     if (moved.count !== kotItemIds.length) throw new ConflictError("The kitchen changed this item while you were removing it; refresh and try again");
+    signalKitchen(item.outletId); // roadmap G-13: open boards strike the dish
     const byKot = new Map<string, number>();
     for (const k of item.kotItems) byKot.set(k.kot.id, k.kot.number);
     const ticketsCancelled: number[] = [];
@@ -885,6 +887,7 @@ export async function cancelOrder(ctx: AccessContext, orderId: string, reason: s
       await tx.kot.updateMany({ where: { id: { in: live.map((k) => k.id) } }, data: { status: "CANCELLED" } });
       await tx.kotItem.updateMany({ where: { kotId: { in: live.map((k) => k.id) } }, data: { status: "CANCELLED" } });
       ticketsCancelled = true;
+      signalKitchen(order.outletId); // roadmap G-13
     }
     if (order.tableId) await releaseTableTx(tx, order.tableId, orderId);
     await writeAudit(tx, ctx, { action: "VOID", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { status: order.status }, after: { reason, cancelledKots: live.map((k) => k.number) } });

@@ -16,12 +16,17 @@ import { useToast } from "@/components/ui/Toast";
 
 type Station = { id: string; name: string; kind: string };
 const INTERVALS = [5, 10, 20, 30];
+/** While the live stream is connected the poll is only a safety net (another server instance, a missed signal). */
+export const LIVE_SAFETY_POLL_SEC = 15;
+/** After the server refuses or ends the stream for good, try it again this much later; polling carries on meanwhile. */
+const STREAM_RETRY_MS = 60_000;
 
 /**
- * Kitchen display. Transport: polling (the backend has no push channel yet) via
- * createPoller — no overlapping requests, pauses while the tab is hidden,
- * refreshes on return and after every action. Station filtering is applied by
- * the server (GET /api/kitchen/kots?stationId=…), which also enforces kot.view.
+ * Kitchen display. Transport (roadmap G-13): a server-sent event stream (GET /api/kitchen/stream) says when something
+ * changed at the outlet, and the board then reads the tickets through createPoller (no overlapping requests, pauses while
+ * the tab is hidden, refreshes on return and after every action). While the stream is live the poll slows to a safety
+ * net (LIVE_SAFETY_POLL_SEC); without it (old browser, refused, disconnected) the board polls at the chosen interval as
+ * before. Station filtering is applied by the server (GET /api/kitchen/kots?stationId=…), which also enforces kot.view.
  */
 /** Lane top strip: burnt-orange for new tickets, amber while cooking, green when ready to serve. */
 const LANE_ACCENT: Record<"new" | "progress" | "ready", string> = { new: "bg-brand-500", progress: "bg-warn-500", ready: "bg-ok-500" };
@@ -46,6 +51,8 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   const lateIds = useRef<Set<string> | null>(null);
   /** Late tickets the kitchen has already told a manager about (this board, this session). */
   const [told, setTold] = useState<Set<string>>(new Set());
+  /** The live stream is connected: changes arrive as they happen. */
+  const [live, setLive] = useState(false);
 
   useEffect(() => {
     api<Station[]>("/api/kitchen/stations", { query: { outletId } }).then(setStations).catch(() => setStations([]));
@@ -90,7 +97,38 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
     // eslint-disable-next-line react-hooks/exhaustive-deps -- interval changes are applied below without restarting
   }, [outletId, stationId]);
 
-  useEffect(() => poller.current?.setInterval(intervalSec * 1000), [intervalSec]);
+  // Live updates: each "change" (and each reconnect, which may have missed some) reads the board again.
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.EventSource !== "function") return;
+    let source: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+    const open = () => {
+      source = new EventSource(`/api/kitchen/stream?outletId=${encodeURIComponent(outletId)}`);
+      source.addEventListener("ready", () => {
+        setLive(true);
+        void poller.current?.refresh();
+      });
+      source.addEventListener("change", () => void poller.current?.refresh());
+      source.onerror = () => {
+        setLive(false);
+        // The browser reconnects by itself after a dropped connection; a refusal (401, 403, 503) closes it for good.
+        if (source?.readyState === 2 /* CLOSED */) {
+          source.close();
+          if (!stopped) retry = setTimeout(open, STREAM_RETRY_MS);
+        }
+      };
+    };
+    open();
+    return () => {
+      stopped = true;
+      source?.close();
+      if (retry) clearTimeout(retry);
+      setLive(false);
+    };
+  }, [outletId]);
+  // A board on the live stream polls only as a safety net; otherwise at the chosen interval.
+  useEffect(() => poller.current?.setInterval((live ? Math.max(intervalSec, LIVE_SAFETY_POLL_SEC) : intervalSec) * 1000), [intervalSec, live, outletId, stationId]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 15_000); // ticket age display only
     return () => clearInterval(t);
@@ -203,7 +241,11 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
             {justIn} new {justIn === 1 ? "ticket" : "tickets"} just in
           </p>
         )}
-        <p className="ml-auto text-xs text-ink-500" aria-live="polite">
+        <p data-testid="kds-live" data-live={live ? "true" : "false"} className={`ml-auto inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold ${live ? "bg-ok-50 text-ok-700" : "bg-ink-100 text-ink-600"}`}>
+          <span aria-hidden className={`h-2 w-2 rounded-full ${live ? "bg-ok-500" : "bg-ink-400"}`} />
+          {live ? "Live" : `Checking every ${intervalSec}s`}
+        </p>
+        <p className="text-xs text-ink-500" aria-live="polite">
           {lastUpdated ? `${stale ? "Last updated" : "Updated"} ${new Date(lastUpdated).toLocaleTimeString()}` : "Connecting…"}
         </p>
       </div>

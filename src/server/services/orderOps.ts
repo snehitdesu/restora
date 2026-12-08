@@ -28,6 +28,7 @@ import { assertNoTableConflict, lockSlots, releaseSlots } from "@/server/service
 import { requestHashOf } from "@/server/services/idempotency";
 import { lockTableQrCaps, MAX_WAITING_GUEST_ORDERS, maxUnpaidGuestOrders, tableQrLoad } from "@/server/services/guestOrdering";
 import { assertSplitWithinLimitTx, splitDiscountBaselineTx } from "@/server/services/orderDiscountPolicy";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -258,6 +259,7 @@ export async function mergeOrders(ctx: AccessContext, targetOrderId: string, inp
 
     const lines = await tx.orderItem.updateMany({ where: { orderId: from.id }, data: { orderId: target.id } });
     const tickets = await tx.kot.updateMany({ where: { orderId: from.id }, data: { orderId: target.id } });
+    if (tickets.count) signalKitchen(target.outletId); // roadmap G-13: the boards show the tickets under the merged order
     const rank = Math.max(KITCHEN_RANK.indexOf(target.status), KITCHEN_RANK.indexOf(from.status));
     await tx.order.update({
       where: { id: target.id },
@@ -391,6 +393,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
   for (const kot of tickets) {
     const touched = kot.items.filter((ki) => ki.orderItemId && moved.has(ki.orderItemId));
     if (!touched.length) continue;
+    signalKitchen(kot.outletId); // roadmap G-13
     if (kot.items.every((ki) => ki.orderItemId && moved.get(ki.orderItemId)?.whole)) {
       await tx.kot.update({ where: { id: kot.id }, data: { orderId: newOrder.id } });
       continue;

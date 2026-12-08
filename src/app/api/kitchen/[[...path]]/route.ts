@@ -4,6 +4,7 @@ import { createRouter } from "@/server/api/router";
 import { KOTStatus } from "@/constants/enums";
 import { alertManagerLateTicket, listKOTs, listStations, setKotItemDone, updateKOTStatus, routeKOTToStation } from "@/server/services/kot";
 import { dishPrepTimes } from "@/server/services/prepTimes";
+import { kitchenStream } from "@/server/services/kitchenEvents";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,8 @@ export const { GET, POST } = createRouter([
       return listKOTs(prisma, ctx, { outletId: q.outletId, stationId: q.stationId, status: q.status ? q.status.split(",").map((s) => KOTStatus.zod.parse(s)) : undefined });
     },
   },
+  // Live board (roadmap G-13): server-sent "change" signals for one outlet; the board then reads "kots" as usual.
+  { method: "GET", path: "stream", permission: "kot.view", kdsIdleExempt: true, handler: async ({ ctx, query, req }) => kitchenStream(ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId, req.signal) },
   { method: "GET", path: "stations", permission: "kot.view", handler: ({ ctx, query }) => listStations(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
   // Measured preparation time per dish and station (kot.view): what the KDS uses to flag late tickets.
   { method: "GET", path: "prep-times", permission: "kot.view", handler: ({ ctx, query }) => dishPrepTimes(prisma, ctx, query as never) },

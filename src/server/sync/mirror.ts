@@ -20,6 +20,7 @@ import { createNotificationTx } from "@/server/services/notifications";
 import { nextKotNumber } from "@/server/services/kot";
 import { runInTx } from "@/server/services/_workflow";
 import { desktopSync } from "@/server/sync/desktopDb";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 export type MirrorTarget = { organizationId: string; localOutletId: string; cloudOutletId: string };
@@ -181,6 +182,8 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
       },
     });
   }
+
+  if (wire.kots.length) signalKitchen(t.localOutletId); // roadmap G-13: the desktop's boards read again
 
   // ----- payments (copied as verified by the cloud; the desktop never decides a payment's success) -----
   for (const p of wire.payments) {
