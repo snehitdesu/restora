@@ -35,6 +35,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
       return placeOrder(ctx, input as never).then((o) => ((input as { submit?: unknown }).submit === true && !o.replayed ? kotsCreated(ctx, o.id, o) : o));
     },
   },
+  // The offline counter's own status (bills waiting, when offline billing stops); before ":id" like the routes below.
+  { method: "GET", path: "offline-counter", permission: "order.view", handler: async ({ ctx, query }) => (await import("@/server/services/offlineEngine")).offlineCounterStatus(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
   // Guest QR orders that may still need a table (the common QR carries none); before ":id" so it is not read as an order id.
   { method: "GET", path: "qr-tables", permission: "order.view", handler: ({ ctx, query }) => listQrOrdersForTables(ctx, query) },
   // Discounts, staff meals and complimentary items by reason and person (reads the audit rows; nothing new is stored).

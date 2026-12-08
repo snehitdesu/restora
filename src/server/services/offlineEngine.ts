@@ -16,7 +16,10 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/client";
-import { ConflictError, ValidationError } from "@/server/db/scope";
+import { type AccessContext, assertOutletAccess, ConflictError, ValidationError } from "@/server/db/scope";
+import { assertCan } from "@/server/auth/rbac";
+import { businessDayRange } from "@/domain/time";
+import { outletDayCalendar } from "@/server/services/businessDay";
 import { createSession } from "@/server/auth/session";
 import { desktopSync } from "@/server/sync/desktopDb"; // SyncOperation is a desktop-only table: the hosted PostgreSQL client has no such model
 import { num } from "@/domain/money";
@@ -216,6 +219,19 @@ export async function dismissOutboxItem(organizationId: string, opId: string, db
 }
 
 /** How many offline bills the counter still holds (reported to the cloud for the day close). */
+/**
+ * What the counter's own screens show while it bills offline (UX plan §3.1): how many bills wait to be sent to RESTORA
+ * cloud, and when this business day ends (offline billing stops then). Anywhere but the counter's offline engine it
+ * says the counter is online.
+ */
+export async function offlineCounterStatus(db: PrismaClient, ctx: AccessContext, outletId: string): Promise<{ offline: boolean; pending: number; dayEndsAt: string | null }> {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "order.view", outletId);
+  if (process.env.AHAROS_OFFLINE_COUNTER !== "1") return { offline: false, pending: 0, dayEndsAt: null };
+  const cal = await outletDayCalendar(db, outletId);
+  return { offline: true, pending: await outboxPending(ctx.organizationId, db), dayEndsAt: businessDayRange(new Date(), cal).end.toISOString() };
+}
+
 export async function outboxPending(organizationId: string, db: PrismaClient = prisma): Promise<number> {
   await buildOutbox(organizationId, db);
   return desktopSync(db).syncOperation.count({ where: { organizationId, action: OUTBOX_ACTION, status: { in: ["PENDING", "CONFLICT"] } } });

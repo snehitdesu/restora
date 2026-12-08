@@ -100,7 +100,7 @@ export function AppShell({ shell, nav, unread, children }: { shell: ShellData; n
           <NavProvider items={nav}>
             <BackupHealthBanner shell={shell} />
             <TrainingBanner outlet={shell.outlets.find((o) => o.id === shell.outletId)} />
-            <OfflineBillingBanner active={shell.offlineCounter} />
+            <OfflineBillingBanner active={shell.offlineCounter} outletId={shell.outletId} />
             <DesktopUpdateBanner visible={shell.desktop && !shell.offlineCounter && shell.permissions.includes("outlet.manage")} />
             {shell.demo && (
               <p role="status" className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm font-medium text-ink-900">
