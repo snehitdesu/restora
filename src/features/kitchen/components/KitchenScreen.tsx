@@ -5,7 +5,7 @@ import { api, ApiError, describeError } from "@/lib/api/client";
 import { createPoller, type Poller } from "@/lib/polling";
 import { playChime } from "@/lib/sound";
 import { SoundToggle } from "@/components/ui/SoundToggle";
-import { KDS_COLUMNS, NO_EXPECTATIONS, expectationsFrom, groupTickets, isJustIn, lateSummary, trackArrivals, type Arrivals, type KdsTicket, type PrepExpectations } from "@/features/kitchen/kds";
+import { KDS_COLUMNS, NO_EXPECTATIONS, expectationsFrom, groupTickets, isJustIn, lateSummary, newlyLate, trackArrivals, type Arrivals, type KdsTicket, type PrepExpectations } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { TicketCard } from "@/features/kitchen/components/TicketCard";
 import { BACKGROUND_HEADER } from "@/constants/auth";
@@ -42,6 +42,10 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
   const poller = useRef<Poller | null>(null);
   /** Tickets this board has already shown: a NEW ticket not in it chimes (UX fix list 2026-11-25). */
   const seenIds = useRef<Set<string> | null>(null);
+  /** Tickets this board already knows are late: a ticket that turns late sounds the late chime once (roadmap G-12). */
+  const lateIds = useRef<Set<string> | null>(null);
+  /** Late tickets the kitchen has already told a manager about (this board, this session). */
+  const [told, setTold] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     api<Station[]>("/api/kitchen/stations", { query: { outletId } }).then(setStations).catch(() => setStations([]));
@@ -64,6 +68,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
     setTickets(null);
     setArrivals(null); // another station's board starts again: what is on it now is not "just in"
     seenIds.current = null;
+    lateIds.current = null; // another station's board learns its late tickets silently
     const p = createPoller<KdsTicket[]>({
       intervalMs: intervalSec * 1000,
       // Background for everyone; the server alone grants the kitchen-display idle exemption (kitchen-only accounts).
@@ -93,6 +98,37 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
 
   const columns = useMemo(() => groupTickets(tickets ?? []), [tickets]);
   const lateness = useMemo(() => lateSummary(tickets ?? [], now, expectations), [tickets, now, expectations]);
+
+  // New measured times can move several tickets past their late line at once: learn them silently, as on opening.
+  useEffect(() => {
+    lateIds.current = null;
+  }, [expectations]);
+  // One late chime per look, however many tickets turned late since the last one.
+  useEffect(() => {
+    if (tickets === null) return;
+    const r = newlyLate(lateIds.current, tickets, now, expectations);
+    lateIds.current = r.announced;
+    if (r.fresh.length > 0) playChime("lateTicket");
+  }, [tickets, now, expectations]);
+
+  async function tellManager(ticket: KdsTicket) {
+    if (pending.has(ticket.id)) return;
+    setPending((s) => new Set(s).add(ticket.id));
+    try {
+      await api(`/api/kitchen/kots/${ticket.id}/late-alert`, { method: "POST" });
+      setTold((s) => new Set(s).add(ticket.id));
+      toast.show(`KOT ${ticket.number}: the manager has been told`, "ok");
+    } catch (e) {
+      if (e instanceof ApiError && e.kind === "unauthorized") window.location.href = "/login?next=/kitchen";
+      toast.show(`KOT ${ticket.number}: ${describeError(e)}`, "bad");
+    } finally {
+      setPending((s) => {
+        const n = new Set(s);
+        n.delete(ticket.id);
+        return n;
+      });
+    }
+  }
 
   async function act(ticket: KdsTicket, to: KOTStatus) {
     if (pending.has(ticket.id)) return;
@@ -180,7 +216,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
                 {columns[col.id].length === 0 ? (
                   <p className="mx-1 rounded-xl border-2 border-dashed border-ink-300 p-6 text-center text-sm font-medium text-ink-500">No tickets</p>
                 ) : (
-                  columns[col.id].map((t) => <TicketCard key={t.id} ticket={t} now={now} expectations={expectations} pending={pending.has(t.id)} canUpdate={canUpdate} justIn={isJustIn(arrivals, t, now)} onAction={(to) => void act(t, to)} />)
+                  columns[col.id].map((t) => <TicketCard key={t.id} ticket={t} now={now} expectations={expectations} pending={pending.has(t.id)} canUpdate={canUpdate} justIn={isJustIn(arrivals, t, now)} onAction={(to) => void act(t, to)} onTellManager={() => void tellManager(t)} managerTold={told.has(t.id)} />)
                 )}
               </div>
             </section>

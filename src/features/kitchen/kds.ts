@@ -153,6 +153,17 @@ export function lateSummary(tickets: KdsTicket[], now: number, ex: PrepExpectati
   return { late, due };
 }
 
+/**
+ * Tickets that have just become late (roadmap G-12): what the late chime sounds for. `announced` holds the tickets this
+ * board already knows are late; null means it has not looked yet, so the first look learns them silently (opening the
+ * board, changing station or new measured times never sound a burst for tickets that were already late). Only tickets
+ * late now are kept, so the set stays as small as the board.
+ */
+export function newlyLate(announced: Set<string> | null, tickets: KdsTicket[], now: number, ex: PrepExpectations = NO_EXPECTATIONS): { fresh: string[]; announced: Set<string> } {
+  const late = tickets.filter((t) => ticketLateness(t, now, ex).level === "late").map((t) => t.id);
+  return { fresh: announced === null ? [] : late.filter((id) => !announced.has(id)), announced: new Set(late) };
+}
+
 /** Shown wherever a common-QR order has no table yet (KDS, POS). */
 export const NO_TABLE_YET = "no table yet";
 

@@ -24,7 +24,8 @@ const BAND: Record<WaitBand, { header: string; timer: string; label: string }> =
 };
 
 /** One kitchen ticket: large type for monitors; actions follow the backend lifecycle. `justIn`: arrived while the board was open. */
-export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectations = NO_EXPECTATIONS, justIn = false }: { ticket: KdsTicket; now: number; pending: boolean; canUpdate: boolean; onAction: (to: KOTStatus) => void; expectations?: PrepExpectations; justIn?: boolean }) {
+/** `onTellManager`: offered on a late ticket still being prepared (roadmap G-12); `managerTold` once it was sent. */
+export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectations = NO_EXPECTATIONS, justIn = false, onTellManager, managerTold = false }: { ticket: KdsTicket; now: number; pending: boolean; canUpdate: boolean; onAction: (to: KOTStatus) => void; expectations?: PrepExpectations; justIn?: boolean; onTellManager?: () => void; managerTold?: boolean }) {
   const action = primaryAction(ticket.status);
   const { level, expected } = ticketLateness(ticket, now, expectations);
   const band = waitBand(ticket.createdAt, now);
@@ -78,6 +79,13 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
         ))}
       </ul>
       {ticket.order?.notes && <p className="border-t border-ink-200 px-3.5 py-2 text-sm italic text-ink-700">Order note: {ticket.order.notes}</p>}
+      {canUpdate && onTellManager && level === "late" && (
+        <div className="border-t border-bad-200 bg-bad-50 px-2.5 py-2">
+          <Button variant={managerTold ? "secondary" : "danger"} size="lg" className="w-full font-bold" disabled={pending || managerTold} onClick={onTellManager}>
+            {managerTold ? "Manager told" : "Tell the manager"}
+          </Button>
+        </div>
+      )}
       {canUpdate && (
         <footer className="flex gap-2 border-t border-ink-200 p-2.5">
           {action && (

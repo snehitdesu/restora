@@ -37,6 +37,8 @@ export const NotificationType = [
   "SUPPORT_ACCESS",
   "LATE_CREDIT_NOTE",
   "BUYER_DETAILS_MISSING",
+  // Roadmap G-12: the kitchen asks a manager about a late ticket ("Tell the manager" on the KDS)
+  "KITCHEN_LATE",
 ] as const;
 export type NotificationTypeT = (typeof NotificationType)[number];
 
@@ -47,6 +49,9 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   REPLENISHMENT: "purchase.create",
   DAY_CLOSE: "finance.reconcile", // the people who can close the day are the ones told to
   PRINT_FAILED: "outlet.manage", // the people who look after the printers
+  // The people who can step in on an order (owner, admin, area manager, manager), not the kitchen that raised it,
+  // the cashier or the captain.
+  KITCHEN_LATE: "order.cancel",
   COST_RISE: "purchase.create", // the people who buy (and see the price of what they buy)
   SUPPORT_ACCESS: "org.manage", // owners and admins: RESTORA support touched their data
   BUYER_DETAILS_MISSING: "finance.view", // finance: a large invoice to an unregistered buyer without name and address

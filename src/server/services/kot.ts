@@ -202,6 +202,27 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
   return updated;
 }
 
+/** Tickets the kitchen may ask a manager about: still waiting or being cooked. */
+const LATE_ALERT_STATUSES: readonly string[] = ["NEW", "ACCEPTED", "PREPARING"];
+
+/**
+ * "Tell the manager" on a late KDS ticket (roadmap G-12): an in-app alert (KITCHEN_LATE) for the outlet's managers, who
+ * see it with order.cancel. The title names the ticket, so repeated taps within 30 minutes add nothing while the first
+ * alert is unread: a worried cook cannot flood the alert list. Only a ticket still being prepared can be escalated.
+ */
+export async function alertManagerLateTicket(ctx: AccessContext, kotId: string, db: Client = prisma) {
+  return runInTx(db, async (tx) => {
+    const kot = await tx.kot.findFirst({ where: { id: kotId, organizationId: ctx.organizationId }, select: { number: true, status: true, outletId: true, orderId: true } });
+    if (!kot) throw new NotFoundError("KOT not found");
+    assertOutletAccess(ctx, kot.outletId);
+    assertCan(ctx, "kot.update", kot.outletId);
+    if (!LATE_ALERT_STATUSES.includes(kot.status)) throw new ValidationError(`KOT ${kot.number} is no longer being prepared, so there is nothing to tell the manager`);
+    const where = await orderReadyBody(tx, ctx.organizationId, kot.orderId);
+    const r = await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "KITCHEN_LATE", title: `Kitchen: KOT ${kot.number} is running late`, body: `${where}. The kitchen asked for a manager.`, dedupeWindowMinutes: 30 });
+    return { told: true, alreadyTold: r.deduplicated };
+  });
+}
+
 /** Dashboard KPI: live ticket total + ready count without loading ticket payloads. */
 export async function kitchenTicketCounts(db: PrismaClient, ctx: AccessContext, outletId: string) {
   assertOutletAccess(ctx, outletId);
