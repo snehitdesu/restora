@@ -12,6 +12,7 @@
  * grouping rows by table.
  */
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
@@ -28,6 +29,7 @@ import { PageHeader, Stat, StatusBadge } from "@/components/ui/Page";
 import { FilterBar, SelectFilter, rangeToQuery } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
 import { QrCode, qrSvgDocument } from "@/components/ui/QrCode";
+import { QR_CARD_COLOURS, QR_CARD_DEFAULT_LINE, QR_CARD_SIZES, qrCardSvg, type QrCardColour, type QrCardSize } from "@/lib/qrSvg";
 import { whatsAppJoinLink } from "@/domain/receiptTemplate";
 import type { DesktopGuestQr } from "@/lib/sync/wire";
 import { TABLE_BAND_LABEL, tableActivity, tableBand, type TableBand } from "@/features/backoffice/tableBand";
@@ -200,6 +202,51 @@ function downloadQr(svg: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Branded QR card (roadmap G-29): the restaurant's name on a coloured band, the code black on white (it scans whatever
+ * the colour), the table and an instruction line, at its printed size. A live preview, then a download to print.
+ */
+export function QrCardDesigner({ url, restaurant, label, filename }: { url: string; restaurant: string; label: string; filename: string }) {
+  const [colour, setColour] = useState<QrCardColour>("espresso");
+  const [size, setSize] = useState<QrCardSize>("tent");
+  const [line, setLine] = useState(QR_CARD_DEFAULT_LINE);
+  const svg = useMemo(() => qrCardSvg({ url, restaurant, label, line, colour, size }), [url, restaurant, label, line, colour, size]);
+  return (
+    <section aria-label="Printed card" className="mt-4 w-full space-y-2 rounded-lg border border-ink-200 p-3">
+      <h3 className="text-sm font-semibold text-ink-900">Printed card</h3>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+        <div className="space-y-2">
+          <fieldset>
+            <legend className="text-xs text-ink-500">Colour</legend>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {(Object.keys(QR_CARD_COLOURS) as QrCardColour[]).map((k) => (
+                <label key={k} className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs ${colour === k ? "border-ink-900 font-semibold" : "border-ink-200"}`}>
+                  <input type="radio" name="qr-card-colour" value={k} checked={colour === k} onChange={() => setColour(k)} className="sr-only" />
+                  <span aria-hidden className="h-4 w-4 rounded-sm" style={{ background: QR_CARD_COLOURS[k].hex }} />
+                  {QR_CARD_COLOURS[k].label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className="flex flex-col gap-0.5 text-xs text-ink-500">
+            Size
+            <select value={size} onChange={(e) => setSize(e.target.value as QrCardSize)} className="h-10 rounded-md border border-ink-300 bg-paper px-2 text-sm text-ink-900">
+              {(Object.keys(QR_CARD_SIZES) as QrCardSize[]).map((k) => <option key={k} value={k}>{QR_CARD_SIZES[k].label}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-0.5 text-xs text-ink-500">
+            Line under the code
+            <input value={line} maxLength={60} onChange={(e) => setLine(e.target.value)} className="h-10 rounded-md border border-ink-300 bg-paper px-2 text-sm text-ink-900" />
+          </label>
+        </div>
+        {/* The card exactly as it will print. */}
+        <Image unoptimized src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} alt={`Preview of the printed card for ${label}`} width={QR_CARD_SIZES[size].w * 2} height={QR_CARD_SIZES[size].h * 2} className="h-auto w-full rounded border border-ink-200 bg-white" />
+      </div>
+      <Button onClick={() => downloadQr(svg, filename)}>Download card to print (SVG)</Button>
+    </section>
+  );
+}
+
 function QrDialog({ table, onClose, onDone }: { table: TableRow; onClose: () => void; onDone: () => void }) {
   const { outlet } = useShell();
   const hostedQr = useHostedQr(table.outletId);
@@ -224,6 +271,7 @@ function QrDialog({ table, onClose, onDone }: { table: TableRow; onClose: () => 
           <div className="mt-3 flex flex-wrap gap-2">
             <Button onClick={() => downloadQr(qrSvgDocument(link.url, `${outlet?.name ?? ""} · Table ${table.code}`.replace(/^ · /, "")), `table-${table.code}-qr.svg`)}>Download QR (SVG)</Button>
           </div>
+          <QrCardDesigner url={link.url} restaurant={outlet?.name ?? ""} label={`Table ${table.code}`} filename={`table-${table.code}-card.svg`} />
         </>
       ) : hosted ? <p role="note" className="rounded-md border border-warn-100 bg-warn-50 px-3 py-2 text-sm text-warn-700">{hosted.message}</p>
         : <p className="text-sm text-ink-700">No QR code is issued for this table: guests cannot order from it by QR.</p>}
@@ -271,6 +319,7 @@ function CommonQrCard({ outletId }: { outletId: string }) {
             {hosted && <p className="text-xs text-ink-600">{HOSTED_NOTE}</p>}
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => downloadQr(qrSvgDocument(link.url, `${name} · scan to order`), "restaurant-qr.svg")}>Download QR (SVG)</Button>
+              <QrCardDesigner url={link.url} restaurant={name} label="Any table" filename="restaurant-qr-card.svg" />
               {!hosted && <>
               <ActionButton variant="danger" action={() => api(`/api/master/outlets/${outletId}/common-qr`, { method: "POST" })} success="Restaurant QR rotated" onDone={q.reload}
                 confirm={{ title: "Rotate the restaurant QR?", message: "Every printed restaurant QR stops working immediately; reprint them all with the new code. Table QR codes are not affected.", danger: true, confirmLabel: "Rotate" }}>
