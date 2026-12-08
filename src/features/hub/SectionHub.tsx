@@ -16,8 +16,49 @@ import { sectionBySlug, sectionItems, type NavItem } from "@/lib/nav";
 const COUNTER_TASKS = ["/finance/drawer", "/finance/petty-cash", "/finance/expenses", "/finance/money-desk", "/reports/day-summary", "/customers", "/settings/printers", "/staff/checklists", "/notifications"];
 
 /**
+ * Sections long enough to need grouping by task (UX plan §1.1, roadmap UX): each group lists its pages in order; a page
+ * of the section that no group names is shown under "More", so a new page is never hidden.
+ */
+export const TASK_GROUPS: Record<string, Array<{ title: string; hrefs: string[] }>> = {
+  stock: [
+    { title: "Count and check", hrefs: ["/inventory", "/inventory/counts", "/inventory/variance"] },
+    { title: "Move and make", hrefs: ["/inventory/transfers", "/inventory/issues", "/inventory/production", "/inventory/worksheet"] },
+    { title: "Waste and expiry", hrefs: ["/inventory/wastage", "/inventory/expiry"] },
+    { title: "Set up", hrefs: ["/master/materials", "/master/units", "/inventory/labels", "/inventory/matrix", "/inventory/ledger"] },
+  ],
+  buying: [
+    { title: "What to buy", hrefs: ["/procurement/reorder", "/inventory/forecast", "/procurement/queue"] },
+    { title: "Order", hrefs: ["/procurement/rfqs", "/procurement/indents", "/procurement/purchase-orders"] },
+    { title: "Receive and pay", hrefs: ["/procurement/grns", "/procurement/bills", "/procurement/payments"] },
+    { title: "Suppliers", hrefs: ["/master/vendors", "/procurement/prices"] },
+  ],
+};
+
+/** The three everyday stock jobs, first on the Stock page as big buttons (UX plan §6). */
+export const EVERYDAY_JOBS: Record<string, Array<{ href: string; label: string }>> = {
+  stock: [
+    { href: "/procurement/grns", label: "Receive a delivery" },
+    { href: "/inventory/counts", label: "Count stock" },
+    { href: "/inventory/wastage", label: "Record wastage" },
+  ],
+};
+
+/** The section's pages in task groups (pages no group names go under "More"); null when the section is not grouped. */
+export function groupPages(slug: string, pages: NavItem[]): Array<{ title: string; pages: NavItem[] }> | null {
+  const groups = TASK_GROUPS[slug];
+  if (!groups) return null;
+  const byHref = new Map(pages.map((p) => [p.href, p]));
+  const named = new Set(groups.flatMap((g) => g.hrefs));
+  const out = groups.map((g) => ({ title: g.title, pages: g.hrefs.map((h) => byHref.get(h)).filter((p): p is NavItem => Boolean(p)) }));
+  const rest = pages.filter((p) => !named.has(p.href));
+  if (rest.length) out.push({ title: "More", pages: rest });
+  return out.filter((g) => g.pages.length > 0);
+}
+
+/**
  * A section's landing page (UI phase 1): every page of the section the user can open, as tiles with what each is for.
- * Phone-friendly: one column, then two, then three.
+ * Phone-friendly: one column, then two, then three. Stock and Buying are grouped by task, Stock with its three
+ * everyday jobs first.
  */
 export function SectionHub({ slug }: { slug: string }) {
   const items = useNavItems();
@@ -26,12 +67,33 @@ export function SectionHub({ slug }: { slug: string }) {
   if (!meta || meta.section === "Setup") notFound();
   const pages = sectionItems(meta.section, items);
   const counter: NavItem[] = meta.slug === "service" ? COUNTER_TASKS.map((h) => items.find((i) => i.href === h)).filter((i): i is NavItem => Boolean(i)) : [];
+  const groups = groupPages(meta.slug, pages);
+  // Only the jobs this person can open (the receiving page lives under Buying).
+  const jobs = (EVERYDAY_JOBS[meta.slug] ?? []).filter((j) => items.some((i) => i.href === j.href));
   return (
     <>
       <PageHeader title={meta.label} subtitle={meta.description} />
       <SectionFigures slug={meta.slug} />
+      {jobs.length > 0 && (
+        <nav aria-label="Everyday jobs" className="mb-4 grid gap-3 sm:grid-cols-3">
+          {jobs.map((j) => (
+            <Link key={j.href} href={j.href} className="inline-flex min-h-14 items-center justify-center rounded-xl bg-action-brand px-4 text-base font-bold text-white shadow-card outline-none hover:bg-action-brand-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
+              {j.label}
+            </Link>
+          ))}
+        </nav>
+      )}
       {pages.length === 0 ? (
         <p className="text-sm text-ink-600">Your role has no pages in this section at this outlet.</p>
+      ) : groups ? (
+        groups.map((g) => (
+          <section key={g.title} aria-label={g.title} className="mb-5">
+            <h2 className="mb-2 text-xs font-semibold uppercase tracking-eyebrow text-ink-500">{g.title}</h2>
+            <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={`${g.title} pages`}>
+              {g.pages.map((p) => <Tile key={p.href} p={p} count={counts[p.href]} />)}
+            </ul>
+          </section>
+        ))
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={`${meta.label} pages`}>
           {pages.map((p) => <Tile key={p.href} p={p} count={counts[p.href]} />)}
