@@ -10,7 +10,7 @@
  * navigation this login already sees, so nothing is offered that the person cannot open.
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { api, describeError } from "@/lib/api/client";
 import { Dialog } from "@/components/ui/Dialog";
 import { Icon } from "@/components/ui/Icon";
@@ -30,6 +30,29 @@ const QUICK: Array<{ href: string; title: string }> = [
   { href: "/staff", title: "Add or change staff" },
 ];
 
+/** Recent screens (UX plan §1.3): the last few pages this person opened, kept in this browser only. */
+const RECENT_KEY = "restora.palette.recent";
+export const RECENT_MAX = 5;
+/** The page just opened goes first; repeats move up; the list keeps RECENT_MAX. */
+export function rememberPage(list: string[], href: string, max = RECENT_MAX): string[] {
+  return [href, ...list.filter((h) => h !== href)].slice(0, max);
+}
+function readRecent(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writeRecent(list: string[]) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch {
+    /* private window: no recent screens */
+  }
+}
+
 /** Pages whose name or description contains every word typed. */
 export function matchPages(pages: NavItem[], term: string, max = 6): Item[] {
   const words = term.toLowerCase().split(/\s+/).filter(Boolean);
@@ -43,7 +66,9 @@ export function matchPages(pages: NavItem[], term: string, max = 6): Item[] {
 
 export function SearchPalette({ pages = [] }: { pages?: NavItem[] }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [groups, setGroups] = useState<Group[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
@@ -53,11 +78,25 @@ export function SearchPalette({ pages = [] }: { pages?: NavItem[] }) {
   const input = useRef<HTMLInputElement>(null);
   const term = q.trim();
   const allowed = new Set(pages.map((p) => p.href));
+  const pageOf = new Map(pages.map((p) => [p.href, p]));
   const local: Group[] = !term
-    ? [{ type: "quick", label: "Quick actions", items: QUICK.filter((x) => allowed.has(x.href)).map((x) => ({ id: x.href, title: x.title, subtitle: null, href: x.href })) }]
+    ? [
+        // Only pages this login can still open, never the one it is on.
+        { type: "recent", label: "Recent", items: recent.filter((h) => h !== pathname && pageOf.has(h)).map((h) => ({ id: h, title: pageOf.get(h)!.label, subtitle: pageOf.get(h)!.description, href: h })) },
+        { type: "quick", label: "Quick actions", items: QUICK.filter((x) => allowed.has(x.href)).map((x) => ({ id: x.href, title: x.title, subtitle: null, href: x.href })) },
+      ]
     : [{ type: "page", label: "Pages", items: matchPages(pages, term) }];
   const shown = [...local.filter((g) => g.items.length), ...(term.length >= MIN ? groups : [])];
   const flat = shown.flatMap((g) => g.items.map((i) => ({ ...i, key: `${g.type}:${i.id}` })));
+
+  // Remember each page of the navigation this person opens; read the list again whenever the palette opens.
+  const known = pages.some((p) => p.href === pathname);
+  useEffect(() => {
+    if (pathname && known) writeRecent(rememberPage(readRecent(), pathname));
+  }, [pathname, known]);
+  useEffect(() => {
+    if (open) setRecent(readRecent());
+  }, [open]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
