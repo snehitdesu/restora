@@ -281,6 +281,27 @@ export async function kitchenTicketCounts(db: PrismaClient, ctx: AccessContext, 
   return { total, ready };
 }
 
+/**
+ * Tickets still to cook per station (UX plan §5: station tabs with counts): NEW, ACCEPTED and PREPARING, so a cook sees
+ * at a glance how much waits at each station; READY food is the pass's, not a station's. "none" = tickets with no station.
+ */
+export async function kitchenStationCounts(db: PrismaClient, ctx: AccessContext, outletId: string): Promise<{ total: number; byStation: Record<string, number> }> {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "kot.view", outletId);
+  const rows = await db.kot.groupBy({
+    by: ["stationId"],
+    where: { organizationId: ctx.organizationId, outletId, status: { in: ["NEW", "ACCEPTED", "PREPARING"] } },
+    _count: { _all: true },
+  });
+  const byStation: Record<string, number> = {};
+  let total = 0;
+  for (const r of rows) {
+    byStation[r.stationId ?? "none"] = r._count._all;
+    total += r._count._all;
+  }
+  return { total, byStation };
+}
+
 /** Most live tickets a KDS board loads. */
 export const KDS_MAX_TICKETS = 200;
 
