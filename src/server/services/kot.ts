@@ -179,7 +179,8 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
       throw new ConflictError(`KOT changed to ${now?.status ?? "deleted"} while moving it to ${to}; refresh and try again`);
     }
     const updated = await tx.kot.findUniqueOrThrow({ where: { id: kotId } });
-    await tx.kotItem.updateMany({ where: { kotId }, data: { status: to } });
+    // A dish cancelled on its own (orders.cancelSentItem) stays cancelled whatever the ticket does next.
+    await tx.kotItem.updateMany({ where: { kotId, status: { not: "CANCELLED" } }, data: { status: to } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: kot.outletId, before: recall ? { status: kot.status, readyAt: kot.readyAt?.toISOString() ?? null } : { status: kot.status }, after: recall ? { status: to, recalled: true } : { status: to } });
     if (to === "CANCELLED") cancelledOrder = kot.orderId;
     // Cyclic tokens: the last ticket of a paid order served (or cancelled) frees its token.
@@ -200,6 +201,40 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
   const voidedOrder = cancelledOrder as string | null;
   if (voidedOrder && isRootClient(db)) runAfterCommit("kots-cancelled", async () => (await import("@/server/services/integrationHooks")).afterKotsCancelled(ctx, voidedOrder));
   return updated;
+}
+
+/**
+ * Item-level completion on the KDS (roadmap G-11). While a ticket is being prepared (PREPARING) the kitchen ticks each
+ * dish when it is done (KotItem READY) or unticks it (back to PREPARING); a cancelled dish is never ticked and does not
+ * count. Ticking the last live dish makes the ticket READY through updateKOTStatus, called after this change has
+ * committed and on the caller's client, so the stamp, audit row, "Order ready" alert and guest message are exactly
+ * those of a whole-ticket "Ready" (inside a transaction its after-commit messages would silently never fire); two cooks
+ * ticking the last two dishes at once are settled by its compare-and-set. Before a ticket is started, or once it is
+ * ready, the whole-ticket actions apply (Start, Not ready).
+ */
+export async function setKotItemDone(ctx: AccessContext, kotId: string, kotItemId: string, done: boolean, db: Client = prisma) {
+  const to = done ? "READY" : "PREPARING";
+  const { remaining, outletId } = await runInTx(db, async (tx) => {
+    const item = await tx.kotItem.findFirst({ where: { id: kotItemId, kotId, kot: { organizationId: ctx.organizationId } }, select: { status: true, name: true, kot: { select: { number: true, status: true, outletId: true } } } });
+    if (!item) throw new NotFoundError("Dish not found on this ticket");
+    assertOutletAccess(ctx, item.kot.outletId);
+    assertCan(ctx, "kot.update", item.kot.outletId);
+    if (item.status === "CANCELLED") throw new ValidationError(`${item.name} was cancelled on this ticket`);
+    if (item.kot.status !== "PREPARING") throw new ValidationError(`Dishes are ticked while KOT ${item.kot.number} is being prepared (it is ${item.kot.status.toLowerCase()})`);
+    if (item.status !== to) {
+      const moved = await tx.kotItem.updateMany({ where: { id: kotItemId, status: item.status }, data: { status: to } });
+      if (moved.count !== 1) {
+        const now = await tx.kotItem.findFirst({ where: { id: kotItemId, kotId }, select: { status: true } });
+        if (now?.status !== to) throw new ConflictError(`${item.name} changed while ticking it; refresh and try again`);
+      } else {
+        await writeAudit(tx, ctx, { action: "UPDATE", entityType: "KotItem", entityId: kotItemId, outletId: item.kot.outletId, before: { status: item.status }, after: { status: to, kotId } });
+      }
+    }
+    return { remaining: await tx.kotItem.count({ where: { kotId, status: { notIn: ["READY", "CANCELLED"] } } }), outletId: item.kot.outletId };
+  });
+  // The last dish is done: the whole ticket is ready.
+  const ticket = done && remaining === 0 ? await updateKOTStatus(ctx, kotId, "READY", db) : await db.kot.findFirstOrThrow({ where: { id: kotId, organizationId: ctx.organizationId, outletId } });
+  return { kotId, kotItemId, itemStatus: to, ticketStatus: ticket.status, remaining };
 }
 
 /** Tickets the kitchen may ask a manager about: still waiting or being cooked. */

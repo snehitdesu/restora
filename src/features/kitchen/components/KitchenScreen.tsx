@@ -111,6 +111,24 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
     if (r.fresh.length > 0) playChime("lateTicket");
   }, [tickets, now, expectations]);
 
+  async function toggleItem(ticket: KdsTicket, itemId: string, done: boolean) {
+    if (pending.has(ticket.id)) return;
+    setPending((s) => new Set(s).add(ticket.id));
+    try {
+      await api(`/api/kitchen/kots/${ticket.id}/items/${itemId}/done`, { method: "POST", body: { done } });
+    } catch (e) {
+      if (e instanceof ApiError && e.kind === "unauthorized") window.location.href = "/login?next=/kitchen";
+      toast.show(`KOT ${ticket.number}: ${describeError(e)}`, "bad");
+    } finally {
+      await poller.current?.refresh(); // the server decides when the last dish makes the ticket ready
+      setPending((s) => {
+        const n = new Set(s);
+        n.delete(ticket.id);
+        return n;
+      });
+    }
+  }
+
   async function tellManager(ticket: KdsTicket) {
     if (pending.has(ticket.id)) return;
     setPending((s) => new Set(s).add(ticket.id));
@@ -216,7 +234,7 @@ export function KitchenScreen({ outletId, canUpdate }: { outletId: string; canUp
                 {columns[col.id].length === 0 ? (
                   <p className="mx-1 rounded-xl border-2 border-dashed border-ink-300 p-6 text-center text-sm font-medium text-ink-500">No tickets</p>
                 ) : (
-                  columns[col.id].map((t) => <TicketCard key={t.id} ticket={t} now={now} expectations={expectations} pending={pending.has(t.id)} canUpdate={canUpdate} justIn={isJustIn(arrivals, t, now)} onAction={(to) => void act(t, to)} onTellManager={() => void tellManager(t)} managerTold={told.has(t.id)} />)
+                  columns[col.id].map((t) => <TicketCard key={t.id} ticket={t} now={now} expectations={expectations} pending={pending.has(t.id)} canUpdate={canUpdate} justIn={isJustIn(arrivals, t, now)} onAction={(to) => void act(t, to)} onTellManager={() => void tellManager(t)} managerTold={told.has(t.id)} onToggleItem={(itemId, done) => void toggleItem(t, itemId, done)} />)
                 )}
               </div>
             </section>

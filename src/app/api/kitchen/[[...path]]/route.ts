@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
 import { KOTStatus } from "@/constants/enums";
-import { alertManagerLateTicket, listKOTs, listStations, updateKOTStatus, routeKOTToStation } from "@/server/services/kot";
+import { alertManagerLateTicket, listKOTs, listStations, setKotItemDone, updateKOTStatus, routeKOTToStation } from "@/server/services/kot";
 import { dishPrepTimes } from "@/server/services/prepTimes";
 
 export const runtime = "nodejs";
@@ -21,6 +21,8 @@ export const { GET, POST } = createRouter([
   // Measured preparation time per dish and station (kot.view): what the KDS uses to flag late tickets.
   { method: "GET", path: "prep-times", permission: "kot.view", handler: ({ ctx, query }) => dishPrepTimes(prisma, ctx, query as never) },
   { method: "POST", path: "kots/:id/status", permission: ["kot.update", "kot.serve"], handler: ({ ctx, params, body }) => updateKOTStatus(ctx, params.id, z.object({ status: KOTStatus.zod }).parse(body).status) },
+  // Tick one dish done / not done while the ticket is being prepared (roadmap G-11).
+  { method: "POST", path: "kots/:id/items/:itemId/done", permission: "kot.update", handler: ({ ctx, params, body }) => setKotItemDone(ctx, params.id, params.itemId, z.object({ done: z.boolean() }).parse(body).done) },
   // "Tell the manager" on a late ticket (roadmap G-12).
   { method: "POST", path: "kots/:id/late-alert", permission: "kot.update", handler: ({ ctx, params }) => alertManagerLateTicket(ctx, params.id) },
   { method: "POST", path: "kots/:id/station", permission: "kot.update", handler: ({ ctx, params, body }) => routeKOTToStation(ctx, params.id, z.object({ stationId: z.string() }).parse(body).stationId) },

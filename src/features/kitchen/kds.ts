@@ -153,6 +153,15 @@ export function lateSummary(tickets: KdsTicket[], now: number, ex: PrepExpectati
   return { late, due };
 }
 
+/** Dishes are ticked one by one only while the ticket is being prepared (roadmap G-11). */
+export const canTickItems = (status: KOTStatus): boolean => status === "PREPARING";
+export const isItemDone = (status: string): boolean => status === "READY" || status === "SERVED";
+/** "3 of 5 done": cancelled dishes are not counted. */
+export function itemProgress(ticket: Pick<KdsTicket, "items">): { done: number; total: number } {
+  const live = ticket.items.filter((i) => i.status !== "CANCELLED");
+  return { done: live.filter((i) => isItemDone(i.status)).length, total: live.length };
+}
+
 /**
  * Tickets that have just become late (roadmap G-12): what the late chime sounds for. `announced` holds the tickets this
  * board already knows are late; null means it has not looked yet, so the first look learns them silently (opening the
