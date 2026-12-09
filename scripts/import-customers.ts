@@ -7,6 +7,9 @@
  *   DATABASE_URL            the database (written to a local file by the host's tooling; never printed)
  *
  *   npx tsx scripts/import-customers.ts            preview: writes nothing, prints counts and line numbers
+ *   IMPORT_WHATSAPP_OFFERS_ATTESTED_BY  ONLY when the restaurant attests every listed guest agreed to WhatsApp offers:
+ *                           the attesting person's name. Records that consent (source IMPORT) and names them in the audit.
+ *
  *   npx tsx scripts/import-customers.ts --apply    the import, after typing the organization's exact name
  *
  * Prints counts and line numbers only: never a name, a number or the URL.
@@ -50,7 +53,8 @@ async function main(): Promise<void> {
       confirm = await rl.question("This adds the customers to one workspace. Type that organization's exact name: ");
       rl.close();
     }
-    const r = await importCustomersOperator(db, { organizationId: id, confirmOrganizationName: apply ? confirm : org.name, csv, apply });
+    const attester = process.env.IMPORT_WHATSAPP_OFFERS_ATTESTED_BY?.trim() || null;
+    const r = await importCustomersOperator(db, { organizationId: id, confirmOrganizationName: apply ? confirm : org.name, csv, apply, whatsappOffersAttestedBy: attester });
     process.stdout.write(
       `Organization: ${r.organizationName}\n` +
       `${r.applied ? "Imported" : "Preview (nothing written)"}: ${r.rows} rows read; ${r.toCreate} new customers; ` +

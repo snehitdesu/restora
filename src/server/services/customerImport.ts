@@ -73,7 +73,19 @@ export function planCustomerImport(rows: ImportRow[], existing: ReadonlySet<stri
   return plan;
 }
 
-export type CustomerImportInput = { organizationId: string; confirmOrganizationName: string; csv: string; apply?: boolean; actorId?: string | null };
+export type CustomerImportInput = {
+  organizationId: string;
+  confirmOrganizationName: string;
+  csv: string;
+  apply?: boolean;
+  actorId?: string | null;
+  /**
+   * Only when the restaurant attests that EVERY guest in the file agreed to WhatsApp offers: the name of the person
+   * giving that attestation. Records WhatsApp marketing consent (source IMPORT) for each new customer, and names the
+   * attester in the audit record. Absent: no consent is recorded.
+   */
+  whatsappOffersAttestedBy?: string | null;
+};
 export type CustomerImportResult = {
   applied: boolean;
   organizationName: string;
@@ -83,6 +95,7 @@ export type CustomerImportResult = {
   skippedRepeated: number;
   problems: Array<{ line: number; reason: string }>;
   created: number;
+  consentRecorded: number;
 };
 
 /** The operator entry point: checks the workspace, plans, and (with apply) writes everything or nothing. */
@@ -96,7 +109,10 @@ export async function importCustomersOperator(db: PrismaClient, input: CustomerI
   const plan = planCustomerImport(rows, new Set(existingRows.map((c) => c.phone as string)));
   const problems = [...readProblems, ...plan.problems].sort((a, b) => a.line - b.line);
   const base = { organizationName: org.name, rows: rows.length, toCreate: plan.toCreate.length, skippedExisting: plan.skippedExisting, skippedRepeated: plan.skippedRepeated, problems };
-  if (!input.apply) return { ...base, applied: false, created: 0 };
+  if (!input.apply) return { ...base, applied: false, created: 0, consentRecorded: 0 };
+  const attester = input.whatsappOffersAttestedBy?.trim() || null;
+  let consentRecorded = 0;
+  let consentRecorded_ = 0;
   if (problems.length) throw new ValidationError(`Nothing was written: ${problems.length} row(s) need fixing (lines ${problems.slice(0, 20).map((p) => p.line).join(", ")})`);
   await db.$transaction(async (tx) => {
     // Re-check inside the transaction: a number added since the preview is skipped, not duplicated.
@@ -105,13 +121,24 @@ export async function importCustomersOperator(db: PrismaClient, input: CustomerI
     for (let i = 0; i < fresh.length; i += 500) {
       await tx.customer.createMany({ data: fresh.slice(i, i + 500).map((r) => ({ organizationId: org.id, name: r.name, phone: r.stored })), skipDuplicates: true });
     }
+    if (attester && fresh.length) {
+      const created = await tx.customer.findMany({ where: { organizationId: org.id, phone: { in: fresh.map((r) => r.stored) } }, select: { id: true } });
+      for (let i = 0; i < created.length; i += 500) {
+        await tx.customerConsent.createMany({
+          data: created.slice(i, i + 500).map((c) => ({ organizationId: org.id, customerId: c.id, channel: "WHATSAPP", marketing: true, transactional: true, source: "IMPORT", updatedById: null })),
+          skipDuplicates: true,
+        });
+      }
+      consentRecorded = created.length;
+    }
     await tx.auditLog.create({
       data: {
         organizationId: org.id, actorId: input.actorId ?? null, action: "IMPORT", entityType: "Customer", entityId: org.id,
-        after: JSON.stringify({ source: "operator_cli", created: fresh.length, skippedExisting: plan.skippedExisting, skippedRepeated: plan.skippedRepeated, rows: rows.length }),
+        after: JSON.stringify({ source: "operator_cli", created: fresh.length, skippedExisting: plan.skippedExisting, skippedRepeated: plan.skippedRepeated, rows: rows.length, whatsappOffersConsent: attester ? { channel: "WHATSAPP", recorded: consentRecorded, source: "IMPORT", attestedBy: attester, statement: "restaurant attests every listed guest agreed to WhatsApp offers" } : null }),
       },
     });
     base.toCreate = fresh.length;
+    consentRecorded_ = consentRecorded;
   }, { timeout: 300_000, maxWait: 30_000 });
-  return { ...base, applied: true, created: base.toCreate };
+  return { ...base, applied: true, created: base.toCreate, consentRecorded: consentRecorded_ };
 }
