@@ -51,7 +51,11 @@ import {
   type CoverageState,
   type H3Result,
   type PastDay,
-  type TrailingResult, targetProgress, type TargetProgress, type PaceDay } from "@/domain/dashboardHeadlines";
+  type TrailingResult,
+  targetProgress,
+  type TargetProgress,
+  type PaceDay,
+} from "@/domain/dashboardHeadlines";
 
 /** Orders that reached the bill: the H3 population (CANCELLED and still-open orders are not billed). */
 export const H3_ORDER_STATUSES = ["BILLED", "PAID", "REFUNDED"];
