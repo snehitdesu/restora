@@ -997,6 +997,30 @@ model Floor {
   @@index([organizationId])
 }
 
+/// A cart several guests at one table fill from their own phones (roadmap G-18). Dishes only: no names, numbers or
+/// payments. Reached only with the table's QR token AND the cart's own unguessable code; ends after a few hours.
+model SharedCart {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  /// null: the restaurant's common QR (no table yet)
+  tableId        String?
+  /// The code in the share link: 128 random bits, base64url.
+  code           String   @unique
+  /// JSON array of guest cart lines (menuItemId, variantId?, modifierOptionIds?, qty, notes?), priced only at order time.
+  items          String   @default("[]")
+  /// Bumped on every change: a phone sending an older version is told to read the cart again.
+  version        Int      @default(0)
+  status         String   @default("OPEN") // OPEN | ORDERED
+  orderId        String?
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, outletId])
+  @@index([expiresAt])
+}
+
 model RestaurantTable {
   id             String   @id @default(cuid())
   organizationId String

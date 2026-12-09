@@ -50,6 +50,45 @@ export function Totals({ quote, estimate, loading }: { quote: Quote | null; esti
  * The cart: quantities, edit size / add-ons, remove, clear; priced by the
  * server (availability, current prices, GST) before checkout is offered.
  */
+/**
+ * Roadmap G-18: order together. One guest shares the cart; everyone with the link adds to it from their own phone and
+ * any of them places the order once. Sharing sends dishes only, never names or numbers.
+ */
+export function ShareCartBox() {
+  const { shared, startSharing, leaveSharing } = useStorefront();
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copy = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  if (!shared) {
+    return (
+      <section className="sf-card" aria-label="Order together">
+        <p className="sf-note">Ordering with friends at this table? Share this cart and everyone adds from their own phone.</p>
+        <button type="button" className="sf-btn" disabled={busy} onClick={async () => { setBusy(true); await startSharing(); setBusy(false); }}>
+          {busy ? "Starting…" : "Share this cart with your table"}
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section className="sf-card" aria-label="Order together" data-testid="shared-cart">
+      <p className="sf-note"><strong>Shared cart.</strong> Everyone with this link adds to it; any of you can place the order once.</p>
+      <p className="sf-note" style={{ wordBreak: "break-all" }}>{shared.link}</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="sf-btn" onClick={() => void copy(shared.link)}>{copied ? "Link copied" : "Copy link"}</button>
+        <a className="sf-btn" href={`https://wa.me/?text=${encodeURIComponent(`Add what you want to our order: ${shared.link}`)}`} target="_blank" rel="noopener noreferrer">Send on WhatsApp</a>
+        <button type="button" className="sf-btn sf-btn-ghost" onClick={leaveSharing}>Stop sharing on this phone</button>
+      </div>
+    </section>
+  );
+}
+
 export function GuestCartScreen() {
   const { cart, cartReady, dispatch, data, base, editLine, estimate, count } = useStorefront();
   const { quote, loading, error, repriced, dismissRepriced, forLine, unavailable, recheck } = useServerQuote();
@@ -175,6 +214,8 @@ export function GuestCartScreen() {
             </label>
 
             <CouponBox quote={quote} loading={loading} />
+
+            <ShareCartBox />
 
             <section className="sf-card" aria-label="Bill summary">
               <Totals quote={quote} estimate={estimate} loading={loading} />

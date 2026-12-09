@@ -106,6 +106,10 @@ const PUBLIC_ROUTES = new Set([
   // Guest QR: the whole mount is anonymous; tenant comes from the table token / order key, not a session.
   "qr/[[...path]]/route.ts GET t/:token",
   "qr/[[...path]]/route.ts POST t/:token/quote",
+  // Shared cart (roadmap G-18): the table's QR token and the cart's own 128-bit code; dishes only, no personal data.
+  "qr/[[...path]]/route.ts POST t/:token/carts",
+  "qr/[[...path]]/route.ts GET t/:token/carts/:code",
+  "qr/[[...path]]/route.ts POST t/:token/carts/:code",
   "qr/[[...path]]/route.ts POST t/:token/orders",
   // Guest table-booking requests (services/guestReservations.ts): public by design, like ordering; rate-limited per device and per phone.
   "qr/[[...path]]/route.ts GET t/:token/reservation-info",
