@@ -108,10 +108,10 @@ export async function updateCoupon(ctx: AccessContext, couponId: string, patch: 
     const merged = couponSchema.parse({ ...toView(c), ...patch, channels: patch.channels ?? csv(c.channels), outletIds: patch.outletIds ?? csv(c.outletIds) });
     await validateCoupon(tx, ctx, merged);
     if (merged.code !== c.code) {
-      if ((await tx.couponRedemption.count({ where: { couponId } })) > 0) throw new ValidationError("This code has been used; deactivate it and create a new one instead", { fieldErrors: { code: ["Already used"] } });
+      if ((await tx.couponRedemption.count({ where: { organizationId: ctx.organizationId, couponId } })) > 0) throw new ValidationError("This code has been used; deactivate it and create a new one instead", { fieldErrors: { code: ["Already used"] } });
       if (await tx.coupon.findUnique({ where: { organizationId_code: { organizationId: ctx.organizationId, code: merged.code } } })) throw new ConflictError("A coupon with this code already exists");
     }
-    const row = await tx.coupon.update({ where: { id: couponId }, data: dataOf(merged) });
+    const row = await tx.coupon.update({ where: { organizationId: ctx.organizationId, id: couponId }, data: dataOf(merged) });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Coupon", entityId: couponId, before: toView(c), after: toView(row) });
     return toView(row);
   });
@@ -134,7 +134,7 @@ export async function couponRedemptions(db: PrismaClient, ctx: AccessContext, co
   assertCan(ctx, "growth.view");
   const c = await db.coupon.findUnique({ where: { id: couponId }, select: { organizationId: true } });
   if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Coupon not found");
-  const rows = await db.couponRedemption.findMany({ where: { couponId }, orderBy: { createdAt: "desc" }, take: Math.min(take, 200) });
+  const rows = await db.couponRedemption.findMany({ where: { organizationId: ctx.organizationId, couponId }, orderBy: { createdAt: "desc" }, take: Math.min(take, 200) });
   return rows.map((r) => ({ id: r.id, orderId: r.orderId, customerId: r.customerId, amount: money(r.amount).toNumber(), status: r.status, reverseReason: r.reverseReason, createdAt: r.createdAt }));
 }
 
@@ -177,10 +177,10 @@ export async function evaluateCoupon(db: PrismaClient | Tx, a: EvaluateArgs): Pr
   if (c.minOrderValue != null && sub.lt(D(c.minOrderValue))) return no("MIN_ORDER", `Add ₹${money(D(c.minOrderValue).minus(sub)).toFixed(2)} more to use this code.`);
   if (D(a.manualDiscount ?? 0).gt(0) && !c.stackable) return no("NOT_STACKABLE", `Coupon ${c.code} does not combine with another discount.`);
   const others = a.orderId ? { orderId: { not: a.orderId } } : {};
-  if (c.usageLimit != null && (await db.couponRedemption.count({ where: { couponId: c.id, status: "APPLIED", ...others } })) >= c.usageLimit) return no("USAGE_LIMIT", "This code has been fully used.");
+  if (c.usageLimit != null && (await db.couponRedemption.count({ where: { organizationId: a.organizationId, couponId: c.id, status: "APPLIED", ...others } })) >= c.usageLimit) return no("USAGE_LIMIT", "This code has been fully used.");
   if (c.perCustomerLimit != null || c.firstOrderOnly || c.minTier) {
     if (!a.customerId) return no("NEEDS_CUSTOMER", c.firstOrderOnly ? "Enter your mobile number to use this first-order code." : "Enter your mobile number to use this code.");
-    if (c.perCustomerLimit != null && (await db.couponRedemption.count({ where: { couponId: c.id, customerId: a.customerId, status: "APPLIED", ...others } })) >= c.perCustomerLimit) return no("CUSTOMER_LIMIT", "You have already used this code.");
+    if (c.perCustomerLimit != null && (await db.couponRedemption.count({ where: { organizationId: a.organizationId, couponId: c.id, customerId: a.customerId, status: "APPLIED", ...others } })) >= c.perCustomerLimit) return no("CUSTOMER_LIMIT", "You have already used this code.");
     if (c.firstOrderOnly && (await db.order.count({ where: { organizationId: a.organizationId, customerId: a.customerId, status: "PAID", ...(a.orderId ? { id: { not: a.orderId } } : {}) } })) > 0) return no("FIRST_ORDER_ONLY", "This code is for a first order only.");
     if (c.minTier) {
       const tiers = await activeTiers(db, a.organizationId);
@@ -206,16 +206,16 @@ export async function applyCouponTx(tx: Tx, ctx: AccessContext, orderId: string,
   const order = await tx.order.findUnique({ where: { id: orderId } });
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
   if (CLOSED.includes(order.status)) throw new ValidationError(`Cannot change the discount of a ${order.status} order`);
-  const current = await tx.couponRedemption.findFirst({ where: { orderId, status: "APPLIED" } });
+  const current = await tx.couponRedemption.findFirst({ where: { organizationId: ctx.organizationId, orderId, status: "APPLIED" } });
   const manual = D(order.discount).minus(current ? D(current.amount) : 0);
   const ev = await evaluateCoupon(tx, { organizationId: ctx.organizationId, outletId: order.outletId, channel: order.channel, code, subtotal: order.subtotal, customerId: order.customerId, orderId, manualDiscount: manual.lt(0) ? 0 : manual });
   if (!ev.ok) throw new ValidationError(ev.message, { fieldErrors: { couponCode: [ev.message] }, reason: ev.reason } as never);
   if (current && current.couponId === ev.coupon.id) return { discount: money(current.amount).toNumber(), coupon: toView(ev.coupon) };
-  if (current) await tx.couponRedemption.update({ where: { id: current.id }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Replaced by another coupon" } });
-  const prior = await tx.couponRedemption.findUnique({ where: { orderId_couponId: { orderId, couponId: ev.coupon.id } } });
-  if (prior) await tx.couponRedemption.update({ where: { id: prior.id }, data: { status: "APPLIED", amount: ev.discount, reversedAt: null, reverseReason: null, customerId: order.customerId } });
+  if (current) await tx.couponRedemption.update({ where: { organizationId: ctx.organizationId, id: current.id }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Replaced by another coupon" } });
+  const prior = await tx.couponRedemption.findUnique({ where: { organizationId: ctx.organizationId, orderId_couponId: { orderId, couponId: ev.coupon.id } } });
+  if (prior) await tx.couponRedemption.update({ where: { organizationId: ctx.organizationId, id: prior.id }, data: { status: "APPLIED", amount: ev.discount, reversedAt: null, reverseReason: null, customerId: order.customerId } });
   else await tx.couponRedemption.create({ data: { organizationId: ctx.organizationId, couponId: ev.coupon.id, orderId, customerId: order.customerId, amount: ev.discount } });
-  await tx.order.update({ where: { id: orderId }, data: { discount: money((manual.lt(0) ? D(0) : manual).plus(ev.discount)) } });
+  await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { discount: money((manual.lt(0) ? D(0) : manual).plus(ev.discount)) } });
   const updated = await recomputeTotals(tx, orderId);
   await assertTotalCoversPaymentsTx(tx, orderId, D(updated.total));
   await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { discount: money(order.discount).toFixed(2) }, after: { coupon: ev.coupon.code, couponDiscount: ev.discount.toFixed(2), discount: money(updated.discount).toFixed(2), total: money(updated.total).toFixed(2) } });
@@ -241,11 +241,11 @@ export async function removeCoupon(ctx: AccessContext, orderId: string, db: Clie
     assertOutletAccess(ctx, order.outletId);
     assertCan(ctx, "order.discount", order.outletId);
     if (CLOSED.includes(order.status)) throw new ValidationError(`Cannot change the discount of a ${order.status} order`);
-    const r = await tx.couponRedemption.findFirst({ where: { orderId, status: "APPLIED" } });
+    const r = await tx.couponRedemption.findFirst({ where: { organizationId: ctx.organizationId, orderId, status: "APPLIED" } });
     if (!r) return { removed: false };
-    await tx.couponRedemption.update({ where: { id: r.id }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Removed by staff" } });
+    await tx.couponRedemption.update({ where: { organizationId: ctx.organizationId, id: r.id }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Removed by staff" } });
     const rest = D(order.discount).minus(D(r.amount));
-    await tx.order.update({ where: { id: orderId }, data: { discount: money(rest.lt(0) ? D(0) : rest) } });
+    await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { discount: money(rest.lt(0) ? D(0) : rest) } });
     await recomputeTotals(tx, orderId);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { couponDiscount: money(r.amount).toFixed(2) }, after: { couponRemoved: true } });
     return { removed: true };
@@ -258,7 +258,7 @@ export async function orderCoupon(db: PrismaClient, ctx: AccessContext, orderId:
   const o = await db.order.findUnique({ where: { id: orderId }, select: { organizationId: true, outletId: true } });
   if (!o || o.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
   assertOutletAccess(ctx, o.outletId);
-  const r = await db.couponRedemption.findFirst({ where: { orderId, status: "APPLIED" }, include: { coupon: { select: { code: true, name: true, stackable: true } } } });
+  const r = await db.couponRedemption.findFirst({ where: { organizationId: ctx.organizationId, orderId, status: "APPLIED" }, include: { coupon: { select: { code: true, name: true, stackable: true } } } });
   return r ? { code: r.coupon.code, name: r.coupon.name, amount: money(r.amount).toNumber(), stackable: r.coupon.stackable } : null;
 }
 

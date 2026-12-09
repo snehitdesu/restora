@@ -18,6 +18,7 @@ import { createPayment, verifyPayment, refundPayment } from "@/server/services/p
 import { createMenuItem } from "@/server/services/menu";
 import { getOrderBill, type Bill } from "@/server/services/bill";
 import { createPrinter, printReceipt } from "@/server/services/printing";
+import { settleAfterCommit } from "@/server/services/afterCommit";
 import { createRecipe, approveRecipeVersion } from "@/server/services/recipe";
 import { plain, receiptDoc } from "@/integrations/printer/escpos";
 import { num } from "@/domain/money";
@@ -127,7 +128,8 @@ describe("bill content", () => {
 
 describe("printing and reprinting", () => {
   it("viewing, printing and reprinting never create a payment, an invoice, stock consumption or a KOT", async () => {
-    await createPrinter(sys, { outletId: A, name: `Counter ${RUN}`, role: "RECEIPT", transport: "SIMULATED" });
+    // A printer without automatic bills: the cashier prints by hand (the automatic bill is the next test).
+    await createPrinter(sys, { outletId: A, name: `Counter ${RUN}`, role: "RECEIPT", transport: "SIMULATED", autoReceipt: false });
     const o = await counterOrder(A, [{ menuItemId: paneer, qty: 2 }]);
     await pay(o.id, num(o.total));
     expect(await prisma.inventoryLedger.count({ where: { organizationId: orgId, sourceId: o.id } })).toBeGreaterThan(0); // the sale consumed stock
@@ -155,29 +157,51 @@ describe("printing and reprinting", () => {
     expect(await prisma.printJob.count({ where: { organizationId: orgId, sourceId: o.id, kind: "RECEIPT" } })).toBe(2);
   });
 
+  it("automatic bill (Owner, 2026-11-19): paying prints the bill once by itself; Send to printer afterwards does not print a second copy", async () => {
+    const AUTO = (await prisma.outlet.create({ data: { organizationId: orgId, code: `BU${RUN}`, name: "Bill Auto", invoiceSeries: "BILU" } })).id;
+    const ctx = systemContext(orgId, [AUTO]);
+    const p = await createPrinter(ctx, { outletId: AUTO, name: `Auto ${RUN}`, role: "BOTH", transport: "SIMULATED" });
+    expect(p).toMatchObject({ autoReceipt: true, kotDoubleSize: false }); // the new defaults
+    const o = await placeOrder(ctx, { outletId: AUTO, channel: "TAKEAWAY", submit: true, items: [{ menuItemId: dosa, qty: 1 }] });
+    const pay1 = await createPayment(ctx, o.id, { method: "CASH", amount: num((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).total) });
+    await verifyPayment(ctx, pay1.id);
+    await settleAfterCommit();
+    const receipts = () => prisma.printJob.findMany({ where: { organizationId: orgId, sourceId: o.id, kind: "RECEIPT" } });
+    const [auto] = await receipts();
+    expect(await receipts()).toHaveLength(1);
+    expect(auto.content).toMatch(/^GRAND TOTAL\s+105\.00$/m);
+    // The cashier also presses Send to printer: told it was already sent, no second bill.
+    expect(await printReceipt(ctx, o.id)).toMatchObject({ id: auto.id, duplicate: true });
+    expect(await receipts()).toHaveLength(1);
+    // A copy is a reprint: needs a reason, linked to the automatic bill, marked on the paper.
+    const copy = await printReceipt(ctx, o.id, { reprint: true, reason: "Guest wants a copy" });
+    expect(copy).toMatchObject({ duplicate: false, reprintOfId: auto.id });
+    expect(await receipts()).toHaveLength(2);
+  });
+
   it("no receipt printer at the outlet: a clear refusal, nothing recorded as printed", async () => {
     const o = await counterOrder(NOPRINTER, [{ menuItemId: dosa, qty: 1 }]);
     await expect(printReceipt(sys, o.id)).rejects.toBeInstanceOf(ValidationError);
     expect(await prisma.printJob.count({ where: { organizationId: orgId, sourceId: o.id } })).toBe(0);
   });
 
-  it("the ESC/POS receipt fits 58 mm (32 columns) and 80 mm (48 columns) paper and carries the totals", async () => {
+  it("the ESC/POS receipt fits 58 mm (32), 80 mm (42 on a Windows driver, 48 on ESC/POS) paper and carries the totals", async () => {
     const o = await counterOrder(A, [{ menuItemId: dosa, qty: 3 }, { menuItemId: cola, qty: 2 }], 15);
     await pay(o.id, num(o.total));
     const bill = await getOrderBill(prisma, sys, o.id);
-    for (const width of [32, 48]) {
-      const text = plain(receiptDoc(bill, width, { timeLabel: "20 Oct 2026, 10:00" }));
+    for (const width of [32, 42, 48]) {
+      const text = plain(receiptDoc(bill, width, { at: { date: "19/11/2026", time: "08:40 PM" } }));
       for (const line of text.split("\n")) expect(line.length, `"${line}" on ${width} columns`).toBeLessThanOrEqual(width);
-      expect(text).toContain(`Rs.${bill.total}`);
-      expect(text).toContain(`-Rs.${bill.discount}`);
-      expect(text).toContain(`Paid CASH`);
+      expect(text).toMatch(new RegExp(`^GRAND TOTAL\\s+${bill.total}$`, "m"));
+      expect(text).toMatch(new RegExp(`^Discount( \\(\\d+(\\.\\d)?%\\))?\\s+-${bill.discount}$`, "m"));
+      expect(text).toContain(`Mode: Cash`);
       expect(text).toContain(bill.invoice!.number);
       expect(text).not.toMatch(/Balance due/);
     }
   });
 });
 
-/** The receipt's lines that name a tax, e.g. "CGST 2.5%                 Rs.2.48" (spaces collapsed). */
+/** The receipt's lines that name a tax, e.g. "CGST (2.5%)                 2.48" (spaces collapsed). */
 const taxLines = (text: string) => text.split("\n").filter((l) => /^(CGST|SGST|IGST|Tax)\b/.test(l)).map((l) => l.replace(/ +/g, " "));
 
 describe("printed receipt: tax lines", () => {
@@ -189,9 +213,9 @@ describe("printed receipt: tax lines", () => {
     expect(bill.tax).toBe("4.95");
     expect(bill.invoice).toMatchObject({ supplyType: "INTRA", sellerGstin: GSTIN_TS });
     for (const width of [32, 48]) {
-      const text = plain(receiptDoc(bill, width, { timeLabel: "20 Oct 2026, 10:00" }));
-      expect(taxLines(text)).toEqual(["CGST 2.5% Rs.2.48", "SGST 2.5% Rs.2.47"]);
-      expect(text).toContain(`GSTIN ${GSTIN_TS}`);
+      const text = plain(receiptDoc(bill, width, { at: { date: "19/11/2026", time: "08:40 PM" } }));
+      expect(taxLines(text)).toEqual(["CGST (2.5%) 2.48", "SGST (2.5%) 2.47"]);
+      expect(text).toContain(`GSTIN: ${GSTIN_TS}`);
     }
   });
 
@@ -200,10 +224,10 @@ describe("printed receipt: tax lines", () => {
     await pay(o.id, num(o.total));
     const bill = await getOrderBill(prisma, sys, o.id);
     expect(bill.invoice).toMatchObject({ supplyType: "UNREGISTERED", sellerGstin: null });
-    const text = plain(receiptDoc(bill, 32, { timeLabel: "20 Oct 2026, 10:00" }));
-    expect(taxLines(text)).toEqual(["Tax 5% Rs.5.00"]);
+    const text = plain(receiptDoc(bill, 32, { at: { date: "19/11/2026", time: "08:40 PM" } }));
+    expect(taxLines(text)).toEqual(["Tax (5%) 5.00"]);
     expect(text).not.toMatch(/GST/);
-    expect(text).toContain("Rs.105.00");
+    expect(text).toMatch(/^GRAND TOTAL\s+105\.00$/m);
   });
 
   it("an unpaid bill (no invoice yet) prints the tax per rate without a GST split", async () => {
@@ -211,7 +235,7 @@ describe("printed receipt: tax lines", () => {
     const bill = await getOrderBill(prisma, sys, o.id);
     expect(bill.invoice).toBeNull();
     // Dosa ₹100 at 5 % = ₹5.00; Cola ₹99.99 at 18 % = ₹17.9982 → ₹18.00.
-    expect(taxLines(plain(receiptDoc(bill, 48, { timeLabel: "20 Oct 2026, 10:00" })))).toEqual(["Tax 5% Rs.5.00", "Tax 18% Rs.18.00"]);
+    expect(taxLines(plain(receiptDoc(bill, 48, { at: { date: "19/11/2026", time: "08:40 PM" } })))).toEqual(["Tax (5%) 5.00", "Tax (18%) 18.00"]);
   });
 
   it("an inter-state invoice prints IGST at the full rate", () => {
@@ -225,6 +249,6 @@ describe("printed receipt: tax lines", () => {
       invoice: { number: "BILA/2627/00009", issuedAt: "2026-10-25T07:30:00Z", supplyType: "INTER", sellerGstin: GSTIN_TS, buyerGstin: null, buyerName: null, placeOfSupply: "29", lines: [{ ratePct: "18", hsnSac: null, taxable: "100", cgst: "0", sgst: "0", igst: "18" }] },
       creditNotes: [],
     };
-    expect(taxLines(plain(receiptDoc(bill, 32, { timeLabel: "25/10/26, 1:00 pm" })))).toEqual(["IGST 18% Rs.18.00"]);
+    expect(taxLines(plain(receiptDoc(bill, 32, { at: { date: "19/11/2026", time: "08:40 PM" } })))).toEqual(["IGST (18%) 18.00"]);
   });
 });

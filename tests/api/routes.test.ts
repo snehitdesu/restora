@@ -92,7 +92,10 @@ describe("order flow over HTTP", () => {
     for (const s of ["ACCEPTED", "PREPARING", "READY"]) expect((await call(Kitchen, "POST", `kots/${kot.id}/status`, { token: kitchenA, body: { status: s } })).status).toBe(200);
     expect((await call(Kitchen, "POST", `kots/${kot.id}/status`, { token: kitchenA, body: { status: "NEW" } })).status).toBe(422);
     const notes = await call(Notifications, "GET", "", { token: mgrA });
-    expect(notes.json.data.some((n: any) => n.type === "ORDER_READY" && n.body === orderId)).toBe(true);
+    // Staff read where the food goes and the short order reference, never the database id.
+    const readyNote = notes.json.data.find((n: any) => n.type === "ORDER_READY" && String(n.body).endsWith(`order #${orderId.slice(-6).toUpperCase()}`));
+    expect(readyNote, "ORDER_READY notification for this order").toBeTruthy();
+    expect(readyNote.body).not.toContain(orderId);
 
     const pay = await call(Payments, "POST", "", { token: cashierA, body: { orderId, method: "CASH", amount: 120 } });
     expect(pay.json.data.status).toBe("PENDING");

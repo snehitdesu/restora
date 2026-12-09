@@ -10,7 +10,7 @@ import { useState } from "react";
 import { api, ApiError } from "@/lib/api/client";
 import { useQuery, usePaged } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
-import { formatDate, formatDateTime, humanize, shortRef } from "@/lib/format";
+import { formatDate, formatDateTime, humanize, shortRef, humanizeEntity } from "@/lib/format";
 import { AuditAction, DepartmentKind } from "@/constants/enums";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -24,10 +24,12 @@ import { ActionButton } from "@/components/ui/Confirm";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/Toast";
 import { tokenRangeProblem } from "@/domain/token";
+import { SignInTimingCard } from "@/features/backoffice/signInTiming";
+import { OutletChargesDialog } from "@/features/backoffice/outletCharges";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
-type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; active: boolean; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null; onlineOrderingPaused?: boolean };
+type Outlet = { id: string; code: string; name: string; address: string | null; gstin: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; isTraining?: boolean; active: boolean; kdsEnabled?: boolean; upiVpa?: string | null; fssaiNo?: string | null; tokenPrefix?: string | null; businessDayStartsAt?: string; businessDayChange?: { effectiveFrom: string; startsAt: string; timezone: string } | null; onlineOrderingPaused?: boolean };
 type Department = { id: string; outletId: string; name: string; kind: string; active: boolean };
 
 // ============================================================
@@ -65,7 +67,7 @@ export function AuditScreen() {
           { key: "d", header: "When", cell: (r) => formatDateTime(r.createdAt, outlet?.timezone) },
           { key: "u", header: "Who", cell: (r) => r.actorName ?? (r.actorId ? `#${shortRef(r.actorId)}` : "system") },
           { key: "a", header: "Action", cell: (r) => humanize(r.action) },
-          { key: "e", header: "Entity", cell: (r) => <span>{r.entityType}{r.entityId && <span className="text-ink-500"> #{shortRef(r.entityId)}</span>}</span> },
+          { key: "e", header: "Record", cell: (r) => <span>{humanizeEntity(r.entityType)}{r.entityId && <span className="text-ink-500"> #{shortRef(r.entityId)}</span>}</span> },
           { key: "o", header: "Scope", cell: (r) => (r.outletId ? (r.outletId === outletId ? "This outlet" : `Outlet #${shortRef(r.outletId)}`) : "Organization") },
         ]} />
       <Pager {...list} />
@@ -101,6 +103,7 @@ export function OrganizationScreen() {
         <Details cols={3} items={[["Name", o.name], ["Legal name", o.legalName], ["GSTIN", o.gstin], ["Currency", o.currency], ["Timezone", o.timezone], ["Since", formatDate(o.createdAt)]]} />
       </Card>
       {!o.canManage && <p className="mt-2 text-xs text-ink-500">Organization settings can be changed only from an org-wide role with organization rights.</p>}
+      {o.canManage && <SignInTimingCard />}
       <FormDialog open={editing} onClose={() => setEditing(false)} title="Edit organization" description="Currency is fixed once set."
         onSubmit={() => api<Org>("/api/master/organization", { method: "PATCH", body: { name: draft.name.trim(), legalName: draft.legalName.trim() || null, gstin: draft.gstin.trim() || null, timezone: draft.timezone } })} onDone={org.reload}>
         <Field label="Name" name="name" required><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required maxLength={120} /></Field>
@@ -128,22 +131,27 @@ export function outletUpdateBody(d: OutletDraft, outlet: Outlet | undefined, may
   const ordinary = { name: d.name.trim(), address: opt(d.address), phone: opt(d.phone), openTime: opt(d.openTime), closeTime: opt(d.closeTime), tokenPrefix: (d.tokenPrefix ?? "").trim().toUpperCase() };
   // The business-day start moves day boundaries (tokens, day close, reports): structural, like the timezone. Compared
   // with the change already scheduled, if any, so re-saving the dialog never re-schedules it.
-  const structural = { code: d.code.trim(), timezone: d.timezone, gstin: opt(d.gstin), businessDayStartsAt: opt(d.businessDayStartsAt ?? "") };
+  // UPI id and FSSAI: an empty box clears them (sent as ""), like the token prefix.
+  const structural = { code: d.code.trim(), timezone: d.timezone, gstin: opt(d.gstin), businessDayStartsAt: opt(d.businessDayStartsAt ?? ""), upiVpa: (d.upiVpa ?? "").trim(), fssaiNo: (d.fssaiNo ?? "").trim() };
   const dayStart = outlet ? (outlet.businessDayChange?.startsAt ?? outlet.businessDayStartsAt ?? "00:00") : "00:00";
-  const before: Record<string, unknown> = outlet ? { name: outlet.name, address: outlet.address ?? undefined, phone: outlet.phone ?? undefined, openTime: outlet.openTime ?? undefined, closeTime: outlet.closeTime ?? undefined, tokenPrefix: outlet.tokenPrefix ?? "", businessDayStartsAt: dayStart, code: outlet.code, timezone: outlet.timezone, gstin: outlet.gstin ?? undefined } : {};
+  const before: Record<string, unknown> = outlet ? { name: outlet.name, address: outlet.address ?? undefined, phone: outlet.phone ?? undefined, openTime: outlet.openTime ?? undefined, closeTime: outlet.closeTime ?? undefined, tokenPrefix: outlet.tokenPrefix ?? "", businessDayStartsAt: dayStart, code: outlet.code, timezone: outlet.timezone, gstin: outlet.gstin ?? undefined, upiVpa: outlet.upiVpa ?? "", fssaiNo: outlet.fssaiNo ?? "" } : {};
   const body: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(ordinary)) if ((!outlet && v !== "") || (outlet && v !== before[k])) body[k] = v;
-  if (mayStructure || !outlet) for (const [k, v] of Object.entries(structural)) if ((!outlet && v !== undefined) || (outlet && v !== before[k])) body[k] = v;
+  if (mayStructure || !outlet) for (const [k, v] of Object.entries(structural)) if ((!outlet && v !== undefined && v !== "") || (outlet && v !== before[k])) body[k] = v;
   return body;
 }
-type OutletDraft = { code: string; name: string; address: string; phone: string; gstin: string; timezone: string; openTime: string; closeTime: string; tokenPrefix?: string; businessDayStartsAt?: string };
+type OutletDraft = { code: string; name: string; address: string; phone: string; gstin: string; timezone: string; openTime: string; closeTime: string; tokenPrefix?: string; businessDayStartsAt?: string; upiVpa?: string; fssaiNo?: string };
 
 function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: () => void; onDone: () => void }) {
   const { can } = useShell();
   const structure = can("outlet.structure");
-  const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "", tokenPrefix: outlet?.tokenPrefix ?? "", businessDayStartsAt: outlet?.businessDayChange?.startsAt ?? outlet?.businessDayStartsAt ?? "00:00" });
+  const [d, setD] = useState({ code: outlet?.code ?? "", name: outlet?.name ?? "", address: outlet?.address ?? "", phone: outlet?.phone ?? "", gstin: outlet?.gstin ?? "", timezone: outlet?.timezone ?? "Asia/Kolkata", openTime: outlet?.openTime ?? "", closeTime: outlet?.closeTime ?? "", tokenPrefix: outlet?.tokenPrefix ?? "", businessDayStartsAt: outlet?.businessDayChange?.startsAt ?? outlet?.businessDayStartsAt ?? "00:00", upiVpa: outlet?.upiVpa ?? "", fssaiNo: outlet?.fssaiNo ?? "" });
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: e.target.value });
-  const body = outletUpdateBody(d, outlet, structure);
+  // Kitchen display (services/kitchenDisplay.ts): sent only when changed, like the other fields.
+  const [kds, setKds] = useState(outlet?.kdsEnabled ?? true);
+  // Training outlet: chosen only when the outlet is created (masterData.createOutlet).
+  const [training, setTraining] = useState(false);
+  const body: Record<string, unknown> = { ...outletUpdateBody(d, outlet, structure), ...(kds !== (outlet?.kdsEnabled ?? true) ? { kdsEnabled: kds } : {}), ...(!outlet && training ? { isTraining: true } : {}) };
   return (
     <FormDialog open onClose={onClose} title={outlet ? `Edit ${outlet.name}` : "New outlet"} size="lg" submitLabel={outlet ? "Save" : "Create outlet"}
       onSubmit={() => (outlet ? api(`/api/master/outlets/${outlet.id}`, { method: "PATCH", body }) : api("/api/master/outlets", { method: "POST", body }))} onDone={onDone}>
@@ -177,6 +185,38 @@ function OutletDialog({ outlet, onClose, onDone }: { outlet?: Outlet; onClose: (
           <Input type="time" value={d.businessDayStartsAt} onChange={set("businessDayStartsAt")} required disabled={!structure} />
         </Field>
       </fieldset>
+      <fieldset className="mt-1 grid gap-3 sm:grid-cols-2">
+        <legend className="mb-1 text-sm font-semibold text-ink-900">On the bill</legend>
+        <Field label="UPI ID for Scan to pay" name="upiVpa" hint={structure ? "e.g. cafe@okaxis. Prints a UPI QR with the amount on the bill. Payments by QR are still recorded by the cashier." : "Changed only by the Owner or an Admin: guests pay into it"}>
+          <Input value={d.upiVpa} onChange={set("upiVpa")} maxLength={100} disabled={!structure} autoComplete="off" />
+        </Field>
+        <Field label="FSSAI licence number" name="fssaiNo" hint={structure ? "14 digits, printed on every bill" : "Changed only by the Owner or an Admin"}>
+          <Input value={d.fssaiNo} onChange={set("fssaiNo")} maxLength={14} inputMode="numeric" pattern="[0-9]{14}" disabled={!structure} />
+        </Field>
+      </fieldset>
+      <fieldset className="mt-1">
+        <legend className="mb-1 text-sm font-semibold text-ink-900">Kitchen</legend>
+        <label className="flex items-start gap-2 text-sm text-ink-700">
+          <input type="checkbox" name="kdsEnabled" checked={kds} onChange={(e) => setKds(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
+          <span>
+            <span className="font-medium text-ink-900">Kitchen display screen</span>
+            <span className="block text-xs text-ink-500">
+              {kds
+                ? "The kitchen marks tickets ready and served on a screen."
+                : "Printed kitchen tickets only: tickets still print, and close by themselves when the bill is paid. Paid orders that are still open close when you save."}
+            </span>
+          </span>
+        </label>
+      </fieldset>
+      {!outlet && (
+        <label className="flex items-start gap-2 rounded-md border border-warn-200 bg-warn-50 p-3 text-sm text-ink-700">
+          <input type="checkbox" name="isTraining" checked={training} onChange={(e) => setTraining(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
+          <span>
+            <span className="font-medium text-ink-900">Training outlet (practice only)</span>
+            <span className="block text-xs text-ink-600">Staff practise orders, bills and the kitchen here. Nothing done here reaches your reports, GST exports, stock or loyalty, no guest is messaged, and guests cannot order here. This cannot be changed later.</span>
+          </span>
+        </label>
+      )}
     </FormDialog>
   );
 }
@@ -186,6 +226,7 @@ export function OutletsScreen() {
   const list = useQuery<Outlet[]>("/api/master/outlets");
   const [editing, setEditing] = useState<Outlet | "new" | null>(null);
   const [tokens, setTokens] = useState<Outlet | null>(null);
+  const [charges, setCharges] = useState<Outlet | null>(null);
   return (
     <>
       <PageHeader title="Outlets" subtitle="Locations in this organization you can access" actions={can("org.manage") && <Button variant="primary" onClick={() => setEditing("new")}><Icon name="plus" /> New outlet</Button>} />
@@ -202,12 +243,13 @@ export function OutletsScreen() {
               <div className="flex justify-end gap-1">
                 {can("outlet.manage") && <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>}
                 {can("outlet.manage") && <Button size="sm" onClick={() => setTokens(r)}>Tokens</Button>}
+                {can("outlet.structure") && <Button size="sm" onClick={() => setCharges(r)}>Charges</Button>}
                 {can("outlet.manage") && r.active && (
                   <ActionButton size="sm" variant={r.onlineOrderingPaused ? "success" : "secondary"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { onlineOrderingPaused: !r.onlineOrderingPaused } })}
                     success={r.onlineOrderingPaused ? "Online ordering resumed" : "Online ordering paused"} onDone={list.reload}>{r.onlineOrderingPaused ? "Resume online ordering" : "Pause online ordering"}</ActionButton>
                 )}
                 {can("outlet.structure") && (
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "The outlet disappears from outlet pickers; its history is kept.", danger: true, confirmLabel: "Deactivate" } : undefined}
                     success={r.active ? "Outlet deactivated" : "Outlet reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 )}
@@ -217,6 +259,7 @@ export function OutletsScreen() {
         ]} />
       {editing && <OutletDialog outlet={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onDone={list.reload} />}
       {tokens && <TokenSettingsDialog outlet={tokens} onClose={() => setTokens(null)} />}
+      {charges && <OutletChargesDialog outlet={charges} onClose={() => setCharges(null)} />}
     </>
   );
 }
@@ -385,7 +428,7 @@ export function DepartmentsScreen() {
               manage ? (
                 <div className="flex justify-end gap-1">
                   <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/departments/${r.id}`, { method: "PATCH", body: { active: !r.active } })} success={r.active ? "Department deactivated" : "Department reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/master/departments/${r.id}`, { method: "PATCH", body: { active: !r.active } })} success={r.active ? "Department deactivated" : "Department reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 </div>
               ) : null,
           },

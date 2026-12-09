@@ -186,7 +186,7 @@ export async function createRfqFromIndent(ctx: AccessContext, indentId: string, 
   const hash = requestHashOf(ctx, "rfq-from-indent", { indentId, ...data });
   return idempotent<RfqDetail>(ctx, key, hash, () => runInTx(db, async (tx) => {
     await lockInTx(tx, `indent:${indentId}`);
-    const fresh = await tx.purchaseIndent.findUniqueOrThrow({ where: { id: indentId }, include: { lines: true } });
+    const fresh = await tx.purchaseIndent.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: indentId }, include: { lines: true } });
     if (fresh.status !== "APPROVED") throw new ValidationError(`Only an approved purchase request can go out for quotation (it is ${fresh.status})`);
     const open = await tx.rfq.findFirst({ where: { organizationId: ctx.organizationId, indentId, status: { in: OPEN } }, select: { number: true } });
     if (open) throw new ValidationError(`Request for quotation ${open.number} is already open for this purchase request`);
@@ -213,11 +213,11 @@ export async function updateRfq(ctx: AccessContext, id: string, input: z.input<t
     if (status !== "DRAFT" && (data.lines || data.title !== undefined || data.requirements !== undefined || data.deliveryTerms !== undefined)) throw new ValidationError("Suppliers may already have this request: only the deadlines and notes can change after it is issued");
     checkDates({ quoteDeadline: data.quoteDeadline ?? undefined, expectedDelivery: data.expectedDelivery ?? undefined });
     if (data.lines) {
-      await tx.rfqLine.deleteMany({ where: { rfqId: id } });
+      await tx.rfqLine.deleteMany({ where: { organizationId: ctx.organizationId, rfqId: id } });
       await writeLines(tx, ctx, id, data.lines);
     }
     const { lines: _l, expectedUpdatedAt: _e, ...header } = data;
-    const updated = await tx.rfq.update({ where: { id }, data: { ...Object.fromEntries(Object.entries(header).map(([k, v]) => [k, typeof v === "string" ? v || null : v])) } });
+    const updated = await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { ...Object.fromEntries(Object.entries(header).map(([k, v]) => [k, typeof v === "string" ? v || null : v])) } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, after: { ...header, ...(data.lines ? { lines: data.lines.length } : {}) } });
     return updated;
   });
@@ -230,9 +230,9 @@ export async function inviteRfqSuppliers(ctx: AccessContext, id: string, input: 
     const rfq = await lockRfq(tx, ctx, id, "purchase.create");
     if (!["DRAFT", "ISSUED", "QUOTING"].includes(rfq.status)) throw new ValidationError(`Suppliers cannot be added to a ${rfq.status.toLowerCase()} request`);
     await invite(tx, ctx, id, vendorIds);
-    await tx.rfq.update({ where: { id }, data: { updatedAt: new Date() } });
+    await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { updatedAt: new Date() } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, after: { invited: vendorIds } });
-    return tx.rfqSupplier.findMany({ where: { rfqId: id } });
+    return tx.rfqSupplier.findMany({ where: { organizationId: ctx.organizationId, rfqId: id } });
   });
 }
 
@@ -241,7 +241,7 @@ export async function removeRfqSupplier(ctx: AccessContext, id: string, vendorId
   return runInTx(db, async (tx) => {
     const rfq = await lockRfq(tx, ctx, id, "purchase.create");
     if (rfq.status !== "DRAFT") throw new ValidationError("Suppliers can only be taken off a draft request");
-    await tx.rfqSupplier.deleteMany({ where: { rfqId: id, vendorId } });
+    await tx.rfqSupplier.deleteMany({ where: { organizationId: ctx.organizationId, rfqId: id, vendorId } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, after: { removedSupplier: vendorId } });
     return { removed: vendorId };
   });
@@ -253,12 +253,12 @@ export async function issueRfq(ctx: AccessContext, id: string, input: { expected
   return runInTx(db, async (tx) => {
     const rfq = await lockRfq(tx, ctx, id, "purchase.create", expected);
     assertTransition(RFQ_TRANSITIONS, rfq.status as RfqStatus, "ISSUED", "request for quotation");
-    if (!(await tx.rfqLine.count({ where: { rfqId: id } }))) throw new ValidationError("Add at least one item before issuing");
-    const suppliers = await tx.rfqSupplier.findMany({ where: { rfqId: id } });
+    if (!(await tx.rfqLine.count({ where: { organizationId: ctx.organizationId, rfqId: id } }))) throw new ValidationError("Add at least one item before issuing");
+    const suppliers = await tx.rfqSupplier.findMany({ where: { organizationId: ctx.organizationId, rfqId: id } });
     if (!suppliers.length) throw new ValidationError("Invite at least one approved supplier before issuing");
     for (const s of suppliers) await activeVendor(tx, ctx, s.vendorId);
     if (rfq.quoteDeadline && rfq.quoteDeadline.getTime() < Date.now()) throw new ValidationError("The quotation deadline has passed; move it before issuing");
-    const updated = await tx.rfq.update({ where: { id }, data: { status: "ISSUED", issuedAt: new Date(), issuedById: actor(ctx) } });
+    const updated = await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "ISSUED", issuedAt: new Date(), issuedById: actor(ctx) } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, before: { status: rfq.status }, after: { status: "ISSUED", suppliers: suppliers.length } });
     return updated;
   });
@@ -274,7 +274,7 @@ export async function markRfqShared(ctx: AccessContext, id: string, vendorId: st
     if (!["ISSUED", "QUOTING"].includes(rfq.status)) throw new ValidationError("Issue the request before recording that it was shared");
     const s = await tx.rfqSupplier.findUnique({ where: { rfqId_vendorId: { rfqId: id, vendorId } } });
     if (!s) throw new NotFoundError("This supplier was not invited");
-    const updated = await tx.rfqSupplier.update({ where: { id: s.id }, data: { status: s.status === "INVITED" ? "SHARED" : s.status, sharedAt: new Date(), sharedVia: data.via, sharedNote: data.note || null, sharedById: actor(ctx) } });
+    const updated = await tx.rfqSupplier.update({ where: { organizationId: ctx.organizationId, id: s.id }, data: { status: s.status === "INVITED" ? "SHARED" : s.status, sharedAt: new Date(), sharedVia: data.via, sharedNote: data.note || null, sharedById: actor(ctx) } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, after: { shared: vendorId, via: data.via } });
     return updated;
   });
@@ -288,8 +288,8 @@ export async function markRfqDeclined(ctx: AccessContext, id: string, vendorId: 
     if (!["ISSUED", "QUOTING"].includes(rfq.status)) throw new ValidationError(`A ${rfq.status.toLowerCase()} request takes no replies`);
     const s = await tx.rfqSupplier.findUnique({ where: { rfqId_vendorId: { rfqId: id, vendorId } } });
     if (!s) throw new NotFoundError("This supplier was not invited");
-    if (await tx.rfqQuote.count({ where: { rfqId: id, vendorId } })) throw new ValidationError("This supplier has quoted; its quotation stays on record");
-    const updated = await tx.rfqSupplier.update({ where: { id: s.id }, data: { status: "DECLINED", declinedReason: reason || null } });
+    if (await tx.rfqQuote.count({ where: { organizationId: ctx.organizationId, rfqId: id, vendorId } })) throw new ValidationError("This supplier has quoted; its quotation stays on record");
+    const updated = await tx.rfqSupplier.update({ where: { organizationId: ctx.organizationId, id: s.id }, data: { status: "DECLINED", declinedReason: reason || null } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, after: { declined: vendorId, reason } });
     return updated;
   });
@@ -348,7 +348,7 @@ export async function recordRfqQuote(ctx: AccessContext, id: string, input: Reco
       const vendor = await tx.vendor.findUnique({ where: { id: data.vendorId }, select: { organizationId: true, status: true, name: true } });
       if (!vendor || vendor.organizationId !== ctx.organizationId) throw new ValidationError("Vendor not found in organization");
       if (data.validUntil && data.receivedAt && data.validUntil < data.receivedAt) throw new ValidationError("A quotation cannot expire before it was received");
-      const rfqLines = new Map((await tx.rfqLine.findMany({ where: { rfqId: id } })).map((l) => [l.id, l]));
+      const rfqLines = new Map((await tx.rfqLine.findMany({ where: { organizationId: ctx.organizationId, rfqId: id } })).map((l) => [l.id, l]));
       const seen = new Set<string>();
       const lines = [];
       let gross = D(0);
@@ -363,7 +363,7 @@ export async function recordRfqQuote(ctx: AccessContext, id: string, input: Reco
         lines.push({ organizationId: ctx.organizationId, rfqLineId: rl.id, qty: roundQty(l.qty), unitId: l.unitId ?? null, baseQty: roundQty(D(l.qty).times(factor)), unitPrice: rate6(price), baseRate: rate6(price.div(factor)), taxPct: D(l.taxPct), discountPct: D(l.discountPct), notes: l.notes || null });
       }
       if (D(data.discount).gt(gross)) throw new ValidationError("The quotation's discount is larger than the value quoted");
-      const existing = await tx.rfqQuote.findUnique({ where: { rfqId_vendorId: { rfqId: id, vendorId: data.vendorId } } });
+      const existing = await tx.rfqQuote.findUnique({ where: { organizationId: ctx.organizationId, rfqId_vendorId: { rfqId: id, vendorId: data.vendorId } } });
       const header = {
         reference: data.reference || null, receivedAt: data.receivedAt ?? new Date(), validUntil: data.validUntil ?? null, leadTimeDays: data.leadTimeDays ?? null,
         paymentTerms: data.paymentTerms || null, deliveryTerms: data.deliveryTerms || null, freight: money(data.freight), discount: money(data.discount), notes: data.notes || null,
@@ -371,18 +371,18 @@ export async function recordRfqQuote(ctx: AccessContext, id: string, input: Reco
       };
       let quoteId: string;
       if (existing) {
-        await tx.rfqQuoteLine.deleteMany({ where: { quoteId: existing.id } });
-        await tx.rfqQuote.update({ where: { id: existing.id }, data: { ...header, revision: existing.revision + 1 } });
+        await tx.rfqQuoteLine.deleteMany({ where: { organizationId: ctx.organizationId, quoteId: existing.id } });
+        await tx.rfqQuote.update({ where: { organizationId: ctx.organizationId, id: existing.id }, data: { ...header, revision: existing.revision + 1 } });
         quoteId = existing.id;
       } else {
         quoteId = (await tx.rfqQuote.create({ data: { organizationId: ctx.organizationId, rfqId: id, vendorId: data.vendorId, ...header } })).id;
       }
       await tx.rfqQuoteLine.createMany({ data: lines.map((l) => ({ ...l, quoteId })) });
-      await tx.rfqSupplier.update({ where: { id: invited.id }, data: { status: "RESPONDED", respondedAt: new Date(), declinedReason: null } });
-      if (rfq.status === "ISSUED") await tx.rfq.update({ where: { id }, data: { status: "QUOTING" } });
-      else await tx.rfq.update({ where: { id }, data: { updatedAt: new Date() } });
+      await tx.rfqSupplier.update({ where: { organizationId: ctx.organizationId, id: invited.id }, data: { status: "RESPONDED", respondedAt: new Date(), declinedReason: null } });
+      if (rfq.status === "ISSUED") await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "QUOTING" } });
+      else await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { updatedAt: new Date() } });
       await writeAudit(tx, ctx, { action: existing ? "UPDATE" : "CREATE", entityType: "RfqQuote", entityId: quoteId, outletId: rfq.outletId, after: { rfqId: id, vendorId: data.vendorId, revision: existing ? existing.revision + 1 : 1, lines: lines.length, freight: data.freight, discount: data.discount, validUntil: data.validUntil ?? null } });
-      return tx.rfqQuote.findUniqueOrThrow({ where: { id: quoteId }, include: { lines: true } });
+      return tx.rfqQuote.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: quoteId }, include: { lines: true } });
     });
     return { quote, replayed: false };
   } catch (e) {
@@ -403,18 +403,18 @@ export type RfqDetail = Awaited<ReturnType<typeof getRfq>>;
 export async function getRfq(db: PrismaClient, ctx: AccessContext, id: string) {
   const rfq = await loadRfq(db, ctx, id, "purchase.view");
   const [lines, suppliers, quotes, awards] = await Promise.all([
-    db.rfqLine.findMany({ where: { rfqId: id }, orderBy: { sortOrder: "asc" } }),
-    db.rfqSupplier.findMany({ where: { rfqId: id }, orderBy: { createdAt: "asc" } }),
-    db.rfqQuote.findMany({ where: { rfqId: id }, include: { lines: true }, orderBy: { receivedAt: "asc" } }),
-    db.rfqAward.findMany({ where: { rfqId: id }, orderBy: { createdAt: "asc" } }),
+    db.rfqLine.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, orderBy: { sortOrder: "asc" } }),
+    db.rfqSupplier.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, orderBy: { createdAt: "asc" } }),
+    db.rfqQuote.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, include: { lines: true }, orderBy: { receivedAt: "asc" } }),
+    db.rfqAward.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, orderBy: { createdAt: "asc" } }),
   ]);
   const vendorIds = [...new Set([...suppliers.map((s) => s.vendorId), ...quotes.map((q) => q.vendorId)])];
   const [vendors, materials, units, pos, indent] = await Promise.all([
-    vendorIds.length ? db.vendor.findMany({ where: { id: { in: vendorIds } }, select: { id: true, name: true, status: true, phone: true, email: true } }) : [],
-    db.material.findMany({ where: { id: { in: lines.map((l) => l.materialId) } }, select: { id: true, name: true, sku: true, baseUnitId: true } }),
+    vendorIds.length ? db.vendor.findMany({ where: { organizationId: ctx.organizationId, id: { in: vendorIds } }, select: { id: true, name: true, status: true, phone: true, email: true } }) : [],
+    db.material.findMany({ where: { organizationId: ctx.organizationId, id: { in: lines.map((l) => l.materialId) } }, select: { id: true, name: true, sku: true, baseUnitId: true } }),
     db.unit.findMany({ where: { organizationId: ctx.organizationId }, select: { id: true, code: true } }),
     db.purchaseOrder.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, select: { id: true, number: true, status: true, vendorId: true, total: true } }),
-    rfq.indentId ? db.purchaseIndent.findUnique({ where: { id: rfq.indentId }, select: { id: true, number: true, status: true } }) : null,
+    rfq.indentId ? db.purchaseIndent.findUnique({ where: { organizationId: ctx.organizationId, id: rfq.indentId }, select: { id: true, number: true, status: true } }) : null,
   ]);
   const vendor = new Map(vendors.map((v) => [v.id, v]));
   const material = new Map(materials.map((m) => [m.id, m]));
@@ -535,7 +535,7 @@ export async function awardRfq(ctx: AccessContext, id: string, input: AwardInput
     const rfq = await lockRfq(tx, ctx, id, "purchase.approve", data.expectedUpdatedAt);
     if (rfq.status === "AWARDED" || rfq.status === "CLOSED") throw new ValidationError("This request has already been awarded");
     assertTransition(RFQ_TRANSITIONS, rfq.status as RfqStatus, "AWARDED", "request for quotation");
-    const quoteLines = await tx.rfqQuoteLine.findMany({ where: { id: { in: data.awards.map((a) => a.quoteLineId) } }, include: { quote: true, rfqLine: true } });
+    const quoteLines = await tx.rfqQuoteLine.findMany({ where: { organizationId: ctx.organizationId, id: { in: data.awards.map((a) => a.quoteLineId) } }, include: { quote: true, rfqLine: true } });
     const byId = new Map(quoteLines.map((q) => [q.id, q]));
     const perLine = new Map<string, Dec>();
     const seen = new Set<string>();
@@ -569,7 +569,7 @@ export async function awardRfq(ctx: AccessContext, id: string, input: AwardInput
       });
     }
     await tx.rfqAward.createMany({ data: rows });
-    const updated = await tx.rfq.update({ where: { id }, data: { status: "AWARDED", awardedAt: now, awardedById: actor(ctx) } });
+    const updated = await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "AWARDED", awardedAt: now, awardedById: actor(ctx) } });
     await writeAudit(tx, ctx, {
       action: "APPROVE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, before: { status: rfq.status },
       after: { status: "AWARDED", awards: rows.map((r) => ({ line: r.rfqLineId, vendorId: r.vendorId, qty: r.qty.toString(), rate: r.rate.toString() })), expiredOverride: expiredTaken, overRequested: overTaken, reason: data.reason ?? null },
@@ -622,8 +622,8 @@ export function allocateQuoteCharges(
   return { partial, basis, freight: null, discount: null, needsDecision: true };
 }
 
-async function supplierChargesTx(tx: Tx | PrismaClient, rfqId: string, chosen: Record<string, ChargeBasis> = {}): Promise<SupplierCharges[]> {
-  const awards = await tx.rfqAward.findMany({ where: { rfqId }, include: { quoteLine: { include: { quote: { include: { lines: true } } } } } });
+async function supplierChargesTx(tx: Tx | PrismaClient, organizationId: string, rfqId: string, chosen: Record<string, ChargeBasis> = {}): Promise<SupplierCharges[]> {
+  const awards = await tx.rfqAward.findMany({ where: { organizationId, rfqId }, include: { quoteLine: { include: { quote: { include: { lines: true } } } } } });
   const vendors = [...new Set(awards.map((a) => a.vendorId))].sort();
   return vendors.map((vendorId) => {
     const mine = awards.filter((a) => a.vendorId === vendorId);
@@ -653,7 +653,7 @@ function chargesNote(c: SupplierCharges, poTotal: Dec): string | null {
 /** What converting will raise: per supplier, the goods awarded and how the quotation's charges will be treated. */
 export async function previewRfqConversion(db: PrismaClient, ctx: AccessContext, id: string) {
   const rfq = await loadRfq(db, ctx, id, "purchase.view");
-  const charges = await supplierChargesTx(db, id);
+  const charges = await supplierChargesTx(db, ctx.organizationId, id);
   const names = new Map((await db.vendor.findMany({ where: { id: { in: charges.map((c) => c.vendorId) }, organizationId: ctx.organizationId }, select: { id: true, name: true } })).map((v) => [v.id, v.name]));
   return { status: rfq.status, suppliers: charges.map((c) => ({ ...c, vendorName: names.get(c.vendorId) ?? c.vendorId })) };
 }
@@ -682,7 +682,7 @@ const convertSchema = z.object({ charges: z.record(z.string().min(1), z.enum(Cha
 export async function convertRfqToPurchaseOrders(ctx: AccessContext, id: string, input: z.input<typeof convertSchema> = {}, db: Client = prisma) {
   const { charges: chosen = {} } = convertSchema.parse(input ?? {});
   const replay = async () => {
-    const r = await prisma.rfq.findUnique({ where: { id } });
+    const r = await prisma.rfq.findUnique({ where: { organizationId: ctx.organizationId, id } });
     if (!r || r.status !== "CLOSED") return null;
     return { purchaseOrders: await prisma.purchaseOrder.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, include: { lines: true }, orderBy: { number: "asc" } }), replayed: true };
   };
@@ -696,15 +696,15 @@ export async function convertRfqToPurchaseOrders(ctx: AccessContext, id: string,
       if (rfq.status === "CLOSED") return { purchaseOrders: await tx.purchaseOrder.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, include: { lines: true }, orderBy: { number: "asc" } }), replayed: true };
       if (rfq.status !== "AWARDED") throw new ValidationError(`Only an awarded request becomes purchase orders (it is ${rfq.status.toLowerCase()})`);
       if (rfq.indentId) {
-        const indent = await tx.purchaseIndent.findUnique({ where: { id: rfq.indentId } });
+        const indent = await tx.purchaseIndent.findUnique({ where: { organizationId: ctx.organizationId, id: rfq.indentId } });
         if (!indent || indent.status !== "APPROVED") throw new ValidationError(`Purchase request ${indent?.number ?? ""} is ${indent?.status.toLowerCase() ?? "gone"} since this request was made; check it was not ordered elsewhere before ordering again`);
       }
-      const awards = await tx.rfqAward.findMany({ where: { rfqId: id }, include: { quoteLine: { include: { quote: true } }, rfqLine: true } });
+      const awards = await tx.rfqAward.findMany({ where: { organizationId: ctx.organizationId, rfqId: id }, include: { quoteLine: { include: { quote: true } }, rfqLine: true } });
       if (!awards.length) throw new ValidationError("Nothing was awarded");
       const vendors = [...new Set(awards.map((a) => a.vendorId))].sort();
       const unknown = Object.keys(chosen).filter((v) => !vendors.includes(v));
       if (unknown.length) throw new ValidationError("A charge decision names a supplier that was not awarded");
-      const charges = new Map((await supplierChargesTx(tx, id, chosen)).map((c) => [c.vendorId, c]));
+      const charges = new Map((await supplierChargesTx(tx, ctx.organizationId, id, chosen)).map((c) => [c.vendorId, c]));
       const created = [];
       for (const vendorId of vendors) {
         const mine = awards.filter((a) => a.vendorId === vendorId);
@@ -721,17 +721,17 @@ export async function convertRfqToPurchaseOrders(ctx: AccessContext, id: string,
           }),
           { idempotencyKey: `rfq:${id}:${vendorId}`, source: "RFQ", audit: { source: "RFQ", rfqId: id, rfqNumber: rfq.number, awards: mine.map((a) => a.id), charges: { basis: charge.basis, partial: charge.partial, freight: charge.freight, discount: charge.discount, quotedGoods: charge.quotedGoods, awardedGoods: charge.awardedGoods } } },
         );
-        await tx.purchaseOrder.update({ where: { id: po.id }, data: { rfqId: id } });
-        await tx.rfqAward.updateMany({ where: { id: { in: mine.map((a) => a.id) } }, data: { poId: po.id } });
+        await tx.purchaseOrder.update({ where: { organizationId: ctx.organizationId, id: po.id }, data: { rfqId: id } });
+        await tx.rfqAward.updateMany({ where: { organizationId: ctx.organizationId, id: { in: mine.map((a) => a.id) } }, data: { poId: po.id } });
         created.push(po.id);
       }
       if (rfq.indentId) {
-        await tx.purchaseIndent.update({ where: { id: rfq.indentId }, data: { status: "CLOSED" } });
+        await tx.purchaseIndent.update({ where: { organizationId: ctx.organizationId, id: rfq.indentId }, data: { status: "CLOSED" } });
         await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PurchaseIndent", entityId: rfq.indentId, outletId: rfq.outletId, before: { status: "APPROVED" }, after: { status: "CLOSED", rfqId: id } });
       }
-      await tx.rfq.update({ where: { id }, data: { status: "CLOSED", closedAt: new Date() } });
+      await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "CLOSED", closedAt: new Date() } });
       await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Rfq", entityId: id, outletId: rfq.outletId, before: { status: "AWARDED" }, after: { status: "CLOSED", purchaseOrders: created } });
-      return { purchaseOrders: await tx.purchaseOrder.findMany({ where: { id: { in: created } }, include: { lines: true }, orderBy: { number: "asc" } }), replayed: false };
+      return { purchaseOrders: await tx.purchaseOrder.findMany({ where: { organizationId: ctx.organizationId, id: { in: created } }, include: { lines: true }, orderBy: { number: "asc" } }), replayed: false };
     });
   } catch (e) {
     // Two people converting at once: the loser hits the per-supplier PO key; it answers with the winner's orders.
@@ -755,7 +755,7 @@ export async function cancelRfq(ctx: AccessContext, id: string, input: { reason?
     assertTransition(RFQ_TRANSITIONS, rfq.status as RfqStatus, "CANCELLED", "request for quotation");
     const live = await tx.purchaseOrder.findMany({ where: { organizationId: ctx.organizationId, rfqId: id, status: { not: "CANCELLED" } }, select: { number: true } });
     if (live.length) throw new ValidationError(`Purchase orders ${live.map((p) => p.number).join(", ")} came from this request; cancel or close them first`);
-    const updated = await tx.rfq.update({ where: { id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: data.reason } });
+    const updated = await tx.rfq.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: data.reason } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "Rfq", entityId: id, outletId: rfq.outletId, before: { status: rfq.status }, after: { status: "CANCELLED", reason: data.reason } });
     return updated;
   });

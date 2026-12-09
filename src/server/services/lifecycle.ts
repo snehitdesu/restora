@@ -13,10 +13,10 @@ import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { claimJobRun, finishJobRun } from "@/server/ops/scheduled";
 import { getGrowthSettings, type GrowthSettingsView } from "@/server/services/growthSettings";
-import { inQuietHours, queueCustomerMessage, queueDigestMessage, type QueueResult } from "@/server/services/messaging";
+import { inQuietHours, queueCustomerMessage, queueDigestEmails, queueDigestMessage, type QueueResult } from "@/server/services/messaging";
 import { marketingFooter, renderBody, runCampaigns, type CampaignRunResult } from "@/server/services/campaigns";
 import { runFeedbackRequests, type FeedbackRunResult } from "@/server/services/feedbackLoop";
-import { buildDigest } from "@/server/services/digest";
+import { buildDigest, buildWeeklyDigest, mondayOf } from "@/server/services/digest";
 import { createNotificationTx } from "@/server/services/notifications";
 import { activeTiers, tierForSpend, trailingSpend } from "@/server/services/loyaltyTiers";
 import { localDate, localHour } from "@/domain/time";
@@ -26,7 +26,7 @@ import { inc } from "@/server/observability/metrics";
 import type { MessageChannel } from "@/integrations/messaging";
 import { isFeatureEnabled } from "@/server/config/edition";
 
-export const JOBS = { BIRTHDAY: "GROWTH_BIRTHDAY", ANNIVERSARY: "GROWTH_ANNIVERSARY", WINBACK: "GROWTH_WINBACK", DIGEST: "GROWTH_DIGEST", TIERS: "GROWTH_TIERS" } as const;
+export const JOBS = { BIRTHDAY: "GROWTH_BIRTHDAY", ANNIVERSARY: "GROWTH_ANNIVERSARY", WINBACK: "GROWTH_WINBACK", DIGEST: "GROWTH_DIGEST", WEEKLY_DIGEST: "GROWTH_WEEKLY_DIGEST", TIERS: "GROWTH_TIERS" } as const;
 export const CHANNEL_ORDER: MessageChannel[] = ["WHATSAPP", "SMS", "EMAIL"];
 const MAX_PER_RUN = 2000;
 
@@ -188,8 +188,30 @@ export async function sendDigest(db: PrismaClient, organizationId: string, today
     const r = await queueDigestMessage(ctx, { date: y, channel, body: digest.text.slice(0, 900) }, db);
     if (r.status === "QUEUED" || r.status === "DUPLICATE") { message = r.status; break; }
   }
+  // Roadmap G-32: and by e-mail to the Owners, when e-mail is connected.
+  const emailed = (await queueDigestEmails(ctx, { date: y, subject: `${digest.restaurant || "RESTORA"} summary for ${y}`, body: digest.text }, db)).queued;
   void now;
-  return { outlets: digest.outlets.length, notified, message };
+  return { outlets: digest.outlets.length, notified, message, emailed };
+}
+
+/** The weekly digest for the week before Monday `monday`: one bell note per outlet, and one message to the summary number. */
+export async function sendWeeklyDigest(db: PrismaClient, organizationId: string, monday: string) {
+  const weekStart = new Date(Date.parse(`${monday}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+  const digest = await buildWeeklyDigest(db, organizationId, weekStart);
+  const ctx = systemContext(organizationId);
+  for (const o of digest.outlets) {
+    await db.$transaction((tx) => createNotificationTx(tx, ctx, {
+      outletId: o.outletId, type: "WEEKLY_SUMMARY",
+      title: `${o.name}: week of ${digest.weekStart}: ${o.orders} orders, Rs.${o.revenue.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      body: digest.text, dedupeWindowMinutes: 6 * 24 * 60,
+    }));
+  }
+  let message: QueueResult["status"] | "NONE" = "NONE";
+  for (const channel of ["WHATSAPP", "SMS"] as const) {
+    const r = await queueDigestMessage(ctx, { date: `week-${digest.weekStart}`, channel, body: digest.text.slice(0, 900) }, db);
+    if (r.status === "QUEUED" || r.status === "DUPLICATE") { message = r.status; break; }
+  }
+  return { weekStart: digest.weekStart, outlets: digest.outlets.length, message };
 }
 
 // ---------------------------------------------------------------- orchestration
@@ -238,6 +260,8 @@ export async function runGrowthJobs(db: PrismaClient = prisma, now = new Date(),
     }
     if (growth) await run(JOBS.TIERS, () => refreshTiers(db, organizationId, now));
     if (settings.digestEnabled && localHour(now, tz) >= settings.digestHour) await run(JOBS.DIGEST, () => sendDigest(db, organizationId, date, now));
+    // The weekly digest: Monday mornings, for the week that ended yesterday (same switch and hour as the daily one).
+    if (settings.digestEnabled && mondayOf(date) === date && localHour(now, tz) >= settings.digestHour) await run(JOBS.WEEKLY_DIGEST, () => sendWeeklyDigest(db, organizationId, date));
   }
   return result;
 }

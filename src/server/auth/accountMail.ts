@@ -14,6 +14,7 @@
  * the desktop edition, the app's own loopback address (it only opens on the
  * RESTORA computer, so those messages also carry the code to paste).
  */
+import { isDemoOrganization } from "@/server/services/demo";
 import type { PrismaClient } from "@prisma/client";
 import { currentEdition } from "@/server/config/edition";
 import { PasswordEmailError, resendPasswordConfig, resendPasswordProblems, type ResendMessage } from "@/server/auth/passwordResetMail";
@@ -72,6 +73,8 @@ async function organizationMailer(db: PrismaClient, organizationId: string, env:
 
 /** The sender for this organization's account email, or null when there is none. */
 export async function accountMailerFor(db: PrismaClient, organizationId: string, env: NodeJS.ProcessEnv = process.env): Promise<AccountMailer | null> {
+  // Nothing leaves the public demo restaurant (services/demo.ts).
+  if (await isDemoOrganization(db, organizationId)) return null;
   const forced = securityMailerOverride();
   if (forced !== undefined) return forced ? { source: "deployment", baseUrl: forced.baseUrl, localOnly: false, send: forced.send } : null;
   const deployment = securityMailer(env);

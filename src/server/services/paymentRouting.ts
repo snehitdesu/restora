@@ -10,12 +10,16 @@
  *    reconciling it uses that same connection (gatewayForPayment).
  *  - Health is cached per restaurant and connection, so one restaurant's failure does not change another's.
  *  - "Test connection" tests the restaurant's OWN keys (testPaymentConnection), never the app-wide ones (B1).
+ *  - LIVE (real-money) gateways only on an explicitly approved production deployment (B2, config/livePayments.ts,
+ *    built on the start-up server / database environment rules): a LIVE connection or LIVE keys anywhere else are
+ *    never used for checkout, verification, refunds or connection tests.
  */
 import type { PrismaClient } from "@prisma/client";
 import { prisma as defaultDb } from "@/server/db/client";
 import { decryptSecret } from "@/server/integrations/secrets";
 import { ProviderUnavailableError } from "@/integrations/policy";
 import type { Client } from "@/server/services/_workflow";
+import { allowedPaymentModes, livePaymentsStatus } from "@/server/config/livePayments";
 import {
   CHECKOUT_PROVIDERS, GATEWAY_PROVIDERS, LEGACY_PROVIDERS, RazorpayPaymentProvider, getCheckoutProvider, getPaymentProvider,
   razorpayCredentialsSchema, type IntegrationMode, type PaymentProvider,
@@ -31,9 +35,13 @@ export function connectableCheckoutProvider(name: string): boolean {
   return CHECKOUT_PROVIDERS.has(name) && !LEGACY_PROVIDERS.has(name);
 }
 
-/** The restaurant's own checkout connection: LIVE in production; LIVE or SANDBOX elsewhere. Newest first. */
+/**
+ * The restaurant's own checkout connection in a mode this deployment allows (allowedPaymentModes: LIVE only on an
+ * approved production deployment, SANDBOX only where no real guest pays). Newest first; null when none qualifies.
+ */
 export async function checkoutConnectionFor(db: PrismaClient, organizationId: string) {
-  const modes = isProduction() ? ["LIVE"] : ["LIVE", "SANDBOX"];
+  const modes = allowedPaymentModes();
+  if (!modes.length) return null;
   const rows = await db.integrationConnection.findMany({
     where: { organizationId, kind: "PAYMENT", status: "CONNECTED", mode: { in: modes } },
     orderBy: { updatedAt: "desc" },
@@ -70,17 +78,32 @@ export async function resolveCheckoutGateway(organizationId: string, db: PrismaC
   const conn = await checkoutConnectionFor(db, organizationId);
   if (conn) {
     try {
-      return { gateway: paymentProviderForConnection(conn), connectionId: conn.id };
+      const gateway = paymentProviderForConnection(conn);
+      return liveGatewayAllowed(gateway) ? { gateway, connectionId: conn.id } : null;
     } catch {
       return null; // unusable connection: unavailable, not a fallback
     }
   }
   if (isProduction()) return null;
   try {
-    return { gateway: getCheckoutProvider(), connectionId: null };
+    const gateway = getCheckoutProvider();
+    // The app-wide (development / test) gateway with LIVE keys would move real money: refused.
+    return liveGatewayAllowed(gateway) ? { gateway, connectionId: null } : null;
   } catch {
     return null;
   }
+}
+
+/** A gateway in LIVE mode (real money) is usable only on an approved production deployment. */
+function liveGatewayAllowed(gateway: PaymentProvider): boolean {
+  return gateway.mode !== "LIVE" || livePaymentsStatus().allowed;
+}
+
+/** Verifying or refunding a LIVE payment moves or reveals real money: only on an approved production deployment. */
+function assertLiveAllowed(gateway: PaymentProvider): PaymentProvider {
+  const live = livePaymentsStatus();
+  if (gateway.mode === "LIVE" && !live.allowed) throw new ProviderUnavailableError(`Live payments are not allowed on this deployment: ${live.reason}`);
+  return gateway;
 }
 
 /**
@@ -96,9 +119,9 @@ export async function gatewayForPayment(
   if (payment.connectionId) {
     const conn = await db.integrationConnection.findFirst({ where: { id: payment.connectionId, organizationId: payment.organizationId, kind: "PAYMENT" } });
     if (!conn) throw new ProviderUnavailableError("The payment connection that took this payment no longer exists");
-    return paymentProviderForConnection(conn);
+    return assertLiveAllowed(paymentProviderForConnection(conn));
   }
-  return getPaymentProvider(payment.provider);
+  return assertLiveAllowed(getPaymentProvider(payment.provider));
 }
 
 /**
@@ -124,6 +147,8 @@ export async function testPaymentConnection(conn: ConnectionForGateway & { mode:
     if (!keys.success) return { ok: false, error: "No Razorpay key id and key secret are stored for this restaurant" };
     const liveKey = keys.data.keyId.startsWith("rzp_live_");
     if (liveKey !== (conn.mode === "LIVE")) return { ok: false, error: "The stored key does not match the connection's mode" };
+    const live = livePaymentsStatus();
+    if (liveKey && !live.allowed) return { ok: false, error: `Live keys are not allowed on this deployment: ${live.reason}` };
     const gateway = new RazorpayPaymentProvider({ keyId: keys.data.keyId, keySecret: keys.data.keySecret, useEnvironment: false });
     return (await gateway.healthCheck()) ? { ok: true } : { ok: false, error: "Razorpay did not accept this restaurant's keys" };
   }

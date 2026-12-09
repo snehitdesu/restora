@@ -295,7 +295,7 @@ describe("payment gateway — Razorpay (a restaurant's own connection; older pay
 describe("printing and cash drawer (raw ESC/POS over TCP)", () => {
   let receipt: string, kotPrinter: string, simulated: string;
   beforeAll(async () => {
-    receipt = (await createPrinter(manager, { outletId: A, name: `Front ${RUN}`, role: "RECEIPT", transport: "NETWORK_ESCPOS", host: "127.0.0.1", port: printerPort, cashDrawer: true })).id;
+    receipt = (await createPrinter(manager, { outletId: A, name: `Front ${RUN}`, role: "RECEIPT", transport: "NETWORK_ESCPOS", host: "127.0.0.1", port: printerPort, cashDrawer: true, autoReceipt: false })).id; // manual bill printing (automatic bills: tests/domain/bill-printing.test.ts)
     kotPrinter = (await createPrinter(manager, { outletId: A, name: `Kitchen ${RUN}`, role: "KOT", station: "KITCHEN", transport: "NETWORK_ESCPOS", host: "127.0.0.1", port: printerPort })).id;
     simulated = (await createPrinter(manager, { outletId: B, name: `Sim ${RUN}`, role: "RECEIPT", transport: "SIMULATED" } as never).catch(() => createPrinter(sys, { outletId: B, name: `Sim ${RUN}`, role: "RECEIPT", transport: "SIMULATED" }))).id;
   });
@@ -325,14 +325,14 @@ describe("printing and cash drawer (raw ESC/POS over TCP)", () => {
     const kotJobs = await prisma.printJob.findMany({ where: { kind: "KOT", printerId: kotPrinter, status: "PRINTED" } });
     expect(kotJobs.length).toBeGreaterThanOrEqual(1);
     const kotBytes = received.slice(before).map((b) => b.toString("latin1")).find((t) => t.includes("KOT "))!;
-    expect(kotBytes).toContain("less sugar");
+    expect(kotBytes).toContain(">> LESS SUGAR"); // notes print as ">> NOTE" (Owner sample 2026-11-22)
     expect(received.slice(before).some((b) => b.includes(Buffer.from([0x1b, 0x70, 0x00, 0x19, 0xfa])))).toBe(true); // drawer kick
 
     const first = await printReceipt(cashier, orderId);
     expect(first).toMatchObject({ status: "PRINTED", duplicate: false });
     const text = received.at(-1)!.toString("latin1");
     expect(text).toContain("TOTAL");
-    expect(text).toContain("Rs.");
+    expect(text).toMatch(/TOTAL\s+\d+\.\d{2}/);
     expect(received.at(-1)!.includes(Buffer.from([0x1d, 0x56, 0x42, 0x00]))).toBe(true); // cut
     const count = received.length;
     expect(await printReceipt(cashier, orderId)).toMatchObject({ id: first.id, duplicate: true });

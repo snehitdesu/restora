@@ -123,3 +123,30 @@ export async function upsellSuggestions(db: PrismaClient, ctx: AccessContext, in
     .slice(0, q.limit)
     .map(({ score: _s, ...hint }) => { void _s; return hint; });
 }
+
+// ---------------------------------------------------------------- popular dishes (UX plan 3.4)
+
+export const POPULAR_WINDOW_DAYS = 14;
+export const POPULAR_LIMIT = 12;
+
+/**
+ * The dishes this outlet sells most (quantity on paid orders over the last POPULAR_WINDOW_DAYS), for the "Popular" tab
+ * on the POS menu. Ids only, most sold first: no quantities or sales figures reach the counter.
+ */
+export async function popularDishes(db: PrismaClient, ctx: AccessContext, input: { outletId: string }, now = new Date()): Promise<{ menuItemIds: string[] }> {
+  const { outletId } = z.object({ outletId: z.string().min(1) }).parse(input);
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "order.create", outletId);
+  const since = new Date(now.getTime() - POPULAR_WINDOW_DAYS * 86400_000);
+  const rows = await db.orderItem.groupBy({
+    by: ["menuItemId"],
+    where: { organizationId: ctx.organizationId, outletId, menuItemId: { not: null }, order: { organizationId: ctx.organizationId, outletId, status: "PAID", createdAt: { gte: since, lt: now } } },
+    _sum: { qty: true },
+    orderBy: { _sum: { qty: "desc" } },
+    take: POPULAR_LIMIT * 2,
+  });
+  const ids = rows.map((r) => r.menuItemId).filter((id): id is string => Boolean(id));
+  // Only dishes still on the menu (sold out or switched off at this outlet still show, as on the rest of the POS menu).
+  const live = new Set((await db.menuItem.findMany({ where: { organizationId: ctx.organizationId, id: { in: ids }, active: true }, select: { id: true } })).map((m) => m.id));
+  return { menuItemIds: ids.filter((id) => live.has(id)).slice(0, POPULAR_LIMIT) };
+}

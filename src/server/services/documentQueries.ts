@@ -65,7 +65,7 @@ export async function listIndents(db: PrismaClient, ctx: AccessContext, input: D
 
 /** The indent with what the store has dispatched against it (issues that name it), in base units. */
 export async function getIndent(db: PrismaClient, ctx: AccessContext, id: string) {
-  const row = await db.purchaseIndent.findUnique({ where: { id }, include: { lines: true } });
+  const row = await db.purchaseIndent.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true } });
   const indent = readable(ctx, row, "Indent", indentReadPermission(ctx, row?.outletId));
   return { ...indent, fulfilment: await indentFulfilment(db, ctx, id) };
 }
@@ -81,7 +81,7 @@ export async function listPurchaseOrders(db: PrismaClient, ctx: AccessContext, i
 
 /** The order with where it stands under the organization's approval rules (one or two approvers, who gave the first). */
 export async function getPurchaseOrder(db: PrismaClient, ctx: AccessContext, id: string) {
-  const po = readable(ctx, await db.purchaseOrder.findUnique({ where: { id }, include: { lines: true, receipts: { select: { id: true, number: true, status: true, receivedAt: true } } } }), "Purchase order", "purchase.view");
+  const po = readable(ctx, await db.purchaseOrder.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true, receipts: { select: { id: true, number: true, status: true, receivedAt: true } } } }), "Purchase order", "purchase.view");
   const [rules, names] = await Promise.all([getProcurementRules(db, ctx.organizationId), userNames(db, ctx.organizationId, [po.firstApprovedById, po.approvedById])]);
   return { ...po, approval: { ...approvalStateOf(po, rules, (uid) => names.get(uid) ?? null), approvedBy: po.approvedById ? names.get(po.approvedById) ?? null : null, youApprovedFirst: Boolean(po.firstApprovedById) && po.firstApprovedById === ctx.userId } };
 }
@@ -96,7 +96,7 @@ export async function listGRNs(db: PrismaClient, ctx: AccessContext, input: Docu
 }
 
 export async function getGRN(db: PrismaClient, ctx: AccessContext, id: string) {
-  return readable(ctx, await db.goodsReceipt.findUnique({ where: { id }, include: { lines: true, bills: { select: { id: true, number: true, status: true } } } }), "GRN", "purchase.view");
+  return readable(ctx, await db.goodsReceipt.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true, bills: { select: { id: true, number: true, status: true } } } }), "GRN", "purchase.view");
 }
 
 export async function listPurchaseBills(db: PrismaClient, ctx: AccessContext, input: DocumentListFilter = {}) {
@@ -109,7 +109,7 @@ export async function listPurchaseBills(db: PrismaClient, ctx: AccessContext, in
 }
 
 export async function getPurchaseBill(db: PrismaClient, ctx: AccessContext, id: string) {
-  return readable(ctx, await db.purchaseBill.findUnique({ where: { id }, include: { lines: true, payments: true } }), "Bill", "purchase.view");
+  return readable(ctx, await db.purchaseBill.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true, payments: true } }), "Bill", "purchase.view");
 }
 
 export async function listVendorPayments(db: PrismaClient, ctx: AccessContext, input: DocumentListFilter = {}) {
@@ -163,7 +163,7 @@ export async function listIssues(db: PrismaClient, ctx: AccessContext, input: Do
 }
 
 export async function getIssue(db: PrismaClient, ctx: AccessContext, id: string) {
-  return readable(ctx, await db.inventoryIssue.findUnique({ where: { id }, include: { lines: true } }), "Issue", "inventory.view");
+  return readable(ctx, await db.inventoryIssue.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true } }), "Issue", "inventory.view");
 }
 
 export async function listStockCounts(db: PrismaClient, ctx: AccessContext, input: DocumentListFilter = {}) {
@@ -176,13 +176,13 @@ export async function listStockCounts(db: PrismaClient, ctx: AccessContext, inpu
 }
 
 export async function getStockCount(db: PrismaClient, ctx: AccessContext, id: string) {
-  const count = readable(ctx, await db.stockCount.findUnique({ where: { id }, include: { lines: true } }), "Stock count", "inventory.view");
+  const count = readable(ctx, await db.stockCount.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true } }), "Stock count", "inventory.view");
   // Variance in rupees is a cost figure: quantities only for a kitchen login.
   return canSeeStockValue(ctx, count.outletId) ? count : { ...count, lines: count.lines.map((l) => ({ ...l, costImpact: null })) };
 }
 
 export async function getWastage(db: PrismaClient, ctx: AccessContext, id: string) {
-  const doc = readable(ctx, await db.wastage.findUnique({ where: { id }, include: { lines: true } }), "Wastage document", "inventory.view");
+  const doc = readable(ctx, await db.wastage.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true } }), "Wastage document", "inventory.view");
   return withoutLineCosts(ctx, doc.outletId, doc);
 }
 
@@ -193,7 +193,7 @@ export async function getWastage(db: PrismaClient, ctx: AccessContext, id: strin
  * p. 8 "costs the batch, and therefore the per-litre rate").
  */
 export async function getProductionBatch(db: PrismaClient, ctx: AccessContext, id: string) {
-  const batch = readable(ctx, await db.productionBatch.findUnique({ where: { id }, include: { lines: true } }), "Production batch", "inventory.view");
+  const batch = readable(ctx, await db.productionBatch.findUnique({ where: { organizationId: ctx.organizationId, id }, include: { lines: true } }), "Production batch", "inventory.view");
   const done = batch.status === "COMPLETED";
   const [rows, completion] = done
     ? await Promise.all([

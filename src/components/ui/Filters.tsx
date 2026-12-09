@@ -28,14 +28,17 @@ export function SearchInput({ value, onChange, placeholder = "Search…", label 
   );
 }
 
-/** Select filter; "" means "any". */
-export function SelectFilter({ label, value, onChange, options, anyLabel = "All" }: { label: string; value: string; onChange: (v: string) => void; options: ReadonlyArray<string | { value: string; label: string }>; anyLabel?: string }) {
+/**
+ * Select filter; "" means "any". `anyLabel={null}` leaves the "any" option out, for a filter that always has a value
+ * (otherwise the "any" entry repeats the default option's label, OBS-V6-03).
+ */
+export function SelectFilter({ label, value, onChange, options, anyLabel = "All" }: { label: string; value: string; onChange: (v: string) => void; options: ReadonlyArray<string | { value: string; label: string }>; anyLabel?: string | null }) {
   const id = `filter-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
     <label htmlFor={id} className="flex flex-col gap-0.5 text-xs text-ink-500">
       <span>{label}</span>
       <Select id={id} name={id} value={value} onChange={(e) => onChange(e.target.value)} className="min-w-36">
-        <option value="">{anyLabel}</option>
+        {anyLabel !== null && <option value="">{anyLabel}</option>}
         {options.map((o) => {
           const opt = typeof o === "string" ? { value: o, label: humanize(o) } : o;
           return <option key={opt.value} value={opt.value}>{opt.label}</option>;

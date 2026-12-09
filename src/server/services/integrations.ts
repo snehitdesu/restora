@@ -14,19 +14,22 @@
  *
  * Managing connections needs `integration.manage` (OWNER / ADMIN / AREA_MANAGER).
  */
+import { isDemoOrganization } from "@/server/services/demo";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, ConflictError, NotFoundError, ValidationError } from "@/server/db/scope";
 import { assertCan } from "@/server/auth/rbac";
-import { isFeatureEnabled } from "@/server/config/edition";
+import { currentEdition, isFeatureEnabled } from "@/server/config/edition";
 import { writeAudit } from "@/server/audit/log";
 import { decryptSecret, encryptSecret } from "@/server/integrations/secrets";
 import { CHECKOUT_PROVIDERS, getCheckoutProvider, razorpayCredentialsSchema, SBI_UPI_UNAVAILABLE } from "@/integrations/payment";
 import { testPaymentConnection } from "@/server/services/paymentRouting";
+import { livePaymentsStatus } from "@/server/config/livePayments";
 import { getAggregatorProvider } from "@/integrations/aggregator";
 import { getPOSProvider } from "@/integrations/pos";
-import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
+import { twilioCredentialsSchema, TwilioMessagingProvider, resendCredentialsSchema, ResendEmailProvider, smtpCredentialsSchema, SmtpEmailProvider, MockMessagingProvider, type MessageChannel, type MessagingProvider } from "@/integrations/messaging";
+import { WHATSAPP_CLOUD, WhatsAppCloudProvider, whatsAppCloudCredentialsSchema } from "@/integrations/messaging/whatsappCloud";
 import { safeMessage } from "@/integrations/http";
 import { mockProvidersAllowed } from "@/integrations/policy";
 import { ACCOUNTING_FILE_PROVIDERS, ACCOUNTING_SYNC_PROVIDERS, isSyncProvider, validateSyncConnection } from "@/server/integrations/accountingConfig";
@@ -45,7 +48,9 @@ export const MOCK_PROVIDERS = new Set(["mock"]);
 export const messagingConfigSchema = z.object({
   /** Channel of order messages (confirmed / ready / paid); other messages name their own channel. */
   channel: z.enum(["SMS", "WHATSAPP"]).default("SMS"),
-  templates: z.object({ ORDER_CONFIRMED: z.boolean().default(false), ORDER_READY: z.boolean().default(false), PAYMENT_RECEIVED: z.boolean().default(false) }).default({}),
+  templates: z.object({ ORDER_CONFIRMED: z.boolean().default(false), ORDER_READY: z.boolean().default(false), PAYMENT_RECEIVED: z.boolean().default(false) }).prefault({}),
+  /** E-mail connections: e-mail the guest their bill when it is paid (Owner, 2026-11-19). Off unless ticked. */
+  emailBill: z.boolean().default(false),
 }).strict();
 export type MessagingConfig = z.output<typeof messagingConfigSchema>;
 
@@ -57,9 +62,9 @@ const upsertSchema = z.object({
   /** Write-only. Omit to keep the current secret; null clears it (falls back to the deployment secret). */
   webhookSecret: z.string().min(16).max(500).nullish(),
   /** Write-only provider API credentials (validated per provider). Omit to keep; null clears. */
-  credentials: z.record(z.string().max(500)).nullish(),
+  credentials: z.record(z.string(), z.string().max(500)).nullish(),
   mode: z.enum(["SANDBOX", "LIVE"]).default("SANDBOX"),
-  config: z.record(z.unknown()).nullish(),
+  config: z.record(z.string(), z.unknown()).nullish(),
   status: z.enum(["CONNECTED", "DISCONNECTED"]).default("CONNECTED"),
 }).strict();
 
@@ -87,7 +92,7 @@ function validateFor(d: z.output<typeof upsertSchema>) {
   if (WEBHOOK_KINDS.has(d.kind) && !d.externalRef) throw new ValidationError("This integration needs the provider's account / store id", { fieldErrors: { externalRef: ["Required"] } });
   if (d.kind !== "PAYMENT" && WEBHOOK_KINDS.has(d.kind) && !d.outletId) throw new ValidationError("POS and aggregator connections must be bound to an outlet", { fieldErrors: { outletId: ["Choose the outlet these orders belong to"] } });
   if ((d.kind === "MESSAGING" || d.kind === "ACCOUNTING" || d.kind === "SHEETS") && d.outletId) throw new ValidationError("Messaging, accounting and spreadsheet connections are organization-wide");
-  if (d.kind === "MESSAGING" && !["mock", "twilio", "resend"].includes(d.provider)) throw new ValidationError(`Unsupported messaging provider "${d.provider}" (mock, twilio for SMS / WhatsApp, resend for e-mail)`);
+  if (d.kind === "MESSAGING" && !["mock", "twilio", WHATSAPP_CLOUD, "resend", "smtp"].includes(d.provider)) throw new ValidationError(`Unsupported messaging provider "${d.provider}" (mock, twilio for SMS / WhatsApp, whatsapp_cloud for WhatsApp, smtp or resend for e-mail)`);
   if (d.kind === "ACCOUNTING" && ![...ACCOUNTING_FILE_PROVIDERS, ...ACCOUNTING_SYNC_PROVIDERS].includes(d.provider as never)) throw new ValidationError(`Unsupported accounting provider "${d.provider}" (${[...ACCOUNTING_FILE_PROVIDERS, ...ACCOUNTING_SYNC_PROVIDERS].join(", ")})`);
   if (d.kind === "ACCOUNTING" && isSyncProvider(d.provider)) validateSyncConnection(d.provider, d.config, d.credentials);
   if (d.kind === "SHEETS") {
@@ -96,6 +101,12 @@ function validateFor(d: z.output<typeof upsertSchema>) {
   }
   if (MOCK_PROVIDERS.has(d.provider) && d.mode === "LIVE") throw new ValidationError("A mock provider cannot be LIVE");
   if (d.kind === "PAYMENT" && !CHECKOUT_PROVIDERS.has(d.provider)) throw new ValidationError(`Unsupported payment provider "${d.provider}" (${[...CHECKOUT_PROVIDERS].join(", ")})`);
+  if (d.kind === "PAYMENT") {
+    // B2: live (real-money) payment connections only on an explicitly approved production deployment.
+    const liveKey = typeof d.credentials?.keyId === "string" && d.credentials.keyId.trim().startsWith("rzp_live_");
+    const live = livePaymentsStatus();
+    if ((d.mode === "LIVE" || liveKey) && !live.allowed) throw new ValidationError(`Live payment connections are not allowed on this deployment: ${live.reason}`, { fieldErrors: { mode: ["Use SANDBOX (test keys) here"] } });
+  }
   if (d.kind === "PAYMENT" && d.provider === "razorpay") {
     // Each restaurant uses ITS OWN Razorpay account: its keys and its webhook secret (never the app-wide ones).
     if (d.webhookSecret === null) throw new ValidationError("A Razorpay connection needs its own webhook secret", { fieldErrors: { webhookSecret: ["Required"] } });
@@ -109,9 +120,17 @@ function validateFor(d: z.output<typeof upsertSchema>) {
     const r = twilioCredentialsSchema.safeParse(d.credentials);
     if (!r.success) throw new ValidationError("Invalid Twilio credentials", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
   }
+  if (d.credentials && d.kind === "MESSAGING" && d.provider === WHATSAPP_CLOUD) {
+    const r = whatsAppCloudCredentialsSchema.safeParse(d.credentials);
+    if (!r.success) throw new ValidationError("Invalid WhatsApp Cloud settings", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
+  }
   if (d.credentials && d.kind === "MESSAGING" && d.provider === "resend") {
     const r = resendCredentialsSchema.safeParse(d.credentials);
     if (!r.success) throw new ValidationError("Invalid Resend credentials", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
+  }
+  if (d.credentials && d.kind === "MESSAGING" && d.provider === "smtp") {
+    const r = smtpCredentialsSchema.safeParse(d.credentials);
+    if (!r.success) throw new ValidationError("Invalid mail server settings", { fieldErrors: Object.fromEntries(Object.entries(r.error.flatten().fieldErrors)) });
   }
   if (d.kind === "MESSAGING" && d.config) messagingConfigSchema.parse(d.config);
 }
@@ -127,7 +146,7 @@ export function deploymentProviders() {
   const name = (process.env.PAYMENT_PROVIDER ?? "mock").toLowerCase();
   let payment: { provider: string; mode: IntegrationMode | "UNAVAILABLE"; configured: boolean; note?: string };
   try {
-    // The provider NEW guest checkouts use: Razorpay is refused here (legacy only), so it shows as unavailable.
+    // The APP-WIDE provider: a non-production fallback only; production uses each restaurant's own connection.
     const p = getCheckoutProvider();
     const implemented = (p as { implemented?: boolean }).implemented !== false;
     const configured = p.name === "mock" ? true : implemented && (p as { configured?: boolean }).configured !== false;
@@ -229,10 +248,21 @@ export function messagingProviderFor(c: ConnectionRow): MessagingHandle | null {
     if (!creds) return null;
     return { connection: c, provider: new TwilioMessagingProvider(twilioCredentialsSchema.parse(creds), effectiveMode(c)), config };
   }
+  if (c.provider === WHATSAPP_CLOUD) {
+    const creds = connectionCredentials(c);
+    if (!creds) return null;
+    return { connection: c, provider: new WhatsAppCloudProvider(whatsAppCloudCredentialsSchema.parse(creds), effectiveMode(c)), config };
+  }
   if (c.provider === "resend") {
     const creds = connectionCredentials(c);
     if (!creds) return null;
     return { connection: c, provider: new ResendEmailProvider(resendCredentialsSchema.parse(creds), effectiveMode(c)), config };
+  }
+  if (c.provider === "smtp") {
+    const creds = connectionCredentials(c);
+    if (!creds) return null;
+    // Desktop: one restaurant on its own network may use a LAN mail server; a shared deployment may not.
+    return { connection: c, provider: new SmtpEmailProvider(smtpCredentialsSchema.parse(creds), effectiveMode(c), { allowInternal: currentEdition() === "desktop" }), config };
   }
   return null;
 }
@@ -243,6 +273,8 @@ export function messagingProviderFor(c: ConnectionRow): MessagingHandle | null {
  * provider connection. The most recently updated connection wins when several qualify.
  */
 export async function messagingFor(db: PrismaClient, organizationId: string, channel?: MessageChannel): Promise<MessagingHandle | null> {
+  // Nothing leaves the public demo restaurant (services/demo.ts).
+  if (await isDemoOrganization(db, organizationId)) return null;
   const rows = await db.integrationConnection.findMany({ where: { organizationId, kind: "MESSAGING", outletId: null, status: "CONNECTED" }, orderBy: { updatedAt: "desc" } });
   for (const c of rows) {
     const h = messagingProviderFor(c);
@@ -250,6 +282,37 @@ export async function messagingFor(db: PrismaClient, organizationId: string, cha
     if (channel ? h.provider.supports(channel) : h.provider.supports(h.config.channel)) return h;
   }
   return null;
+}
+
+/**
+ * Send a real test e-mail through an e-mail connection (Owner, 2026-11-19): the only proof that mail actually
+ * leaves. Records the connection's health and an audit row with the masked address; never throws a provider error.
+ */
+export async function sendTestEmail(ctx: AccessContext, id: string, to: string, db: PrismaClient = prisma): Promise<{ ok: boolean; error: string | null; target: string }> {
+  assertCan(ctx, "integration.manage");
+  const { normalizeEmail, maskEmail } = await import("@/integrations/messaging");
+  const address = normalizeEmail(to);
+  if (!address) throw new ValidationError("Enter the e-mail address to send the test to", { fieldErrors: { to: ["Not a valid e-mail address"] } });
+  const c = await loadConnection(db, ctx, id);
+  if (c.kind !== "MESSAGING") throw new ValidationError("Only e-mail connections can send a test e-mail");
+  const m = messagingProviderFor(c);
+  if (!m) throw new ValidationError("This connection has no saved credentials yet");
+  if (!m.provider.supports("EMAIL")) throw new ValidationError("This provider does not send e-mail");
+  let error: string | null = null;
+  try {
+    await m.provider.send({
+      channel: "EMAIL",
+      to: address,
+      subject: "RESTORA test e-mail",
+      body: "This is a test from RESTORA. If you can read it, your restaurant's e-mail works: password resets, address confirmations, campaigns and e-mailed bills will be sent through this connection.",
+    });
+    await recordHealth(db, c.id, true);
+  } catch (e) {
+    error = safeMessage(e);
+    await recordHealth(db, c.id, false, e);
+  }
+  await db.$transaction((tx) => writeAudit(tx, ctx, { action: "INTEGRATION_SYNC", entityType: "IntegrationConnection", entityId: c.id, after: { testEmail: error ? "failed" : "sent", to: maskEmail(address), error } }));
+  return { ok: !error, error, target: maskEmail(address) };
 }
 
 /** Ask the provider whether the connection works. Records the outcome; never throws a provider error to the caller. */

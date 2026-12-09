@@ -428,7 +428,7 @@ suite("payments and cancellations (scenarios 14, 15)", () => {
     const placed = await guestOrder();
     await cycle();
     const id = localOf(placed.orderId);
-    expect((await call(Orders, "POST", `${id}/discount`, { session: deskCashier.session, body: { amount: 10 } })).status).toBe(409);
+    expect((await call(Orders, "POST", `${id}/discount`, { session: deskCashier.session, body: { reason: "CUSTOMER_COMPLAINT", amount: 10 } })).status).toBe(409);
     expect((await call(Orders, "POST", `${id}/cancel`, { session: deskOwner.session, body: { reason: "No longer wanted" } })).status).toBe(409);
     expect((await call(Orders, "POST", `${id}/items`, { session: deskCashier.session, body: { menuItemId: desk.brownie, qty: 1 } })).status).toBe(409);
     const item = (await localOrder(placed.orderId)).items[0];
@@ -443,7 +443,7 @@ suite("payments and cancellations (scenarios 14, 15)", () => {
     // a counter sale made on this desktop is not a mirror and works as ever
     const counter = await call(Orders, "POST", "", { session: deskCashier.session, body: { outletId: desk.outletId, items: [{ menuItemId: desk.brownie, qty: 1 }] } });
     expect(counter.status).toBe(200);
-    expect((await call(Orders, "POST", `${counter.json.data.id}/discount`, { session: deskCashier.session, body: { amount: 4.5 } })).status).toBe(200); // 5% of 90: the cashier's limit
+    expect((await call(Orders, "POST", `${counter.json.data.id}/discount`, { session: deskCashier.session, body: { reason: "CUSTOMER_COMPLAINT", amount: 4.5 } })).status).toBe(200); // 5% of 90: the cashier's limit
   });
 });
 

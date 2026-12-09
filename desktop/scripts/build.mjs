@@ -117,6 +117,22 @@ fs.writeFileSync(
   JSON.stringify({ name: "aharos", productName: "RESTORA", version: pkg.version, description: "RESTORA — The Operating System for Restaurants", author: "RESTORA", main: "main.js", private: true }, null, 2)
 );
 
+// 4b. Sign in with Google (desktop client): the exe needs the desktop client id and secret at run time. They come from
+// .env.desktop.local (git-ignored), are written ONLY into the server payload folder, and are not in the .env scan below.
+// Without the file the exe starts with Google sign-in off.
+{
+  const gdFile = path.join(root, ".env.desktop.local");
+  const read = (k) => (fs.existsSync(gdFile) ? (fs.readFileSync(gdFile, "utf8").match(new RegExp(`^${k}="([^"]*)"`, "m"))?.[1] ?? "") : "");
+  const id = read("GOOGLE_DESKTOP_CLIENT_ID").trim();
+  const secret = read("GOOGLE_DESKTOP_CLIENT_SECRET").trim();
+  if (id && secret) {
+    fs.writeFileSync(path.join(out, "server", "google-desktop.json"), JSON.stringify({ id, secret }));
+    console.log("  • desktop Google client written to the server payload (sign-in in the exe: on)");
+  } else {
+    console.log("  • desktop Google client not configured (sign-in in the exe: off)");
+  }
+}
+
 // 5. secret scan
 step("scanning payload for secrets");
 const problems = [];

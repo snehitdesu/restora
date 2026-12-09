@@ -11,6 +11,7 @@ import { roleMatrix, listAssignmentIssues, listAttendance, listLeave } from "@/s
 import { assignShift, unassignShift, roster, myShifts, createChecklistTemplate, updateChecklistTemplate, listChecklistTemplates, startChecklist } from "@/server/services/staffOps";
 import { emailPasswordLink, inviteOptions, sendStaffInvite } from "@/server/services/staffInvite";
 import { getDiscountPolicy, updateDiscountPolicy } from "@/server/services/orderDiscountPolicy";
+import { resetRolePermissions, rolePermissionsView, setRolePermissions } from "@/server/auth/roleOverrides";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,10 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
     },
   },
   { method: "GET", path: "roles", permission: ["staff.manage", "role.manage"], handler: async ({ ctx }) => roleMatrix(ctx) },
+  // Roles & permissions (Owner, 2026-11-25): what each staff role may do in this organization; password re-entered to change.
+  { method: "GET", path: "roles/permissions", permission: "org.manage", handler: ({ ctx }) => rolePermissionsView(prisma, ctx) },
+  { method: "POST", path: "roles/:role/permissions", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => setRolePermissions(ctx, params.role, body as never) },
+  { method: "POST", path: "roles/:role/reset", permission: "org.manage", reauth: "settings.manage", handler: ({ ctx, params }) => resetRolePermissions(ctx, params.role) },
   // Read-only: the address a setup link is built on and whether an invitation e-mail can be sent (names settings, never values).
   { method: "GET", path: "invite-options", permission: ["staff.manage", "role.manage"], handler: ({ ctx }) => inviteOptions(ctx) },
   // Read-only: assignments that grant nothing (invalid scope, inactive outlet), with the fixes this actor may make (Stage A5).

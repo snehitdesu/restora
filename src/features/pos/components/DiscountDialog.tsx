@@ -15,6 +15,7 @@ import { formatMoney, humanize, toNumber } from "@/lib/format";
 import type { OrderDTO } from "@/features/pos/types";
 import { PinPad, type PinProfile } from "@/features/pos/components/PinLockScreen";
 import { PIN_MIN_LENGTH } from "@/constants/auth";
+import { DISCOUNT_REASONS, discountReasonProblem, percentToAmount } from "@/domain/discountReasons";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
@@ -32,6 +33,13 @@ export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { 
   const [coupon, setCoupon] = useState<AppliedCoupon | undefined>(undefined);
   const [code, setCode] = useState("");
   const [amount, setAmount] = useState(String(toNumber(order.discount) || ""));
+  // Owner decision 2026-11-28: every discount has a reason; an amount or a percent of the bill before discount.
+  const [mode, setMode] = useState<"amount" | "percent">("amount");
+  const [pct, setPct] = useState("");
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const subtotal = toNumber(order.subtotal);
+  const effectiveAmount = mode === "percent" ? percentToAmount(subtotal, Number(pct) || 0) : Number(amount) || 0;
   const [busy, setBusy] = useState<"apply" | "remove" | "amount" | "approve" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Manager approval in place: the limit the server reported, the approvers this terminal lists, the chosen one.
@@ -75,10 +83,12 @@ export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { 
     if (await run("remove", () => api(`/api/growth/orders/${order.id}/coupon/remove`, { method: "POST", body: {} }), "Coupon removed")) await load();
   };
   const applyAmount = async (approvalToken?: string) => {
+    const problem = discountReasonProblem(reason, note, effectiveAmount);
+    if (problem) return setError(problem);
     setBusy("amount");
     setError(null);
     try {
-      await api(`/api/orders/${order.id}/discount`, { method: "POST", body: { amount: Number(amount) || 0, ...(approvalToken ? { approvalToken } : {}) } });
+      await api(`/api/orders/${order.id}/discount`, { method: "POST", body: { amount: effectiveAmount, ...(effectiveAmount > 0 ? { reason, ...(note.trim() ? { note: note.trim() } : {}) } : {}), ...(approvalToken ? { approvalToken } : {}) } });
       await onChanged();
       toast.show(approvalToken ? "Discount applied with approval" : "Discount applied", "ok");
       onClose();
@@ -175,9 +185,28 @@ export function DiscountDialog({ order, onClose, onChanged, coupons = true }: { 
           )}
         </section>}
         <div className="text-sm">
-          <label htmlFor="discount-amount">Discount amount (₹)</label>
-          <input id="discount-amount" name="discount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} aria-describedby="discount-amount-hint" className="mt-1 h-10 w-full rounded-md border border-ink-300 px-3 text-sm" />
-          <span id="discount-amount-hint" className="mt-1 block text-xs text-ink-500">{coupon ? "The order's total discount, including the coupon above." : "A manual amount off the whole order."}</span>
+          <div className="flex items-center justify-between">
+            <label htmlFor="discount-amount">{mode === "percent" ? "Discount percent (%)" : "Discount amount (₹)"}</label>
+            <span role="group" aria-label="Enter as" className="inline-flex overflow-hidden rounded-md border border-ink-300 text-xs">
+              <button type="button" aria-pressed={mode === "amount"} onClick={() => setMode("amount")} className={`px-2 py-1 ${mode === "amount" ? "bg-ink-900 text-paper" : "bg-paper text-ink-700"}`}>₹</button>
+              <button type="button" aria-pressed={mode === "percent"} onClick={() => setMode("percent")} className={`px-2 py-1 ${mode === "percent" ? "bg-ink-900 text-paper" : "bg-paper text-ink-700"}`}>%</button>
+            </span>
+          </div>
+          {mode === "percent"
+            ? <input id="discount-amount" name="discountPct" inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value.replace(/[^\d.]/g, ""))} aria-describedby="discount-amount-hint" className="mt-1 h-10 w-full rounded-md border border-ink-300 px-3 text-sm" />
+            : <input id="discount-amount" name="discount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} aria-describedby="discount-amount-hint" className="mt-1 h-10 w-full rounded-md border border-ink-300 px-3 text-sm" />}
+          <span id="discount-amount-hint" className="mt-1 block text-xs text-ink-500">
+            {mode === "percent" ? `${Number(pct) > 0 ? `= ${formatMoney(effectiveAmount)} off the bill of ${formatMoney(subtotal)}. ` : ""}Percent of the bill before discount.` : coupon ? "The order's total discount, including the coupon above." : "A manual amount off the whole order."}
+          </span>
+        </div>
+        <div className="text-sm">
+          <label htmlFor="discount-reason">Why <span className="text-bad-700">(required)</span></label>
+          <select id="discount-reason" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border border-ink-300 bg-paper px-3 text-sm">
+            <option value="">Choose a reason…</option>
+            {DISCOUNT_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
+          </select>
+          {reason === "STAFF_MEAL" || reason === "COMPLIMENTARY" ? <span className="mt-1 block text-xs text-ink-500">Counted apart from ordinary discounts in the discount report. A full discount is above a cashier&apos;s limit, so a manager approves it.</span> : null}
+          {reason === "OTHER" && <input aria-label="Write the reason" name="note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="Write the reason" className="mt-2 h-10 w-full rounded-md border border-ink-300 px-3 text-sm" />}
         </div>
       </div>
       )}

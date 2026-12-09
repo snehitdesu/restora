@@ -1,32 +1,28 @@
 {
-  "version": "1.0.0-rc.5",
-  "generatedAt": "2026-11-02",
+  "version": "1.0.0-rc.10",
+  "generatedAt": "2026-12-04",
   "verified": false,
-  "verifiedNote": "rc.5 (source 54cd145, built 2026-11-01 12:45 IST, unsigned; record: docs/desktop-release-rc5.md in the restaurant app) has not yet passed the clean Windows machine checklist (docs/handover/clean-windows-vm-test-checklist.md). Set verified to true only after that checklist passes and the files are hosted.",
+  "verifiedNote": "rc.10 (source dad6994 on feat/offline-billing, built 2026-12-04, unsigned; record: docs/desktop-release-rc10.md) has passed the automated tests for the changed areas, 44 packaged-app checks and an automated offline-billing drill (14/14), but not the clean Windows machine checklist or a real counter test.",
   "unverifiedTestBuild": {
     "offered": true,
-    "approvedBy": "owner, 2026-11-02: offer the recorded rc.5 installer as a clearly labelled unverified test build",
-    "targets": ["windows"],
+    "approvedBy": "owner, 2026-12-04: publish rc.10 (offered as a clearly labelled unverified test build, as rc.8 and rc.9)",
+    "targets": [
+      "windows"
+    ],
     "knownLimits": [
-      "It has not passed release verification: clean installation, upgrade from the previous version and data preservation have not been tested on a fresh Windows computer.",
-      "First run imports a 64-item starter menu only. The reviewed Coders' Cafe recipes, opening stock and suppliers are not included.",
-      "With tax charged and no GSTIN set, the tax summary reports no tax and the accounting export does not balance.",
-      "Printed receipts show CGST and SGST even when no GSTIN is set, and can be a paisa off when splitting the tax.",
-      "The installer is not code-signed, so Windows SmartScreen asks for confirmation."
+      "It has not passed release verification: the clean installation, upgrade and data-preservation checklist has not been completed for this exact build on a fresh Windows computer.",
+      "Offline billing for cloud counters (new in this build) passed an automated drill on scratch data, but has not yet been tried with a real internet outage and a paper print at a counter.",
+      "Printing from a counter PC for a cloud-hosted restaurant (print stations) has been tested in software only, not yet on a real receipt printer.",
+      "The installer is not code-signed, so Windows SmartScreen asks for confirmation (More info, then Run anyway)."
     ]
   },
   "windows": {
     "installer": {
-      "file": "RESTORA-Setup-1.0.0-rc.5.exe",
-      "bytes": 138371933,
-      "sha256": "b4d93952842ef1ebc1e55f12722dd07c3f2291bd9f0f84a9af078c2cc2c8d94f",
-      "builtAt": "2026-11-01"
+      "file": "RESTORA-Setup-1.0.0-rc.10.exe",
+      "bytes": 140813078,
+      "sha256": "55993be28ec2c561ed345ed15de1371c7979c37e0ea8f6184eb18a685215462e",
+      "builtAt": "2026-12-04"
     },
-    "portable": {
-      "file": "RESTORA-Portable-1.0.0-rc.5.exe",
-      "bytes": 138159333,
-      "sha256": "4b0013987fbdd74d2f31e2867b4596fc55569b423a30fd5a2d53fdbde8333dea",
-      "builtAt": "2026-11-01"
-    }
+    "portable": null
   }
 }

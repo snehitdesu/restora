@@ -10,7 +10,7 @@ import { recordSessionActivity, validateSession, ACTIVITY_WRITE_INTERVAL_MS, has
 
 function fakeDb(row: { lastActivityAt: Date | null; createdAt: Date }) {
   const updateMany = vi.fn(async () => ({ count: 1 }));
-  const findUnique = vi.fn(async () => ({ id: "s1", userId: "u1", tokenHash: hashToken("tok"), revokedAt: null, expiresAt: new Date(Date.now() + 3_600_000), reauthScope: null, reauthExpiresAt: null, ...row }));
+  const findUnique = vi.fn(async () => ({ id: "s1", userId: "u1", tokenHash: hashToken("tok"), revokedAt: null, expiresAt: new Date(Date.now() + 3_600_000), reauthScope: null, reauthExpiresAt: null, user: { organization: { sessionIdleMinutes: null } }, ...row }));
   return { db: { session: { updateMany, findUnique } } as never, updateMany };
 }
 

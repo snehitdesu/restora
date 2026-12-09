@@ -24,6 +24,8 @@ export type Module = {
   note?: string;
   related: ModuleSlug[];
   metaDescription: string;
+  /** The search title, keyword first (the brand is appended): src/site/pages.ts. */
+  seoTitle: string;
 };
 
 export const MODULES: Module[] = [
@@ -55,7 +57,8 @@ export const MODULES: Module[] = [
       { title: "Bills and receipts", body: "Printable bills, and GST-ready invoices issued from the order." },
     ],
     related: ["kitchen", "inventory", "finance"],
-    metaDescription: "RESTORA POS: restaurant billing with tables, rounds, modifiers, split payments, refunds and KOT printing.",
+    metaDescription: "Restaurant POS and billing in RESTORA: tables, rounds, modifiers, split payments, refunds and KOT printing, for dine-in, takeaway and delivery from one screen.",
+    seoTitle: "Restaurant POS and Billing Software",
   },
   {
     slug: "kitchen",
@@ -82,7 +85,8 @@ export const MODULES: Module[] = [
       { title: "Live updates", body: "The display refreshes on its own every few seconds; the interval is adjustable on screen." },
     ],
     related: ["pos", "inventory", "staff"],
-    metaDescription: "RESTORA kitchen: KOTs per station and a kitchen display system (KDS) with accept, preparing, ready and served states.",
+    metaDescription: "RESTORA kitchen: a KOT for every station that prepares the order, and a kitchen display system (KDS) showing each ticket as new, in progress, ready and served.",
+    seoTitle: "Kitchen Display System (KDS) and KOT Printing",
   },
   {
     slug: "inventory",
@@ -110,7 +114,8 @@ export const MODULES: Module[] = [
       { title: "Unmapped sales", body: "Items sold without a recipe are queued for mapping, so missing consumption is visible." },
     ],
     related: ["procurement", "analytics", "pos"],
-    metaDescription: "RESTORA inventory: recipe-based consumption, versioned recipes, stock counts, wastage, transfers and an append-only stock ledger.",
+    metaDescription: "RESTORA inventory: versioned recipes consume stock when orders settle, with stock counts, wastage, transfers, weighted average cost and an append-only ledger.",
+    seoTitle: "Restaurant Inventory and Recipe Management",
   },
   {
     slug: "procurement",
@@ -137,7 +142,8 @@ export const MODULES: Module[] = [
       { title: "Documented trail", body: "Every document links to the one before it." },
     ],
     related: ["inventory", "finance", "analytics"],
-    metaDescription: "RESTORA procurement: indents, purchase orders, goods receipts (GRN), vendor bills, vendor payments, dues and aging.",
+    metaDescription: "RESTORA purchasing: indents, purchase orders, goods receipts (GRN), vendor bills and vendor payments in one path, with what you owe each vendor and its aging.",
+    seoTitle: "Restaurant Purchasing: Indents, POs and GRN",
   },
   {
     slug: "finance",
@@ -159,7 +165,8 @@ export const MODULES: Module[] = [
     ],
     note: "RESTORA produces GST-ready records. It is not a certified GST invoicing system: there is no e-invoicing (IRN or signed QR) and no GSTR filing. Have your accountant review your setup.",
     related: ["analytics", "procurement", "pos"],
-    metaDescription: "RESTORA finance: GST-ready invoices and credit notes, payments, expenses, petty cash, cash drawer, daily closing and profit and loss.",
+    metaDescription: "RESTORA finance: GST-ready invoices and credit notes, payments, expenses, petty cash, the cash drawer, daily closing against counted cash, and profit and loss.",
+    seoTitle: "Restaurant Finance: GST Invoices, Cash and P&L",
   },
   {
     slug: "analytics",
@@ -179,7 +186,8 @@ export const MODULES: Module[] = [
     ],
     note: "Reports cover sales, menu, inventory, procurement and finance, with CSV downloads and background exports for large ranges.",
     related: ["finance", "inventory", "staff"],
-    metaDescription: "RESTORA analytics and reports: sales trends, best and slow sellers, wastage, expenses, vendor dues and CSV exports.",
+    metaDescription: "RESTORA analytics read the orders, payments and stock you already record: sales trends, best and slow sellers, wastage, expenses, vendor dues and CSV exports.",
+    seoTitle: "Restaurant Sales Reports and Analytics",
   },
   {
     slug: "staff",
@@ -196,7 +204,8 @@ export const MODULES: Module[] = [
       { title: "Audit log", body: "Sensitive changes are recorded with who, what and when." },
     ],
     related: ["pos", "kitchen", "analytics"],
-    metaDescription: "RESTORA staff management: role-based access per outlet, attendance, leave, tasks, step-up confirmation and an audit log.",
+    metaDescription: "RESTORA staff management: a screen for each role, permissions per outlet, attendance, leave, tasks, step-up confirmation and an audit log of who did what.",
+    seoTitle: "Restaurant Staff Roles and Permissions",
   },
   {
     slug: "integrations",
@@ -211,7 +220,8 @@ export const MODULES: Module[] = [
       { title: "Encrypted secrets", body: "API keys are stored encrypted, per restaurant, never in the browser." },
     ],
     related: ["finance", "kitchen", "pos"],
-    metaDescription: "RESTORA integrations: ESC/POS receipt and KOT printers, cash drawer, Twilio SMS and WhatsApp, Tally XML and CSV accounting export.",
+    metaDescription: "RESTORA integrations: ESC/POS receipt and KOT printers, the cash drawer, Twilio SMS and WhatsApp messages, Tally XML and CSV export, each with its real status.",
+    seoTitle: "POS Integrations: Printers, WhatsApp and Tally",
   },
 ];
 

@@ -33,6 +33,7 @@ import { writeAudit } from "@/server/audit/log";
 import { appendLedger, currentQuantity, getAvgCost } from "@/server/services/inventory";
 import { convertToBase, explodeRecipe, getActiveVersionForMenuItem } from "@/server/services/recipe";
 import { type Client, type Tx, runInTx, assertTransition, nextNumber } from "@/server/services/_workflow";
+import { materialName } from "@/server/services/displayNames";
 import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { assertDayOpen } from "@/server/services/dayLock";
 import { withoutLineCosts } from "@/server/services/costVisibility";
@@ -158,7 +159,7 @@ export async function postWastage(ctx: AccessContext, wastageId: string, db: Cli
     let total = D(0);
     for (const line of doc.lines) {
       const onHand = await currentQuantity(tx, ctx, doc.outletId, line.materialId);
-      if (onHand.lt(D(line.qty))) throw new ValidationError(`Cannot waste ${num(line.qty)} of ${line.materialId}: only ${num(onHand)} on hand`);
+      if (onHand.lt(D(line.qty))) throw new ValidationError(`Cannot waste ${num(line.qty)} of ${await materialName(tx, ctx, line.materialId)}: only ${num(onHand)} on hand`);
       const rate = await getAvgCost(tx, ctx, doc.outletId, line.materialId);
       const cost = money(dMul(line.qty, rate));
       total = total.plus(cost);

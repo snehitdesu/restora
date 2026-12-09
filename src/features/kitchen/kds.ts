@@ -1,9 +1,10 @@
 /**
  * KDS board logic, derived from the backend's KOT lifecycle (KOT_TRANSITIONS):
  *   NEW -> ACCEPTED -> PREPARING -> READY -> SERVED   (any pre-READY state -> CANCELLED)
+ *   READY -> PREPARING is the recall of a ticket marked ready by mistake.
  * Columns group live statuses; SERVED/CANCELLED tickets leave the board.
  */
-import { KOT_TRANSITIONS, canTransition, type KOTStatus } from "@/constants/enums";
+import { KOT_TRANSITIONS, canTransition, isKotRecall, type KOTStatus } from "@/constants/enums";
 
 export type KdsTicket = {
   id: string;
@@ -12,9 +13,48 @@ export type KdsTicket = {
   createdAt: string;
   orderId: string;
   station: { id: string; name: string } | null;
-  order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; table: { code: string } | null; token?: string | null } | null;
-  items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }> } | null }>;
+  order: { id: string; channel: string; source: string; covers: number; notes: string | null; createdAt: string; paidAt?: string | null; table: { code: string } | null; token?: string | null } | null;
+  items: Array<{ id: string; name: string; qty: string | number; status: string; notes: string | null; orderItem: { menuItemId?: string | null; notes: string | null; modifiers: Array<{ name: string }>; menuItem?: { allergens: string | null } | null } | null }>;
 };
+
+/**
+ * The guest has already paid but the kitchen has not started: a counter or takeaway customer standing at the till.
+ * Said in words on the card (never by colour alone) so a paid ticket is not left sitting in NEW.
+ */
+export function isPaidNotStarted(ticket: Pick<KdsTicket, "status" | "order">): boolean {
+  return Boolean(ticket.order?.paidAt) && (ticket.status === "NEW" || ticket.status === "ACCEPTED");
+}
+
+/** Owner decision 2026-11-28: a paid ticket the kitchen has not started is flagged strongly after this many minutes. */
+export const PAID_WAIT_ESCALATE_MIN = 3;
+
+/**
+ * Whole minutes a paid ticket has waited unstarted, counted from the later of "sent to the kitchen" and "paid" (a guest
+ * who paid a few minutes after ordering has not waited since the order). null when the ticket is not paid-and-unstarted.
+ */
+export function paidWaitMinutes(ticket: Pick<KdsTicket, "status" | "createdAt" | "order">, now: number): number | null {
+  if (!isPaidNotStarted(ticket)) return null;
+  const since = Math.max(new Date(ticket.createdAt).getTime(), new Date(ticket.order!.paidAt!).getTime());
+  return Math.max(0, Math.floor((now - since) / 60_000));
+}
+
+export const paidWaitIsOverdue = (minutes: number | null): boolean => minutes !== null && minutes >= PAID_WAIT_ESCALATE_MIN;
+
+/**
+ * How long a ticket has waited since it was sent, as the colour of its top header (Owner spec): green under 5 minutes,
+ * amber from 5 up to 10, red after 10. Independent of the per-dish prep expectations (ticketLateness), which still
+ * flag "Running late"; this band is the at-a-glance signal across the kitchen. Each band also has a word, so it is
+ * never told by colour alone.
+ */
+export type WaitBand = "fresh" | "waiting" | "overdue";
+export const WAIT_BAND_MINUTES = { amberFrom: 5, redFrom: 10 } as const;
+export const WAIT_BAND_LABEL: Record<WaitBand, string> = { fresh: "On time", waiting: "Waiting", overdue: "Overdue" };
+
+export function waitBand(createdAt: string | Date, now: number): WaitBand {
+  const minutes = (now - new Date(createdAt).getTime()) / 60_000;
+  if (!(minutes >= WAIT_BAND_MINUTES.amberFrom)) return "fresh"; // also covers clock skew (a ticket "from the future")
+  return minutes >= WAIT_BAND_MINUTES.redFrom ? "overdue" : "waiting";
+}
 
 export const KDS_COLUMNS: Array<{ id: "new" | "progress" | "ready"; title: string; statuses: KOTStatus[] }> = [
   { id: "new", title: "New", statuses: ["NEW"] },
@@ -45,6 +85,12 @@ export function primaryAction(status: KOTStatus): { to: KOTStatus; label: string
 
 export function canCancel(status: KOTStatus): boolean {
   return canTransition(KOT_TRANSITIONS, status, "CANCELLED");
+}
+
+/** "Not ready": take back a ticket that was marked ready by mistake (only if the backend allows that move). */
+export const RECALL_ACTION = { to: "PREPARING", label: "Not ready" } as const satisfies { to: KOTStatus; label: string };
+export function canRecall(status: KOTStatus): boolean {
+  return isKotRecall(status, RECALL_ACTION.to) && canTransition(KOT_TRANSITIONS, status, RECALL_ACTION.to);
 }
 
 /** Visual urgency by ticket age (minutes). */
@@ -105,6 +151,26 @@ export function lateSummary(tickets: KdsTicket[], now: number, ex: PrepExpectati
     else if (l === "warn") due++;
   }
   return { late, due };
+}
+
+/** Dishes are ticked one by one only while the ticket is being prepared (roadmap G-11). */
+export const canTickItems = (status: KOTStatus): boolean => status === "PREPARING";
+export const isItemDone = (status: string): boolean => status === "READY" || status === "SERVED";
+/** "3 of 5 done": cancelled dishes are not counted. */
+export function itemProgress(ticket: Pick<KdsTicket, "items">): { done: number; total: number } {
+  const live = ticket.items.filter((i) => i.status !== "CANCELLED");
+  return { done: live.filter((i) => isItemDone(i.status)).length, total: live.length };
+}
+
+/**
+ * Tickets that have just become late (roadmap G-12): what the late chime sounds for. `announced` holds the tickets this
+ * board already knows are late; null means it has not looked yet, so the first look learns them silently (opening the
+ * board, changing station or new measured times never sound a burst for tickets that were already late). Only tickets
+ * late now are kept, so the set stays as small as the board.
+ */
+export function newlyLate(announced: Set<string> | null, tickets: KdsTicket[], now: number, ex: PrepExpectations = NO_EXPECTATIONS): { fresh: string[]; announced: Set<string> } {
+  const late = tickets.filter((t) => ticketLateness(t, now, ex).level === "late").map((t) => t.id);
+  return { fresh: announced === null ? [] : late.filter((id) => !announced.has(id)), announced: new Set(late) };
 }
 
 /** Shown wherever a common-QR order has no table yet (KDS, POS). */

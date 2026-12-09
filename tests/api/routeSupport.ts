@@ -17,6 +17,12 @@ export async function call(module: object, method: string, path: string, opts: {
   const req = new NextRequest(new URL(`http://localhost/api/x/${path}`), { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
   const segments = path.split("?")[0];
   const res = await (module as Routes)[method](req, { params: Promise.resolve({ path: segments ? segments.split("/") : undefined }) });
+  // A live event stream (GET kitchen/stream, roadmap G-13) only ends after minutes: its status and headers are the
+  // answer here, so the stream is cancelled (which releases it on the server) instead of read to the end.
+  if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+    await res.body?.cancel();
+    return { status: res.status, json: null, headers: res.headers };
+  }
   return { status: res.status, json: await res.json().catch(() => null), headers: res.headers };
 }
 

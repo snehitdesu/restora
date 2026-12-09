@@ -21,6 +21,7 @@ import { Card, Details, PageHeader, StatusBadge, Stat, Tabs } from "@/components
 import { LoadingState, ErrorState, NotFoundState } from "@/components/ui/States";
 import { FilterBar, SearchInput, SelectFilter } from "@/components/ui/Filters";
 import { CustomerGrowth } from "@/features/backoffice/growthCustomer";
+import { ImportDialog } from "@/features/backoffice/bulkImport";
 
 export type Customer = { id: string; name: string; phone: string | null; email: string | null; birthday: string | null; notes: string | null; createdAt: string };
 type Stats = { customerId: string; orders: number; totalSpend: number; avgOrderValue: number; firstOrderAt: string | null; lastOrderAt: string | null; loyaltyPoints: number };
@@ -78,6 +79,7 @@ export function CustomerLookup() {
   const [result, setResult] = useState<Customer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   const cleaned = phone.replace(/[\s()-]/g, "");
   const lookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,7 +89,7 @@ export function CustomerLookup() {
   };
   return (
     <>
-      <PageHeader title="Customer lookup" subtitle="Find one guest by their full phone number. The full customer list is available to the Owner only." actions={can("customer.manage") && <Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button>} />
+      <PageHeader title="Customer lookup" subtitle="Find one guest by their full phone number. The full customer list is available to the Owner only." actions={can("customer.manage") && <><Button onClick={() => setImporting(true)}><Icon name="upload" /> Import customers</Button><Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button></>} />
       <form onSubmit={lookup} className="mb-4 flex max-w-md items-end gap-2" role="search" aria-label="Customer lookup">
         <Field label="Phone number" name="phone"><Input type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. 9876543210" autoComplete="off" /></Field>
         <Button type="submit" variant="primary">Look up</Button>
@@ -104,6 +106,7 @@ export function CustomerLookup() {
           </Card>
         ))}
       <CustomerDialog open={open} onClose={() => setOpen(false)} onDone={(c) => router.push(`/customers/${c.id}`)} />
+      {importing && <ImportDialog kind="customers" onClose={() => setImporting(false)} onDone={() => undefined} />}
     </>
   );
 }
@@ -114,11 +117,12 @@ function CustomerList() {
   const { can } = useShell();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   // The endpoint returns a bare array paged by take + cursor (= last id).
   const list = usePaged<Customer>("/api/customers", { search: search || undefined }, 25, { shape: "array" });
   return (
     <>
-      <PageHeader title="Customers" subtitle="Guests across the organization" actions={can("customer.manage") && <Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button>} />
+      <PageHeader title="Customers" subtitle="Guests across the organization" actions={can("customer.manage") && <><Button onClick={() => setImporting(true)}><Icon name="upload" /> Import customers</Button><Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" /> New customer</Button></>} />
       <FilterBar><SearchInput value={search} onChange={setSearch} placeholder="Name, phone or email…" /></FilterBar>
       <DataTable label="Customers" rows={list.items} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload}
         empty={search ? "No customers match" : "No customers yet"} onRowClick={(r) => router.push(`/customers/${r.id}`)}
@@ -130,6 +134,7 @@ function CustomerList() {
         ]} />
       <Pager {...list} />
       <CustomerDialog open={open} onClose={() => setOpen(false)} onDone={(c) => router.push(`/customers/${c.id}`)} />
+      {importing && <ImportDialog kind="customers" onClose={() => setImporting(false)} onDone={list.reload} />}
     </>
   );
 }
@@ -156,6 +161,30 @@ function LoyaltyDialog({ customerId, action, balance, onClose, onDone }: { custo
   );
 }
 
+/** A guest's data rights (Owner): everything held about them as one file. */
+async function downloadGuestData(id: string, name: string) {
+  const data = await api<unknown>(`/api/customers/${id}/data-export`);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = `guest-data-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "guest"}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/** Erase a guest's personal details (Owner); bills and tax invoices stay, as the law requires. */
+function EraseGuestDialog({ id, name, onClose, onDone }: { id: string; name: string; onClose: () => void; onDone: () => void }) {
+  const [confirmName, setConfirmName] = useState("");
+  const [reason, setReason] = useState("");
+  return (
+    <FormDialog open onClose={onClose} title={`Erase ${name}?`} submitLabel="Erase for good"
+      description="Removes this guest's name, phone, e-mail, birthday, notes, addresses, consents and loyalty points, and the contact details on their bookings. Bills and tax invoices stay (the law requires keeping them) but no longer name the guest. This cannot be undone."
+      onSubmit={() => api(`/api/customers/${id}/erase`, { method: "POST", body: { confirmName, reason } })} onDone={onDone}>
+      <Field label="Why" name="reason" required hint="For example: the guest asked by phone on 30 Nov"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} required /></Field>
+      <Field label={`Type the guest's name (${name}) to confirm`} name="confirmName" required><Input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} required /></Field>
+    </FormDialog>
+  );
+}
+
 export function CustomerDetail({ id }: { id: string }) {
   const { can, outlets, feature } = useShell();
   const customer = useQuery<Customer | null>(`/api/customers/${id}`);
@@ -165,6 +194,7 @@ export function CustomerDetail({ id }: { id: string }) {
   const [loyaltyCursor, setLoyaltyCursor] = useState<string[]>([]);
   const loyalty = useQuery<{ balance: number; history: { items: LoyaltyTxn[]; nextCursor: string | null } }>(`/api/loyalty/customers/${id}`, { take: 25, cursor: loyaltyCursor.at(-1) });
   const [editing, setEditing] = useState(false);
+  const [erasing, setErasing] = useState(false);
   const [loyaltyAction, setLoyaltyAction] = useState<LoyaltyAction | null>(null);
   const outletName = (oid: string) => outlets.find((o) => o.id === oid)?.name ?? `#${shortRef(oid)}`;
   const refresh = () => { stats.reload(); loyalty.reload(); };
@@ -177,7 +207,12 @@ export function CustomerDetail({ id }: { id: string }) {
   return (
     <>
       <PageHeader title={c.name} subtitle={[c.phone, c.email].filter(Boolean).join(" · ") || undefined} back={{ href: "/customers", label: "Customers" }}
-        actions={can("customer.manage") && <Button onClick={() => setEditing(true)}><Icon name="edit" /> Edit</Button>} />
+        actions={<span className="flex flex-wrap gap-2">
+          {can("customer.manage") && <Button onClick={() => setEditing(true)}><Icon name="edit" /> Edit</Button>}
+          {can("customer.export") && <Button variant="secondary" onClick={() => void downloadGuestData(id, c.name)}>Download data</Button>}
+          {can("customer.export") && <Button variant="danger" onClick={() => setErasing(true)}>Erase guest</Button>}
+        </span>} />
+      {erasing && <EraseGuestDialog id={id} name={c.name} onClose={() => setErasing(false)} onDone={() => { setErasing(false); customer.reload(); }} />}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Paid orders" value={stats.data ? stats.data.orders : "…"} hint="At outlets you can access" />
         <Stat label="Total spend" value={stats.data ? formatMoney(stats.data.totalSpend) : "…"} />

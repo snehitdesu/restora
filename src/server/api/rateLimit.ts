@@ -67,9 +67,19 @@ export type RatePolicy = { name: string; limit: number; windowMs: number };
 export const RATE_POLICIES = {
   loginPerEmail: { name: "login-email", limit: 10, windowMs: 15 * 60_000 },
   loginPerIp: { name: "login-ip", limit: 50, windowMs: 60_000 },
+  /** "Try the demo": a new demo session per address at most this often. */
+  demoPerIp: { name: "demo-ip", limit: 10, windowMs: 60 * 60_000 },
   passwordResetPerEmail: { name: "pwreset-email", limit: 5, windowMs: 60 * 60_000 },
   passwordResetPerIp: { name: "pwreset-ip", limit: 20, windowMs: 15 * 60_000 },
   passwordCompletePerIp: { name: "pwcomplete-ip", limit: 20, windowMs: 15 * 60_000 },
+  // Restaurant sign-up (anonymous): each request sends one email, so both limits stay low; the email key is HMAC-ed.
+  signupRequestPerIp: { name: "signup-ip", limit: 10, windowMs: 60 * 60_000 },
+  signupRequestPerEmail: { name: "signup-email", limit: 3, windowMs: 60 * 60_000 },
+  signupCompletePerIp: { name: "signup-complete-ip", limit: 20, windowMs: 15 * 60_000 },
+  // Whole site, per day: sign-up emails share the host's email quota with password resets and security notices
+  // (Antideploy Go: 100 addresses/day per app), so public sign-up can never use all of it. RESTORA_SIGNUP_DAILY_EMAIL_LIMIT
+  // overrides the limit (1–1000).
+  signupRequestPerSite: { name: "signup-site", limit: 40, windowMs: 24 * 60 * 60_000 },
   passwordChangePerUser: { name: "pwchange-user", limit: 10, windowMs: 15 * 60_000 },
   reauthPerUser: { name: "reauth-user", limit: 30, windowMs: 15 * 60_000 },
   // Staff PIN sign-in / switching / in-place approvals at an enrolled terminal (server/auth/staffPin.ts). Each PIN also
@@ -91,6 +101,7 @@ export const RATE_POLICIES = {
   emailVerifyPerIp: { name: "email-verify-ip", limit: 20, windowMs: 15 * 60_000 },
   webhook: { name: "webhook", limit: 600, windowMs: 60_000 },
   export: { name: "export", limit: 20, windowMs: 60_000 },
+  importPerUser: { name: "import-user", limit: 30, windowMs: 10 * 60_000 },
   report: { name: "report", limit: 120, windowMs: 60_000 },
   // The search box fires as people type (debounced); a runaway client is not a person.
   search: { name: "search", limit: 240, windowMs: 60_000 },
@@ -100,6 +111,10 @@ export const RATE_POLICIES = {
   customerLookup: { name: "customer-lookup-user", limit: 60, windowMs: 10 * 60_000 },
   // Calls that reach an external provider or device (test connection / test print / test message).
   integrationAction: { name: "integration-action", limit: 30, windowMs: 60_000 },
+  // Print stations (cloud counters polling the print queue every 1.5 s, ~40 claims a minute plus one report per print):
+  // per station, and per IP before the token is checked (guessing tokens cannot hammer the database).
+  printStation: { name: "print-station", limit: 240, windowMs: 60_000 },
+  printAgentIp: { name: "print-agent-ip", limit: 600, windowMs: 60_000 },
   // Staff table-QR scanner checks (per user): a person checks a handful of codes; a loop guessing tokens is not a person.
   qrScanPerUser: { name: "qr-scan-user", limit: 60, windowMs: 60_000 },
   // Desktop sync: a feed poll every few seconds plus queued actions; one device per signed-in user.
@@ -114,6 +129,9 @@ export const RATE_POLICIES = {
   // One feedback answer per order; a link or an order key being hammered is not a guest.
   guestFeedbackPerKey: { name: "guest-feedback-key", limit: 10, windowMs: 10 * 60_000 },
   guestUnsubscribePerIp: { name: "guest-unsub-ip", limit: 30, windowMs: 10 * 60_000 },
+  // Table-booking requests: a few per device per hour, and a few per phone number per day (a phone cannot flood the staff screen).
+  guestReservationPerIp: { name: "guest-resv-ip", limit: 8, windowMs: 60 * 60_000 },
+  guestReservationPerPhone: { name: "guest-resv-phone", limit: 5, windowMs: 24 * 60 * 60_000 },
 } satisfies Record<string, RatePolicy>;
 
 // One definition shared with the forwarded-host rule (originPolicy.ts), so client-address and host trust cannot diverge.
@@ -148,4 +166,11 @@ export async function enforceRateLimit(policy: RatePolicy, key: string, now = Da
   if (process.env.RATE_LIMIT_DISABLED === "true") return;
   const { count, resetAt } = await getRateLimitStore().hit(rateLimitKey(policy, key), policy.windowMs, now);
   if (count > policy.limit) throw new RateLimitError(Math.max(1, Math.ceil((resetAt - now) / 1000)));
+}
+
+/** The site-wide daily sign-up email limit: RESTORA_SIGNUP_DAILY_EMAIL_LIMIT (1–1000) or the policy's default. */
+export function signupDailyEmailPolicy(env: NodeJS.ProcessEnv = process.env): RatePolicy {
+  const n = Number(env.RESTORA_SIGNUP_DAILY_EMAIL_LIMIT?.trim());
+  const base = RATE_POLICIES.signupRequestPerSite;
+  return Number.isInteger(n) && n >= 1 && n <= 1000 ? { ...base, limit: n } : base;
 }

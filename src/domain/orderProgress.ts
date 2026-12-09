@@ -37,11 +37,14 @@ export type GuestTracker = { step: -1 | 0 | 1 | 2 | 3 | 4; confirmed: boolean };
 
 export const GUEST_TRACKER_STEPS = ["Order received", "Kitchen accepted", "Preparing", "Ready", "Served"] as const;
 
-export function guestTracker(order: { status: string; kots: KotLike[] }): GuestTracker {
+export function guestTracker(order: { status: string; kots: KotLike[] }, kitchenDisplay = true): GuestTracker {
   const stage = fulfilmentStage(order);
   if (stage === "CANCELLED") return { step: -1, confirmed: false };
   const live = order.kots.filter((k) => k.status !== "CANCELLED");
   if (live.length === 0) return { step: 0, confirmed: false };
+  // No kitchen display at the outlet (services/kitchenDisplay.ts): nobody moves the tickets, and the system closes them
+  // when the order is paid, often before the food is cooked. The guest is told only what is known: received.
+  if (!kitchenDisplay) return { step: 0, confirmed: true };
   if (stage === "SERVED" || stage === "COMPLETED") return { step: 4, confirmed: true };
   if (stage === "READY") return { step: 3, confirmed: true };
   if (live.some((k) => k.status === "PREPARING" || k.status === "READY" || k.status === "SERVED")) return { step: 2, confirmed: true };
@@ -63,3 +66,9 @@ export const FULFILMENT_LABEL: Record<FulfilmentStage, string> = {
   COMPLETED: "Completed",
   CANCELLED: "Cancelled",
 };
+
+/** The guest's caption. Without a kitchen display, ticket states say nothing about the food: "Sent to the kitchen". */
+export function guestFulfilmentLabel(stage: FulfilmentStage, kitchenDisplay = true): string {
+  if (!kitchenDisplay && (stage === "PREPARING" || stage === "READY" || stage === "SERVED" || stage === "COMPLETED")) return FULFILMENT_LABEL.SENT_TO_KITCHEN;
+  return FULFILMENT_LABEL[stage];
+}

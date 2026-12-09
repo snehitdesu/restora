@@ -1,13 +1,22 @@
 /**
- * Password-reset email through Resend's official emails API
- * (POST https://api.resend.com/emails). Credentials are read from the
- * environment at send time and are never logged. A send resolves only when
- * Resend returns an email id; any other outcome throws, and the caller must
- * not record the link as delivered.
+ * Account email (password reset, sign-up, security notices) through Resend's emails API
+ * (POST <base>/emails), or any relay that speaks it. Settings are read from the environment at send time and are never
+ * logged. A send resolves only when the API returns an email id; any other outcome throws, and the caller must not
+ * record the link as delivered.
+ *
+ * Settings (the same names the Resend SDK and hosting platforms use):
+ *  - RESEND_API_KEY   the key. A Resend key starts with re_; a relay's own token (RESEND_BASE_URL set) is opaque.
+ *  - RESEND_BASE_URL  optional https origin of a Resend-compatible relay (e.g. Antideploy's built-in email relay,
+ *                     which sets it together with its key). Unset = https://api.resend.com.
+ *  - RESEND_FROM      the sender, "Name <address>"; EMAIL_FROM is read when RESEND_FROM is unset (Antideploy sets
+ *                     EMAIL_FROM to the app's own address on its sending domain).
+ *  - PUBLIC_BASE_URL  the origin the links in the email point at.
  */
 import { brandedEmail, escapeHtml, mailTime } from "@/server/auth/mailTemplate";
 
-export const RESEND_EMAILS_URL = "https://api.resend.com/emails";
+export const RESEND_API_ORIGIN = "https://api.resend.com";
+/** Resend's own endpoint (the default when RESEND_BASE_URL is unset). */
+export const RESEND_EMAILS_URL = `${RESEND_API_ORIGIN}/emails`;
 
 export class PasswordEmailError extends Error {
   constructor(message: string) {
@@ -16,7 +25,8 @@ export class PasswordEmailError extends Error {
   }
 }
 
-export type ResendPasswordConfig = { apiKey: string; from: string; baseUrl: string };
+/** `baseUrl` is the origin links point at (PUBLIC_BASE_URL); `emailsUrl` is where messages are posted. */
+export type ResendPasswordConfig = { apiKey: string; from: string; baseUrl: string; emailsUrl: string };
 
 const isSet = (v: string | undefined): v is string => v !== undefined && v.trim() !== "";
 
@@ -38,13 +48,42 @@ function safeBaseUrl(value: string): string | null {
   }
 }
 
-/** Complete, usable Resend settings, or null when reset email must stay off. */
+/** The sender: RESEND_FROM, else the platform's EMAIL_FROM. */
+export function emailFrom(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return isSet(env.RESEND_FROM) ? env.RESEND_FROM : isSet(env.EMAIL_FROM) ? env.EMAIL_FROM : undefined;
+}
+
+/**
+ * The relay's https origin+path from RESEND_BASE_URL (no credentials, query or fragment), "" when unset, null when set
+ * but unusable.
+ */
+function relayBase(env: NodeJS.ProcessEnv): string | null {
+  if (!isSet(env.RESEND_BASE_URL)) return "";
+  try {
+    const url = new URL(env.RESEND_BASE_URL.trim());
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Where messages are posted: <RESEND_BASE_URL>/emails (as the Resend SDK does), else Resend's own endpoint. */
+export function resendEmailsUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const base = relayBase(env);
+  if (base === null) return null;
+  return base ? `${base}/emails` : RESEND_EMAILS_URL;
+}
+
+/** Complete, usable email settings, or null when account email must stay off. */
 export function resendPasswordConfig(env: NodeJS.ProcessEnv = process.env): ResendPasswordConfig | null {
   if (resendPasswordProblems(env).length > 0) return null;
-  if (!isSet(env.RESEND_API_KEY) || !isSet(env.RESEND_FROM) || !isSet(env.PUBLIC_BASE_URL)) return null;
+  const from = emailFrom(env);
+  const emailsUrl = resendEmailsUrl(env);
+  if (!isSet(env.RESEND_API_KEY) || !from || !emailsUrl || !isSet(env.PUBLIC_BASE_URL)) return null;
   const baseUrl = safeBaseUrl(env.PUBLIC_BASE_URL.trim());
   if (!baseUrl) return null;
-  return { apiKey: env.RESEND_API_KEY.trim(), from: env.RESEND_FROM.trim(), baseUrl };
+  return { apiKey: env.RESEND_API_KEY.trim(), from: from.trim(), baseUrl, emailsUrl };
 }
 
 /**
@@ -54,14 +93,19 @@ export function resendPasswordConfig(env: NodeJS.ProcessEnv = process.env): Rese
  */
 export function resendPasswordProblems(env: NodeJS.ProcessEnv = process.env): string[] {
   const apiKey = env.RESEND_API_KEY;
-  const from = env.RESEND_FROM;
-  if (!isSet(apiKey) && !isSet(from)) return [];
+  // EMAIL_FROM alone (a platform default with no key) does not switch email on; RESEND_FROM or a key does.
+  if (!isSet(apiKey) && !isSet(env.RESEND_FROM)) return [];
+  const from = emailFrom(env);
+  const relay = relayBase(env);
   const problems: string[] = [];
-  if (!isSet(apiKey) || !/^re_[A-Za-z0-9_]{16,}$/.test(apiKey.trim())) {
-    problems.push("RESEND_API_KEY must be a Resend API key (re_…) when password-reset email is configured");
+  if (relay === null) problems.push("RESEND_BASE_URL must be an https URL without credentials, query or fragment when set");
+  // Resend's own keys start with re_. A relay (RESEND_BASE_URL set) issues its own opaque token.
+  const keyOk = isSet(apiKey) && (relay ? /^[A-Za-z0-9._~+/=-]{16,512}$/.test(apiKey.trim()) : /^re_[A-Za-z0-9_]{16,}$/.test(apiKey.trim()));
+  if (!keyOk) {
+    problems.push(relay ? "RESEND_API_KEY must be the relay's API token when RESEND_BASE_URL is set" : "RESEND_API_KEY must be a Resend API key (re_…) when account email is configured");
   }
-  if (!isSet(from) || !validFrom(from.trim())) {
-    problems.push("RESEND_FROM must be a verified sender address when password-reset email is configured");
+  if (!from || !validFrom(from.trim())) {
+    problems.push("RESEND_FROM (or EMAIL_FROM) must be a sender address, or Name <address>, when account email is configured");
   }
   if (!isSet(env.PUBLIC_BASE_URL)) {
     problems.push("PUBLIC_BASE_URL is required when password-reset email is configured (it is the origin of the reset link)");
@@ -132,7 +176,7 @@ export async function postResendEmail(
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetchImpl(RESEND_EMAILS_URL, {
+    res = await fetchImpl(cfg.emailsUrl, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ from: cfg.from, to: [msg.to], subject: msg.subject, text: msg.text, html: msg.html }),

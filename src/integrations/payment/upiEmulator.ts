@@ -64,7 +64,7 @@ export class UpiEmulatorPaymentProvider implements PaymentProvider {
     return { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" };
   }
 
-  private parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, raw: unknown): T {
+  private parse<T>(schema: z.ZodType<T, unknown>, raw: unknown): T {
     const p = schema.safeParse(raw);
     if (!p.success) throw new IntegrationError("MALFORMED", "The bank returned an unexpected response", false);
     return p.data;

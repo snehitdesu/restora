@@ -9,16 +9,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
+import { useQueryState } from "@/lib/hooks/useQueryState";
 import { useShell } from "@/lib/shellContext";
 import { formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, PageHeader, Tabs } from "@/components/ui/Page";
 import { DataTable } from "@/components/ui/Table";
-import { Checkbox, Field, FormAlert, Textarea, formError } from "@/components/ui/Form";
+import { Checkbox, Field, FormAlert, Input, Textarea, formError } from "@/components/ui/Form";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
-import { receiptDoc } from "@/integrations/printer/escpos";
+import { receiptDoc, stamp } from "@/integrations/printer/escpos";
 import { docToHtml } from "@/integrations/printer/html";
 import { a4ReceiptHtml } from "@/integrations/printer/a4";
 import { DEFAULT_RECEIPT_TEMPLATE, type ReceiptFormat, type ReceiptTemplateConfig } from "@/domain/receiptTemplate";
@@ -65,7 +66,7 @@ const toLines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean
 export function ReceiptTemplatesScreen() {
   const { outletId, outlet } = useShell();
   const toast = useToast();
-  const [format, setFormat] = useState<ReceiptFormat>("80");
+  const [format, setFormat] = useQueryState<ReceiptFormat>("paper", "80", ["80", "58", "A4"]);
   const list = useQuery<TemplateView[]>(outletId ? "/api/print/templates" : null, { outletId: outletId ?? undefined });
   const versions = useQuery<VersionRow[]>(outletId ? "/api/print/templates/versions" : null, { outletId: outletId ?? undefined, format });
   const current = list.data?.find((t) => t.format === format);
@@ -87,10 +88,10 @@ export function ReceiptTemplatesScreen() {
   const spec = FORMATS.find((f) => f.value === format)!;
   const preview = useMemo(() => {
     const bill = sampleBill(outlet?.name ?? "Your restaurant", outlet?.name ?? "Outlet");
-    const timeLabel = new Intl.DateTimeFormat("en-IN", { dateStyle: "short", timeStyle: "short" }).format(new Date());
+    const at = stamp(new Date(), outlet?.timezone ?? "Asia/Kolkata");
     try {
-      if (format === "A4") return a4ReceiptHtml(bill, { timeLabel, template: draft });
-      return docToHtml(receiptDoc(bill, spec.chars, { timeLabel, template: draft }), { paperWidthMm: spec.paper, chars: spec.chars, title: "Preview" });
+      if (format === "A4") return a4ReceiptHtml(bill, { at, template: draft });
+      return docToHtml(receiptDoc(bill, spec.chars, { at, template: draft }), { paperWidthMm: spec.paper, chars: spec.chars, title: "Preview", solid: true });
     } catch {
       return "";
     }
@@ -120,7 +121,7 @@ export function ReceiptTemplatesScreen() {
     <>
       <PageHeader title="Receipt templates" subtitle="What bills and receipts show, per paper size. Amounts, tax and totals are never changed by a template." />
       <Tabs label="Paper size" value={format} onChange={setFormat} options={FORMATS.map((f) => ({ value: f.value, label: f.label }))} />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 xl:grid-cols-2">
         <Card title={current?.isDefault ? "Default template" : `Version ${current?.version ?? "—"}`} actions={current?.isDefault ? <Badge tone="neutral">Default</Badge> : <Badge tone="info">Active</Badge>}>
           <div className="space-y-3">
             <Field label="Header lines" name="headerLines" hint="Up to 4 lines, 48 characters each, printed under the outlet name">
@@ -134,6 +135,24 @@ export function ReceiptTemplatesScreen() {
             <Field label="Footer lines" name="footerLines" hint="Up to 4 lines, 64 characters each">
               <Textarea rows={3} value={footer} onChange={(e) => setFooter(e.target.value)} />
             </Field>
+            {format !== "A4" && (
+              <fieldset className="rounded-md border border-ink-200 p-3">
+                <legend className="px-1 text-sm font-medium text-ink-700">Join us on WhatsApp</legend>
+                <p className="mb-2 text-xs text-ink-600">
+                  Prints a QR code on the bill. A guest who scans it gets a chat with your WhatsApp with &quot;please send me your offers&quot; already
+                  typed. When their message arrives, add them under Customers &gt; Campaigns &gt; Guest messaged us. Not printed on a bill that already
+                  has the UPI &quot;Scan to pay&quot; code.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Your WhatsApp number" name="whatsappNumber" hint="With the country code, e.g. +91 98765 43210. Leave empty for no QR code.">
+                    <Input inputMode="tel" maxLength={40} value={config.whatsappNumber} onChange={(e) => setConfig((c) => ({ ...c, whatsappNumber: e.target.value }))} />
+                  </Field>
+                  <Field label="Words under the QR code" name="whatsappCaption" hint="Up to 32 characters">
+                    <Input maxLength={32} value={config.whatsappCaption} onChange={(e) => setConfig((c) => ({ ...c, whatsappCaption: e.target.value }))} />
+                  </Field>
+                </div>
+              </fieldset>
+            )}
             <p className="text-xs text-ink-600">The seller name, GSTIN, invoice number, items, tax lines and total of a tax invoice are always printed.</p>
             <FormAlert message={error} />
             <Button variant="primary" onClick={save} loading={saving}>Save as new version</Button>

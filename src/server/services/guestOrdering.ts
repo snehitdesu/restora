@@ -28,6 +28,7 @@
  */
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { parseAllergens } from "@/domain/allergens";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { isGuestTableToken } from "@/lib/qr/tableQrUrl";
@@ -50,14 +51,14 @@ import { createPayment, verifyPayment } from "@/server/services/payment";
 import { isAwaitingOnlinePayment, isPastFulfilmentWindow, verifiedOnlineTotalTx } from "@/server/services/kitchenGate";
 import { buildBill, billOrderInclude, loadBillVenue, orderRef, type Bill } from "@/server/services/bill";
 import { getOrderInvoices } from "@/server/services/invoicing";
-import { type IntegrationMode, type PaymentProvider } from "@/integrations/payment";
+import { type IntegrationMode } from "@/integrations/payment";
 import { healthCacheKey, resolveCheckoutGateway } from "@/server/services/paymentRouting";
 import { IntegrationError } from "@/integrations/http";
 import { ProviderUnavailableError } from "@/integrations/policy";
 import { enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
 import { D, money, num } from "@/domain/money";
 import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, splitShare } from "@/domain/billSplit";
-import { FULFILMENT_LABEL, GUEST_AWAITING_PAYMENT_LABEL, GUEST_HELD_FOR_REVIEW_LABEL } from "@/domain/orderProgress";
+import { GUEST_AWAITING_PAYMENT_LABEL, GUEST_HELD_FOR_REVIEW_LABEL, guestFulfilmentLabel } from "@/domain/orderProgress";
 
 // ---------------- access keys ----------------
 
@@ -98,7 +99,7 @@ export type GuestTable = {
    * later (orderOps.setOrderTable). Never filled in from anything else.
    */
   table: { id: string; code: string } | null;
-  outlet: { id: string; organizationId: string; name: string; address: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; onlineOrderingPaused: boolean };
+  outlet: { id: string; organizationId: string; name: string; address: string | null; phone: string | null; currency: string; timezone: string; openTime: string | null; closeTime: string | null; onlineOrderingPaused: boolean; isTraining?: boolean };
   restaurantName: string;
 };
 
@@ -112,7 +113,7 @@ export type TableTokenLookup =
   | { status: "inactive"; table: { id: string; code: string } | null; scope: { organizationId: string; outletId: string }; outletName: string; restaurantName: string }
   | { status: "ok"; guest: GuestTable };
 
-const OUTLET_FOR_GUESTS = { id: true, organizationId: true, name: true, address: true, phone: true, currency: true, timezone: true, openTime: true, closeTime: true, onlineOrderingPaused: true, active: true, organization: { select: { name: true, legalName: true, active: true } } } as const;
+const OUTLET_FOR_GUESTS = { id: true, organizationId: true, name: true, address: true, phone: true, currency: true, timezone: true, openTime: true, closeTime: true, onlineOrderingPaused: true, isTraining: true, active: true, organization: { select: { name: true, legalName: true, active: true } } } as const;
 
 /**
  * A guest token is either a table's QR (RestaurantTable.qrToken) or the
@@ -145,9 +146,9 @@ export async function resolveTable(token: string, db: PrismaClient = prisma): Pr
 // ---------------- payment availability ----------------
 
 /**
- * online: a checkout provider (getCheckoutProvider: SBI UPI, or the emulator /
- * mock outside production — never Razorpay, which is legacy-only) is configured
- * and reachable. testMode: the in-process development gateway (MOCK — no
+ * online: the order's restaurant has a usable checkout gateway (paymentRouting:
+ * its own connection — Razorpay or SBI UPI — or, outside production only, the
+ * app-wide emulator / mock) that is reachable. testMode: the in-process development gateway (MOCK — no
  * gateway at all). mode: MOCK = emulator / simulator, SANDBOX = the bank's test
  * environment (no real money), LIVE = real money.
  */
@@ -197,6 +198,8 @@ export async function guestMenuFor(t: GuestTable, db: PrismaClient = prisma) {
     name: i.name,
     description: i.description,
     isVeg: i.isVeg,
+    allergens: parseAllergens(i.allergens),
+    spiceLevel: i.spiceLevel ?? null,
     categoryId: i.categoryId,
     category: i.category,
     price: i.effectivePrice,
@@ -237,6 +240,7 @@ export type OrderingStatus = { open: boolean; message: string | null };
 /** Orders are accepted inside the outlet's opening hours; an outlet without hours is always open. */
 export function orderingStatus(t: Pick<GuestTable, "outlet">, now: Date = new Date()): OrderingStatus {
   // The owner's pause wins over the hours: a paused outlet takes no online orders even inside its hours.
+  if (t.outlet.isTraining) return { open: false, message: "This is a practice outlet: guests cannot order here." };
   if (t.outlet.onlineOrderingPaused) return { open: false, message: "Online ordering is paused right now. Please ask our staff to take your order." };
   if (isOpenAt(t.outlet, now)) return { open: true, message: null };
   const opens = formatClock(t.outlet.openTime);
@@ -352,7 +356,10 @@ export async function quoteGuestCart(token: string, input: unknown, db: PrismaCl
 
 // ---------------- placing an order ----------------
 
-const guestItem = z
+/** A shared cart's code (roadmap G-18, services/sharedCart.ts): 16 random bytes, base64url. */
+export const SHARED_CART_CODE = /^[A-Za-z0-9_-]{22}$/;
+
+export const guestItem = z
   .object({
     menuItemId: z.string().min(1).max(64),
     variantId: z.string().min(1).max(64).optional(),
@@ -395,6 +402,8 @@ const guestOrderSchema = z
      * on its way to the kitchen.
      */
     paymentMethod: z.enum(["CASH", "ONLINE"]).optional(),
+    /** Placed from a shared cart (roadmap G-18): the cart becomes ORDERED in this order's transaction, once. */
+    sharedCartCode: z.string().regex(SHARED_CART_CODE).optional(),
     /**
      * The total the guest was shown at checkout. Never used as a price: the order
      * is always priced here. When this request's own pricing differs (a price,
@@ -585,6 +594,12 @@ export async function placeGuestOrder(token: string, input: unknown, idempotency
         const unpaidCap = maxUnpaidGuestOrders();
         if ((await tx.order.count({ where: { ...atTable, status: { in: UNSETTLED_STATUSES } } })) > unpaidCap) throw new ValidationError(tableUnpaidFull(unpaidCap));
       }
+      // A shared cart (roadmap G-18) is ordered once: a second phone placing the same cart is refused, and this
+      // order rolls back with nothing left behind.
+      if (data.sharedCartCode) {
+        const ordered = await tx.sharedCart.updateMany({ where: { code: data.sharedCartCode, organizationId: t.ctx.organizationId, outletId: t.outlet.id, tableId: table?.id ?? null, status: "OPEN", expiresAt: { gt: new Date() } }, data: { status: "ORDERED", orderId: placed.id } });
+        if (ordered.count !== 1) throw new ValidationError("This shared cart was already ordered or has ended");
+      }
       await writeAudit(tx, t.ctx, { action: "CREATE", entityType: "Order", entityId: placed.id, outletId: t.outlet.id, after: { via: table ? "guest-qr" : "guest-qr-common", table: table?.code ?? null, total: money(placed.total).toString(), ...(guestName ? { guestName } : {}), ...(data.paymentMethod ? { paymentMethod: data.paymentMethod } : {}) }, ip: meta.ip, userAgent: meta.userAgent?.slice(0, 200) });
       // Staff (POS / captain alert centre) learn about the order in-app.
       await createNotificationTx(tx, t.ctx, { outletId: t.outlet.id, type: "NEW_ORDER", title: table ? `New QR order · table ${table.code}` : "New QR order · no table yet", body: [`${orderRef(placed.id)} · ₹${money(placed.total).toFixed(2)} — waiting for the guest's online payment`, guestName].filter(Boolean).join(" · ") });
@@ -669,6 +684,8 @@ export type GuestReorderLine = {
 
 async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: PrismaClient): Promise<GuestOrderView> {
   const bill = buildBill(order, await loadBillVenue(db, order.organizationId, order.outletId), await getOrderInvoices(db, order.id));
+  // Outlets without a kitchen display: the tracker stops at "received" (orderProgress.guestTracker).
+  const kitchenDisplay = (await db.outlet.findFirst({ where: { id: order.outletId, organizationId: order.organizationId }, select: { kdsEnabled: true } }))?.kdsEnabled ?? true;
   const payment = await guestPaymentOptions(order.organizationId, { db });
   const pending = order.payments.filter((p) => p.status === "PENDING" && p.method === "ONLINE" && !p.actorId).at(-1);
   // Not yet in the kitchen: a guest order waits for its online payment, not for the restaurant (kitchenGate.ts).
@@ -696,8 +713,8 @@ async function viewOf(order: Awaited<ReturnType<typeof loadGuestOrder>>, db: Pri
     token: bill.token ?? null,
     status: order.status,
     fulfilment: bill.fulfilment,
-    fulfilmentLabel: heldForReview ? GUEST_HELD_FOR_REVIEW_LABEL : awaitingPayment ? GUEST_AWAITING_PAYMENT_LABEL : FULFILMENT_LABEL[bill.fulfilment],
-    tracker: guestTracker(order),
+    fulfilmentLabel: heldForReview ? GUEST_HELD_FOR_REVIEW_LABEL : awaitingPayment ? GUEST_AWAITING_PAYMENT_LABEL : guestFulfilmentLabel(bill.fulfilment, kitchenDisplay),
+    tracker: guestTracker(order, kitchenDisplay),
     bill,
     canPay: payment.online && !expired && !["PAID", "CANCELLED", "REFUNDED"].includes(order.status) && D(bill.balanceDue).gt(0),
     payment,
@@ -791,7 +808,7 @@ const confirmSchema = z
     /** The gateway's payment reference from its checkout (verified with the gateway, not trusted). */
     providerRef: z.string().trim().min(1).max(100).optional(),
     /** The gateway checkout's response, handed to the provider adapter for server-side verification. */
-    gateway: z.record(z.string().max(512)).refine((r) => Object.keys(r).length <= 10, "Too many fields").optional(),
+    gateway: z.record(z.string(), z.string().max(512)).refine((r) => Object.keys(r).length <= 10, "Too many fields").optional(),
   })
   .strict();
 

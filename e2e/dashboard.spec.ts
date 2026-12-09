@@ -21,11 +21,11 @@ test.describe("dashboard", () => {
       await page.goto("/dashboard");
       await expect(page.getByRole("heading", { level: 1, name: "Hyderabad Central" })).toBeVisible();
       await expect(page.getByText(/^Business day \d{4}-\d{2}-\d{2} · Asia\/Kolkata$/)).toBeVisible();
-      for (const label of ["Net sales today", "Open orders", "Kitchen tickets", "Reservations today"]) {
+      for (const label of ["Net sales today (before tax)", "Open orders", "Kitchen tickets", "Reservations today"]) {
         await expect(page.getByText(label, { exact: true })).toBeVisible();
       }
       await expect(page.getByRole("heading", { name: "Open anomalies" })).toBeVisible();
-      expect(await tile(page, "Net sales today")).toMatch(/^₹[\d,]+\.\d{2}$/);
+      expect(await tile(page, "Net sales today (before tax)")).toMatch(/^₹[\d,]+\.\d{2}$/);
 
       const outlet = await outletByCode(page.request, "HYDCEN");
       const expected = await expectedCounts(page, outlet.id);

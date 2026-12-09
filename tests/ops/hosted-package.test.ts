@@ -123,4 +123,28 @@ describe("what never ships", () => {
     expect(files.filter((f) => f.startsWith("prisma/coders-cafe/")).sort()).toEqual([...CAFE_FILES].sort());
     for (const f of CAFE_FILES) expect(fs.readFileSync(path.join(stage, ...f.split("/")), "utf8"), f).toMatch(/SYNTHETIC/);
   });
+
+  it("every prisma/ file that src imports ships, and nothing shipped imports a real café file (the 2026-12-01 build failure)", () => {
+    const shipped = new Set(manifest.manifest.map((m) => m.path));
+    const missing: string[] = [];
+    const wrongWay: string[] = [];
+    const specifiers = (text: string) => [...text.matchAll(/(?:from\s+|import\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
+    const exists = (rel: string) => [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}.json`, `${rel}/index.ts`].some((c) => shipped.has(c));
+    for (const f of walk(path.join(root, "src")).filter((p) => /\.(ts|tsx)$/.test(p))) {
+      for (const spec of specifiers(fs.readFileSync(path.join(root, "src", f), "utf8"))) {
+        if (!spec.startsWith(".")) continue;
+        const rel = path.posix.normalize(path.posix.join("src", path.posix.dirname(f), spec));
+        if (rel.startsWith("prisma/") && !exists(rel)) missing.push(`src/${f} -> ${rel}`);
+      }
+    }
+    for (const f of [...shipped].filter((p) => p.startsWith("prisma/demo-cafe/"))) {
+      for (const spec of specifiers(fs.readFileSync(path.join(stage, ...f.split("/")), "utf8"))) {
+        if (!spec.startsWith(".")) continue;
+        const rel = path.posix.normalize(path.posix.join(path.posix.dirname(f), spec));
+        if (rel.startsWith("prisma/") && !exists(rel)) wrongWay.push(`${f} -> ${rel}`);
+      }
+    }
+    expect(missing).toEqual([]);
+    expect(wrongWay).toEqual([]);
+  });
 });

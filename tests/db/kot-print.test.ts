@@ -20,6 +20,7 @@ import { getOrderBill } from "@/server/services/bill";
 import { runInTx } from "@/server/services/_workflow";
 import { settleAfterCommit } from "@/server/services/afterCommit";
 import { num } from "@/domain/money";
+import { kotItemList, kotVoidList } from "../support/kotItems";
 
 const RUN = Date.now().toString(36);
 let org: string, sys: AccessContext;
@@ -83,11 +84,12 @@ describe("grouping is a print view (§3, §E)", () => {
     const [kot] = await kotsOf(o.id);
     expect(kot.items).toHaveLength(4);
     expect(await autoPrintKots(ctxAt(at), o.id)).toBe(1);
-    const t = flat(await firstPrint(kot.id));
-    expect(t).toContain("5 x Paneer Butter Masala");
-    expect(t).toContain("3 x Butter Naan");
-    expect(t).not.toMatch(/[23] x Paneer|[12] x Butter Naan/);
-    expect(t).toMatch(/Items: 2 Qty: 8/);
+    const raw = await firstPrint(kot.id);
+    const t = flat(raw);
+    // Exactly the two grouped items ("5(X) Paneer ... 5(X)"), never the ungrouped 2 + 3 or 1 + 2.
+    expect(kotItemList(raw)).toEqual(["5 Paneer Butter Masala", "3 Butter Naan"]);
+    // A kitchen ticket shows quantities only: no price, rate or amount of the priced menu items.
+    expect(raw).not.toMatch(/Rs\.?\s*\d|₹|\d+\.\d{2}|GRAND TOTAL|Subtotal/i); // "Total Items / Total Qty" are counts, not money
     // Nothing else changed: the rows, the bill (one line per order line) and the money.
     expect(await prisma.kotItem.count({ where: { kotId: kot.id } })).toBe(4);
     const bill = await getOrderBill(prisma, ctxAt(at), o.id);
@@ -110,14 +112,13 @@ describe("grouping is a print view (§3, §E)", () => {
     ]);
     const [kot] = await kotsOf(o.id);
     await autoPrintKots(ctxAt(at), o.id);
-    const t = flat(await firstPrint(kot.id));
-    expect(t).toContain("2 x Biryani (Half)");
-    expect(t).toContain("1 x Biryani (Full)");
-    expect(t).toMatch(/2 x Masala Dosa \+ Extras: (Ghee|Extra hot) \+ Extras: (Ghee|Extra hot)/);
-    expect(t).toMatch(/1 x Masala Dosa -+ /); // the plain one, followed by the item rule
-    expect(t).toContain("2 x Masala Chai NOTE: less sugar");
-    expect(t).toContain("1 x Masala Chai NOTE: no sugar");
-    expect(t).toMatch(/Items: 6 Qty: 9/);
+    const raw = await firstPrint(kot.id);
+    const t = flat(raw);
+    expect(kotItemList(raw)).toEqual(expect.arrayContaining(["2 Biryani (Half)", "1 Biryani (Full)", "2 Masala Dosa", "1 Masala Dosa"]));
+    expect(t).toMatch(/2x Masala Dosa >> EXTRAS: (GHEE|EXTRA HOT) >> EXTRAS: (GHEE|EXTRA HOT)/);
+    expect(t).toMatch(/1x Masala Dosa(?! >>)/); // the plain one: no add-ons under it
+    expect(t).toMatch(/2x Masala Chai >> LESS SUGAR/);
+    expect(t).toMatch(/1x Masala Chai >> NO SUGAR/);
   });
 });
 
@@ -139,19 +140,18 @@ describe("rounds (§4: B, never folded into an issued ticket)", () => {
     expect(all.map((k) => k.round)).toEqual([1, 1, 2, 2, 3]);
     const kitchen = all.filter((k) => !isBar(k));
     expect(kitchen.map((k) => k.items.map((i) => num(i.qty)))).toEqual([[2], [3], [1]]); // quantities per round, never summed across
-    const second = flat(await firstPrint(kitchen[1].id));
-    expect(second).toContain("ADD-ON: ROUND 2");
-    expect(second).toContain(`Earlier KOT: ${kitchen[0].number}`);
-    expect(second).toContain("3 x Paneer Butter Masala");
-    expect(second).not.toContain("5 x");
+    const secondRaw = await firstPrint(kitchen[1].id);
+    const second = flat(secondRaw);
+    expect(second).toContain(`ADD-ON (round 2) - earlier KOT ${kitchen[0].number}`);
+    expect(kotItemList(secondRaw)).toEqual(["3 Paneer Butter Masala"]);
+    expect(second).not.toContain("x5");
     const third = flat(await firstPrint(kitchen[2].id));
-    expect(third).toContain("ADD-ON: ROUND 3");
-    expect(third).toContain(`Earlier KOT: ${kitchen[0].number}, ${kitchen[1].number}`);
+    expect(third).toContain(`ADD-ON (round 3) - earlier KOT ${kitchen[0].number}, ${kitchen[1].number}`);
     expect(flat(await firstPrint(firstKitchen.id))).toBe(flat(before));
-    expect(flat(before)).toContain("NEW ORDER");
+    expect(flat(before)).not.toContain("ADD-ON"); // a first round carries no marker
     // The bar's own add-on names only the bar's earlier ticket.
     const bar = all.filter(isBar);
-    expect(flat(await firstPrint(bar[1].id))).toContain(`Earlier KOT: ${bar[0].number}`);
+    expect(flat(await firstPrint(bar[1].id))).toContain(`earlier KOT ${bar[0].number}`);
   });
 
   it("a send that rolls back takes no round; the next send gets the next round", async () => {
@@ -177,8 +177,8 @@ describe("rounds (§4: B, never folded into an issued ticket)", () => {
     const legacy = await kotsOf(o.id);
     const [j1] = await printKot(ctx, legacy[0].id);
     const [j2] = await printKot(ctx, legacy[1].id);
-    expect(flat((await prisma.printJob.findUniqueOrThrow({ where: { id: j1.id } })).content)).toContain("NEW ORDER");
-    expect(flat((await prisma.printJob.findUniqueOrThrow({ where: { id: j2.id } })).content)).toContain(`ADD-ON: ROUND 2 Earlier KOT: ${legacy[0].number}`);
+    expect(flat((await prisma.printJob.findUniqueOrThrow({ where: { id: j1.id } })).content)).not.toContain("ADD-ON");
+    expect(flat((await prisma.printJob.findUniqueOrThrow({ where: { id: j2.id } })).content)).toContain(`ADD-ON (round 2) - earlier KOT ${legacy[0].number}`);
     expect(await runInTx(prisma, (tx) => nextKotRoundTx(tx, o.id))).toBe(2);
     await addOrderRound(ctx, o.id, { items: [{ menuItemId: chai, qty: 1 }] });
     expect((await kotsOf(o.id)).at(-1)!.round).toBe(2);
@@ -198,8 +198,8 @@ describe("cancellation, modification, reprint (§5: C)", () => {
     expect(voids).toHaveLength(1);
     const v = flat(voids[0].content);
     expect(v).toContain("*** VOID ***");
-    expect(v).toContain(`KOT ${kot.number}`);
-    expect(v).toContain("VOID 3 x Paneer Butter Masala");
+    expect(v).toContain(`KOT #: ${kot.number}`);
+    expect(kotVoidList(voids[0].content)).toEqual(["3 Paneer Butter Masala"]);
     expect(v).toContain("DO NOT PREPARE");
     expect(await printKotVoids(ctx, o.id)).toBe(0);
     expect((await jobsFor(kot.id)).filter((j) => j.sourceType === "KotVoid")).toHaveLength(1);
@@ -260,9 +260,10 @@ describe("cancellation, modification, reprint (§5: C)", () => {
     const before = await counts();
     expect((await printKot(ctx, kot.id))[0]).toMatchObject({ duplicate: true });
     const [r] = await printKot(ctx, kot.id, { reprint: true, reason: "Ticket smudged" });
-    const content = flat((await prisma.printJob.findUniqueOrThrow({ where: { id: r.id } })).content);
+    const contentRaw = (await prisma.printJob.findUniqueOrThrow({ where: { id: r.id } })).content;
+    const content = flat(contentRaw);
     expect(content).toMatch(/^\*\*\* REPRINT \*\*\* Reprinted /);
-    expect(content).toContain("5 x Paneer Butter Masala");
+    expect(kotItemList(contentRaw)).toEqual(["5 Paneer Butter Masala"]);
     expect(await counts()).toEqual(before);
   });
 });
@@ -279,11 +280,10 @@ describe("split and merge keep each ticket's own lines (C)", () => {
     expect(twin.round).toBe(orig.round);
     const [jo] = await printKot(ctx, orig.id);
     const [jt] = await printKot(ctx, twin.id);
-    const to = flat((await prisma.printJob.findUniqueOrThrow({ where: { id: jo.id } })).content);
-    const tt = flat((await prisma.printJob.findUniqueOrThrow({ where: { id: jt.id } })).content);
-    expect(to).toContain("2 x Paneer Butter Masala");
-    expect(to).toContain("2 x Butter Naan");
-    expect(tt).toContain("1 x Butter Naan");
+    const to = (await prisma.printJob.findUniqueOrThrow({ where: { id: jo.id } })).content;
+    const tt = (await prisma.printJob.findUniqueOrThrow({ where: { id: jt.id } })).content;
+    expect(kotItemList(to)).toEqual(["2 Paneer Butter Masala", "2 Butter Naan"]);
+    expect(kotItemList(tt)).toEqual(["1 Butter Naan"]);
     expect(tt).not.toContain("Paneer");
   });
 
@@ -302,23 +302,25 @@ describe("split and merge keep each ticket's own lines (C)", () => {
     const moved = await prisma.kot.findUniqueOrThrow({ where: { id: bKot.id } });
     expect(moved.orderId).toBe(a.id);
     const [r] = await printKot(ctx, bKot.id, { reprint: true, reason: "Merged table" });
-    const t = flat((await prisma.printJob.findUniqueOrThrow({ where: { id: r.id } })).content);
-    expect(t).toContain("2 x Butter Naan");
+    const tRaw = (await prisma.printJob.findUniqueOrThrow({ where: { id: r.id } })).content;
+    const t = flat(tRaw);
+    expect(kotItemList(tRaw)).toEqual(["2 Butter Naan"]);
     expect(t).not.toContain("Paneer");
   });
 });
 
 describe("identifiers (17)", () => {
-  it("the printed ticket carries the token, table or channel, KOT number and order reference", async () => {
+  it("the printed ticket carries the token, the channel when there is no table, the KOT number and the time", async () => {
     const at = await outlet();
     const o = await send(at, [{ menuItemId: paneer, qty: 1 }], { channel: "TAKEAWAY" });
     await autoPrintKots(ctxAt(at), o.id);
     const [kot] = await kotsOf(o.id);
     const token = (await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).token!;
     const t = flat(await firstPrint(kot.id));
-    expect(t).toContain(`TOKEN ${token}`);
-    expect(t).toContain("TAKEAWAY");
-    expect(t).toContain(`KOT ${kot.number}`);
-    expect(t).toContain(`#${o.id.slice(-6).toUpperCase()}`);
+    // Owner sample 2026-11-22: the channel in the banner, the token in its box, then KOT #, date and time.
+    expect(t).toMatch(/^\s*TAKEAWAY /);
+    expect(t).toContain(/^\d+$/.test(token) ? `TOKEN #${token}` : `TOKEN ${token}`);
+    expect(t).toContain(`KOT #: ${kot.number}`);
+    expect(t).toMatch(/Date: \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} [AP]M/);
   });
 });

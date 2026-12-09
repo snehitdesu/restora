@@ -3,7 +3,9 @@ import { Instrument_Sans } from "next/font/google";
 import { SiteNav } from "@/site/components/SiteNav";
 import { SiteFooter } from "@/site/components/SiteFooter";
 import { RevealController } from "@/site/components/Reveal";
-import { SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SITE_URL } from "@/site/config";
+import { Breadcrumbs } from "@/site/components/Breadcrumbs";
+import { BREADCRUMB_LABELS } from "@/site/pages";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_OG_IMAGE, SITE_TAGLINE, SITE_URL } from "@/site/config";
 import "./site.css";
 import "./site-art.css";
 
@@ -20,21 +22,25 @@ export const metadata: Metadata = {
     siteName: SITE_NAME,
     title: `${SITE_NAME}: ${SITE_TAGLINE}`,
     description: SITE_DESCRIPTION,
-    images: [{ url: "/site/og.png", width: 1200, height: 630, alt: "RESTORA, the operating system for restaurants" }],
+    images: [SITE_OG_IMAGE],
   },
-  twitter: { card: "summary_large_image", title: `${SITE_NAME}: ${SITE_TAGLINE}`, description: SITE_DESCRIPTION, images: ["/site/og.png"] },
-  robots: { index: true, follow: true },
+  twitter: { card: "summary_large_image", title: `${SITE_NAME}: ${SITE_TAGLINE}`, description: SITE_DESCRIPTION, images: [SITE_OG_IMAGE.url] },
+  robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 } },
   icons: { icon: [{ url: "/site/restora-mark.svg", type: "image/svg+xml" }] },
 };
 
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className={`site ${siteSans.variable}`}>
+    // The public website stays in daylight whatever theme a staff member chose for the app on this device.
+    <div data-theme="light" className={`site ${siteSans.variable}`}>
       <a href="#main" className="s-skip">
         Skip to content
       </a>
       <SiteNav />
-      <main id="main">{children}</main>
+      <main id="main">
+        <Breadcrumbs labels={BREADCRUMB_LABELS} />
+        {children}
+      </main>
       <SiteFooter />
       <RevealController />
     </div>

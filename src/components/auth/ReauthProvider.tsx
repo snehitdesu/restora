@@ -107,7 +107,7 @@ export function ReauthProvider({ children }: { children: React.ReactNode }) {
           sessionEnded ? (
             <>
               <Button onClick={close}>Close</Button>
-              <a href={loginHref} className="inline-flex h-9 items-center rounded-md bg-brand-600 px-3 text-sm font-medium text-white hover:bg-brand-700">Sign in again</a>
+              <a href={loginHref} className="inline-flex h-9 items-center rounded-md bg-action-brand px-3 text-sm font-medium text-white hover:bg-action-brand-hover">Sign in again</a>
             </>
           ) : (
             <>

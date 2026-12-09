@@ -4,7 +4,7 @@
  * validation, permission + scope checks, and audit rows. Ledger writes carry a
  * unique sourceRef so re-running a posting cannot double-move stock.
  */
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import {
   TRANSFER_TRANSITIONS,
@@ -23,6 +23,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { idempotentCreate, requestHashOf } from "@/server/services/idempotency";
 import { D, dMul, money } from "@/domain/money";
 import { type Client, type Tx, runInTx, assertTransition, nextNumber } from "@/server/services/_workflow";
+import { materialName } from "@/server/services/displayNames";
 import { indentFulfilment } from "@/server/services/indentFulfilment";
 
 function actor(ctx: AccessContext): string | null {
@@ -87,13 +88,13 @@ export function dispatchTransfer(ctx: AccessContext, transferId: string, overrid
     assertCan(ctx, "inventory.transfer", transfer.fromOutletId);
     assertTransition(TRANSFER_TRANSITIONS, transfer.status as TransferStatus, "DISPATCHED", "transfer");
     const overrideMap = new Map((overrides ?? []).map((o) => [o.lineId, o.dispatchedQty]));
-    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError(`Line ${id} is not part of this transfer`);
+    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError("A line on this form is not part of this transfer; reload the transfer and try again");
     const plan = [];
     const need = new Map<string, Prisma.Decimal>();
     for (const line of transfer.lines) {
       const qty = D(overrideMap.get(line.id) ?? line.requestedQty);
       if (qty.lt(0)) throw new ValidationError("Dispatched quantity cannot be negative");
-      if (qty.gt(D(line.requestedQty))) throw new ValidationError(`Cannot dispatch more than requested (${line.requestedQty.toString()}) for line ${line.id}`);
+      if (qty.gt(D(line.requestedQty))) throw new ValidationError(`Cannot dispatch more than requested (${line.requestedQty.toString()}) of ${await materialName(tx, ctx, line.materialId)}`);
       const base = await toBaseUnits(tx, ctx, line.materialId, qty, line.unitId);
       plan.push({ line, qty, base });
       if (base.qty.gt(0)) need.set(line.materialId, (need.get(line.materialId) ?? D(0)).plus(base.qty));
@@ -107,9 +108,9 @@ export function dispatchTransfer(ctx: AccessContext, transferId: string, overrid
           txnType: "TRANSFER_OUT", sourceType: "TRANSFER", sourceId: transfer.id, sourceRef: `transfer:${transfer.id}:out:${line.id}`,
         });
       }
-      await tx.inventoryTransferLine.update({ where: { id: line.id }, data: { dispatchedQty: qty } });
+      await tx.inventoryTransferLine.update({ where: { organizationId: ctx.organizationId, id: line.id }, data: { dispatchedQty: qty } });
     }
-    const updated = await tx.inventoryTransfer.update({ where: { id: transferId }, data: { status: "DISPATCHED", dispatchedAt: new Date() } });
+    const updated = await tx.inventoryTransfer.update({ where: { organizationId: ctx.organizationId, id: transferId }, data: { status: "DISPATCHED", dispatchedAt: new Date() } });
     await writeAudit(tx, ctx, { action: "INVENTORY_MOVEMENT", entityType: "InventoryTransfer", entityId: transferId, outletId: transfer.fromOutletId, after: { status: "DISPATCHED", lines: plan.map((p) => ({ lineId: p.line.id, qty: p.qty.toString() })) } });
     return updated;
   });
@@ -130,7 +131,7 @@ export function receiveTransfer(ctx: AccessContext, transferId: string, override
     assertCan(ctx, "inventory.transfer", transfer.toOutletId);
     assertTransition(TRANSFER_TRANSITIONS, transfer.status as TransferStatus, "RECEIVED", "transfer");
     const overrideMap = new Map((overrides ?? []).map((o) => [o.lineId, o]));
-    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError(`Line ${id} is not part of this transfer`);
+    for (const id of overrideMap.keys()) if (!transfer.lines.some((l) => l.id === id)) throw new ValidationError("A line on this form is not part of this transfer; reload the transfer and try again");
     const losses = [];
     for (const line of transfer.lines) {
       const o = overrideMap.get(line.id);
@@ -138,14 +139,14 @@ export function receiveTransfer(ctx: AccessContext, transferId: string, override
       const received = D(o?.receivedQty ?? dispatched);
       const damaged = D(o?.damagedQty ?? 0);
       if (received.lt(0) || damaged.lt(0)) throw new ValidationError("Quantities cannot be negative");
-      if (received.gt(dispatched)) throw new ValidationError(`Cannot receive more than was dispatched (${dispatched.toString()}) for line ${line.id}`);
-      if (damaged.gt(received)) throw new ValidationError(`Damaged quantity cannot exceed the received quantity for line ${line.id}`);
+      if (received.gt(dispatched)) throw new ValidationError(`Cannot receive more than was dispatched (${dispatched.toString()}) of ${await materialName(tx, ctx, line.materialId)}`);
+      if (damaged.gt(received)) throw new ValidationError(`Damaged quantity cannot exceed the received quantity of ${await materialName(tx, ctx, line.materialId)}`);
       const good = received.minus(damaged);
       if (good.gt(0)) {
         const base = await toBaseUnits(tx, ctx, line.materialId, good, line.unitId);
         // Cost travels with the goods: the rate the source booked them out at.
-        const out = (await tx.inventoryLedger.findUnique({ where: { sourceRef: `transfer:${transfer.id}:out:${line.id}` } })) ??
-          (await tx.inventoryLedger.findUnique({ where: { sourceRef: `transfer:${transfer.id}:out:${line.materialId}` } })); // dispatched before per-line refs
+        const out = (await tx.inventoryLedger.findUnique({ where: { organizationId: ctx.organizationId, sourceRef: `transfer:${transfer.id}:out:${line.id}` } })) ??
+          (await tx.inventoryLedger.findUnique({ where: { organizationId: ctx.organizationId, sourceRef: `transfer:${transfer.id}:out:${line.materialId}` } })); // dispatched before per-line refs
         const rate = out ? D(out.rate) : await getAvgCost(tx, ctx, transfer.fromOutletId, line.materialId);
         await appendLedger(tx, ctx, {
           outletId: transfer.toOutletId, materialId: line.materialId, unitId: base.baseUnitId, magnitude: base.qty, rate,
@@ -153,9 +154,9 @@ export function receiveTransfer(ctx: AccessContext, transferId: string, override
         });
       }
       if (dispatched.minus(good).gt(0)) losses.push({ lineId: line.id, materialId: line.materialId, short: dispatched.minus(received).toString(), damaged: damaged.toString() });
-      await tx.inventoryTransferLine.update({ where: { id: line.id }, data: { receivedQty: received, damagedQty: damaged } });
+      await tx.inventoryTransferLine.update({ where: { organizationId: ctx.organizationId, id: line.id }, data: { receivedQty: received, damagedQty: damaged } });
     }
-    const updated = await tx.inventoryTransfer.update({ where: { id: transferId }, data: { status: "RECEIVED", receivedAt: new Date() } });
+    const updated = await tx.inventoryTransfer.update({ where: { organizationId: ctx.organizationId, id: transferId }, data: { status: "RECEIVED", receivedAt: new Date() } });
     await writeAudit(tx, ctx, { action: "INVENTORY_MOVEMENT", entityType: "InventoryTransfer", entityId: transferId, outletId: transfer.toOutletId, after: { status: "RECEIVED", losses } });
     return updated;
   });
@@ -168,7 +169,7 @@ export function cancelTransfer(ctx: AccessContext, transferId: string, db: Clien
     assertOutletAccess(ctx, transfer.fromOutletId);
     assertCan(ctx, "inventory.transfer", transfer.fromOutletId);
     assertTransition(TRANSFER_TRANSITIONS, transfer.status as TransferStatus, "CANCELLED", "transfer");
-    const updated = await tx.inventoryTransfer.update({ where: { id: transferId }, data: { status: "CANCELLED" } });
+    const updated = await tx.inventoryTransfer.update({ where: { organizationId: ctx.organizationId, id: transferId }, data: { status: "CANCELLED" } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "InventoryTransfer", entityId: transferId, outletId: transfer.fromOutletId });
     return updated;
   });
@@ -200,7 +201,7 @@ async function assertIssueMatchesIndent(tx: Tx, ctx: AccessContext, outletId: st
   if (indent.status !== "APPROVED") throw new ValidationError(`Only an approved indent can be issued against (this one is ${indent.status.toLowerCase()})`);
   const f = await indentFulfilment(tx, ctx, indentId, lines);
   const asked = new Map(f.lines.map((l) => [l.materialId, l]));
-  for (const l of lines) if (!asked.has(l.materialId)) throw new ValidationError(`Material ${l.materialId} is not on indent ${indent.number}`);
+  for (const l of lines) if (!asked.has(l.materialId)) throw new ValidationError(`${await materialName(tx, ctx, l.materialId)} is not on indent ${indent.number}`);
   for (const l of f.lines) {
     const over = l.issued - (l.requested);
     if (over > 1e-9) throw new ValidationError(`Issuing this would move ${over} more than indent ${indent.number} asked for (${l.requested} in all, base units)`);
@@ -220,7 +221,7 @@ export async function createIssue(ctx: AccessContext, input: z.input<typeof issu
       await assertOutletInOrg(tx, ctx, data.outletId);
       for (const deptId of [data.fromDepartmentId, data.toDepartmentId]) {
         if (!deptId) continue;
-        const dept = await tx.department.findUnique({ where: { id: deptId } });
+        const dept = await tx.department.findUnique({ where: { organizationId: ctx.organizationId, id: deptId } });
         if (!dept || dept.outletId !== data.outletId) throw new ValidationError("Department not in this outlet");
       }
       await validateLines(tx, ctx, data.lines);
@@ -268,7 +269,7 @@ export function postIssue(ctx: AccessContext, issueId: string, db: Client = pris
     }
     if (issue.toDepartmentId) {
       // A move: the issuing department (or unassigned stock) must hold it.
-      const from = issue.fromDepartmentId ? await tx.department.findUnique({ where: { id: issue.fromDepartmentId }, select: { name: true } }) : null;
+      const from = issue.fromDepartmentId ? await tx.department.findUnique({ where: { organizationId: ctx.organizationId, id: issue.fromDepartmentId }, select: { name: true } }) : null;
       await assertAvailable(tx, ctx, issue.outletId, need, { id: issue.fromDepartmentId, name: from?.name ?? "unassigned stock" });
     } else {
       await assertAvailable(tx, ctx, issue.outletId, need);
@@ -287,14 +288,14 @@ export function postIssue(ctx: AccessContext, issueId: string, db: Client = pris
         });
       }
     }
-    const updated = await tx.inventoryIssue.update({ where: { id: issueId }, data: { status: "ISSUED", issuedAt: new Date() } });
+    const updated = await tx.inventoryIssue.update({ where: { organizationId: ctx.organizationId, id: issueId }, data: { status: "ISSUED", issuedAt: new Date() } });
     await writeAudit(tx, ctx, { action: "INVENTORY_MOVEMENT", entityType: "InventoryIssue", entityId: issueId, outletId: issue.outletId, after: { status: "ISSUED" } });
     // The indent this fulfils is closed when everything it asked for has been dispatched.
     if (issue.indentId) {
       const f = await indentFulfilment(tx, ctx, issue.indentId);
-      const indent = await tx.purchaseIndent.findUnique({ where: { id: issue.indentId } });
+      const indent = await tx.purchaseIndent.findUnique({ where: { organizationId: ctx.organizationId, id: issue.indentId } });
       if (f.complete && indent?.status === "APPROVED") {
-        await tx.purchaseIndent.update({ where: { id: issue.indentId }, data: { status: "CLOSED" } });
+        await tx.purchaseIndent.update({ where: { organizationId: ctx.organizationId, id: issue.indentId }, data: { status: "CLOSED" } });
         await writeAudit(tx, ctx, { action: "UPDATE", entityType: "PurchaseIndent", entityId: issue.indentId, outletId: issue.outletId, before: { status: "APPROVED" }, after: { status: "CLOSED", fulfilledByIssue: issue.number } });
       }
     }
@@ -309,7 +310,7 @@ export function cancelIssue(ctx: AccessContext, issueId: string, db: Client = pr
     assertOutletAccess(ctx, issue.outletId);
     assertCan(ctx, "inventory.issue", issue.outletId);
     assertTransition(ISSUE_TRANSITIONS, issue.status as IssueStatus, "CANCELLED", "issue");
-    const updated = await tx.inventoryIssue.update({ where: { id: issueId }, data: { status: "CANCELLED" } });
+    const updated = await tx.inventoryIssue.update({ where: { organizationId: ctx.organizationId, id: issueId }, data: { status: "CANCELLED" } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "InventoryIssue", entityId: issueId, outletId: issue.outletId });
     return updated;
   });
@@ -361,7 +362,7 @@ export function startStockCount(ctx: AccessContext, countId: string, opts?: { ma
         data: { organizationId: ctx.organizationId, countId, materialId: r.materialId, bookQty: r.book.toString(), physicalQty: r.book.toString(), variance: 0, costImpact: 0 },
       });
     }
-    const updated = await tx.stockCount.update({ where: { id: countId }, data: { status: "COUNTING", frozenAt: new Date() } });
+    const updated = await tx.stockCount.update({ where: { organizationId: ctx.organizationId, id: countId }, data: { status: "COUNTING", frozenAt: new Date() } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "StockCount", entityId: countId, outletId: count.outletId, after: { status: "COUNTING", lines: rows.length } });
     return updated;
   });
@@ -382,17 +383,17 @@ export function enterStockCounts(ctx: AccessContext, countId: string, entries: A
     for (const e of entries) {
       if (!Number.isFinite(e.physicalQty) || e.physicalQty < 0) throw new ValidationError("Physical quantity cannot be negative");
       const line = count.lines.find((l) => l.materialId === e.materialId);
-      if (!line) throw new ValidationError(`Material ${e.materialId} not part of this count`);
+      if (!line) throw new ValidationError(`${await materialName(tx, ctx, e.materialId)} is not part of this count`);
       const physical = (await toBaseUnits(tx, ctx, e.materialId, e.physicalQty, e.unitId)).qty;
       const variance = physical.minus(D(line.bookQty));
       const avg = await getAvgCost(tx, ctx, count.outletId, e.materialId);
       await tx.stockCountLine.update({
-        where: { id: line.id },
+        where: { organizationId: ctx.organizationId, id: line.id },
         data: { physicalQty: physical.toString(), variance: variance.toString(), costImpact: money(dMul(variance, avg)).toString() },
       });
     }
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "StockCount", entityId: countId, outletId: count.outletId, after: { entries: entries.length } });
-    return tx.stockCount.findUnique({ where: { id: countId }, include: { lines: true } });
+    return tx.stockCount.findUnique({ where: { organizationId: ctx.organizationId, id: countId }, include: { lines: true } });
   });
 }
 
@@ -403,7 +404,7 @@ export function submitStockCountForReview(ctx: AccessContext, countId: string, d
     assertOutletAccess(ctx, count.outletId);
     assertCan(ctx, "inventory.count", count.outletId);
     assertTransition(STOCK_COUNT_TRANSITIONS, count.status as StockCountStatus, "REVIEW", "stock count");
-    return tx.stockCount.update({ where: { id: countId }, data: { status: "REVIEW" } });
+    return tx.stockCount.update({ where: { organizationId: ctx.organizationId, id: countId }, data: { status: "REVIEW" } });
   });
 }
 
@@ -424,7 +425,7 @@ export function approveStockCount(ctx: AccessContext, countId: string, db: Clien
         }, tx);
       }
     }
-    const updated = await tx.stockCount.update({ where: { id: countId }, data: { status: "APPROVED", approvedById: actor(ctx), approvedAt: new Date() } });
+    const updated = await tx.stockCount.update({ where: { organizationId: ctx.organizationId, id: countId }, data: { status: "APPROVED", approvedById: actor(ctx), approvedAt: new Date() } });
     await writeAudit(tx, ctx, { action: "STOCK_ADJUSTMENT", entityType: "StockCount", entityId: countId, outletId: count.outletId, after: { status: "APPROVED" } });
     return updated;
   });
@@ -437,6 +438,6 @@ export function cancelStockCount(ctx: AccessContext, countId: string, db: Client
     assertOutletAccess(ctx, count.outletId);
     assertCan(ctx, "inventory.count", count.outletId);
     assertTransition(STOCK_COUNT_TRANSITIONS, count.status as StockCountStatus, "CANCELLED", "stock count");
-    return tx.stockCount.update({ where: { id: countId }, data: { status: "CANCELLED" } });
+    return tx.stockCount.update({ where: { organizationId: ctx.organizationId, id: countId }, data: { status: "CANCELLED" } });
   });
 }

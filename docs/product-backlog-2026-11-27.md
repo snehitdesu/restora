@@ -22,8 +22,8 @@ Effort: S ≤ 1 day, M 2–5 days, L > 1 week. Priority: P0 now, P1 next, P2 lat
 15. Show the bill's GSTIN and place-of-supply status before printing — P1, S (needs accountant)
 
 ## 2. Kitchen and KDS (16–25)
-16. Ticket age colour: ok / warn / late — logic DONE (branch, `kitchenTicketAge.ts`); KDS wiring pending. S
-17. Configurable ticket age thresholds per station — logic DONE (branch, thresholds parameter); settings UI pending. S
+16. Ticket age colour: the kitchen screen already has its own lateness rules (expected prep times); the separate helper was removed 2026-11-28. Remaining: label a paid but unaccepted ticket. S
+17. Configurable ticket age thresholds per station: covered by the existing expectations; verify before building. S
 18. Sound alert when a new ticket arrives — P2, S
 19. Bump a ticket from the KDS and show "ready" to the captain — check existing; P1, S
 20. Print a cancellation slip for a voided line — P1, M

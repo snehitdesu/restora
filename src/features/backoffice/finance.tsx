@@ -12,14 +12,14 @@ import { api } from "@/lib/api/client";
 import { useQuery, usePaged } from "@/lib/hooks/useApi";
 import { useShell, useOutletId } from "@/lib/shellContext";
 import { createKeyedSubmitter, newIdempotencyKey } from "@/lib/idempotency";
-import { formatDate, formatDateTime, formatMoney, formatPct, humanize, isoDay, shortRef } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, formatPct, humanize, isoDay, shortRef, formatKpiMoney } from "@/lib/format";
 import { PaymentMethod, PaymentStatus, PettyCashType } from "@/constants/enums";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Field, FormDialog, FormAlert, Input, Select, Textarea, formError, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
-import { Card, Details, PageHeader, StatusBadge, Stat, SubNav, Tabs } from "@/components/ui/Page";
+import { Card, Details, PageHeader, StatusBadge, Stat, Tabs } from "@/components/ui/Page";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
@@ -40,14 +40,8 @@ type ReconLine = { id: string; method: string; expected: string; actual: string;
 type Recon = { id: string; businessDate: string; kind: string; status: string; notes: string | null; createdAt: string; lines?: ReconLine[] };
 
 function FinanceNav() {
-  const { can, feature } = useShell();
-  const fv = !can("finance.view");
-  return (
-    <SubNav label="Finance" items={[
-      { href: "/finance/money-desk", label: "Money desk", hidden: fv }, { href: "/finance", label: "Overview", hidden: fv }, { href: "/finance/payments", label: "Payments & refunds", hidden: fv }, { href: "/finance/expenses", label: "Expenses", hidden: fv },
-      { href: "/finance/petty-cash", label: "Petty cash", hidden: fv && !can("finance.petty_cash") }, { href: "/finance/drawer", label: "Cash drawer", hidden: fv && !can("payment.take") }, { href: "/finance/reconciliation", label: "Reconciliation", hidden: fv }, { href: "/finance/aggregators", label: "Aggregators", hidden: fv || !feature("aggregators") },
-    ]} />
-  );
+  // The section's pages are tabs in the app frame now (components/layout/SectionTabs.tsx, UI phase 1).
+  return null;
 }
 
 function useToday() {
@@ -93,10 +87,10 @@ export function FinanceOverviewScreen() {
             <a href="/finance/money-desk" className="font-medium underline">Close the day on the money desk →</a>
           </div>
           <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Net sales" value={formatMoney(c.sales.netSales)} hint={`${c.sales.orders} orders · AOV ${formatMoney(c.sales.aov)}`} />
-            <Stat label="Discounts" value={formatMoney(c.sales.discounts)} />
-            <Stat label="Refunds" value={formatMoney(c.sales.refunds)} tone={c.sales.refunds > 0 ? "bad" : undefined} />
-            <Stat label="Expenses" value={formatMoney(c.expenses)} hint={`Petty cash net ${formatMoney(c.pettyCashNet)}`} />
+            <Stat label="Net sales" value={formatKpiMoney(c.sales.netSales)} hint={`${c.sales.orders} orders · AOV ${formatMoney(c.sales.aov)}`} />
+            <Stat label="Discounts" value={formatKpiMoney(c.sales.discounts)} />
+            <Stat label="Refunds" value={formatKpiMoney(c.sales.refunds)} tone={c.sales.refunds > 0 ? "bad" : undefined} />
+            <Stat label="Expenses" value={formatKpiMoney(c.expenses)} hint={`Petty cash net ${formatMoney(c.pettyCashNet)}`} />
           </div>
           <div className="mb-6 grid gap-3 lg:grid-cols-2">
             <Card title="Expected collections">
@@ -121,10 +115,10 @@ export function FinanceOverviewScreen() {
       {pnl.error ? <ErrorState error={pnl.error} onRetry={pnl.reload} /> : !p ? (range.from && range.to ? <LoadingState /> : null) : (
         <>
           <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Net sales" value={formatMoney(p.netSales)} />
-            <Stat label="Gross margin" value={formatMoney(p.grossMargin)} hint={formatPct(p.marginPct)} />
-            <Stat label="Net profit" value={formatMoney(p.netProfit)} tone={p.netProfit < 0 ? "bad" : "ok"} />
-            <Stat label="Purchases" value={formatMoney(p.purchases)} hint="Posted GRN value" />
+            <Stat label="Net sales" value={formatKpiMoney(p.netSales)} />
+            <Stat label="Gross margin" value={formatKpiMoney(p.grossMargin)} hint={formatPct(p.marginPct)} />
+            <Stat label="Net profit" value={formatKpiMoney(p.netProfit)} tone={p.netProfit < 0 ? "bad" : "ok"} />
+            <Stat label="Purchases" value={formatKpiMoney(p.purchases)} hint="Posted GRN value" />
           </div>
           <Card title="Statement">
             <table className="w-full text-sm" aria-label="Profit and loss statement">
@@ -340,7 +334,7 @@ export function ExpensesScreen() {
       </FilterBar>
       {byCat.data && byCat.data.length > 0 && (
         <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {byCat.data.slice(0, 4).map((c) => <Stat key={c.category} label={humanize(c.category)} value={formatMoney(c.amount)} hint={`${c.count} entries`} />)}
+          {byCat.data.slice(0, 4).map((c) => <Stat key={c.category} label={humanize(c.category)} value={formatKpiMoney(c.amount)} hint={`${c.count} entries`} />)}
         </div>
       )}
       <DataTable label="Expenses" rows={list.data ?? []} rowKey={(r) => r.id} loading={list.loading} error={list.error} onRetry={list.reload} empty="No expenses"
@@ -573,6 +567,34 @@ function DailyPayments({ day, existing, onSaved }: { day: string; existing: Reco
   );
 }
 
+/**
+ * Reconcile against the payments report downloaded from the gateway's dashboard (Razorpay: Reports > Payments), as a
+ * CSV: no API keys needed. The server matches each payment by its reference (domain/settlementCsv.ts).
+ */
+function GatewayReportUpload({ outletId, day, onDone }: { outletId: string; day: string; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      await api("/api/finance/reconciliations/gateway-file", { method: "POST", body: { outletId, businessDate: day, providerName: "razorpay", csv: await file.text() } });
+      toast.show("Gateway report matched");
+      onDone();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "The report could not be read", "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-ink-200 px-3 py-2 text-sm font-medium text-ink-800 hover:bg-ink-50">
+      <Icon name="upload" /> {busy ? "Matching..." : "Upload gateway report (CSV)"}
+      <input type="file" accept=".csv,text/csv" className="sr-only" aria-label="Upload gateway report (CSV)" disabled={busy} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+    </label>
+  );
+}
+
 export function ReconciliationScreen() {
   const { can, outletId, outlet, feature } = useShell();
   const today = useToday();
@@ -590,7 +612,7 @@ export function ReconciliationScreen() {
       <FinanceNav />
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <DayPicker value={day} onChange={setDay} />
-        <SelectFilter label="Kind" value={kind} onChange={(v) => setKind((v || "PAYMENTS") as Kind)} options={[{ value: "PAYMENTS", label: "Daily payments" }, ...(feature("aggregators") ? [{ value: "POS", label: "POS sales" }] : []), ...(feature("onlinePayments") ? [{ value: "GATEWAY", label: "Payment gateway" }] : []), { value: "VENDOR", label: "Vendor payments" }]} anyLabel="Daily payments" />
+        <SelectFilter label="Kind" value={kind} onChange={(v) => setKind((v || "PAYMENTS") as Kind)} options={[{ value: "PAYMENTS", label: "Daily payments" }, ...(feature("aggregators") ? [{ value: "POS", label: "POS sales" }] : []), ...(feature("onlinePayments") ? [{ value: "GATEWAY", label: "Payment gateway" }] : []), { value: "VENDOR", label: "Vendor payments" }]} anyLabel={null} />
       </div>
       {one.error ? <ErrorState error={one.error} onRetry={one.reload} /> : one.loading && one.data === undefined ? <LoadingState /> : (
         <div className="mb-6 flex flex-col gap-3">
@@ -611,6 +633,7 @@ export function ReconciliationScreen() {
               <ActionButton variant="primary" action={() => api(`/api/finance/reconciliations/${runPath[kind]}`, { method: "POST", body: { outletId, businessDate: day } })} success="Reconciliation run" onDone={refresh}>
                 <Icon name="refresh" /> {one.data ? "Re-run" : "Run"} {humanize(kind).toLowerCase()} reconciliation
               </ActionButton>
+              {kind === "GATEWAY" && outletId && <GatewayReportUpload outletId={outletId} day={day} onDone={refresh} />}
             </div>
           )}
           {!reconcile && <p className="text-xs text-ink-500">Running and completing reconciliations requires reconciliation rights.</p>}

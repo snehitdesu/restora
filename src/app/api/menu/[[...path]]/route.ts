@@ -7,7 +7,7 @@ import {
 } from "@/server/services/menu";
 import { listModifierGroups } from "@/server/services/adminQueries";
 import { importCodersCafeData, previewCodersCafeImport } from "@/server/services/codersCafeData";
-import { upsellSuggestions } from "@/server/services/upsell";
+import { popularDishes, upsellSuggestions } from "@/server/services/upsell";
 import { currentEdition } from "@/server/config/edition";
 import { NotFoundError } from "@/server/db/scope";
 
@@ -30,6 +30,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
     const q = z.object({ outletId: z.string().min(1), items: z.string().max(2000).optional(), limit: z.coerce.number().int().min(1).max(5).optional() }).parse(query);
     return upsellSuggestions(prisma, ctx, { outletId: q.outletId, menuItemIds: (q.items ?? "").split(",").filter(Boolean), limit: q.limit });
   } },
+  // The outlet's most-sold dishes for the POS "Popular" tab (ids only, no figures).
+  { method: "GET", path: "popular", permission: "order.create", handler: ({ ctx, query }) => popularDishes(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query)) },
   { method: "GET", path: "categories", permission: "menu.view", handler: ({ ctx }) => listMenuCategories(prisma, ctx) },
   { method: "POST", path: "categories", permission: "menu.manage", handler: ({ ctx, body }) => createMenuCategory(ctx, body as never) },
   { method: "PATCH", path: "categories/:id", permission: "menu.manage", handler: ({ ctx, params, body }) => updateMenuCategory(ctx, params.id, body as never) },

@@ -33,7 +33,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import bcrypt from "bcryptjs";
-import { PIN_APPROVAL_TTL_SECONDS, PIN_DISABLE_AFTER_FAILURES, PIN_LOCK_AFTER_FAILURES, PIN_LOCK_MINUTES, PIN_MAX_LENGTH, PIN_MIN_LENGTH, TERMINAL_TTL_DAYS, isPinApprovalScope, type PinApprovalScope } from "@/constants/auth";
+import { PIN_APPROVAL_TTL_SECONDS, PIN_DISABLE_AFTER_FAILURES, PIN_LOCK_AFTER_FAILURES, PIN_LOCK_MINUTES, PIN_MAX_LENGTH, PIN_MIN_LENGTH, TERMINAL_TTL_DAYS, isPinApprovalScope, safeReturnPath, type PinApprovalScope } from "@/constants/auth";
 import type { Role } from "@/constants/enums";
 import { buildAccessContext } from "@/server/auth/context";
 import { verifyPassword } from "@/server/auth/password";
@@ -353,7 +353,7 @@ export async function lockTerminal(db: PrismaClient, token: string | undefined |
 const approveSchema = z.object({ approverId: z.string().min(1), pin: z.string().min(1).max(PIN_MAX_LENGTH + 2), scope: z.string().refine(isPinApprovalScope, "Unknown approval scope"), targetId: z.string().min(1) }).strict();
 
 /** The permission an approver must hold at the outlet for a scope (the acting service checks the rest). */
-const SCOPE_PERMISSION: Record<PinApprovalScope, Parameters<typeof can>[1]> = { "order.discount": "order.discount" };
+const SCOPE_PERMISSION: Record<PinApprovalScope, Parameters<typeof can>[1]> = { "order.discount": "order.discount", "order.cancel_sent": "order.cancel" };
 
 export type ApprovalGrant = { token: string; scope: PinApprovalScope; targetId: string; approver: { id: string; name: string }; expiresAt: Date };
 
@@ -407,4 +407,26 @@ export async function consumePinApprovalTx(tx: Prisma.TransactionClient, input: 
 export async function purgeStalePinApprovals(db: PrismaClient, now = new Date()): Promise<number> {
   const res = await db.pinApproval.deleteMany({ where: { OR: [{ expiresAt: { lt: new Date(now.getTime() - 24 * 60 * 60_000) } }, { usedAt: { lt: new Date(now.getTime() - 24 * 60 * 60_000) } }] } });
   return res.count;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Where a counter goes when its session has ended
+
+/** Query flag on /login that keeps the password form even on an enrolled counter ("Sign in with a password instead"). */
+export const PASSWORD_SIGN_IN_PARAM = "password";
+
+/**
+ * The PIN lock screen path for a browser that should resume with a PIN instead of the password form, or null.
+ *
+ * Sessions end on a timer (idle sign-out) or by hand (Lock). Every screen then sends the browser to /login; on an
+ * enrolled, unrevoked terminal where at least one person can use a PIN right now, /login forwards here instead, so a
+ * cashier back from a break types a PIN rather than an email and password. Nothing is granted: the lock screen still
+ * needs a valid PIN, and a browser that is not a terminal (or a terminal nobody has a PIN on) keeps the password form.
+ */
+export async function counterLockPath(db: PrismaClient, terminalToken: string | undefined | null, next: string | null | undefined, now = new Date()): Promise<string | null> {
+  const terminal = await resolveTerminal(db, terminalToken, now);
+  if (!terminal) return null;
+  const profiles = await listPinProfiles(db, terminal, now);
+  if (!profiles.some((p) => !p.locked)) return null;
+  return next ? `/lock?next=${encodeURIComponent(safeReturnPath(next))}` : "/lock";
 }

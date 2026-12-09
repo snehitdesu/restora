@@ -19,9 +19,12 @@
  * change once stock has moved; SKU / codes stay unique. Every mutation audits.
  */
 import { TOKEN_PREFIX_RE } from "@/domain/token";
+import { closeStaleTicketsTx } from "@/server/services/kitchenDisplay";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { gstinSchema } from "@/domain/gst";
+import { patchOf } from "@/server/zodPatch";
+import { defaultSeries, gstinSchema } from "@/domain/gst";
+import { assertNotCounterSeries } from "@/server/services/printStations";
 import { UnitKind, TableStatus, VendorStatus, VENDOR_STATUS_TRANSITIONS } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, assertOutletAccess, ForbiddenError, NotFoundError, ValidationError } from "@/server/db/scope";
@@ -33,6 +36,7 @@ import { CALENDAR_ORIGIN, DEFAULT_DAY_START, isValidTimeZone } from "@/domain/ti
 import { calendarSummary, loadDayCalendars, outletDayCalendar, scheduleDayRuleTx } from "@/server/services/businessDay";
 import { D, money, qty as roundQty, type Decimalish } from "@/domain/money";
 import { textContains } from "@/server/db/search";
+import { TABLE_SHAPES, planProblems, type PlanRect } from "@/domain/floorPlan";
 
 /** The shared catalogue: master.manage / vendor.manage in catalogue scope (see the header). */
 export function assertCatalogue(ctx: AccessContext, permission: Extract<Permission, "master.manage" | "vendor.manage">) {
@@ -79,24 +83,24 @@ export async function createUnit(ctx: AccessContext, input: z.input<typeof unitS
   });
 }
 
-async function unitInUse(tx: Tx, unitId: string) {
+async function unitInUse(tx: Tx, organizationId: string, unitId: string) {
   const [materials, ledger, conversions] = await Promise.all([
-    tx.material.count({ where: { baseUnitId: unitId } }),
-    tx.inventoryLedger.count({ where: { unitId } }),
-    tx.unitConversion.count({ where: { OR: [{ fromUnitId: unitId }, { toUnitId: unitId }] } }),
+    tx.material.count({ where: { organizationId, baseUnitId: unitId } }),
+    tx.inventoryLedger.count({ where: { organizationId, unitId } }),
+    tx.unitConversion.count({ where: { organizationId, OR: [{ fromUnitId: unitId }, { toUnitId: unitId }] } }),
   ]);
   return materials + ledger + conversions > 0;
 }
 
 export async function updateUnit(ctx: AccessContext, unitId: string, patch: { code?: string; name?: string; kind?: string; active?: boolean }, db: Client = prisma) {
-  const data = unitSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  const data = patchOf(unitSchema).extend({ active: z.boolean().optional() }).parse(patch);
   assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
-    const unit = await loadOrg(await tx.unit.findUnique({ where: { id: unitId } }), ctx, "Unit");
+    const unit = await loadOrg(await tx.unit.findFirst({ where: { id: unitId, organizationId: ctx.organizationId } }), ctx, "Unit");
     const structural = (data.code !== undefined && data.code !== unit.code) || (data.kind !== undefined && data.kind !== unit.kind);
-    if (structural && (await unitInUse(tx, unitId))) throw new ValidationError("A unit in use cannot change its code or kind (it would corrupt quantities)");
-    if (data.active === false && (await tx.material.count({ where: { baseUnitId: unitId, active: true } }))) throw new ValidationError("Unit is the base unit of active materials");
-    const updated = await unique(() => tx.unit.update({ where: { id: unitId }, data }), `Unit code "${data.code}" already exists`);
+    if (structural && (await unitInUse(tx, ctx.organizationId, unitId))) throw new ValidationError("A unit in use cannot change its code or kind (it would corrupt quantities)");
+    if (data.active === false && (await tx.material.count({ where: { organizationId: ctx.organizationId, baseUnitId: unitId, active: true } }))) throw new ValidationError("Unit is the base unit of active materials");
+    const updated = await unique(() => tx.unit.update({ where: { id: unitId, organizationId: ctx.organizationId }, data }), `Unit code "${data.code}" already exists`);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Unit", entityId: unitId, before: { code: unit.code, name: unit.name, kind: unit.kind, active: unit.active }, after: data });
     return updated;
   });
@@ -115,10 +119,10 @@ export async function createUnitConversion(ctx: AccessContext, input: z.input<ty
   assertCatalogue(ctx, "master.manage");
   if (data.fromUnitId === data.toUnitId) throw new ValidationError("Conversion needs two different units");
   return runInTx(db, async (tx) => {
-    const [from, to] = await Promise.all([tx.unit.findUnique({ where: { id: data.fromUnitId } }), tx.unit.findUnique({ where: { id: data.toUnitId } })]);
+    const [from, to] = await Promise.all([tx.unit.findFirst({ where: { id: data.fromUnitId, organizationId: ctx.organizationId } }), tx.unit.findFirst({ where: { id: data.toUnitId, organizationId: ctx.organizationId } })]);
     await loadOrg(from, ctx, "Unit");
     await loadOrg(to, ctx, "Unit");
-    if (data.materialId) await loadOrg(await tx.material.findUnique({ where: { id: data.materialId } }), ctx, "Material");
+    if (data.materialId) await loadOrg(await tx.material.findFirst({ where: { id: data.materialId, organizationId: ctx.organizationId } }), ctx, "Material");
     else if (from!.kind !== to!.kind) throw new ValidationError("A global conversion must be between units of the same kind; use a material-specific conversion");
     const conv = await unique(
       () => tx.unitConversion.create({ data: { organizationId: ctx.organizationId, fromUnitId: data.fromUnitId, toUnitId: data.toUnitId, factor: D(data.factor), materialId: data.materialId ?? null } }),
@@ -137,7 +141,7 @@ export async function createMaterialCategory(ctx: AccessContext, input: { name: 
   const data = z.object({ name: z.string().trim().min(1).max(80), parentId: z.string().optional() }).parse(input);
   assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
-    if (data.parentId) await loadOrg(await tx.materialCategory.findUnique({ where: { id: data.parentId } }), ctx, "Parent category");
+    if (data.parentId) await loadOrg(await tx.materialCategory.findFirst({ where: { id: data.parentId, organizationId: ctx.organizationId } }), ctx, "Parent category");
     const cat = await unique(() => tx.materialCategory.create({ data: { organizationId: ctx.organizationId, ...data } }), `Category "${data.name}" already exists`);
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "MaterialCategory", entityId: cat.id, after: data });
     return cat;
@@ -169,12 +173,12 @@ function assertParLevel(reorderLevel: Decimalish, parLevel: Decimalish | null | 
 
 async function assertMaterialRefs(tx: Tx, ctx: AccessContext, d: { baseUnitId?: string; purchaseUnitId?: string; categoryId?: string; preferredVendorId?: string }) {
   if (d.baseUnitId) {
-    const u = await loadOrg(await tx.unit.findUnique({ where: { id: d.baseUnitId } }), ctx, "Base unit");
+    const u = await loadOrg(await tx.unit.findFirst({ where: { id: d.baseUnitId, organizationId: ctx.organizationId } }), ctx, "Base unit");
     if (!u.active) throw new ValidationError("Base unit is inactive");
   }
-  if (d.purchaseUnitId) await loadOrg(await tx.unit.findUnique({ where: { id: d.purchaseUnitId } }), ctx, "Purchase unit");
-  if (d.categoryId) await loadOrg(await tx.materialCategory.findUnique({ where: { id: d.categoryId } }), ctx, "Category");
-  if (d.preferredVendorId) await loadOrg(await tx.vendor.findUnique({ where: { id: d.preferredVendorId } }), ctx, "Vendor");
+  if (d.purchaseUnitId) await loadOrg(await tx.unit.findFirst({ where: { id: d.purchaseUnitId, organizationId: ctx.organizationId } }), ctx, "Purchase unit");
+  if (d.categoryId) await loadOrg(await tx.materialCategory.findFirst({ where: { id: d.categoryId, organizationId: ctx.organizationId } }), ctx, "Category");
+  if (d.preferredVendorId) await loadOrg(await tx.vendor.findFirst({ where: { id: d.preferredVendorId, organizationId: ctx.organizationId } }), ctx, "Vendor");
 }
 
 export async function createMaterial(ctx: AccessContext, input: z.input<typeof materialInputSchema>, db: Client = prisma) {
@@ -193,17 +197,17 @@ export async function createMaterial(ctx: AccessContext, input: z.input<typeof m
 }
 
 export async function updateMaterial(ctx: AccessContext, materialId: string, patch: Partial<z.input<typeof materialInputSchema>> & { active?: boolean }, db: Client = prisma) {
-  const data = materialInputSchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  const data = patchOf(materialInputSchema).extend({ active: z.boolean().optional() }).parse(patch);
   assertCatalogue(ctx, "master.manage");
   return runInTx(db, async (tx) => {
-    const m = await loadOrg(await tx.material.findUnique({ where: { id: materialId } }), ctx, "Material");
-    if (data.baseUnitId && data.baseUnitId !== m.baseUnitId && (await tx.inventoryLedger.count({ where: { materialId } }))) {
+    const m = await loadOrg(await tx.material.findFirst({ where: { id: materialId, organizationId: ctx.organizationId } }), ctx, "Material");
+    if (data.baseUnitId && data.baseUnitId !== m.baseUnitId && (await tx.inventoryLedger.count({ where: { organizationId: ctx.organizationId, materialId } }))) {
       throw new ValidationError("Base unit cannot change after stock has moved (ledger quantities are in the base unit)");
     }
     await assertMaterialRefs(tx, ctx, data);
     assertParLevel(data.reorderLevel ?? m.reorderLevel, data.parLevel !== undefined ? data.parLevel : m.parLevel);
     const updated = await unique(
-      () => tx.material.update({ where: { id: materialId }, data: { ...data, ...(data.taxPct !== undefined ? { taxPct: D(data.taxPct) } : {}), ...(data.minStock !== undefined ? { minStock: D(data.minStock) } : {}), ...(data.reorderLevel !== undefined ? { reorderLevel: D(data.reorderLevel) } : {}), ...(data.parLevel !== undefined ? { parLevel: data.parLevel === null ? null : D(data.parLevel) } : {}) } }),
+      () => tx.material.update({ where: { id: materialId, organizationId: ctx.organizationId }, data: { ...data, ...(data.taxPct !== undefined ? { taxPct: D(data.taxPct) } : {}), ...(data.minStock !== undefined ? { minStock: D(data.minStock) } : {}), ...(data.reorderLevel !== undefined ? { reorderLevel: D(data.reorderLevel) } : {}), ...(data.parLevel !== undefined ? { parLevel: data.parLevel === null ? null : D(data.parLevel) } : {}) } }),
       `SKU "${data.sku}" already exists`
     );
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Material", entityId: materialId, before: { sku: m.sku, name: m.name, active: m.active, baseUnitId: m.baseUnitId, brand: m.brand }, after: data });
@@ -231,7 +235,7 @@ export async function listMaterials(db: PrismaClient, ctx: AccessContext, query:
 
 export async function getMaterial(db: PrismaClient, ctx: AccessContext, materialId: string) {
   assertCan(ctx, "master.view");
-  const m = await loadOrg(await db.material.findUnique({ where: { id: materialId }, include: { baseUnit: true, category: true, vendorLinks: true } }), ctx, "Material");
+  const m = await loadOrg(await db.material.findFirst({ where: { id: materialId, organizationId: ctx.organizationId }, include: { baseUnit: true, category: true, vendorLinks: true } }), ctx, "Material");
   // Lets the UI lock the base unit once it can no longer change (updateMaterial enforces it).
   const stockMoved = (await db.inventoryLedger.count({ where: { materialId, organizationId: ctx.organizationId }, take: 1 })) > 0;
   return { ...m, stockMoved };
@@ -305,14 +309,14 @@ export async function setVendorStatus(ctx: AccessContext, vendorId: string, inpu
   if (data.status === "ACTIVE") assertCan(ctx, "vendor.approve");
   if (data.status === "BLACKLISTED" && (data.reason ?? "").length < 3) throw new ValidationError("Give a reason for blacklisting the vendor");
   return runInTx(db, async (tx) => {
-    const v = await loadOrg(await tx.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
+    const v = await loadOrg(await tx.vendor.findFirst({ where: { id: vendorId, organizationId: ctx.organizationId } }), ctx, "Vendor");
     const from: VendorStatus = VendorStatus.is(v.status) ? v.status : "ACTIVE";
     if (from === data.status) return maskVendor(ctx, v);
     if (from === "BLACKLISTED") assertCan(ctx, "vendor.approve"); // lifting a blacklist
     assertTransition(VENDOR_STATUS_TRANSITIONS, from, data.status, "vendor status");
     const approving = data.status === "ACTIVE";
     const updated = await tx.vendor.update({
-      where: { id: vendorId },
+      where: { id: vendorId, organizationId: ctx.organizationId },
       data: { status: data.status, active: approving, statusReason: data.reason ?? null, ...(approving ? { approvedById: ctx.userId === "system" ? null : ctx.userId, approvedAt: new Date() } : {}) },
     });
     await writeAudit(tx, ctx, { action: approving ? "APPROVE" : "UPDATE", entityType: "Vendor", entityId: vendorId, before: { status: from }, after: { status: data.status, reason: data.reason } });
@@ -323,23 +327,23 @@ export async function setVendorStatus(ctx: AccessContext, vendorId: string, inpu
 export async function updateVendor(ctx: AccessContext, vendorId: string, patch: Partial<z.input<typeof vendorInputSchema>> & { active?: boolean }, db: Client = prisma) {
   // A form that shows the masked placeholder sends it back unchanged: that is "no change", never a new value.
   const unmasked = Object.fromEntries(Object.entries(patch ?? {}).filter(([k, v]) => !((VENDOR_PAYMENT_FIELDS as readonly string[]).includes(k) && v === VENDOR_DETAIL_ON_FILE)));
-  const { active, ...data } = vendorInputSchema.partial().extend({ active: z.boolean().optional() }).parse(unmasked);
+  const { active, ...data } = patchOf(vendorInputSchema).extend({ active: z.boolean().optional() }).parse(unmasked);
   assertCatalogue(ctx, "vendor.manage");
   if (VENDOR_PAYMENT_FIELDS.some((f) => data[f] !== undefined)) {
     // Compare with the stored values so re-sending an unchanged form never needs an approver.
-    const current = await loadOrg(await db.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
+    const current = await loadOrg(await db.vendor.findFirst({ where: { id: vendorId, organizationId: ctx.organizationId } }), ctx, "Vendor");
     if (VENDOR_PAYMENT_FIELDS.some((f) => data[f] !== undefined && data[f] !== current[f])) assertCan(ctx, "vendor.approve");
   }
   // The old activate / deactivate switch goes through the approval lifecycle.
   if (active !== undefined) {
-    const current = await loadOrg(await db.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
+    const current = await loadOrg(await db.vendor.findFirst({ where: { id: vendorId, organizationId: ctx.organizationId } }), ctx, "Vendor");
     if (active && current.status !== "ACTIVE" && current.status !== "INACTIVE") throw new ValidationError(`Vendor is ${current.status}: approve it instead`);
     await setVendorStatus(ctx, vendorId, { status: active ? "ACTIVE" : "INACTIVE" }, db);
   }
   return runInTx(db, async (tx) => {
-    const v = await loadOrg(await tx.vendor.findUnique({ where: { id: vendorId } }), ctx, "Vendor");
+    const v = await loadOrg(await tx.vendor.findFirst({ where: { id: vendorId, organizationId: ctx.organizationId } }), ctx, "Vendor");
     if (!Object.keys(data).length) return maskVendor(ctx, v);
-    const updated = await unique(() => tx.vendor.update({ where: { id: vendorId }, data: { ...data, ...(data.creditLimit !== undefined ? { creditLimit: money(data.creditLimit) } : {}) } }), `Vendor "${data.name}" already exists`);
+    const updated = await unique(() => tx.vendor.update({ where: { id: vendorId, organizationId: ctx.organizationId }, data: { ...data, ...(data.creditLimit !== undefined ? { creditLimit: money(data.creditLimit) } : {}) } }), `Vendor "${data.name}" already exists`);
     // Bank / UPI changes are a classic fraud vector: audit them without storing the details.
     const bankChanged = data.bankAccount !== undefined && data.bankAccount !== v.bankAccount;
     const upiChanged = data.upiId !== undefined && data.upiId !== v.upiId;
@@ -360,13 +364,13 @@ export async function linkVendorMaterial(ctx: AccessContext, input: z.input<type
   const data = linkSchema.parse(input);
   assertCatalogue(ctx, "vendor.manage");
   return runInTx(db, async (tx) => {
-    const vendor = await loadOrg(await tx.vendor.findUnique({ where: { id: data.vendorId } }), ctx, "Vendor");
-    await loadOrg(await tx.material.findUnique({ where: { id: data.materialId } }), ctx, "Material");
+    const vendor = await loadOrg(await tx.vendor.findFirst({ where: { id: data.vendorId, organizationId: ctx.organizationId } }), ctx, "Vendor");
+    await loadOrg(await tx.material.findFirst({ where: { id: data.materialId, organizationId: ctx.organizationId } }), ctx, "Material");
     // Materials can be linked while a new vendor awaits approval, not to a dropped one.
     if (vendor.status === "INACTIVE" || vendor.status === "BLACKLISTED") throw new ValidationError(`Vendor is ${vendor.status.toLowerCase()}`);
     if (data.preferred) {
-      await tx.vendorMaterial.updateMany({ where: { materialId: data.materialId, preferred: true }, data: { preferred: false } });
-      await tx.material.update({ where: { id: data.materialId }, data: { preferredVendorId: data.vendorId } });
+      await tx.vendorMaterial.updateMany({ where: { organizationId: ctx.organizationId, materialId: data.materialId, preferred: true }, data: { preferred: false } });
+      await tx.material.update({ where: { id: data.materialId, organizationId: ctx.organizationId }, data: { preferredVendorId: data.vendorId } });
     }
     const rule = (v: number | null) => (v === null ? null : roundQty(v));
     const fields = {
@@ -398,7 +402,7 @@ export async function listVendors(db: PrismaClient, ctx: AccessContext, query: {
 
 export async function getVendor(db: PrismaClient, ctx: AccessContext, vendorId: string) {
   assertCan(ctx, "vendor.view");
-  const v = await loadOrg(await db.vendor.findUnique({ where: { id: vendorId }, include: { materials: { include: { material: { select: { sku: true, name: true } } } }, contacts: { orderBy: [{ isPrimary: "desc" }, { name: "asc" }, { id: "asc" }] } } }), ctx, "Vendor");
+  const v = await loadOrg(await db.vendor.findFirst({ where: { id: vendorId, organizationId: ctx.organizationId }, include: { materials: { include: { material: { select: { sku: true, name: true } } } }, contacts: { orderBy: [{ isPrimary: "desc" }, { name: "asc" }, { id: "asc" }] } } }), ctx, "Vendor");
   return maskVendor(ctx, v);
 }
 
@@ -408,6 +412,9 @@ export async function getVendor(db: PrismaClient, ctx: AccessContext, vendorId: 
 
 const tz = z.string().refine(isValidTimeZone, "Unknown IANA timezone");
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
+/** A UPI payee address: name@handle (NPCI VPA format). */
+export const UPI_VPA_RE = /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9]{1,63}$/;
+
 const outletSchema = z.object({
   code: z.string().trim().min(1).max(20),
   name: z.string().trim().min(1).max(120),
@@ -430,11 +437,22 @@ const outletSchema = z.object({
   businessDayStartsAt: hhmm.optional(),
   /** Optional business date ("YYYY-MM-DD") from which a business-day / timezone change applies; default: earliest valid. */
   businessDayEffectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Effective date must be YYYY-MM-DD").optional(),
+  /** Kitchen display screen in use (services/kitchenDisplay.ts); false = printed kitchen tickets only. */
+  kdsEnabled: z.boolean().optional(),
+  /** UPI id for the "Scan to pay" QR on proforma bills (payee VPA, e.g. cafe@okaxis); empty / null = no QR. */
+  upiVpa: z.union([z.literal(""), z.string().trim().regex(UPI_VPA_RE, "UPI ID looks like name@bank (letters, digits, . - _ before the @)")]).nullable().optional()
+    .transform((v) => (v === undefined ? undefined : v ? v : null)),
+  /** FSSAI licence / registration number (14 digits), printed on bills; empty / null = not printed. */
+  fssaiNo: z.union([z.literal(""), z.string().trim().regex(/^\d{14}$/, "FSSAI number is 14 digits")]).nullable().optional()
+    .transform((v) => (v === undefined ? undefined : v ? v : null)),
 });
 
-export async function createOutlet(ctx: AccessContext, input: z.input<typeof outletSchema>, db: Client = prisma) {
+/** A training outlet is chosen when the outlet is created and never changes: a real outlet's history stays real. */
+const createOutletSchema = outletSchema.extend({ isTraining: z.boolean().optional() });
+
+export async function createOutlet(ctx: AccessContext, input: z.input<typeof createOutletSchema>, db: Client = prisma) {
   // An effective date means nothing for a new outlet (it has no past); it is ignored.
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.parse(input);
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = createOutletSchema.parse(input);
   void businessDayEffectiveFrom;
   assertCan(ctx, "org.manage");
   return runInTx(db, async (tx) => {
@@ -455,22 +473,49 @@ export async function createOutlet(ctx: AccessContext, input: z.input<typeof out
  * closes, tokens and reports keep their dates.
  */
 export async function updateOutlet(ctx: AccessContext, outletId: string, patch: Partial<z.input<typeof outletSchema>> & { active?: boolean; onlineOrderingPaused?: boolean }, db: Client = prisma) {
-  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = outletSchema.partial().extend({ active: z.boolean().optional(), onlineOrderingPaused: z.boolean().optional() }).parse(patch);
+  const { businessDayStartsAt, businessDayEffectiveFrom, ...data } = patchOf(outletSchema).extend({ active: z.boolean().optional(), onlineOrderingPaused: z.boolean().optional() }).parse(patch);
   assertOutletAccess(ctx, outletId);
   assertCan(ctx, "outlet.manage", outletId);
   // Tax identity (GSTIN, invoice series) is structural too: it changes every invoice issued afterwards.
-  const structural = data.code !== undefined || data.timezone !== undefined || data.active !== undefined || data.currency !== undefined || data.gstin !== undefined || data.invoiceSeries !== undefined || businessDayStartsAt !== undefined || businessDayEffectiveFrom !== undefined;
+  // The UPI id decides whose account a guest's "Scan to pay" pays into, and the FSSAI number is a legal identity like the
+  // GSTIN: both are structural (Owner / Admin), never a Manager's quiet change.
+  const structural = data.code !== undefined || data.timezone !== undefined || data.active !== undefined || data.currency !== undefined || data.gstin !== undefined || data.invoiceSeries !== undefined || businessDayStartsAt !== undefined || businessDayEffectiveFrom !== undefined || data.upiVpa !== undefined || data.fssaiNo !== undefined;
   if (structural) assertCan(ctx, "outlet.structure", outletId);
   return runInTx(db, async (tx) => {
-    const o = await loadOrg(await tx.outlet.findUnique({ where: { id: outletId } }), ctx, "Outlet");
+    const o = await loadOrg(await tx.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId } }), ctx, "Outlet");
+    if (data.invoiceSeries !== undefined || data.code !== undefined) {
+      // rc.10: invoice numbers stay unique only if the outlet's series never equals one of its counters' offline series.
+      const series = (data.invoiceSeries ?? o.invoiceSeries) || defaultSeries(data.code ?? o.code);
+      await assertNotCounterSeries(tx, ctx.organizationId, outletId, series);
+    }
     // The calendar change is scheduled first, while the outlet still has its old zone (it pins the past in that zone).
     const dayChange = businessDayStartsAt !== undefined || (data.timezone !== undefined && data.timezone !== o.timezone)
       ? await scheduleDayRuleTx(tx, ctx, outletId, { startsAt: businessDayStartsAt, timezone: data.timezone !== o.timezone ? data.timezone : undefined }, { effectiveFrom: businessDayEffectiveFrom })
       : null;
-    const updated = await unique(() => tx.outlet.update({ where: { id: outletId }, data }), `Outlet code "${data.code}" already exists`);
-    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, onlineOrderingPaused: o.onlineOrderingPaused }, after: data });
-    return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange };
+    const updated = await unique(() => tx.outlet.update({ where: { id: outletId, organizationId: ctx.organizationId }, data }), `Outlet code "${data.code}" already exists`);
+    // Kitchen display turned off: paid orders' open tickets are closed now, so no token stays held (kitchenDisplay.ts).
+    const ticketsClosedForOrders = o.kdsEnabled && data.kdsEnabled === false ? await closeStaleTicketsTx(tx, ctx, outletId) : 0;
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { code: o.code, name: o.name, timezone: o.timezone, active: o.active, gstin: o.gstin, invoiceSeries: o.invoiceSeries, tokenPrefix: o.tokenPrefix, onlineOrderingPaused: o.onlineOrderingPaused, kdsEnabled: o.kdsEnabled, upiVpa: o.upiVpa, fssaiNo: o.fssaiNo }, after: { ...data, ...(ticketsClosedForOrders ? { ticketsClosedForOrders } : {}) } });
+    return { ...updated, ...calendarSummary(await outletDayCalendar(tx, outletId)), scheduledDayChange: dayChange, ticketsClosedForOrders };
   });
+}
+
+/**
+ * The owner's one-tap switch for guest ordering and table requests at this outlet (Outlet.onlineOrderingPaused).
+ * Needs outlet.manage but not a fresh password: it is reversible, changes no money or stock, and is meant for a rush
+ * or an outage. Every change is audited by updateOutlet.
+ */
+export async function getOnlineOrderingState(db: PrismaClient, ctx: AccessContext, outletId: string) {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "outlet.manage", outletId);
+  const o = await db.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { onlineOrderingPaused: true } });
+  if (!o) throw new NotFoundError("Outlet not found");
+  return { paused: o.onlineOrderingPaused };
+}
+
+export async function setOnlineOrderingPaused(ctx: AccessContext, outletId: string, paused: boolean, db: Client = prisma) {
+  await updateOutlet(ctx, outletId, { onlineOrderingPaused: paused }, db);
+  return { paused };
 }
 
 export async function listOutlets(db: PrismaClient, ctx: AccessContext) {
@@ -493,7 +538,7 @@ function assertOutletManager(ctx: AccessContext, outletId: string) {
 }
 
 async function outletInOrg(tx: Tx, ctx: AccessContext, outletId: string) {
-  return loadOrg(await tx.outlet.findUnique({ where: { id: outletId } }), ctx, "Outlet");
+  return loadOrg(await tx.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId } }), ctx, "Outlet");
 }
 
 export async function createFloor(ctx: AccessContext, input: { outletId: string; name: string; sortOrder?: number }, db: Client = prisma) {
@@ -511,7 +556,7 @@ const tableSchema = z.object({ outletId: z.string(), code: z.string().trim().min
 
 async function assertFloor(tx: Tx, ctx: AccessContext, floorId: string | undefined | null, outletId: string) {
   if (!floorId) return;
-  const floor = await tx.floor.findUnique({ where: { id: floorId } });
+  const floor = await tx.floor.findFirst({ where: { id: floorId, organizationId: ctx.organizationId } });
   if (!floor || floor.organizationId !== ctx.organizationId || floor.outletId !== outletId) throw new ValidationError("Floor not in this outlet");
 }
 
@@ -528,7 +573,7 @@ export async function createTable(ctx: AccessContext, input: z.input<typeof tabl
 }
 
 async function loadTable(tx: Tx, ctx: AccessContext, tableId: string) {
-  return loadOrg(await tx.restaurantTable.findUnique({ where: { id: tableId } }), ctx, "Table");
+  return loadOrg(await tx.restaurantTable.findFirst({ where: { id: tableId, organizationId: ctx.organizationId } }), ctx, "Table");
 }
 
 export async function updateTable(ctx: AccessContext, tableId: string, patch: { code?: string; capacity?: number; floorId?: string | null }, db: Client = prisma) {
@@ -538,10 +583,10 @@ export async function updateTable(ctx: AccessContext, tableId: string, patch: { 
     assertOutletManager(ctx, t.outletId);
     await assertFloor(tx, ctx, data.floorId, t.outletId);
     if (data.capacity !== undefined && data.capacity < t.capacity) {
-      const bigger = await tx.reservation.findFirst({ where: { tableId, status: { in: ["BOOKED", "CONFIRMED", "ARRIVED", "SEATED"] }, partySize: { gt: data.capacity } } });
+      const bigger = await tx.reservation.findFirst({ where: { organizationId: ctx.organizationId, tableId, status: { in: ["BOOKED", "CONFIRMED", "ARRIVED", "SEATED"] }, partySize: { gt: data.capacity } } });
       if (bigger) throw new ValidationError(`An active reservation for ${bigger.partySize} needs this table's capacity`);
     }
-    const updated = await unique(() => tx.restaurantTable.update({ where: { id: tableId }, data }), `Table "${data.code}" already exists at this outlet`);
+    const updated = await unique(() => tx.restaurantTable.update({ where: { id: tableId, organizationId: ctx.organizationId }, data }), `Table "${data.code}" already exists at this outlet`);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "RestaurantTable", entityId: tableId, outletId: t.outletId, before: { code: t.code, capacity: t.capacity, floorId: t.floorId }, after: data });
     return updated;
   });
@@ -554,8 +599,8 @@ export async function setTableStatus(ctx: AccessContext, tableId: string, status
     const t = await loadTable(tx, ctx, tableId);
     assertOutletAccess(ctx, t.outletId);
     if (!can(ctx, "outlet.manage", t.outletId) && !can(ctx, "order.modify", t.outletId)) throw new ForbiddenError("Missing permission to change table status");
-    if (to === "AVAILABLE" && (await tx.order.count({ where: { tableId, status: { notIn: ["PAID", "CANCELLED", "REFUNDED"] } } }))) throw new ValidationError("Table has an active order");
-    const updated = await tx.restaurantTable.update({ where: { id: tableId }, data: { status: to } });
+    if (to === "AVAILABLE" && (await tx.order.count({ where: { organizationId: ctx.organizationId, tableId, status: { notIn: ["PAID", "CANCELLED", "REFUNDED"] } } }))) throw new ValidationError("Table has an active order");
+    const updated = await tx.restaurantTable.update({ where: { id: tableId, organizationId: ctx.organizationId }, data: { status: to } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "RestaurantTable", entityId: tableId, outletId: t.outletId, before: { status: t.status }, after: { status: to } });
     return updated;
   });
@@ -567,7 +612,7 @@ export async function rotateTableQr(ctx: AccessContext, tableId: string, db: Cli
     const t = await loadTable(tx, ctx, tableId);
     assertOutletManager(ctx, t.outletId);
     const qrToken = await issueTableQrToken(tx);
-    const updated = await tx.restaurantTable.update({ where: { id: tableId }, data: { qrToken } });
+    const updated = await tx.restaurantTable.update({ where: { id: tableId, organizationId: ctx.organizationId }, data: { qrToken } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "RestaurantTable", entityId: tableId, outletId: t.outletId, after: { qrRotated: true } });
     return updated;
   });
@@ -582,7 +627,7 @@ export async function revokeTableQr(ctx: AccessContext, tableId: string, db: Cli
   return runInTx(db, async (tx) => {
     const t = await loadTable(tx, ctx, tableId);
     assertOutletManager(ctx, t.outletId);
-    const updated = await tx.restaurantTable.update({ where: { id: tableId }, data: { qrToken: null } });
+    const updated = await tx.restaurantTable.update({ where: { id: tableId, organizationId: ctx.organizationId }, data: { qrToken: null } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "RestaurantTable", entityId: tableId, outletId: t.outletId, before: { qrIssued: Boolean(t.qrToken) }, after: { qrIssued: false, qrRevoked: true } });
     return updated;
   });
@@ -596,7 +641,7 @@ export async function revokeTableQr(ctx: AccessContext, tableId: string, db: Cli
  * Same token rules and namespace as table codes; managed by outlet managers.
  */
 async function loadOutletForQr(tx: Tx, ctx: AccessContext, outletId: string) {
-  const o = await tx.outlet.findUnique({ where: { id: outletId }, select: { id: true, organizationId: true, guestQrToken: true } });
+  const o = await tx.outlet.findFirst({ where: { id: outletId, organizationId: ctx.organizationId }, select: { id: true, organizationId: true, guestQrToken: true } });
   if (!o || o.organizationId !== ctx.organizationId) throw new NotFoundError("Outlet not found");
   assertOutletAccess(ctx, o.id);
   assertOutletManager(ctx, o.id);
@@ -620,7 +665,7 @@ export async function rotateOutletCommonQr(ctx: AccessContext, outletId: string,
   return runInTx(db, async (tx) => {
     const o = await loadOutletForQr(tx, ctx, outletId);
     const guestQrToken = await issueOutletQrToken(tx);
-    await tx.outlet.update({ where: { id: o.id }, data: { guestQrToken } });
+    await tx.outlet.update({ where: { id: o.id, organizationId: ctx.organizationId }, data: { guestQrToken } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: o.id, outletId: o.id, before: { commonQrIssued: Boolean(o.guestQrToken) }, after: { commonQrRotated: true } });
     return commonQrView(o.id, guestQrToken);
   });
@@ -630,9 +675,50 @@ export async function rotateOutletCommonQr(ctx: AccessContext, outletId: string,
 export async function revokeOutletCommonQr(ctx: AccessContext, outletId: string, db: Client = prisma) {
   return runInTx(db, async (tx) => {
     const o = await loadOutletForQr(tx, ctx, outletId);
-    await tx.outlet.update({ where: { id: o.id }, data: { guestQrToken: null } });
+    await tx.outlet.update({ where: { id: o.id, organizationId: ctx.organizationId }, data: { guestQrToken: null } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: o.id, outletId: o.id, before: { commonQrIssued: Boolean(o.guestQrToken) }, after: { commonQrIssued: false, commonQrRevoked: true } });
     return commonQrView(o.id, null);
+  });
+}
+
+const floorPlanSchema = z.object({
+  outletId: z.string().min(1),
+  /** The floor being arranged; null = the tables without a floor. */
+  floorId: z.string().min(1).nullable(),
+  tables: z
+    .array(z.object({ id: z.string().min(1), x: z.number().int().nullable(), y: z.number().int().nullable(), w: z.number().int(), h: z.number().int(), shape: z.enum(TABLE_SHAPES) }))
+    .min(1)
+    .max(300),
+});
+
+/**
+ * Save one floor's arrangement (roadmap G-26; outlet.manage). Every table named must be on that floor of that outlet.
+ * Placed tables (x and y given) must stay inside the grid and not overlap, counting the floor's other placed tables
+ * that are not in the request; a table with x/y null is taken off the plan. One audit row for the whole floor.
+ */
+export async function saveFloorPlan(ctx: AccessContext, input: z.input<typeof floorPlanSchema>, db: Client = prisma) {
+  const data = floorPlanSchema.parse(input);
+  assertOutletManager(ctx, data.outletId);
+  if (new Set(data.tables.map((t) => t.id)).size !== data.tables.length) throw new ValidationError("A table is named twice");
+  return runInTx(db, async (tx) => {
+    await outletInOrg(tx, ctx, data.outletId);
+    await assertFloor(tx, ctx, data.floorId, data.outletId);
+    const onFloor = await tx.restaurantTable.findMany({ where: { organizationId: ctx.organizationId, outletId: data.outletId, floorId: data.floorId }, select: { id: true, code: true, planX: true, planY: true, planW: true, planH: true } });
+    const byId = new Map(onFloor.map((t) => [t.id, t]));
+    const missing = data.tables.filter((t) => !byId.has(t.id));
+    if (missing.length) throw new ValidationError(`${missing.length === 1 ? "A table is" : `${missing.length} tables are`} not on this floor`);
+    if (data.tables.some((t) => (t.x === null) !== (t.y === null))) throw new ValidationError("A table needs both a column and a row, or neither");
+    const named = new Set(data.tables.map((t) => t.id));
+    const placed: PlanRect[] = [
+      ...data.tables.filter((t) => t.x !== null).map((t) => ({ id: t.id, label: `Table ${byId.get(t.id)!.code}`, x: t.x!, y: t.y!, w: t.w, h: t.h })),
+      ...onFloor.filter((t) => !named.has(t.id) && t.planX !== null && t.planY !== null).map((t) => ({ id: t.id, label: `Table ${t.code}`, x: t.planX!, y: t.planY!, w: t.planW, h: t.planH })),
+    ];
+    const problems = planProblems(placed);
+    if (problems.length) throw new ValidationError(`The plan cannot be saved: ${problems.join("; ")}`, { problems });
+    // tenant-scope: every id was loaded above from this organization's outlet and floor
+    for (const t of data.tables) await tx.restaurantTable.update({ where: { id: t.id, organizationId: ctx.organizationId }, data: { planX: t.x, planY: t.y, planW: t.w, planH: t.h, planShape: t.shape } });
+    await writeAudit(tx, ctx, { action: "UPDATE", entityType: "FloorPlan", entityId: data.floorId ?? data.outletId, outletId: data.outletId, after: { placed: data.tables.filter((t) => t.x !== null).length, offPlan: data.tables.filter((t) => t.x === null).length } });
+    return { saved: data.tables.length };
   });
 }
 

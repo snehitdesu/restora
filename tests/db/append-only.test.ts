@@ -89,7 +89,9 @@ describe("A4. the guard is checked and can be lifted only for a disposable datab
   });
 
   it("A4 the SQL kept in the application is the SQL the migration creates", () => {
-    const migration = fs.readFileSync(path.join(process.cwd(), "prisma/migrations/20261021100000_append_only_rate_limit/migration.sql"), "utf8").replace(/\s+/g, " ");
+    // The delete guards were re-created with the public-demo exemption (20261201051224_public_demo); the newest text counts.
+    const migration = ["20261021100000_append_only_rate_limit", "20261201051224_public_demo"]
+      .map((m) => fs.readFileSync(path.join(process.cwd(), `prisma/migrations/${m}/migration.sql`), "utf8")).join(" ").replace(/\s+/g, " ");
     for (const sql of SQLITE_GUARD_SQL) expect(migration).toContain(sql.replace(/\s+/g, " ") + ";");
     const pgMigration = fs.readFileSync(path.join(process.cwd(), "prisma/postgres/migrations/20261021100000_append_only_rate_limit/migration.sql"), "utf8");
     for (const name of PG_GUARD_NAMES) expect(pgMigration).toContain(`"${name}"`);

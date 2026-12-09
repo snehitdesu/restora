@@ -1,7 +1,9 @@
 import { createGuestRouter } from "@/server/api/guestRouter";
 import { RATE_POLICIES } from "@/server/api/rateLimit";
+import { guestReservationInfo, normalizeGuestPhone, requestGuestReservation } from "@/server/services/guestReservations";
 import { guestMenu, quoteGuestCart, placeGuestOrder, getGuestOrder, startGuestPayment, confirmGuestPayment, submitGuestOrderFeedback } from "@/server/services/guestOrdering";
 import { feedbackLinkInfo, submitFeedbackByToken } from "@/server/services/feedbackLoop";
+import { createSharedCart, getSharedCart, updateSharedCart } from "@/server/services/sharedCart";
 import { applyUnsubscribe, unsubscribeInfo } from "@/server/services/consent";
 import { prisma } from "@/server/db/client";
 import { NotFoundError } from "@/server/db/scope";
@@ -16,10 +18,21 @@ export const { GET, POST } = createGuestRouter([
   { method: "GET", path: "t/:token", handler: ({ params }) => guestMenu(params.token) },
   // Read-only: the cart priced by the server (availability, variants, add-ons, GST). Creates nothing.
   { method: "POST", path: "t/:token/quote", ipPolicy: RATE_POLICIES.guestQuotePerIp, handler: ({ params, body }) => quoteGuestCart(params.token, body) },
+  // Shared cart (roadmap G-18): start one, read it, change it (with the version it was read at).
+  { method: "POST", path: "t/:token/carts", ipPolicy: RATE_POLICIES.guestQuotePerIp, handler: ({ params, body }) => createSharedCart(params.token, body) },
+  { method: "GET", path: "t/:token/carts/:code", handler: ({ params }) => getSharedCart(params.token, params.code) },
+  { method: "POST", path: "t/:token/carts/:code", ipPolicy: RATE_POLICIES.guestQuotePerIp, handler: ({ params, body }) => updateSharedCart(params.token, params.code, body) },
   // Orders per table code / per device on the common QR: enforced in placeGuestOrder, which knows which kind of code it is.
   {
     method: "POST", path: "t/:token/orders",
     handler: ({ params, body, req, ip }) => placeGuestOrder(params.token, body, req.headers.get("idempotency-key"), { ip, userAgent: req.headers.get("user-agent") ?? undefined }),
+  },
+  // Table-booking requests from the QR page (services/guestReservations.ts): saved for staff to confirm, never a held table.
+  { method: "GET", path: "t/:token/reservation-info", handler: ({ params }) => guestReservationInfo(params.token) },
+  {
+    method: "POST", path: "t/:token/reservations", ipPolicy: RATE_POLICIES.guestReservationPerIp,
+    limits: [{ policy: RATE_POLICIES.guestReservationPerPhone, key: ({ body }) => normalizeGuestPhone(String((body as { phone?: unknown } | null)?.phone ?? "")) ?? "invalid" }],
+    handler: ({ params, body }) => requestGuestReservation(params.token, body),
   },
   { method: "GET", path: "orders/:id", handler: ({ params, req }) => getGuestOrder(params.id, req.headers.get("x-order-key")) },
   { method: "POST", path: "orders/:id/payments", handler: ({ params, req, body }) => startGuestPayment(params.id, req.headers.get("x-order-key"), req.headers.get("idempotency-key"), body) },

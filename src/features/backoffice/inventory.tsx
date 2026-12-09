@@ -72,9 +72,19 @@ export function ledgerSourceHref(sourceType: string | null, sourceId: string | n
   return base[sourceType] ? `${base[sourceType]}/${sourceId}` : null;
 }
 
+/** Ledger quantity: stock in is green with "+", stock out is red with "-" (the sign is the non-colour signal). */
 function SignedQty({ qty, unit }: { qty: number; unit?: string | null }) {
-  return <span className={qty < 0 ? "text-bad-500" : qty > 0 ? "text-ok-500" : ""}>{qty > 0 ? "+" : ""}{formatQty(qty)}{unit ? ` ${unit}` : ""}</span>;
+  return <span className={`font-semibold tabular-nums ${qty < 0 ? "text-bad-700" : qty > 0 ? "text-ok-700" : "text-ink-700"}`}>{qty > 0 ? "+" : ""}{formatQty(qty)}{unit ? ` ${unit}` : ""}</span>;
 }
+
+/** Movement-type pill: stock in (green), usage (blue), loss (red), corrections (amber). */
+const TXN_TONE: Record<string, "ok" | "info" | "bad" | "warn" | "neutral"> = {
+  OPENING_BALANCE: "ok", PURCHASE_RECEIPT: "ok", TRANSFER_IN: "ok", PRODUCTION_OUTPUT: "ok",
+  SALE_CONSUMPTION: "info", ISSUE: "info", PRODUCTION_CONSUMPTION: "info", STAFF_MEAL: "info", TRANSFER_OUT: "info",
+  WASTAGE: "bad", SPOILAGE: "bad",
+  COUNT_ADJUSTMENT: "warn", OTHER_ADJUSTMENT: "warn",
+  RETURN: "neutral",
+};
 
 function DocShell<T>({ q, children }: { q: { data: T | undefined; error: unknown; loading: boolean; reload: () => void }; children: (d: T) => React.ReactNode }) {
   if (q.loading && !q.data) return <LoadingState />;
@@ -138,9 +148,9 @@ export function StockScreen() {
       {dialog === "adjust" && <AdjustStockDialog onClose={() => setDialog(null)} onDone={stock.reload} />}
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Materials with stock history" value={stock.data ? rows.length : "…"} />
-        {showCost && <Stat label="Stock value" value={stock.data ? formatMoney(totalValue) : "…"} hint="Quantity × weighted average cost" />}
-        <Stat label="At / below reorder level" value={low.data ? low.data.length : "…"} tone={low.data?.length ? "bad" : undefined} />
-        <Stat label="Negative balances" value={stock.data ? negative.length : "…"} tone={negative.length ? "bad" : undefined} hint={negative.length ? "Needs a stock count" : undefined} />
+        {showCost && <Stat label="Stock value" value={stock.data ? formatMoney(totalValue) : "…"} hint="Quantity × weighted average cost" info="What the stock on hand cost to buy: each material's quantity times its average purchase cost. Negative quantities count as zero worth." />}
+        <Stat label="At / below reorder level" value={low.data ? low.data.length : "…"} tone={low.data?.length ? "bad" : undefined} info="Materials whose quantity is at or under the reorder level set on the material. Open Reorder to raise purchase orders for them." />
+        <Stat label="Negative balances" value={stock.data ? negative.length : "…"} tone={negative.length ? "bad" : undefined} hint={negative.length ? "Needs a stock count" : undefined} info="Sales used more than the system thought was there, usually because a purchase was not received or opening stock was not entered. A stock count fixes the numbers." />
       </div>
       <Tabs label="Stock view" value={view} onChange={setView} options={[{ value: "all", label: "All" }, { value: "low", label: `Low stock${low.data ? ` (${low.data.length})` : ""}` }, { value: "negative", label: `Negative (${negative.length})` }]} />
       <FilterBar><SearchInput value={search} onChange={setSearch} placeholder="Search name or SKU…" /></FilterBar>
@@ -158,7 +168,7 @@ export function StockScreen() {
           { key: "sku", header: "SKU", cell: (r) => r.sku ?? "—" },
           { key: "qty", header: "On hand", numeric: true, cell: (r) => <span className={`text-base font-semibold tabular-nums ${r.quantity < 0 ? "text-bad-600" : "text-ink-900"}`}>{formatQty(r.quantity)} <span className="text-xs font-medium text-ink-500">{r.unit ?? ""}</span></span> },
           { key: "reorder", header: "Reorder at", numeric: true, cell: (r) => (r.reorderLevel > 0 ? formatQty(r.reorderLevel) : "—") },
-          { key: "flag", header: "Status", cell: (r) => (r.quantity < 0 ? <Badge tone="bad">Negative</Badge> : lowIds.has(r.materialId) ? <Badge tone="warn">Low</Badge> : <Badge tone="ok">Healthy</Badge>) },
+          { key: "flag", header: "Status", cell: (r) => (r.quantity < 0 ? <Badge dot tone="bad">Negative</Badge> : lowIds.has(r.materialId) ? <Badge dot tone="warn">Low</Badge> : <Badge dot tone="ok">Healthy</Badge>) },
           ...(showCost ? [
             { key: "avg", header: "Avg cost", numeric: true, cell: (r: StockRow) => formatMoney(r.avgCost) },
             { key: "value", header: "Value", numeric: true, cell: (r: StockRow) => formatMoney(r.value) },
@@ -348,7 +358,7 @@ function LedgerTable({ rows, loading, error, onRetry, tz, showMaterial = true, f
   const cols: Column<LedgerRow>[] = [
     { key: "at", header: "When", cell: (r) => formatDateTime(r.createdAt, tz) },
     ...(showMaterial ? [{ key: "m", header: "Material", cell: (r: LedgerRow) => <Link className="text-brand-600 hover:underline" href={`/inventory/stock/${r.materialId}`}>{r.materialName} <span className="text-ink-500">({r.sku})</span></Link> }] : []),
-    { key: "t", header: "Type", cell: (r) => humanize(r.txnType) },
+    { key: "t", header: "Type", cell: (r) => <Badge tone={TXN_TONE[r.txnType] ?? "neutral"}>{humanize(r.txnType)}</Badge> },
     { key: "q", header: "Qty", numeric: true, cell: (r) => <SignedQty qty={r.qty} unit={r.unit} /> },
     ...(showCost ? [
       { key: "rate", header: "Rate", numeric: true, cell: (r: LedgerRow) => formatMoney(r.rate) },
@@ -672,6 +682,18 @@ export function changedEntries(lines: CountLine[], drafts: Record<string, string
     .map((l) => ({ materialId: l.materialId, physicalQty: Number(drafts[l.materialId]) }));
 }
 
+/**
+ * UX plan §6: where a count came up short, in rupees, largest first, for the plain-words summary above the count sheet
+ * ("₹1,240 short on Paneer (2.5 kg)", with a link to that material's stock movements to see why).
+ */
+export function countShortfalls(lines: CountLine[], n = 3): { total: number; materials: number; top: Array<{ materialId: string; qty: number; rupees: number }> } {
+  const short = lines
+    .map((l) => ({ materialId: l.materialId, qty: -toNumber(l.variance), rupees: -toNumber(l.costImpact) }))
+    .filter((l) => l.rupees > 0)
+    .sort((a, b) => b.rupees - a.rupees);
+  return { total: short.reduce((a, l) => a + l.rupees, 0), materials: short.length, top: short.slice(0, n) };
+}
+
 export function StockCountDetail({ id }: { id: string }) {
   const { can, outlet, outletId } = useShell();
   const showCost = useCanSeeCost();
@@ -691,6 +713,7 @@ export function StockCountDetail({ id }: { id: string }) {
         const changes = changedEntries(lines, drafts);
         const totalImpact = lines.reduce((a, l) => a + toNumber(l.costImpact), 0);
         const withVariance = lines.filter((l) => toNumber(l.variance) !== 0).length;
+        const shortfalls = countShortfalls(lines);
         const save = async () => {
           if (!changes.length || saving) return;
           setSaving(true);
@@ -725,6 +748,22 @@ export function StockCountDetail({ id }: { id: string }) {
               {showCost && <Stat label="Net cost impact" value={formatMoney(totalImpact)} tone={totalImpact < 0 ? "bad" : undefined} hint="Server-computed at average cost" />}
               <Stat label="Frozen" value={formatDateTime(d.frozenAt, outlet?.timezone)} />
             </div>
+            {showCost && d.status !== "DRAFT" && shortfalls.materials > 0 && (
+              <Card className="mb-4" title={`You are ${formatMoney(shortfalls.total)} short on ${shortfalls.materials} ${shortfalls.materials === 1 ? "material" : "materials"}`}>
+                <ul className="space-y-1.5 text-sm" aria-label="Biggest shortfalls">
+                  {shortfalls.top.map((s) => (
+                    <li key={s.materialId} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <span className="text-ink-800">
+                        <span className="font-semibold text-bad-700">{formatMoney(s.rupees)} short</span> on {materialLabel(materials.byId, s.materialId)} ({formatQty(s.qty)} {unitOf(materials.byId, s.materialId)})
+                      </span>
+                      <Link href={`/inventory/stock/${s.materialId}`} className="text-brand-600 hover:underline">
+                        See why: its stock movements →
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
             <Card className="mb-4"><Details cols={4} items={[["Department", d.departmentId ? deptName(depts.data, d.departmentId) : "Whole outlet"], ["Created", formatDateTime(d.createdAt, outlet?.timezone)], ["Approved", formatDateTime(d.approvedAt, outlet?.timezone)]]} /></Card>
             {d.status === "DRAFT" && <p className="mb-3 text-sm text-ink-500">Start the count to freeze book quantities and create the count sheet.</p>}
             {editable && (

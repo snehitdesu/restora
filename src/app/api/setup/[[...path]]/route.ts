@@ -18,6 +18,7 @@
  */
 import { z } from "zod";
 import { createRouter } from "@/server/api/router";
+import { RATE_POLICIES } from "@/server/api/rateLimit";
 import { assertCan } from "@/server/auth/rbac";
 import { prisma } from "@/server/db/client";
 import { setupStatus, completeSetup } from "@/server/services/setup";
@@ -45,7 +46,7 @@ export const { GET, POST } = createRouter([
       return validateMenuImport(rows);
     },
   },
-  { method: "POST", path: "menu/import", permission: "menu.manage", handler: ({ ctx, body }) => importMenu(ctx, body, prisma) },
+  { method: "POST", path: "menu/import", permission: "menu.manage", rateLimit: RATE_POLICIES.importPerUser, handler: ({ ctx, body }) => importMenu(ctx, body, prisma) },
 
   {
     method: "POST", path: "recipes/validate", permission: "recipe.manage",

@@ -3,15 +3,15 @@
  * notices sent to a VERIFIED address after a password change or after new
  * recovery codes are generated.
  *
- * Same Resend settings as password-reset email (RESEND_API_KEY, RESEND_FROM,
- * PUBLIC_BASE_URL). When they are missing nothing pretends to send: the
+ * Same settings as password-reset email (RESEND_API_KEY, RESEND_FROM or EMAIL_FROM,
+ * optional RESEND_BASE_URL for a Resend-compatible relay, PUBLIC_BASE_URL). When they are missing nothing pretends to send: the
  * verification request fails with EmailNotConfiguredError, and a notice is
  * recorded as not delivered with the reason. Raw tokens, keys and message
  * bodies are never logged or audited.
  */
 import { log } from "@/server/observability/log";
 import type { PrismaClient } from "@prisma/client";
-import { postResendEmail, resendPasswordConfig, resendPasswordProblems, type ResendMessage } from "@/server/auth/passwordResetMail";
+import { emailFrom, postResendEmail, resendPasswordConfig, resendPasswordProblems, type ResendMessage } from "@/server/auth/passwordResetMail";
 import { brandedEmail, mailTime } from "@/server/auth/mailTemplate";
 import { accountMailerFor } from "@/server/auth/accountMail";
 
@@ -21,7 +21,7 @@ type Meta = { ip?: string; userAgent?: string };
 export const EMAIL_SETTINGS = ["RESEND_API_KEY", "RESEND_FROM", "PUBLIC_BASE_URL"] as const;
 
 export const EMAIL_NOT_CONFIGURED_MESSAGE =
-  "Email delivery is not configured, so no email was sent. Connect an e-mail provider under Integrations › Messaging, or set RESEND_API_KEY, RESEND_FROM (a verified sender) and PUBLIC_BASE_URL on the server and restart.";
+  "Email delivery is not configured, so no email was sent. Connect an e-mail provider under Integrations › Messaging, or set RESEND_API_KEY, RESEND_FROM (a verified sender; or the hosting platform's EMAIL_FROM) and PUBLIC_BASE_URL on the server and restart.";
 export const EMAIL_DELIVERY_FAILED_MESSAGE =
   "The email could not be sent: the email provider did not accept it. Check the provider's API key and the verified sender address, then try again.";
 
@@ -69,7 +69,8 @@ export function securityMailer(env: NodeJS.ProcessEnv = process.env): SecurityMa
 export function emailDeliveryStatus(env: NodeJS.ProcessEnv = process.env): { configured: boolean; problems: string[] } {
   if (securityMailer(env)) return { configured: true, problems: [] };
   const problems = resendPasswordProblems(env);
-  return { configured: false, problems: problems.length ? problems : [`Not set: ${EMAIL_SETTINGS.filter((k) => !env[k]?.trim()).join(", ") || "valid Resend settings"}`] };
+  const missing = EMAIL_SETTINGS.filter((k) => (k === "RESEND_FROM" ? !emailFrom(env)?.trim() : !env[k]?.trim()));
+  return { configured: false, problems: problems.length ? problems : [`Not set: ${missing.join(", ") || "valid Resend settings"}`] };
 }
 
 export function verifyEmailUrl(baseUrl: string, token: string): string {

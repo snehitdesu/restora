@@ -9,15 +9,15 @@
  */
 import type { Bill } from "@/server/services/bill";
 import type { ReceiptTemplateConfig } from "@/domain/receiptTemplate";
-import { ascii, receiptDoc } from "./escpos";
+import { ascii, receiptDoc, type Stamp } from "./escpos";
 
 /** Characters per line on the A4 page (Courier at 10.5 pt across ~170 mm of printable width). */
 export const A4_CHARS = 64;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export function a4ReceiptHtml(bill: Bill, opts: { timeLabel: string; reprint?: boolean; template?: ReceiptTemplateConfig }): string {
-  const doc = receiptDoc(bill, A4_CHARS, { timeLabel: opts.timeLabel, reprint: opts.reprint, template: opts.template });
+export function a4ReceiptHtml(bill: Bill, opts: { at: Stamp; reprint?: boolean; template?: ReceiptTemplateConfig }): string {
+  const doc = receiptDoc(bill, A4_CHARS, { at: opts.at, reprint: opts.reprint, template: opts.template });
   const lines = doc
     .filter((l) => !l.raw)
     .map((l) => {

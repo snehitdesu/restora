@@ -71,7 +71,7 @@ export async function tableBoard(db: PrismaClient, ctx: AccessContext, outletId:
         kots: { select: { status: true } },
         payments: { where: { status: { in: ["SUCCESS", "PARTIAL"] } }, select: { amount: true, refunds: { select: { amount: true } } } },
         _count: { select: { items: true } },
-        items: { where: { kotItems: { none: {} } }, select: { id: true } },
+        items: { where: { kind: "ITEM", kotItems: { none: {} } }, select: { id: true } },
       },
     }),
   ]);

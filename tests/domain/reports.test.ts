@@ -116,13 +116,13 @@ describe("dailySales()", () => {
 
 describe("report registry", () => {
   it("registers every required report", () => {
-    expect(REPORT_IDS.sort()).toEqual(["CATEGORY_SALES", "CUSTOMERS", "DAILY_SALES", "EXPENSES", "INVENTORY", "ITEM_SALES", "LOYALTY", "ORDERS", "PAYMENTS", "PNL", "PURCHASES", "REFUNDS", "STOCK_ADJUSTMENTS", "STOCK_COUNT_VARIANCE", "STOCK_MOVEMENT", "VENDOR_DUES", "WASTAGE",
+    expect(REPORT_IDS.sort()).toEqual(["CATEGORY_SALES", "CUSTOMERS", "DAILY_SALES", "EXPENSES", "INVENTORY", "ITEM_SALES", "LOYALTY", "ORDERS", "PAYMENTS", "PNL", "PURCHASES", "REFUNDS", "STOCK_ADJUSTMENTS", "STOCK_COUNT_VARIANCE", "STOCK_MOVEMENT", "VENDOR_DUES", "WASTAGE", "WASTAGE_TREND",
       // Phase 4 finance
-      "CASH_DRAWER", "DISCOUNTS", "FINANCE_AUDIT", "INVOICES", "OUTSTANDING_ORDERS", "SALES_VS_PAYMENTS", "TAX_SUMMARY", "VENDOR_AGING",
+      "CASH_DRAWER", "DISCOUNTS", "FINANCE_AUDIT", "GSTR1_B2B", "GSTR1_B2C", "GSTR1_CREDIT_NOTES", "GSTR1_HSN", "INVOICES", "OUTSTANDING_ORDERS", "SALES_VS_PAYMENTS", "TAX_SUMMARY", "VENDOR_AGING",
       // Phase 5 analytics
       "MATERIAL_CONSUMPTION", "MODIFIER_SALES", "OUTLET_COMPARISON", "PURCHASE_TREND", "SALES_TREND", "STOCK_AGEING", "VARIANT_SALES", "VENDOR_PURCHASING",
       // Groups 3 / 4 (one outlet each)
-      "CONSUMPTION_VARIANCE", "MENU_ENGINEERING", "DEPARTMENT_PNL", "DAILY_COSTING", "STOCK_BY_DEPARTMENT", "SUPPLIER_PRICES", "PURCHASE_PRICE_HISTORY", "COUNT_VARIANCE_TREND", "STAFF_HOURS", "SALES_BY_STAFF", "CUISINE_SALES"].sort());
+      "CONSUMPTION_VARIANCE", "MENU_ENGINEERING", "DEPARTMENT_PNL", "DAILY_COSTING", "STOCK_BY_DEPARTMENT", "SUPPLIER_PRICES", "PURCHASE_PRICE_HISTORY", "COUNT_VARIANCE_TREND", "STAFF_HOURS", "SALES_BY_STAFF", "CUISINE_SALES", "VENDOR_SCORECARD"].sort());
   });
 
   it("consumption variance: expected (sales) vs actual per material for one outlet, as rows and CSV", async () => {
@@ -221,7 +221,7 @@ describe("report security", () => {
   it("multi-outlet reports only include authorized outlets; other orgs see nothing", async () => {
     const b = await getReport(prisma, mgrB, "PAYMENTS");
     expect(b.rows.every((r) => r.outlet === `RPB${RUN}`)).toBe(true);
-    const perOutlet = ["CONSUMPTION_VARIANCE", "MENU_ENGINEERING", "DEPARTMENT_PNL", "DAILY_COSTING", "STOCK_BY_DEPARTMENT", "SUPPLIER_PRICES", "PURCHASE_PRICE_HISTORY", "COUNT_VARIANCE_TREND"];
+    const perOutlet = ["CONSUMPTION_VARIANCE", "MENU_ENGINEERING", "DEPARTMENT_PNL", "DAILY_COSTING", "STOCK_BY_DEPARTMENT", "SUPPLIER_PRICES", "PURCHASE_PRICE_HISTORY", "COUNT_VARIANCE_TREND", "VENDOR_SCORECARD"];
     for (const id of REPORT_IDS.filter((r) => r !== "PNL" && !perOutlet.includes(r))) {
       const res = await getReport(prisma, org2, id);
       expect(res.rows).toEqual([]);

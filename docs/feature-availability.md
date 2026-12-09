@@ -151,7 +151,7 @@ real provider; a mock or emulator stands in during tests and **is refused in pro
 | Integration | Status | What exists | What it needs |
 |---|---|---|---|
 | SBI UPI (dynamic QR, status check) | C | Real adapter, bank emulator in tests | Bank merchant onboarding and credentials; hosted only (`onlinePayments`) |
-| Razorpay | E | Legacy adapter kept for old payments and refunds; **refused for new checkouts** | A product decision before it is offered again |
+| Razorpay | C | Per restaurant: each restaurant's own Razorpay account and keys (`docs/per-restaurant-payments.md`); hosted only (`onlinePayments`) | The restaurant's own Razorpay account and KYC; `RESTORA_LIVE_PAYMENTS=enabled` on the approved production deployment |
 | Counter payments (cash, card terminal, till UPI) | A | Core; no provider involved | - |
 | Petpooja POS import | C | Real adapter + nightly re-pull (hosted) | Petpooja account and API access |
 | Zomato / Swiggy **orders** (live order push, status, menu availability) | E | Interfaces, webhook entry, outbox and a **mock provider only**: no partner API is called | Partner API access and a real adapter per platform |

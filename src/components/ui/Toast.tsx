@@ -20,9 +20,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const api = useMemo(() => ({ show }), [show]);
   const tones: Record<Tone, string> = {
-    ok: "border-espresso-600 bg-espresso text-paper before:bg-ok-500",
-    bad: "border-espresso-600 bg-espresso text-paper before:bg-bad-500",
-    info: "border-espresso-600 bg-espresso text-paper before:bg-brand-500",
+    ok: "border-espresso-600 bg-espresso text-chrome before:bg-ok-500",
+    bad: "border-espresso-600 bg-espresso text-chrome before:bg-bad-500",
+    info: "border-espresso-600 bg-espresso text-chrome before:bg-brand-500",
   };
   const icons: Record<Tone, "check" | "alert" | "bell"> = { ok: "check", bad: "alert", info: "bell" };
   return (

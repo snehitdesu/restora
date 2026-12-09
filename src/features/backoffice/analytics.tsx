@@ -11,11 +11,13 @@ import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
-import { formatDateTime, formatMoney, formatPct, formatQty, humanize, isoDay } from "@/lib/format";
+import { formatDateTime, formatMoney, formatPct, formatQty, humanize, isoDay, formatKpiMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Card, MetricCard, PageHeader, StatusBadge, Tabs } from "@/components/ui/Page";
 import { DataTable } from "@/components/ui/Table";
 import { DateRangeFilter, FilterBar, SelectFilter, type DateRange } from "@/components/ui/Filters";
+import { BreakdownChart, HourlySalesChart, SalesTrendChart } from "@/components/charts/Charts";
+import { fillHours, topWithOther, type HourRow } from "@/components/charts/series";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
 
 type Tab = "insights" | "sales" | "menu" | "inventory" | "finance";
@@ -141,6 +143,7 @@ function SalesPanel({ q, multiOutlet }: { q: Q; multiOutlet: boolean }) {
   const trend = useQuery<TrendRow[]>("/api/analytics/sales-trend", { ...q, granularity });
   const pays = useQuery<MethodRow[]>("/api/analytics/payments", q);
   const outlets = useQuery<OutletRow[]>(multiOutlet ? "/api/analytics/outlet-comparison" : null, { from: q.from, to: q.to });
+  const hours = useQuery<HourRow[]>("/api/analytics/day-parts", q);
   const maxNet = Math.max(0, ...(trend.data ?? []).map((t) => t.netSales));
   if (s.error) return <ErrorState error={s.error} onRetry={s.reload} />;
   const v = s.data;
@@ -153,6 +156,11 @@ function SalesPanel({ q, multiOutlet }: { q: Q; multiOutlet: boolean }) {
         <MetricCard tone={v && v.refunds > 0 ? "warn" : "ok"} label="Refunds" value={v ? formatMoney(v.refunds) : "…"} hint={v ? `${formatMoney(v.refundsExTax)} ex tax · tax billed ${formatMoney(v.taxes)}` : undefined} />
       </section>
       <Card title="Sales trend" actions={<SelectFilter label="Group by" value={granularity} onChange={(g) => setGranularity((g || "day") as Granularity)} options={[{ value: "day", label: "Day" }, { value: "week", label: "Week (Mon–Sun)" }, { value: "month", label: "Month" }]} anyLabel="Day" />} bodyClassName="">
+        {trend.data && trend.data.length > 0 && (
+          <div className="mb-4">
+            <SalesTrendChart points={trend.data.map((t) => ({ label: t.period, value: t.netSales, orders: t.orders }))} />
+          </div>
+        )}
         <DataTable label="Sales trend" rows={trend.data ?? []} rowKey={(r) => r.period} loading={trend.loading} error={trend.error} onRetry={trend.reload} empty="No settled orders in this period"
           columns={[
             { key: "p", header: granularity === "week" ? "Week of" : granularity === "month" ? "Month" : "Day", cell: (r) => r.period },
@@ -164,7 +172,21 @@ function SalesPanel({ q, multiOutlet }: { q: Q; multiOutlet: boolean }) {
             { key: "a", header: "AOV", numeric: true, cell: (r) => formatMoney(r.aov) },
           ]} />
       </Card>
+      <Card title="Sales by hour">
+        {hours.error ? (
+          <ErrorState error={hours.error} onRetry={hours.reload} compact />
+        ) : !hours.data ? (
+          <LoadingState />
+        ) : (
+          <HourlySalesChart hours={fillHours(hours.data)} period="in this period" emptyTitle="No settled orders in this period" emptyHint="Pick a wider date range." />
+        )}
+      </Card>
       <Card title="Payment methods" bodyClassName="">
+        {pays.data && pays.data.some((p) => p.net > 0) && (
+          <div className="border-b border-ink-200/70 px-4 py-3">
+            <BreakdownChart rows={pays.data.map((p) => ({ label: humanize(p.method), value: p.net }))} valueLabel="Net collected" emptyTitle="No payments in this period" />
+          </div>
+        )}
         <DataTable label="Payment methods" rows={pays.data ?? []} rowKey={(r) => r.method} loading={pays.loading} error={pays.error} onRetry={pays.reload} empty="No payments in this period"
           columns={[
             { key: "m", header: "Method", cell: (r) => humanize(r.method) },
@@ -223,6 +245,11 @@ function MenuPanel({ q }: { q: Q }) {
         </Card>
       </div>
       <Card title="Categories" bodyClassName="">
+        {cats.data && cats.data.some((c) => c.netRevenue > 0) && (
+          <div className="border-b border-ink-200/70 px-4 py-3">
+            <BreakdownChart rows={topWithOther(cats.data.map((c) => ({ label: c.category, value: c.netRevenue })), 8)} valueLabel="Net revenue" emptyTitle="No sales in this period" />
+          </div>
+        )}
         <DataTable label="Category performance" rows={cats.data ?? []} rowKey={(r) => r.category} loading={cats.loading} error={cats.error} onRetry={cats.reload} empty="No sales in this period"
           columns={[{ key: "k", header: "Category", cell: (r) => r.category }, { key: "i", header: "Items", numeric: true, cell: (r) => r.items }, ...itemColumns(Math.max(0, ...(cats.data ?? []).map((c) => c.netRevenue))).map((c) => ({ ...c, cell: (r: CategoryRow) => c.cell(r as unknown as ItemRow) }))]} />
       </Card>
@@ -264,8 +291,8 @@ function InventoryPanel({ q }: { q: Q }) {
     <div className="space-y-4">
       <section aria-label="Inventory summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <MetricCard emphasis tone="accent" label="Stock value (now)" value={value.data === undefined ? "…" : formatMoney(value.data)} hint="On hand × weighted-average cost" />
-        <MetricCard tone="brand" label="Consumed" value={formatMoney(used)} hint={uncostedUse ? `Incomplete: ${uncostedUse} material(s) had no cost at this outlet` : "Sales, production and issues in the period"} />
-        <MetricCard tone={wasted > 0 ? "warn" : "ok"} label="Wastage" value={formatMoney(wasted)} hint={uncostedWaste ? `Incomplete: ${uncostedWaste} material(s) had no cost at this outlet` : used + wasted > 0 ? `${formatPct((wasted / (used + wasted)) * 100)} of stock used` : undefined} />
+        <MetricCard tone="brand" label="Consumed" value={formatKpiMoney(used)} hint={uncostedUse ? `Incomplete: ${uncostedUse} material(s) had no cost at this outlet` : "Sales, production and issues in the period"} />
+        <MetricCard tone={wasted > 0 ? "warn" : "ok"} label="Wastage" value={formatKpiMoney(wasted)} hint={uncostedWaste ? `Incomplete: ${uncostedWaste} material(s) had no cost at this outlet` : used + wasted > 0 ? `${formatPct((wasted / (used + wasted)) * 100)} of stock used` : undefined} />
         <MetricCard tone={(neg.data?.length ?? 0) > 0 ? "bad" : "ok"} label="Negative stock" value={neg.data ? neg.data.length : "…"} hint="Materials below zero in the ledger" />
       </section>
       <Card title="Consumption & wastage by material" bodyClassName="">
@@ -315,10 +342,10 @@ function FinancePanel({ q }: { q: Q }) {
   return (
     <div className="space-y-4">
       <section aria-label="Finance summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <MetricCard emphasis tone="accent" label="Net collected" value={formatMoney(d.collections.netCollected)} hint={`Collected ${formatMoney(d.collections.collected)} − refunded ${formatMoney(d.collections.refunded)}`} />
-        <MetricCard tone={d.revenueVsPayments.difference === 0 ? "ok" : "warn"} label="Billed vs collected" value={formatMoney(d.revenueVsPayments.difference)} hint={`Billed (net of refunds) ${formatMoney(d.revenueVsPayments.billedNet)}`} />
-        <MetricCard tone="neutral" label="Expenses" value={formatMoney(d.expenses.total)} hint={`${d.expenses.count} entries · ${d.expenses.voidedCount} voided (${formatMoney(d.expenses.voidedAmount)}) excluded`} />
-        <MetricCard tone={d.vendorDues.overdue > 0 ? "bad" : "ok"} label="Vendor dues" value={formatMoney(d.vendorDues.totalDue)} hint={`${formatMoney(d.vendorDues.overdue)} overdue · ${d.vendorDues.vendors} vendors`} />
+        <MetricCard emphasis tone="accent" label="Net collected" value={formatKpiMoney(d.collections.netCollected)} hint={`Collected ${formatMoney(d.collections.collected)} − refunded ${formatMoney(d.collections.refunded)}`} />
+        <MetricCard tone={d.revenueVsPayments.difference === 0 ? "ok" : "warn"} label="Billed vs collected" value={formatKpiMoney(d.revenueVsPayments.difference)} hint={`Billed (net of refunds) ${formatMoney(d.revenueVsPayments.billedNet)}`} />
+        <MetricCard tone="neutral" label="Expenses" value={formatKpiMoney(d.expenses.total)} hint={`${d.expenses.count} entries · ${d.expenses.voidedCount} voided (${formatMoney(d.expenses.voidedAmount)}) excluded`} />
+        <MetricCard tone={d.vendorDues.overdue > 0 ? "bad" : "ok"} label="Vendor dues" value={formatKpiMoney(d.vendorDues.totalDue)} hint={`${formatMoney(d.vendorDues.overdue)} overdue · ${d.vendorDues.vendors} vendors`} />
       </section>
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="Operational P&L (estimate)">

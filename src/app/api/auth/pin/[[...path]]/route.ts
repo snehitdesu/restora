@@ -7,6 +7,7 @@
  * and — behind a password step-up — enrol / revoke terminals and reset / revoke other people's PINs.
  */
 import { NextResponse } from "next/server";
+import { counterAutoLockMinutes } from "@/server/services/signInTimingSettings";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { createRouter } from "@/server/api/router";
@@ -25,7 +26,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   // ---- lock screen (no session) ----
   { method: "GET", path: "terminal", public: true, rateLimit: RATE_POLICIES.pinPerIp, handler: async ({ req }) => {
     const t = await resolveTerminal(prisma, terminalToken(req));
-    return { terminal: t ? { id: t.id, name: t.name, outletId: t.outletId } : null };
+    // autoLockMinutes: the Owner's counter auto-lock (null = never); only an enrolled counter learns it.
+    return { terminal: t ? { id: t.id, name: t.name, outletId: t.outletId, autoLockMinutes: await counterAutoLockMinutes(prisma, t.organizationId) } : null };
   } },
   { method: "GET", path: "profiles", public: true, rateLimit: RATE_POLICIES.pinPerIp, handler: async ({ req }) => {
     const t = await requireTerminal(prisma, terminalToken(req));

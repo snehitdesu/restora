@@ -63,6 +63,10 @@ describe("installer identity", () => {
   it.each([["appId", "com.aharos.desktop"], ["productName", "RESTORA"], ["executableName", "Aharos"], ["oneClick", "false"], ["perMachine", "false"], ["deleteAppDataOnUninstall", "false"]])("%s is %s", (key, value) => {
     expect(yamlValue(yml, key)).toBe(value);
   });
+  it("packages the Electron that package.json installs (a stale pin shipped rc.9's first build with the old Electron)", () => {
+    const pkg = JSON.parse(read("package.json")) as { devDependencies: Record<string, string> };
+    expect(yamlValue(yml, "electronVersion")).toBe(pkg.devDependencies.electron);
+  });
 });
 
 describe("data folder and edition", () => {

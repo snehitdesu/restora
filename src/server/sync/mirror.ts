@@ -20,6 +20,7 @@ import { createNotificationTx } from "@/server/services/notifications";
 import { nextKotNumber } from "@/server/services/kot";
 import { runInTx } from "@/server/services/_workflow";
 import { desktopSync } from "@/server/sync/desktopDb";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 export type MirrorTarget = { organizationId: string; localOutletId: string; cloudOutletId: string };
@@ -55,6 +56,7 @@ async function findIssues(tx: Tx, t: MirrorTarget, o: WireOrder): Promise<{ issu
   for (const i of o.items) {
     const local = i.menuItemName ? byName.get(i.menuItemName) : undefined;
     itemIds.set(i.id, local?.id ?? null);
+    if (i.kind === "CHARGE") continue; // a charge is not a dish: nothing to find on the menu
     if (!local) {
       issues.push(`"${i.menuItemName ?? i.name}" is not on this desktop's menu`);
       continue;
@@ -128,7 +130,7 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
     const id = mirrorId("ORDER_ITEM", i.id, t.organizationId);
     const data = {
       menuItemId: itemIds.get(i.id) ?? null,
-      posItemCode: itemIds.get(i.id) ? null : i.menuItemName ?? i.id,
+      posItemCode: itemIds.get(i.id) || i.kind === "CHARGE" ? null : i.menuItemName ?? i.id,
       name: i.name,
       qty: i.qty,
       unitPrice: i.unitPrice,
@@ -138,6 +140,8 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
       hsnSac: i.hsnSac,
       station: i.station,
       notes: i.notes,
+      kind: i.kind === "CHARGE" ? "CHARGE" : "ITEM",
+      chargeKind: i.kind === "CHARGE" ? (i.chargeKind ?? null) : null,
     };
     if (knownItems.has(id)) {
       await tx.orderItem.update({ where: { id }, data });
@@ -155,7 +159,8 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
     const existing = await tx.kot.findUnique({ where: { id }, select: { id: true } });
     if (existing) {
       await tx.kot.update({ where: { id }, data: { status: k.status, ...stamps } });
-      await tx.kotItem.updateMany({ where: { kotId: id }, data: { status: k.status } });
+      // As in kot.updateKOTStatus: a dish cancelled on its own stays cancelled whatever the ticket does next.
+      await tx.kotItem.updateMany({ where: { kotId: id, status: { not: "CANCELLED" } }, data: { status: k.status } });
       continue;
     }
     const station = k.station ? await tx.kitchenStation.findFirst({ where: { outletId: t.localOutletId, name: k.station }, select: { id: true } }) : null;
@@ -177,6 +182,8 @@ async function mirrorTx(tx: Tx, t: MirrorTarget, wire: WireOrder, localId: strin
       },
     });
   }
+
+  if (wire.kots.length) signalKitchen(t.localOutletId); // roadmap G-13: the desktop's boards read again
 
   // ----- payments (copied as verified by the cloud; the desktop never decides a payment's success) -----
   for (const p of wire.payments) {

@@ -1,10 +1,10 @@
 /**
- * First-day setup checklist for a new outlet (backlog #1-area "first-day checklist"; stops ordering opening
- * before setup is done). Pure: the caller counts what exists; this says what is still missing and where to fix it.
+ * First-day setup checklist for a new outlet (stops guest ordering opening before setup is done). A tax rate is
+ * not a step here: 0% is a valid rate, so "not set" cannot be told apart from it (the dashboard warns about a
+ * missing GSTIN separately). Pure: the caller counts what exists; this says what is still missing and where to fix it.
  */
 export type SetupFacts = {
   menuItemsActive: number;
-  itemsWithoutTax: number;
   tablesOrQr: number;
   staffWithRole: number;
   printersConfigured: number;
@@ -17,7 +17,6 @@ export type SetupStep = { id: keyof SetupFacts; label: string; done: boolean; re
 export function outletSetupSteps(f: SetupFacts): SetupStep[] {
   return [
     { id: "menuItemsActive", label: "At least one menu item is on the menu", done: f.menuItemsActive > 0, required: true, where: "Menu" },
-    { id: "itemsWithoutTax", label: "Every menu item has a tax rate", done: f.itemsWithoutTax === 0, required: true, where: "Menu" },
     { id: "tablesOrQr", label: "Tables or the common QR are set up", done: f.tablesOrQr > 0, required: true, where: "Outlets" },
     { id: "staffWithRole", label: "At least one staff member has a role", done: f.staffWithRole > 0, required: true, where: "Staff" },
     { id: "printersConfigured", label: "A bill or kitchen printer is set up", done: f.printersConfigured > 0, required: false, where: "Printers" },

@@ -39,6 +39,25 @@ export function widthProblem(paperWidthMm: number, chars: number): string | null
   return null;
 }
 
+/**
+ * Columns of a kitchen ticket: never more than the printer is set to, and at most the printer's standard font on that
+ * roll: 42 on 80 mm (EPSON TM-T88V Font A: 512 dots at 180 dpi = 72 mm), 32 on 58 mm. Receipts keep `width`.
+ */
+export const KOT_MAX_CHARS: Record<PaperWidthMm, number> = { 58: 32, 80: 42 };
+export function kotColumns(p: { paperWidthMm: number; width: number }): number {
+  return Math.min(p.width, KOT_MAX_CHARS[toPaper(p.paperWidthMm)]);
+}
+
+/**
+ * Columns of a customer bill. A printer on its Windows driver (the TM-T88V at Coders' Cafe) gets the same standard-font
+ * width as the kitchen ticket (42 on 80 mm), printed in the same centred, inset block (html.ts THERMAL_INSET_MM), so
+ * the left edge of the bill cannot be lost the way the KOT's was. A network ESC/POS printer lays text out in its own
+ * printable area (no page, no driver margins) and keeps its configured width.
+ */
+export function receiptColumns(p: { paperWidthMm: number; width: number; transport?: string | null }): number {
+  return p.transport === "NETWORK_ESCPOS" ? p.width : kotColumns(p);
+}
+
 /** The profile of a stored printer. */
 export function printerProfile(p: { paperWidthMm: number; width: number; kotDoubleSize?: boolean | null }): PrinterProfile {
   const paper = toPaper(p.paperWidthMm);

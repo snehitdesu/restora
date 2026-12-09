@@ -15,6 +15,8 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { patchOf } from "@/server/zodPatch";
+import { ALLERGEN_CODES } from "@/domain/allergens";
 import { Station } from "@/constants/enums";
 import { prisma } from "@/server/db/client";
 import { type AccessContext, NotFoundError, ValidationError, assertOutletAccess } from "@/server/db/scope";
@@ -69,12 +71,12 @@ export async function createMenuCategory(ctx: AccessContext, input: z.input<type
 }
 
 export async function updateMenuCategory(ctx: AccessContext, categoryId: string, patch: { name?: string; sortOrder?: number; active?: boolean }, db: Client = prisma) {
-  const data = categorySchema.partial().extend({ active: z.boolean().optional() }).parse(patch);
+  const data = patchOf(categorySchema).extend({ active: z.boolean().optional() }).parse(patch);
   assertMenuManager(ctx);
   return runInTx(db, async (tx) => {
     const cat = await tx.menuCategory.findUnique({ where: { id: categoryId } });
     if (!cat || cat.organizationId !== ctx.organizationId) throw new NotFoundError("Category not found");
-    const updated = await unique(() => tx.menuCategory.update({ where: { id: categoryId }, data }), "A category with this name already exists");
+    const updated = await unique(() => tx.menuCategory.update({ where: { organizationId: ctx.organizationId, id: categoryId }, data }), "A category with this name already exists");
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "MenuCategory", entityId: categoryId, before: { name: cat.name, active: cat.active }, after: data });
     return updated;
   });
@@ -93,6 +95,10 @@ const itemSchema = z.object({
   isVeg: z.boolean().default(true),
   /** Cuisine / meal-type labels ("south-indian", "breakfast") for filtering the menu; at most 8, lower case. */
   cuisineTags: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,23}$/, "A tag is letters, digits and dashes, up to 24 characters")).max(8).optional(),
+  /** Allergen codes (domain/allergens.ts); an empty list clears them. Printed on kitchen tickets and shown to guests. */
+  allergens: z.array(z.enum(ALLERGEN_CODES)).max(ALLERGEN_CODES.length).optional(),
+  /** 0 not spicy … 3 hot; null clears it. */
+  spiceLevel: z.number().int().min(0).max(3).nullable().optional(),
 });
 
 /** Stored as one comma-separated string; an empty list clears it. */
@@ -112,27 +118,27 @@ async function assertPosCodeFree(tx: Tx, ctx: AccessContext, posCode: string | u
 
 export async function createMenuItem(ctx: AccessContext, input: z.input<typeof itemSchema>, db: Client = prisma) {
   const data = itemSchema.parse(input);
-  const { cuisineTags, ...rest } = data;
+  const { cuisineTags, allergens, ...rest } = data;
   assertMenuManager(ctx);
   return runInTx(db, async (tx) => {
     await assertCategory(tx, ctx, data.categoryId);
     await assertPosCodeFree(tx, ctx, data.posCode);
-    const item = await unique(() => tx.menuItem.create({ data: { organizationId: ctx.organizationId, ...rest, cuisineTags: tagsToString(cuisineTags), price: money(data.price), taxPct: D(data.taxPct), createdById: ctx.userId === "system" ? null : ctx.userId } }), "A menu item with this name already exists");
+    const item = await unique(() => tx.menuItem.create({ data: { organizationId: ctx.organizationId, ...rest, cuisineTags: tagsToString(cuisineTags), allergens: tagsToString(allergens), price: money(data.price), taxPct: D(data.taxPct), createdById: ctx.userId === "system" ? null : ctx.userId } }), "A menu item with this name already exists");
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "MenuItem", entityId: item.id, after: { name: data.name, price: data.price, posCode: data.posCode } });
     return item;
   });
 }
 
 export async function updateMenuItem(ctx: AccessContext, menuItemId: string, patch: Partial<z.input<typeof itemSchema>>, db: Client = prisma) {
-  const data = itemSchema.partial().parse(patch);
-  const { cuisineTags, ...rest } = data;
+  const data = patchOf(itemSchema).parse(patch);
+  const { cuisineTags, allergens, ...rest } = data;
   assertMenuManager(ctx);
   return runInTx(db, async (tx) => {
     const before = await loadItem(tx, ctx, menuItemId);
     if (data.categoryId !== undefined) await assertCategory(tx, ctx, data.categoryId);
     await assertPosCodeFree(tx, ctx, data.posCode, menuItemId);
     const updated = await unique(
-      () => tx.menuItem.update({ where: { id: menuItemId }, data: { ...rest, ...(cuisineTags !== undefined ? { cuisineTags: tagsToString(cuisineTags) } : {}), ...(data.price !== undefined ? { price: money(data.price) } : {}), ...(data.taxPct !== undefined ? { taxPct: D(data.taxPct) } : {}) } }),
+      () => tx.menuItem.update({ where: { organizationId: ctx.organizationId, id: menuItemId }, data: { ...rest, ...(cuisineTags !== undefined ? { cuisineTags: tagsToString(cuisineTags) } : {}), ...(allergens !== undefined ? { allergens: tagsToString(allergens) } : {}), ...(data.price !== undefined ? { price: money(data.price) } : {}), ...(data.taxPct !== undefined ? { taxPct: D(data.taxPct) } : {}) } }),
       "A menu item with this name already exists"
     );
     const priceChanged = data.price !== undefined && !D(before.price).eq(D(data.price));
@@ -149,7 +155,7 @@ export async function setMenuItemAvailability(ctx: AccessContext, menuItemId: st
   return runInTx(db, async (tx) => {
     const before = await loadItem(tx, ctx, menuItemId);
     changed = (data.active !== undefined && data.active !== before.active) || (data.soldOut !== undefined && data.soldOut !== before.soldOut);
-    const updated = await tx.menuItem.update({ where: { id: menuItemId }, data });
+    const updated = await tx.menuItem.update({ where: { organizationId: ctx.organizationId, id: menuItemId }, data });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "MenuItem", entityId: menuItemId, before: { active: before.active, soldOut: before.soldOut }, after: data });
     return updated;
   }).then((updated) => {
@@ -183,7 +189,7 @@ export async function updateVariant(ctx: AccessContext, variantId: string, patch
     const v = await tx.menuItemVariant.findUnique({ where: { id: variantId }, include: { menuItem: true } });
     if (!v || v.organizationId !== ctx.organizationId) throw new NotFoundError("Variant not found");
     if (data.priceDelta !== undefined && D(v.menuItem.price).plus(data.priceDelta).lt(0)) throw new ValidationError("Variant price would be negative");
-    const updated = await tx.menuItemVariant.update({ where: { id: variantId }, data: { ...data, ...(data.priceDelta !== undefined ? { priceDelta: money(data.priceDelta) } : {}), ...(data.consumptionFactor !== undefined ? { consumptionFactor: D(data.consumptionFactor) } : {}) } });
+    const updated = await tx.menuItemVariant.update({ where: { organizationId: ctx.organizationId, id: variantId }, data: { ...data, ...(data.priceDelta !== undefined ? { priceDelta: money(data.priceDelta) } : {}), ...(data.consumptionFactor !== undefined ? { consumptionFactor: D(data.consumptionFactor) } : {}) } });
     await writeAudit(tx, ctx, { action: data.priceDelta !== undefined ? "PRICE_CHANGE" : "UPDATE", entityType: "MenuItemVariant", entityId: variantId, before: { priceDelta: num(v.priceDelta), active: v.active, consumptionFactor: num(v.consumptionFactor) }, after: data });
     return updated;
   });
@@ -214,7 +220,7 @@ export async function updateModifierGroup(ctx: AccessContext, groupId: string, p
     const min = data.minSelect ?? g.minSelect;
     const max = data.maxSelect ?? g.maxSelect;
     if (min > max) throw new ValidationError("minSelect cannot exceed maxSelect");
-    const updated = await unique(() => tx.modifierGroup.update({ where: { id: groupId }, data }), "A modifier group with this name already exists");
+    const updated = await unique(() => tx.modifierGroup.update({ where: { organizationId: ctx.organizationId, id: groupId }, data }), "A modifier group with this name already exists");
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "ModifierGroup", entityId: groupId, before: { name: g.name, minSelect: g.minSelect, maxSelect: g.maxSelect, active: g.active }, after: data });
     return updated;
   });
@@ -260,7 +266,7 @@ export async function updateModifierOption(ctx: AccessContext, optionId: string,
     const o = await tx.modifierOption.findUnique({ where: { id: optionId } });
     if (!o || o.organizationId !== ctx.organizationId) throw new NotFoundError("Modifier option not found");
     const link = await stockLinkData(tx, ctx, data);
-    const updated = await tx.modifierOption.update({ where: { id: optionId }, data: { ...(data.priceDelta !== undefined ? { priceDelta: money(data.priceDelta) } : {}), ...(data.active !== undefined ? { active: data.active } : {}), ...link } });
+    const updated = await tx.modifierOption.update({ where: { organizationId: ctx.organizationId, id: optionId }, data: { ...(data.priceDelta !== undefined ? { priceDelta: money(data.priceDelta) } : {}), ...(data.active !== undefined ? { active: data.active } : {}), ...link } });
     await writeAudit(tx, ctx, { action: data.priceDelta !== undefined ? "PRICE_CHANGE" : "UPDATE", entityType: "ModifierOption", entityId: optionId, before: { priceDelta: num(o.priceDelta), active: o.active, materialId: o.materialId, materialQty: o.materialQty === null ? null : num(o.materialQty), unitId: o.unitId }, after: data });
     return updated;
   });
@@ -313,7 +319,7 @@ export async function setOutletMenuItem(ctx: AccessContext, input: z.input<typeo
     const outlet = await tx.outlet.findUnique({ where: { id: data.outletId }, select: { organizationId: true } });
     if (!outlet || outlet.organizationId !== ctx.organizationId) throw new NotFoundError("Outlet not found");
     await loadItem(tx, ctx, data.menuItemId);
-    const before = await tx.outletMenuItem.findUnique({ where: { outletId_menuItemId: { outletId: data.outletId, menuItemId: data.menuItemId } } });
+    const before = await tx.outletMenuItem.findUnique({ where: { organizationId: ctx.organizationId, outletId_menuItemId: { outletId: data.outletId, menuItemId: data.menuItemId } } });
     changed = (data.active !== undefined && data.active !== (before?.active ?? true)) || (data.soldOut !== undefined && data.soldOut !== (before?.soldOut ?? false));
     const patch = {
       ...(data.price !== undefined ? { price: data.price === null ? null : money(data.price) } : {}),
@@ -398,7 +404,7 @@ export async function priceMenuSelection(tx: Tx, ctx: AccessContext, input: { me
   if (!item || item.organizationId !== ctx.organizationId) throw new NotFoundError("Menu item not found");
   if (!item.active) throw new ValidationError(`${item.name} is not on the menu`);
   if (item.soldOut) throw new ValidationError(`${item.name} is sold out`);
-  const override = input.outletId ? await tx.outletMenuItem.findUnique({ where: { outletId_menuItemId: { outletId: input.outletId, menuItemId: item.id } } }) : null;
+  const override = input.outletId ? await tx.outletMenuItem.findUnique({ where: { organizationId: ctx.organizationId, outletId_menuItemId: { outletId: input.outletId, menuItemId: item.id } } }) : null;
   if (override && !override.active) throw new ValidationError(`${item.name} is not offered at this outlet`);
   if (override?.soldOut) throw new ValidationError(`${item.name} is sold out at this outlet`);
 

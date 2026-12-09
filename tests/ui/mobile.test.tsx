@@ -238,3 +238,63 @@ describe("manager app: purchase orders to approve (MB-05)", () => {
     expect(screen.getByTestId("approval-PO-0007")).toBeInTheDocument(); // still there: the server said no
   });
 });
+
+describe("captain app: orders saved while offline", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("an order sent while offline is saved on the device, then sent once with the same key when the connection is back", async () => {
+    state.routes = {
+      "GET /api/mobile/tables": () => board([freeTable]),
+      "GET /api/notifications/unread-count": () => ({ unread: 0 }),
+      "GET /api/menu": () => menu,
+      "POST /api/orders": () => emptyOrder("o1", "SENT"),
+      "GET /api/orders/o1": () => emptyOrder("o1", "SENT"),
+    };
+    renderAs(<CaptainApp outletId={OUT_A} outletName="Andheri" perms={{ create: true, modify: true, serve: true }} />, ["order.view", "order.create", "order.modify", "kot.serve"]);
+    await userEvent.click(await screen.findByTestId("table-T1"));
+    await userEvent.click(screen.getByRole("button", { name: /Add items/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Add items" });
+    await userEvent.click(await within(sheet).findByRole("button", { name: /Dosa/ }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+
+    act(() => { fireEvent(window, new Event("offline")); });
+    await userEvent.click(screen.getByRole("button", { name: /^Send/ }));
+    const banner = await screen.findByTestId("saved-orders");
+    expect(banner).toHaveTextContent(/1 order is saved on this device/);
+    expect(banner).toHaveTextContent(/Table T1/);
+    expect(posts()).toHaveLength(0); // nothing went to the server while offline
+
+    act(() => { fireEvent(window, new Event("online")); });
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].path).toBe("/api/orders");
+    expect(posts()[0].body).toMatchObject({ outletId: OUT_A, tableId: "t1", submit: true, items: [{ menuItemId: "m1", qty: 1 }] });
+    expect(posts()[0].headers["Idempotency-Key"]).toMatch(/^cap-/);
+    await waitFor(() => expect(screen.queryByTestId("saved-orders")).toBeNull());
+  });
+
+  it("an order the server refuses stays visible with its reason and is not sent again", async () => {
+    state.routes = {
+      "GET /api/mobile/tables": () => board([freeTable]),
+      "GET /api/notifications/unread-count": () => ({ unread: 0 }),
+      "GET /api/menu": () => menu,
+      "POST /api/orders": () => fail(422, "Invalid", "Table is not available"),
+    };
+    renderAs(<CaptainApp outletId={OUT_A} outletName="Andheri" perms={{ create: true, modify: true, serve: true }} />, ["order.view", "order.create", "order.modify", "kot.serve"]);
+    await userEvent.click(await screen.findByTestId("table-T1"));
+    await userEvent.click(screen.getByRole("button", { name: /Add items/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Add items" });
+    await userEvent.click(await within(sheet).findByRole("button", { name: /Dosa/ }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    act(() => { fireEvent(window, new Event("offline")); });
+    await userEvent.click(screen.getByRole("button", { name: /^Send/ }));
+    await screen.findByTestId("saved-orders");
+    act(() => { fireEvent(window, new Event("online")); });
+    expect(await screen.findByText(/Table T1 was not accepted/)).toBeInTheDocument();
+    expect(screen.getByTestId("saved-orders")).toHaveTextContent(/Table is not available/);
+    const sent = posts().length;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(posts()).toHaveLength(sent); // not retried in a loop
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByTestId("saved-orders")).toBeNull());
+  });
+});

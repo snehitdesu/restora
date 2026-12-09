@@ -13,6 +13,11 @@
  *   - for `migrate deploy` and `migrate status`, the database's DIRECT endpoint (directDatabaseUrl, shared with
  *     scripts/hosted-migrate.mjs): Prisma Migrate holds a session advisory lock that Neon's transaction pooler (the
  *     DATABASE_URL the platform sets) cannot keep. The running app keeps the pooled DATABASE_URL.
+ * Before ANY database command, the same server / database environment guard as scripts/hosted-migrate.mjs runs here
+ * (INF-02: Antideploy runs its migration step before the container starts, so before hosted-migrate.mjs). On a
+ * production server `migrate deploy` also needs the migration gate: an approved schema target and the backup recorded
+ * for it (migrationGateProblems). A missing or wrong setting exits 1 before Prisma reads a schema or connects; the
+ * platform's migration step fails, nothing is migrated, and the previous version keeps serving.
  * Every other command fails closed: exit 1 while this config loads, before Prisma reads a schema or opens a database
  * connection. That covers `db push` (tables without the committed history or the append-only triggers), `db execute`,
  * `db seed`, `db pull`, `migrate dev` / `reset` / `resolve` / `diff`, `studio` and anything unknown. A refused
@@ -20,7 +25,8 @@
  * No seed is configured and nothing here reads a .env file (a Prisma config file also turns Prisma's own .env loading
  * off).
  */
-import { directDatabaseUrl, HostedMigrateError } from "./hosted-migrate.mjs";
+import path from "node:path";
+import { directDatabaseUrl, environmentGuardProblems, HostedMigrateError, migrationGateProblems } from "./hosted-migrate.mjs";
 
 export const HOSTED_SCHEMA = "prisma/postgres/schema.prisma";
 export const HOSTED_MIGRATIONS = "prisma/migrations";
@@ -86,6 +92,7 @@ export function hostedPrismaConfig(
   argv: readonly string[] = process.argv.slice(2),
   env: Record<string, string | undefined> = process.env,
   exit: (code: number) => never = (code) => process.exit(code),
+  root: string = process.cwd(),
 ): HostedPrismaConfig {
   const command = prismaCommand(argv);
   const refuse = (why: string): never => {
@@ -100,6 +107,10 @@ export function hostedPrismaConfig(
     );
   }
   if (ALLOWED_COMMANDS.get(command)) {
+    // The guard comes first: an unsafe environment is refused before the URL is even parsed or rewritten.
+    const problems = environmentGuardProblems(env);
+    if (problems.length === 0 && command === "migrate deploy") problems.push(...migrationGateProblems(env, path.join(root, HOSTED_MIGRATIONS)));
+    if (problems.length) refuse(`The server / database environment is not safe to migrate:\n- ${problems.join("\n- ")}\n`);
     try {
       env.DATABASE_URL = directDatabaseUrl(env);
     } catch (e) {

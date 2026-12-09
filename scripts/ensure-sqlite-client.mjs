@@ -11,14 +11,17 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 
 const schemaPath = "node_modules/.prisma/client/schema.prisma";
-let provider = "";
+// Worktrees can share one node_modules: a client generated from another checkout's schema has the right provider but
+// the wrong fields, so the check compares the whole schema, not only the provider.
+const strip = (text) => text.replace(/\/\/.*$/gm, "").replace(/\s+/g, " ").trim();
+let current = "";
 try {
-  const text = fs.readFileSync(schemaPath, "utf8");
-  provider = /datasource\s+db\s*\{[^}]*provider\s*=\s*"([^"]+)"/.exec(text)?.[1] ?? "";
+  current = fs.readFileSync(schemaPath, "utf8");
 } catch {
-  provider = "";
+  current = "";
 }
-if (provider === "sqlite") process.exit(0);
+const provider = /datasource\s+db\s*\{[^}]*provider\s*=\s*"([^"]+)"/.exec(current)?.[1] ?? "";
+if (provider === "sqlite" && strip(current) === strip(fs.readFileSync("prisma/schema.prisma", "utf8"))) process.exit(0);
 
 const require = createRequire(import.meta.url);
 const cli = require.resolve("prisma/build/index.js");

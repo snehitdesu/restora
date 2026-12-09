@@ -1,4 +1,9 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { JsonLd } from "@/site/components/JsonLd";
+import { homeStructuredData } from "@/site/structuredData";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import { Screen } from "@/site/components/Screen";
 import { ChainStack, type ChainCard } from "@/site/components/ChainStack";
 import { ScrollProgress } from "@/site/components/ScrollProgress";
@@ -65,11 +70,14 @@ const WHY = [
   { title: "Runs on your own computer", body: "RESTORA Desktop installs on a Windows computer and keeps the restaurant's records in a database on that computer, with automatic, verified backups." },
 ];
 
+export const metadata: Metadata = pageMetadata(PAGES.home);
+
 export default function HomePage() {
   const dl = downloadState();
 
   return (
     <>
+      <JsonLd data={homeStructuredData()} />
       {/* ---------------- Hero ---------------- */}
       <section aria-labelledby="hero-title" className="s-hero">
         <div className="s-wrap">
@@ -377,6 +385,40 @@ export default function HomePage() {
           <div className="s-reveal mt-12">
             <ProductDemo />
           </div>
+        </div>
+      </section>
+
+      {/* ---------------- WhatsApp (2026-11-25): only what RESTORA online does today ---------------- */}
+      <section aria-labelledby="whatsapp-title" className="s-section">
+        <div className="s-wrap">
+          <SectionIntro id="whatsapp-title" eyebrow="Guests on WhatsApp" align="split" title="Bring guests back from your own WhatsApp."
+            lead="RESTORA online writes each message and keeps the rules; you press Send on the restaurant's WhatsApp. No message provider and no per-message charges." />
+          <div className="s-reveal mt-12 grid items-start gap-10 md:grid-cols-[minmax(0,1fr)_18rem]">
+            <ul className="grid gap-6 sm:grid-cols-2">
+              {[
+                ["Offers from your number", "Pick who: everyone who agreed, regulars, or guests not seen for 30 days. Each message carries the guest's name and an unsubscribe link, and opens in WhatsApp with one tap."],
+                ["Guests join from the bill", "A QR code on the bill opens a chat with your WhatsApp, “please send me your offers” already typed. Their message is their yes."],
+                ["A short list each morning", "First-visit thank-yous with a feedback link, birthdays, anniversaries and guests you have not seen for a while: one tap each."],
+                ["See who came back", "For every campaign: how many guests paid within 14 days of their message, and what their bills came to."],
+              ].map(([t, b]) => (
+                <li key={t}>
+                  <h3 className="text-lg font-semibold">{t}</h3>
+                  <p className="mt-1.5 opacity-80">{b}</p>
+                </li>
+              ))}
+            </ul>
+            <figure aria-label="Example message" className="mx-auto w-full max-w-[18rem] rounded-[2rem] border border-current/15 p-3">
+              <div className="rounded-[1.5rem] bg-[#e7ded3] p-3 text-[13px] leading-snug text-[#1f1a17]">
+                <p className="mb-2 text-center text-[11px] opacity-60">Today</p>
+                <div className="ml-auto max-w-[85%] rounded-lg rounded-tr-none bg-[#d9fdd3] px-2.5 py-2 shadow-sm">
+                  Hi Asha, it&apos;s been a while! Come back to Spice Route Kitchen this week, we&apos;d love to see you.
+                  <span className="mt-1 block break-all text-[11px] opacity-60">Unsubscribe: restora…/u/…</span>
+                </div>
+              </div>
+              <figcaption className="mt-2 text-center text-xs opacity-70">An example of a “We miss you” message</figcaption>
+            </figure>
+          </div>
+          <p className="mt-8 text-sm opacity-70">Offers go only to guests who agreed; quiet hours, a weekly limit per guest and a daily limit protect your number.</p>
         </div>
       </section>
 

@@ -54,6 +54,7 @@ test.describe("sessions", () => {
     await page.goto("/finance");
     await expect(page).toHaveURL(/\/login\?next=%2Ffinance$/);
     await page.getByLabel("Email").fill("area@demo.local");
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password").fill("Demo@12345");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/finance$/);
@@ -62,6 +63,7 @@ test.describe("sessions", () => {
   test("SESSION-003 an unknown account gets the same generic error as a wrong password (no enumeration)", async ({ page }) => {
     await page.goto("/login");
     await page.getByLabel("Email").fill("nobody@demo.local");
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password").fill("Demo@12345");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toHaveText("Invalid email or password");
@@ -71,6 +73,7 @@ test.describe("sessions", () => {
     // "/\evil.example" is read by browsers as "//evil.example" (protocol-relative).
     await page.goto("/login?next=%2F%5Cevil.example%2Fphish");
     await page.getByLabel("Email").fill("store@demo.local");
+    await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password").fill("Demo@12345");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL("http://localhost:3210/dashboard");

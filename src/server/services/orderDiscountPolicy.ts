@@ -41,12 +41,12 @@ type Tx = Prisma.TransactionClient;
 /** Approved 2026-10-27; the limits in force for an organization that has not saved its own. */
 export const APPROVED_DISCOUNT_LIMITS = { cashierMaxPct: 5, managerMaxPct: 20, adminMaxPct: 100 } as const;
 
-export type DiscountPolicyView = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; updatedAt: Date | null; updatedById: string | null };
+export type DiscountPolicyView = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; refundLimit: number | null; updatedAt: Date | null; updatedById: string | null };
 
 async function readPolicy(db: PrismaClient | Tx, organizationId: string): Promise<DiscountPolicyView> {
   const row = await db.discountPolicy.findUnique({ where: { organizationId } });
-  if (!row) return { enforced: true, ...APPROVED_DISCOUNT_LIMITS, updatedAt: null, updatedById: null };
-  return { enforced: row.enforced, cashierMaxPct: num(row.cashierMaxPct), managerMaxPct: num(row.managerMaxPct), adminMaxPct: num(row.adminMaxPct), updatedAt: row.updatedAt, updatedById: row.updatedById };
+  if (!row) return { enforced: true, ...APPROVED_DISCOUNT_LIMITS, refundLimit: null, updatedAt: null, updatedById: null };
+  return { enforced: row.enforced, cashierMaxPct: num(row.cashierMaxPct), managerMaxPct: num(row.managerMaxPct), adminMaxPct: num(row.adminMaxPct), refundLimit: row.refundLimit == null ? null : num(row.refundLimit), updatedAt: row.updatedAt, updatedById: row.updatedById };
 }
 
 /** The policy, and the caller's own limit at an outlet (null = no limit). Anyone who may discount or run the org may read it. */
@@ -58,7 +58,7 @@ export async function getDiscountPolicy(ctx: AccessContext, input: { outletId?: 
 }
 
 const pct = z.number().min(0, "A limit cannot be negative").max(100, "A limit is at most 100%");
-const policySchema = z.object({ enforced: z.boolean(), cashierMaxPct: pct, managerMaxPct: pct, adminMaxPct: pct }).strict()
+const policySchema = z.object({ enforced: z.boolean(), cashierMaxPct: pct, managerMaxPct: pct, adminMaxPct: pct, refundLimit: z.number().positive("A refund limit must be above zero").max(10_000_000).multipleOf(0.01).nullish() }).strict()
   .refine((p) => p.cashierMaxPct <= p.managerMaxPct && p.managerMaxPct <= p.adminMaxPct, "Limits must not fall with seniority: cashier ≤ manager ≤ admin");
 
 /** Owner only (org.manage); audited with before / after. */
@@ -72,6 +72,18 @@ export async function updateDiscountPolicy(ctx: AccessContext, input: z.input<ty
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "DiscountPolicy", entityId: ctx.organizationId, before: { enforced: before.enforced, cashierMaxPct: before.cashierMaxPct, managerMaxPct: before.managerMaxPct, adminMaxPct: before.adminMaxPct }, after: data });
     return readPolicy(tx, ctx.organizationId);
   });
+}
+
+/**
+ * The Owner's refund limit (owner decision 2026-12-01): a refund above it is made by the Owner. Off until the Owner sets
+ * it. Checked before a gateway is asked, so a refused refund never reaches the payment provider.
+ */
+export async function assertRefundWithinLimit(db: PrismaClient | Tx, ctx: AccessContext, amount: number | Prisma.Decimal) {
+  if (ctx.isSuperAdmin || ctx.roles.includes("OWNER")) return;
+  const row = await db.discountPolicy.findUnique({ where: { organizationId: ctx.organizationId }, select: { refundLimit: true } });
+  if (row?.refundLimit != null && D(amount).gt(D(row.refundLimit))) {
+    throw new ForbiddenError(`Refunds above ₹${D(row.refundLimit).toFixed(2)} are made by the Owner. Ask the Owner to make this refund.`);
+  }
 }
 
 /** The highest limit among the roles the person holds at the outlet that may discount; null = not limited. */

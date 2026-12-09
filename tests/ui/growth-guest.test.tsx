@@ -192,10 +192,10 @@ describe("rating the meal", () => {
     expect(screen.queryByText("How was it?")).toBeNull();
   });
 
-  it("an unhappy guest is never sent to a public page and is told the team will follow up; errors are shown", async () => {
+  it("an unhappy guest is told the team will follow up and may still leave a public review (no review gating); errors are shown", async () => {
     const user = userEvent.setup();
     let fail = true;
-    handler = () => (fail ? { status: 422, error: { code: "ValidationError", message: "You can leave feedback once your order has been served" } } : { data: { thanks: true, routedTo: "PRIVATE", reviewUrl: null, alreadyAnswered: false } });
+    handler = () => (fail ? { status: 422, error: { code: "ValidationError", message: "You can leave feedback once your order has been served" } } : { data: { thanks: true, routedTo: "PRIVATE", reviewUrl: "https://g.page/r/abc/review", alreadyAnswered: false } });
     render(<RateTheMeal orderId="ord2" orderKey="key-2" />);
     await user.click(screen.getByRole("radio", { name: "1 star" }));
     await user.click(screen.getByRole("button", { name: "Send" }));
@@ -203,7 +203,7 @@ describe("rating the meal", () => {
     fail = false;
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/The team has your message/)).toBeInTheDocument();
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByRole("link", { name: "You can also leave a public review" })).toHaveAttribute("href", "https://g.page/r/abc/review");
   });
 });
 

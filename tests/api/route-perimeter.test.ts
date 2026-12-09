@@ -55,7 +55,14 @@ const rel = (abs: string) => path.relative(API, abs).split(path.sep).join("/");
  */
 type HandwrittenAccess = "public" | "signed-in" | "machine";
 const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = {
-  "auth/login/route.ts": { access: "public", how: "email + password (rate limited); creates the session" },
+  "auth/login/route.ts": { access: "public", how: "email or mobile number + password (rate limited); creates the session" },
+  "auth/demo/route.ts": { access: "public", how: "only where DEMO_SIGNIN=on: a 2-hour session in the shared demo café, which can send nothing out (rate limited per address)" },
+  "auth/login/code/route.ts": { access: "public", how: "the sign-in challenge token + a two-step code (rate limited, 5 tries); creates the session" },
+  "auth/google/start/route.ts": { access: "public", how: "Sign in with Google step 1: redirects to Google with state / nonce / PKCE (rate limited; off unless configured, never on desktop)" },
+  "auth/google/desktop/start/route.ts": { access: "public", how: "desktop exe only: creates a Google sign-in flow on the loopback origin (rate limited; off unless the desktop client is configured)" },
+  "auth/google/desktop/callback/route.ts": { access: "public", how: "desktop exe only: the system browser returns the Google code; the session is held for the app window to collect (state single use, 10 min)" },
+  "auth/google/desktop/status/route.ts": { access: "public", how: "desktop exe only: the app window collects its session with the state it started with (once)" },
+  "auth/google/callback/route.ts": { access: "public", how: "Sign in with Google step 2: state check, code exchange, ID-token verification; opens a session for an existing active user only (rate limited)" },
   "auth/logout/route.ts": { access: "public", how: "revokes whatever session the cookie names; same-origin" },
   "auth/me/route.ts": { access: "signed-in", how: "requireContext(): the caller's own profile and effective permissions" },
   "auth/reauth/route.ts": { access: "signed-in", how: "session cookie + the caller's password; grants step-up on that session" },
@@ -64,10 +71,14 @@ const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = 
   "auth/recovery/assisted/request/route.ts": { access: "public", how: "asks for an Owner recovery request code; changes nothing and answers the same for any email (rate limited)" },
   "auth/recovery/assisted/complete/route.ts": { access: "public", how: "authorization signed by the RESTORA support key for that request (Ed25519, verified against the compiled-in public key; rate limited)" },
   "auth/recovery-codes/route.ts": { access: "signed-in", how: "session cookie; the caller's own recovery codes" },
+  "auth/two-factor/route.ts": { access: "signed-in", how: "session cookie + fresh password; the caller's own two-step sign-in" },
   "auth/password/reset/route.ts": { access: "public", how: "requests a reset link; answers the same whether or not the email exists" },
   "auth/password/complete/route.ts": { access: "public", how: "one-time password-link token" },
   "auth/password/change/route.ts": { access: "signed-in", how: "session cookie + current password" },
   "auth/email/verify/route.ts": { access: "public", how: "one-time email-verification token" },
+  "auth/signup/request/route.ts": { access: "public", how: "new-restaurant sign-up: emails a one-time link; closed unless RESTORA_SIGNUP_ENABLED; same answer for any email (rate limited per IP and email)" },
+  "auth/signup/check/route.ts": { access: "public", how: "state of a one-time sign-up link token; changes nothing (rate limited)" },
+  "auth/signup/complete/route.ts": { access: "public", how: "one-time sign-up link token + new password: creates a new organization and its owner, opens that session (rate limited)" },
   "auth/email/verify-request/route.ts": { access: "signed-in", how: "session cookie; the caller's own address" },
   "health/route.ts": { access: "public", how: "liveness / readiness; no tenant data" },
   "health/live/route.ts": { access: "public", how: "liveness; no tenant data" },
@@ -77,6 +88,12 @@ const HANDWRITTEN: Record<string, { access: HandwrittenAccess; how: string }> = 
   "cron/payments/route.ts": { access: "machine", how: "Bearer CRON_SECRET" },
   "webhooks/[kind]/[provider]/route.ts": { access: "machine", how: "provider signature (svix / messaging provider), rate limited" },
   "desktop/print-agent/route.ts": { access: "machine", how: "Bearer print-agent token (constant-time comparison)" },
+  // rc.10 offline billing (docs/rc10-offline-billing-plan.md): counters authenticate with their print-station token (SHA-256 lookup), only with PRINT_STATIONS_ENABLED=1.
+  "desktop/offline-orders/route.ts": { access: "machine", how: "Bearer print-station token (hash lookup); 404 unless PRINT_STATIONS_ENABLED=1" },
+  "desktop/offline-status/route.ts": { access: "machine", how: "Bearer print-station token (hash lookup); 404 unless PRINT_STATIONS_ENABLED=1" },
+  "desktop/offline-snapshot/route.ts": { access: "machine", how: "Bearer print-station token (hash lookup); 404 unless PRINT_STATIONS_ENABLED=1" },
+  // The counter's own engine, driven by the desktop main process only: 404 unless AHAROS_OFFLINE_COUNTER=1, then the per-launch desktop token.
+  "desktop/offline-engine/route.ts": { access: "machine", how: "Bearer per-launch desktop token (constant-time comparison); 404 unless AHAROS_OFFLINE_COUNTER=1" },
 };
 
 /** createRouter / createGuestRouter routes that are allowed to run without a session. Anything new fails this test. */
@@ -89,7 +106,14 @@ const PUBLIC_ROUTES = new Set([
   // Guest QR: the whole mount is anonymous; tenant comes from the table token / order key, not a session.
   "qr/[[...path]]/route.ts GET t/:token",
   "qr/[[...path]]/route.ts POST t/:token/quote",
+  // Shared cart (roadmap G-18): the table's QR token and the cart's own 128-bit code; dishes only, no personal data.
+  "qr/[[...path]]/route.ts POST t/:token/carts",
+  "qr/[[...path]]/route.ts GET t/:token/carts/:code",
+  "qr/[[...path]]/route.ts POST t/:token/carts/:code",
   "qr/[[...path]]/route.ts POST t/:token/orders",
+  // Guest table-booking requests (services/guestReservations.ts): public by design, like ordering; rate-limited per device and per phone.
+  "qr/[[...path]]/route.ts GET t/:token/reservation-info",
+  "qr/[[...path]]/route.ts POST t/:token/reservations",
   "qr/[[...path]]/route.ts GET orders/:id",
   "qr/[[...path]]/route.ts POST orders/:id/payments",
   "qr/[[...path]]/route.ts POST orders/:id/payments/confirm",
@@ -222,7 +246,7 @@ describe("handlers that sit under an open edge prefix still authenticate", () =>
     // Print agent: off (404) unless a desktop with a configured token; with one, no Bearer is 401.
     expect((await printAgent(noCookie("http://localhost/api/desktop/print-agent", "POST", { action: "claim" }))).status).toBe(404);
     expect(Object.entries(HANDWRITTEN).filter(([, v]) => v.access === "signed-in").map(([f]) => f).sort()).toEqual([
-      "auth/email/verify-request/route.ts", "auth/me/route.ts", "auth/password/change/route.ts", "auth/reauth/route.ts", "auth/recovery-codes/route.ts", "auth/security/route.ts",
+      "auth/email/verify-request/route.ts", "auth/me/route.ts", "auth/password/change/route.ts", "auth/reauth/route.ts", "auth/recovery-codes/route.ts", "auth/security/route.ts", "auth/two-factor/route.ts",
     ]);
   });
 

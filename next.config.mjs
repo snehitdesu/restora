@@ -30,6 +30,9 @@ const nextConfig = {
   // into the standalone server, so each desktop package embedded the previous one. (Next applies
   // this with Windows-separator paths that do not match on Windows; desktop/scripts/build.mjs also
   // strips it and fails the build if an installer artifact remains.)
+  // Sign in with Google verifies Google's ID token with jose. Nothing else on the server loads jose, so the desktop
+  // standalone build did not copy it and the Google routes answered 404 in the exe. Include it for those routes.
+  outputFileTracingIncludes: { "/api/auth/google/**": ["./node_modules/jose/**/*"] },
   outputFileTracingExcludes: { "*": ["dist-desktop/**"] },
   reactStrictMode: true,
   poweredByHeader: false,

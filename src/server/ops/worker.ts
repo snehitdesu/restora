@@ -45,6 +45,9 @@ import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { systemContext } from "@/server/auth/context";
 import { purgeExpiredSessions } from "@/server/auth/session";
+import { purgeOwnerSignups } from "@/server/auth/ownerSignup";
+import { purgeTwoFactorChallenges } from "@/server/auth/twoFactor";
+import { purgeSharedCarts } from "@/server/services/sharedCart";
 import { deliverMessage } from "@/server/services/messaging";
 import { pushAggregatorStatus } from "@/server/services/aggregatorSync";
 import { deliverItemAvailability } from "@/server/services/aggregatorMenu";
@@ -60,7 +63,7 @@ import { onShutdown } from "@/server/ops/lifecycle";
 import { runScheduledJobs } from "@/server/ops/scheduled";
 import { recheckPendingPayments, type RecheckResult } from "@/server/services/paymentRecovery";
 import { isFeatureEnabled } from "@/server/config/edition";
-import { failInterruptedWindowsJobs, WINDOWS_AUTO_PRINT_WINDOW_MS, WINDOWS_NOT_TAKEN } from "@/server/services/printing";
+import { failInterruptedWindowsJobs, retryDuePrintJobs, WINDOWS_AUTO_PRINT_WINDOW_MS, WINDOWS_NOT_TAKEN } from "@/server/services/printing";
 import { OVERDUE_GRACE_MS } from "@/server/ops/backupHealth";
 
 const envInt = (name: string, d: number, min = 1) => {
@@ -73,9 +76,9 @@ const HOUSEKEEPING_MS = 60 * 60_000;
 const BATCH = 50;
 
 export const INTERRUPTED_MESSAGE = "Interrupted before the outcome was recorded (server restart?); check the provider before retrying";
-export const INTERRUPTED_PRINT = "Interrupted before printing (server restart?); print again from the print queue if still needed";
+export const INTERRUPTED_PRINT = "Not printed: RESTORA restarted before it could print. Print again from the print queue if it is still needed";
 
-export type TickResult = { retried: number; sent: number; givenUp: number; stuckDeliveries: number; stuckPrints: number; staleExports: number; stuckWebhooks: number; housekeeping?: { sessions: number; passwordTokens: number }; paymentRecheck?: RecheckResult };
+export type TickResult = { retried: number; sent: number; givenUp: number; stuckDeliveries: number; stuckPrints: number; staleExports: number; stuckWebhooks: number; printRetries?: number; housekeeping?: { sessions: number; passwordTokens: number }; paymentRecheck?: RecheckResult };
 
 /** 1. Re-send due deliveries. */
 export async function retryDueDeliveries(db: PrismaClient = prisma, now = new Date()) {
@@ -154,17 +157,24 @@ export async function recoverStuckWork(db: PrismaClient = prisma, now = new Date
   return { stuckDeliveries, stuckPrints: prints.count, staleExports, stuckWebhooks };
 }
 
-/** 3a. Delete expired sessions, long-expired password links and ended rate-limit windows. */
+/** 3a. Delete expired sessions, long-expired password links and sign-up requests, ended rate-limit windows and long-ended shared carts. */
 export async function housekeeping(db: PrismaClient = prisma, now = new Date()) {
   const sessions = await purgeExpiredSessions(db);
   const tokens = await db.passwordToken.deleteMany({ where: { expiresAt: { lt: new Date(now.getTime() - 7 * 24 * 3600_000) } } });
+  const signups = await purgeOwnerSignups(db, now).catch((e) => {
+    log.warn("sign-up requests were not purged", { event: "housekeeping_signup_skipped", error: e instanceof Error ? e.name : "Error" });
+    return 0;
+  });
+  await purgeTwoFactorChallenges(db, now).catch(() => 0);
+  // Like the rate-limit table below: a database without the shared-cart table yet must not stop the rest of housekeeping.
+  const sharedCarts = await purgeSharedCarts(db, now).catch(() => 0);
   // The table only matters with RATE_LIMIT_STORE=database; a database that has not
   // applied its migration yet must not stop the rest of housekeeping.
   const rateLimitWindows = await sweepRateLimitWindows(db, now.getTime()).catch((e) => {
     log.warn("rate-limit windows were not swept", { event: "housekeeping_rate_limit_skipped", error: e instanceof Error ? e.name : "Error" });
     return 0;
   });
-  if (sessions || tokens.count || rateLimitWindows) log.info("housekeeping", { event: "housekeeping", sessions, passwordTokens: tokens.count, rateLimitWindows });
+  if (sessions || tokens.count || signups || rateLimitWindows || sharedCarts) log.info("housekeeping", { event: "housekeeping", sessions, passwordTokens: tokens.count, ownerSignups: signups, rateLimitWindows, sharedCarts });
   return { sessions, passwordTokens: tokens.count };
 }
 
@@ -212,6 +222,7 @@ export async function runWorkerTick(db: PrismaClient = prisma, now = new Date(),
   const s = await recoverStuckWork(db, now);
   const result: TickResult = { ...r, ...s };
   // Once-a-day jobs (nightly POS re-pull, ...) claim their own JobRun; a failing job never stops the tick.
+  try { result.printRetries = (await retryDuePrintJobs(db, now)).retried; } catch (e) { inc("restora_job_failures_total", { type: "print_retry" }); log.error("print retries failed", { event: "print_retry_failed", error: e }); }
   try { await runScheduledJobs(db, now); } catch (e) { inc("restora_job_failures_total", { type: "scheduled" }); log.error("scheduled jobs failed", { event: "scheduled_failed", error: e }); }
   const doHk = opts.housekeeping ?? now.getTime() - lastHousekeeping >= HOUSEKEEPING_MS;
   if (doHk) {

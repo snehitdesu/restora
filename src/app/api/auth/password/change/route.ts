@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { assertNotDemoSession } from "@/server/services/demo";
 import { prisma } from "@/server/db/client";
 import { changePassword } from "@/server/auth/account";
 import { SESSION_COOKIE } from "@/constants/auth";
@@ -16,6 +17,7 @@ export async function POST(req: NextRequest) {
     const token = req.cookies.get(SESSION_COOKIE)?.value;
     const current = await resolveFromToken(token);
     if (!current || !token) throw new UnauthorizedError();
+    assertNotDemoSession(current.session);
     await enforceRateLimit(RATE_POLICIES.passwordChangePerUser, current.user.id);
     const result = await changePassword(prisma, { userId: current.user.id, sessionToken: token }, body as never, { ip: clientIp(req), userAgent: req.headers.get("user-agent") ?? undefined });
     return ok(result);

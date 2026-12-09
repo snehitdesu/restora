@@ -9,11 +9,21 @@ import { UnauthorizedError } from "@/server/db/scope";
 import { PASSWORD_INPUT_MAX_CHARS } from "@/constants/password";
 import { hashPassword, verifyPasswordForSignIn } from "@/server/auth/password";
 import { createSession, revokeToken, type CreatedSession } from "@/server/auth/session";
+import { completeTwoFactorChallenge, createTwoFactorChallenge, isTwoFactorOn, TwoFactorRequiredError } from "@/server/auth/twoFactor";
 import { currentRequestContext, log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 
+/** A mobile number as typed: optional +, digits, spaces, dashes or dots; 10 to 15 digits in all. */
+const MOBILE_INPUT = /^\+?[\d\s().-]{10,20}$/;
+export const isMobileIdentifier = (s: string) => !s.includes("@") && MOBILE_INPUT.test(s.trim()) && digitsOf(s).length >= 10 && digitsOf(s).length <= 15;
+const digitsOf = (s: string) => s.replace(/\D/g, "");
+
+/**
+ * `email` carries the sign-in identifier: an email address, or the mobile number saved on the person's staff
+ * profile (Petpooja-style "Email address or mobile number"). The field keeps its name for the existing API.
+ */
 export const loginSchema = z.object({
-  email: z.string().email().max(200),
+  email: z.string().trim().max(200).refine((v) => z.string().email().safeParse(v).success || isMobileIdentifier(v), "Enter an email address or a mobile number"),
   password: z.string().min(1).max(PASSWORD_INPUT_MAX_CHARS),
 });
 export type LoginInput = z.input<typeof loginSchema>;
@@ -103,10 +113,48 @@ export async function loginWithPassword(
   meta: { ip?: string; userAgent?: string } = {},
   opts: { replacesToken?: string | null } = {}
 ): Promise<LoginResult> {
+  const { user, password, needsRehash } = await authenticatePassword(db, input, meta);
+  // Callers without a second step (desktop linking) cannot sign in someone who uses two-step sign-in.
+  if (await isTwoFactorOn(db, user.id)) throw new TwoFactorRequiredError();
+  return startSignedInSession(db, user, meta, opts, { password, needsRehash });
+}
+
+/** The sign-in page: a session, or (two-step sign-in on) a challenge to complete with a code. */
+export type SignInOutcome = LoginResult | { twoFactor: { token: string; expiresAt: Date } };
+
+export async function signInWithPassword(
+  db: PrismaClient,
+  input: LoginInput,
+  meta: { ip?: string; userAgent?: string } = {},
+  opts: { replacesToken?: string | null } = {}
+): Promise<SignInOutcome> {
+  const { user, password, needsRehash } = await authenticatePassword(db, input, meta);
+  if (needsRehash) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, password);
+  if (await isTwoFactorOn(db, user.id)) return { twoFactor: await createTwoFactorChallenge(db, user) };
+  return startSignedInSession(db, user, meta, opts);
+}
+
+/** The second step of the sign-in page: a code for the challenge gives the session. */
+export async function completeSignInWithCode(
+  db: PrismaClient,
+  input: { token: string; code: string },
+  meta: { ip?: string; userAgent?: string } = {},
+  opts: { replacesToken?: string | null } = {}
+): Promise<LoginResult> {
+  const done = await completeTwoFactorChallenge(db, input.token, input.code, meta);
+  // tenant-scope: the user the accepted challenge names
+  const user = await db.user.findUnique({ where: { id: done.userId } });
+  if (!user?.active) throw new SignInFailedError("inactive_account");
+  return startSignedInSession(db, user, meta, opts, { twoFactor: done.method, authMethod: done.signInMethod });
+}
+
+type UserRow = NonNullable<Awaited<ReturnType<PrismaClient["user"]["findUnique"]>>>;
+
+async function authenticatePassword(db: PrismaClient, input: LoginInput, meta: { ip?: string; userAgent?: string }): Promise<{ user: UserRow; password: string; needsRehash: boolean }> {
   const { email: rawEmail, password } = loginSchema.parse(input);
   const email = rawEmail.toLowerCase().trim();
 
-  const user = await db.user.findUnique({ where: { email } });
+  const user = isMobileIdentifier(email) ? await userByMobile(db, email) : await db.user.findUnique({ where: { email } });
   const check = await verifyPasswordForSignIn(password, user?.passwordHash);
 
   const reason: SignInFailureReason | null = !user ? "unknown_account" : !check.ok ? "invalid_password" : !user.active ? "inactive_account" : null;
@@ -115,21 +163,43 @@ export async function loginWithPassword(
     await recordSignInFailure(db, why, email, user ? { id: user.id, organizationId: user.organizationId } : null, meta);
     throw new SignInFailedError(why);
   }
+  return { user, password, needsRehash: Boolean(check.needsRehash) };
+}
 
-  const session = await createSession(db, user.id, meta);
+async function startSignedInSession(
+  db: PrismaClient,
+  user: UserRow,
+  meta: { ip?: string; userAgent?: string },
+  opts: { replacesToken?: string | null },
+  extra: { password?: string; needsRehash?: boolean; twoFactor?: "app" | "backup"; authMethod?: "PASSWORD" | "GOOGLE" } = {}
+): Promise<LoginResult> {
+  const session = await createSession(db, user.id, meta, extra.authMethod === "GOOGLE" ? { authMethod: "GOOGLE" } : {});
   // The browser's previous session (same or another account) is ended, not just
   // overwritten in the cookie jar: a copied old cookie must not stay usable.
   const replaced = opts.replacesToken ? await revokeToken(db, opts.replacesToken) : false;
   await db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await db.auditLog.create({
-    data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, ...(replaced ? { after: JSON.stringify({ replacedSession: true }) } : {}) },
+    data: { organizationId: user.organizationId, actorId: user.id, action: "LOGIN", entityType: "User", entityId: user.id, ip: meta.ip, userAgent: meta.userAgent, ...(replaced || extra.twoFactor ? { after: JSON.stringify({ ...(replaced ? { replacedSession: true } : {}), ...(extra.twoFactor ? { twoFactor: extra.twoFactor } : {}), ...(extra.authMethod === "GOOGLE" ? { method: "GOOGLE" } : {}) }) } : {}) },
   });
-  if (check.needsRehash) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, password);
+  if (extra.needsRehash && extra.password) await upgradePasswordHash(db, { id: user.id, organizationId: user.organizationId, passwordHash: user.passwordHash }, extra.password);
 
   return {
     session,
     user: { id: user.id, name: user.name, email: user.email, organizationId: user.organizationId, isSuperAdmin: user.isSuperAdmin },
   };
+}
+
+/**
+ * The one user whose saved mobile number matches (compared on the last 10 digits, so "+91 98765 43210",
+ * "098765-43210" and "9876543210" are the same number). Zero or several matches → null: a shared or unknown number
+ * signs nobody in, and answers exactly like an unknown email (AUTH-08). The person can always use their email.
+ */
+async function userByMobile(db: PrismaClient, typed: string) {
+  const last10 = digitsOf(typed).slice(-10);
+  // tenant-scope: mobile sign-in finds the account before any organization is known; only an exact, unique match signs in.
+  const candidates = await db.user.findMany({ where: { phone: { contains: last10.slice(-4) } }, take: 200 });
+  const hits = candidates.filter((u) => u.phone && digitsOf(u.phone).slice(-10) === last10);
+  return hits.length === 1 ? hits[0] : null;
 }
 
 /**

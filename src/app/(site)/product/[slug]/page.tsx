@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Screen } from "@/site/components/Screen";
 import { MoreLink } from "@/site/components/Section";
+import { pageMetadata } from "@/site/metadata";
+import { modulePage } from "@/site/pages";
 import { INTEGRATIONS, MODULES, STATUS_LABEL, moduleBySlug, type Module } from "@/site/content";
 import { SCREENS, type ScreenName } from "@/site/screens";
 
@@ -14,7 +16,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const m = moduleBySlug((await params).slug);
   if (!m) return {};
-  return { title: m.name === "POS" ? "Restaurant POS" : m.name, description: m.metaDescription, alternates: { canonical: `/product/${m.slug}` }, openGraph: { title: `${m.name} | RESTORA`, description: m.metaDescription, url: `/product/${m.slug}` } };
+  return pageMetadata(modulePage(m));
 }
 
 const isPhone = (n: ScreenName) => SCREENS[n].device === "phone";

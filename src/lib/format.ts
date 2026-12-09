@@ -6,6 +6,36 @@ export function formatMoney(value: number | string | null | undefined): string {
   return inr.format(Number.isFinite(n) ? n : 0);
 }
 
+/**
+ * A big figure on a tile, the Indian way (UX fix list 2026-11-25): ₹1.23 L from one lakh, ₹2.5 Cr from one crore;
+ * smaller amounts exactly as formatMoney. Use only where the exact amount is one tap or hover away.
+ */
+export function formatKpiMoney(value: number | string | null | undefined): string {
+  const n = typeof value === "string" ? Number(value) : value ?? 0;
+  if (!Number.isFinite(n)) return formatMoney(0);
+  const a = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  const short = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: x < 10 ? 2 : 1 });
+  if (a >= 1e7) return `${sign}₹${short(a / 1e7)} Cr`;
+  if (a >= 1e5) return `${sign}₹${short(a / 1e5)} L`;
+  return formatMoney(n);
+}
+
+/** A menu price: ₹120, or ₹120.50 when there are paise. */
+export function formatPrice(value: number | string | null | undefined): string {
+  const n = typeof value === "string" ? Number(value) : value ?? 0;
+  if (!Number.isFinite(n)) return formatMoney(0);
+  return Number.isInteger(n) ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n) : formatMoney(n);
+}
+
+/** An Indian mobile number as people write it: +91 98765 43210. Anything else as given. */
+export function formatPhone(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const d = raw.replace(/[^\d]/g, "");
+  const local = /^91\d{10}$/.test(d) ? d.slice(2) : /^\d{10}$/.test(d) ? d : null;
+  return local ? `+91 ${local.slice(0, 5)} ${local.slice(5)}` : raw;
+}
+
 export function toNumber(value: number | string | null | undefined): number {
   const n = typeof value === "string" ? Number(value) : value ?? 0;
   return Number.isFinite(n) ? n : 0;
@@ -63,6 +93,13 @@ export function formatPct(v: number | string | null | undefined, digits = 1): st
 }
 
 /** "PURCHASE_RECEIPT" -> "Purchase receipt". */
+/** "OrderItem" -> "Order item", "StockCount" -> "Stock count": a record type in words (audit log, anomalies). */
+export function humanizeEntity(v: string | null | undefined): string {
+  if (!v) return "—";
+  const s = v.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.]+/g, " ").trim().toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export function humanize(v: string | null | undefined): string {
   if (!v) return "—";
   const s = v.replace(/[_.]+/g, " ").toLowerCase();

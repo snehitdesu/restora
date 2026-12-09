@@ -9,6 +9,7 @@
  * / offered / sold-out override needs menu.manage at that outlet only. The UI
  * hides what would be refused; the API decides.
  */
+import { ALLERGENS, SPICE_LEVELS, parseAllergens } from "@/domain/allergens";
 import Link from "next/link";
 import { useRouterWithWatchdog } from "@/lib/navigation";
 import { useMemo, useState } from "react";
@@ -23,7 +24,9 @@ import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Checkbox, Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
-import { ActiveBadge, Card, Details, PageHeader, Stat } from "@/components/ui/Page";
+import { ActiveBadge, Card, BentoGrid, BentoTile, Details, PageHeader, Stat } from "@/components/ui/Page";
+import { KindMark, KindPill } from "@/components/ui/FoodKind";
+import { itemKind } from "@/features/pos/itemKind";
 import { EmptyState, ErrorState, LoadingState, NotFoundState } from "@/components/ui/States";
 import { FilterBar, SearchInput, SelectFilter } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
@@ -36,7 +39,7 @@ export type ModifierGroup = { id: string; name: string; minSelect: number; maxSe
 export type Variant = { id: string; menuItemId: string; name: string; priceDelta: Num; active: boolean; consumptionFactor?: Num };
 export type MenuItem = {
   id: string; name: string; description: string | null; categoryId: string | null; category: { id: string; name: string } | null;
-  price: Num; taxPct: Num; station: string; posCode: string | null; cuisineTags?: string | null; isVeg: boolean; active: boolean; soldOut: boolean;
+  price: Num; taxPct: Num; station: string; posCode: string | null; cuisineTags?: string | null; allergens?: string | null; spiceLevel?: number | null; isVeg: boolean; active: boolean; soldOut: boolean;
   variants: Variant[]; modifierGroups: Array<{ id: string; groupId: string; group: ModifierGroup }>;
   outletOverrides?: Array<{ price: Num | null; active: boolean; soldOut: boolean }>;
   effectivePrice?: number; offered?: boolean; effectiveSoldOut?: boolean;
@@ -72,8 +75,9 @@ function useCategories() {
   return useQuery<MenuCategory[]>("/api/menu/categories");
 }
 
-function VegMark({ veg }: { veg: boolean }) {
-  return <span role="img" title={veg ? "Veg" : "Non-veg"} aria-label={veg ? "Veg" : "Non-veg"} className={`mr-1.5 inline-block h-2.5 w-2.5 rounded-sm border ${veg ? "border-ok-500 bg-ok-500" : "border-bad-500 bg-bad-500"}`} />;
+/** Veg / non-veg / beverage, by the same rule as the POS tile colours. */
+function kindOf(item: MenuItem) {
+  return itemKind({ isVeg: item.isVeg, station: item.station, category: item.category ? { id: item.category.id, name: item.category.name, sortOrder: 0 } : null });
 }
 
 /** Availability at the selected outlet, from the server's effective fields. */
@@ -92,11 +96,13 @@ function ItemDialog({ item, categories, onClose, onDone }: { item?: MenuItem; ca
   const [d, setD] = useState({
     name: item?.name ?? "", categoryId: item?.categoryId ?? "", price: item ? String(toNumber(item.price)) : "", taxPct: item ? String(toNumber(item.taxPct)) : "5",
     station: item?.station ?? "KITCHEN", posCode: item?.posCode ?? "", isVeg: item?.isVeg ?? true, description: item?.description ?? "", tags: item?.cuisineTags ?? "",
+    spice: item?.spiceLevel === null || item?.spiceLevel === undefined ? "" : String(item.spiceLevel),
   });
+  const [allergens, setAllergens] = useState<string[]>(parseAllergens(item?.allergens));
   const set = (k: keyof typeof d) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setD({ ...d, [k]: e.target.value });
   const tags = splitTags(d.tags);
   // Editing always sends the tags (an empty list clears them); creating sends them only when there are some.
-  const body = { name: d.name.trim(), categoryId: opt(d.categoryId), price: Number(d.price), taxPct: Number(d.taxPct), station: d.station, posCode: opt(d.posCode), isVeg: d.isVeg, description: opt(d.description), ...(item || tags.length ? { cuisineTags: tags } : {}) };
+  const body = { name: d.name.trim(), categoryId: opt(d.categoryId), price: Number(d.price), taxPct: Number(d.taxPct), station: d.station, posCode: opt(d.posCode), isVeg: d.isVeg, description: opt(d.description), ...(item || tags.length ? { cuisineTags: tags } : {}) , ...(item || allergens.length ? { allergens } : {}), ...(item || d.spice !== "" ? { spiceLevel: d.spice === "" ? null : Number(d.spice) } : {}) };
   return (
     <FormDialog open onClose={onClose} title={item ? `Edit ${item.name}` : "New menu item"} size="lg" submitLabel={item ? "Save" : "Create item"}
       description="The menu is shared by every outlet; outlets can override price and availability."
@@ -117,6 +123,22 @@ function ItemDialog({ item, categories, onClose, onDone }: { item?: MenuItem; ca
       </div>
       <Field label="Description" name="description"><Textarea value={d.description} onChange={set("description")} maxLength={1000} /></Field>
       <Checkbox label="Vegetarian" checked={d.isVeg} onChange={(v) => setD({ ...d, isVeg: v })} name="isVeg" />
+      <Field label="Spice level" name="spiceLevel" hint="Shown to guests on the QR menu">
+        <Select value={d.spice} onChange={set("spice")}>
+          <option value="">Not stated</option>
+          {SPICE_LEVELS.map((label, n) => <option key={label} value={String(n)}>{label}</option>)}
+        </Select>
+      </Field>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium text-ink-800">Allergens</legend>
+        <p className="text-xs text-ink-600">Printed on kitchen tickets as ALLERGY and shown to guests as &quot;Contains&quot;.</p>
+        <div className="grid grid-cols-2 gap-1 sm:grid-cols-5">
+          {ALLERGENS.map((a) => (
+            <Checkbox key={a.code} label={a.label} name={`allergen-${a.code}`} checked={allergens.includes(a.code)}
+              onChange={(v) => setAllergens((cur) => (v ? [...cur, a.code] : cur.filter((x) => x !== a.code)))} />
+          ))}
+        </div>
+      </fieldset>
     </FormDialog>
   );
 }
@@ -277,7 +299,8 @@ export function MenuItemsScreen() {
         emptyHint={!search && !status && !categoryId && orgManage ? "Create categories first, then add items." : undefined}
         onRowClick={(r) => router.push(`/menu/items/${r.id}`)}
         columns={[
-          { key: "n", header: "Item", cell: (r) => <span className="font-medium text-ink-900"><VegMark veg={r.isVeg} />{r.name}</span> },
+          { key: "n", header: "Item", cell: (r) => <span className="inline-flex items-center gap-2 font-medium text-ink-900"><KindMark kind={kindOf(r)} />{r.name}</span> },
+          { key: "k", header: "Type", cell: (r) => <KindPill kind={kindOf(r)} /> },
           { key: "c", header: "Category", cell: (r) => <span>{r.category?.name ?? "—"}{tagsOf(r).length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">{tagsOf(r).map((t) => <Badge key={t} tone="neutral">{t}</Badge>)}</span>}</span> },
           { key: "s", header: "Station", cell: (r) => humanize(r.station) },
           { key: "p", header: "Menu price", numeric: true, cell: (r) => formatMoney(r.price) },
@@ -389,7 +412,7 @@ export function MenuItemDetail({ id }: { id: string }) {
   const setOrg = (body: object) => api(`/api/menu/items/${item.id}/availability`, { method: "POST", body });
   return (
     <>
-      <PageHeader title={<><VegMark veg={item.isVeg} />{item.name}</>} badge={<ActiveBadge active={item.active} />} subtitle={item.category?.name ?? "Uncategorized"} back={{ href: "/menu", label: "Menu items" }}
+      <PageHeader title={item.name} badge={<span className="inline-flex items-center gap-1.5"><KindPill kind={kindOf(item)} /><ActiveBadge active={item.active} /></span>} subtitle={item.category?.name ?? "Uncategorized"} back={{ href: "/menu", label: "Menu items" }}
         actions={orgManage && (
           <>
             <Button onClick={() => setDialog("edit")}><Icon name="edit" /> Edit</Button>
@@ -403,12 +426,22 @@ export function MenuItemDetail({ id }: { id: string }) {
             </ActionButton>
           </>
         )} />
-      <Card className="mb-4">
-        <Details cols={4} items={[
-          ["Menu price", formatMoney(item.price)], ["Tax", formatPct(item.taxPct)], ["Station", humanize(item.station)], ["POS code", item.posCode],
-          ["Type", item.isVeg ? "Veg" : "Non-veg"], ["Cuisine tags", item.cuisineTags ? item.cuisineTags.split(",").join(", ") : null], ["Sold out (all outlets)", item.soldOut ? "Yes" : "No"], ["Description", item.description],
-        ]} />
-      </Card>
+      <BentoGrid className="mb-4">
+        <BentoTile label="Menu price" emphasis>{formatMoney(item.price)}</BentoTile>
+        <BentoTile label={`Price at ${outletName}`} emphasis>
+          {formatMoney(item.effectivePrice ?? item.price)}
+          {ov?.price != null && <Badge tone="info" className="ml-2 align-middle">Override</Badge>}
+        </BentoTile>
+        <BentoTile label="Type"><KindPill kind={kindOf(item)} /></BentoTile>
+        <BentoTile label="Sold out (all outlets)">{item.soldOut ? <Badge dot tone="bad">Yes</Badge> : <Badge dot tone="ok">No</Badge>}</BentoTile>
+        <BentoTile label="Station">{humanize(item.station)}</BentoTile>
+        <BentoTile label="Tax">{formatPct(item.taxPct)}</BentoTile>
+        <BentoTile label="POS code">{item.posCode ? <span className="font-mono">{item.posCode}</span> : null}</BentoTile>
+        <BentoTile label="Cuisine tags">
+          {item.cuisineTags ? <span className="flex flex-wrap gap-1">{item.cuisineTags.split(",").map((t) => t.trim()).filter(Boolean).map((t) => <Badge key={t}>{t}</Badge>)}</span> : null}
+        </BentoTile>
+        {item.description && <BentoTile label="Description" wide>{item.description}</BentoTile>}
+      </BentoGrid>
 
       <Card title={`At ${outletName}`} className="mb-4"
         actions={(priceOverride || availability) && item.active && (
@@ -421,8 +454,7 @@ export function MenuItemDetail({ id }: { id: string }) {
             </ActionButton>}
           </>
         )}>
-        <Details cols={4} items={[
-          ["Price here", <span key="p">{formatMoney(item.effectivePrice ?? item.price)}{ov?.price != null && <Badge tone="info" className="ml-1">Override</Badge>}</span>],
+        <Details cols={3} items={[
           ["Availability", <OutletState key="s" item={item} />],
           ["Offered here", item.offered === false ? "No" : "Yes"],
           ["Sold out here", ov?.soldOut ? "Yes" : "No"],
@@ -443,7 +475,7 @@ export function MenuItemDetail({ id }: { id: string }) {
                 key: "a", header: "", cell: (v) => orgManage ? (
                   <div className="flex justify-end gap-1">
                     <Button size="sm" onClick={() => setDialog(v)}>Edit</Button>
-                    <ActionButton size="sm" variant={v.active ? "danger" : "success"} action={() => api(`/api/menu/variants/${v.id}`, { method: "PATCH", body: { active: !v.active } })} success={v.active ? "Variant deactivated" : "Variant activated"} onDone={menu.reload}>{v.active ? "Deactivate" : "Activate"}</ActionButton>
+                    <ActionButton size="sm" variant={v.active ? "ghost" : "success"} action={() => api(`/api/menu/variants/${v.id}`, { method: "PATCH", body: { active: !v.active } })} success={v.active ? "Variant deactivated" : "Variant activated"} onDone={menu.reload}>{v.active ? "Deactivate" : "Activate"}</ActionButton>
                   </div>
                 ) : null,
               },
@@ -513,7 +545,7 @@ export function MenuCategoriesScreen() {
             key: "a", header: "", cell: (c) => orgManage ? (
               <div className="flex justify-end gap-1">
                 <Button size="sm" onClick={() => setEditing(c)}>Edit</Button>
-                <ActionButton size="sm" variant={c.active ? "danger" : "success"} action={() => api(`/api/menu/categories/${c.id}`, { method: "PATCH", body: { active: !c.active } })} success={c.active ? "Category deactivated" : "Category activated"} onDone={cats.reload}>{c.active ? "Deactivate" : "Activate"}</ActionButton>
+                <ActionButton size="sm" variant={c.active ? "ghost" : "success"} action={() => api(`/api/menu/categories/${c.id}`, { method: "PATCH", body: { active: !c.active } })} success={c.active ? "Category deactivated" : "Category activated"} onDone={cats.reload}>{c.active ? "Deactivate" : "Activate"}</ActionButton>
               </div>
             ) : null,
           },
@@ -600,7 +632,7 @@ export function ModifiersScreen() {
                 <>
                   <Button size="sm" onClick={() => setDialog({ kind: "option", group: g })}><Icon name="plus" /> Option</Button>
                   <Button size="sm" onClick={() => setDialog({ kind: "group", group: g })}>Edit</Button>
-                  <ActionButton size="sm" variant={g.active ? "danger" : "success"} action={() => api(`/api/menu/modifier-groups/${g.id}`, { method: "PATCH", body: { active: !g.active } })} success={g.active ? "Group deactivated" : "Group activated"} onDone={groups.reload}
+                  <ActionButton size="sm" variant={g.active ? "ghost" : "success"} action={() => api(`/api/menu/modifier-groups/${g.id}`, { method: "PATCH", body: { active: !g.active } })} success={g.active ? "Group deactivated" : "Group activated"} onDone={groups.reload}
                     confirm={g.active ? { title: `Deactivate ${g.name}?`, message: "Items stop offering these options (and stop requiring a choice). It can be reactivated.", danger: true, confirmLabel: "Deactivate" } : undefined}>
                     {g.active ? "Deactivate" : "Activate"}
                   </ActionButton>
@@ -616,7 +648,7 @@ export function ModifiersScreen() {
                       key: "a", header: "", cell: (o) => orgManage ? (
                         <div className="flex justify-end gap-1">
                           <Button size="sm" onClick={() => setDialog({ kind: "option", group: g, option: o })}>Edit</Button>
-                          <ActionButton size="sm" variant={o.active ? "danger" : "success"} action={() => api(`/api/menu/modifier-options/${o.id}`, { method: "PATCH", body: { active: !o.active } })} success={o.active ? "Option deactivated" : "Option activated"} onDone={groups.reload}>{o.active ? "Deactivate" : "Activate"}</ActionButton>
+                          <ActionButton size="sm" variant={o.active ? "ghost" : "success"} action={() => api(`/api/menu/modifier-options/${o.id}`, { method: "PATCH", body: { active: !o.active } })} success={o.active ? "Option deactivated" : "Option activated"} onDone={groups.reload}>{o.active ? "Deactivate" : "Activate"}</ActionButton>
                         </div>
                       ) : null,
                     },
