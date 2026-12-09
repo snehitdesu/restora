@@ -515,7 +515,8 @@ describe("KDS", () => {
     expect(await within(progress).findByText("KOT 42")).toBeInTheDocument();
     expect(calls.find((c) => c.url === "/api/kitchen/kots/k1/status")?.body).toEqual({ status: "ACCEPTED" });
 
-    await user.selectOptions(screen.getByLabelText("Station"), "s1");
+    // UX plan 5 (0916f4f): stations are buttons now, one per station.
+    await user.click(within(screen.getByRole("group", { name: "Stations" })).getByRole("button", { name: /^Main/ }));
     await waitFor(() => expect(calls.some((c) => c.url.includes("stationId=s1"))).toBe(true));
   });
 
