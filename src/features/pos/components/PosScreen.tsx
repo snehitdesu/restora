@@ -142,6 +142,14 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     return o;
   }, []);
 
+  // UX plan 3.4: the outlet's most-sold dishes for the menu's "Popular" tab (none when offline or not allowed).
+  const [popular, setPopular] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api<{ menuItemIds: string[] }>("/api/menu/popular", { query: { outletId }, headers: { [BACKGROUND_HEADER]: "1" } }).then((r) => { if (live) setPopular(Array.isArray(r?.menuItemIds) ? r.menuItemIds : []); }).catch(() => { if (live) setPopular([]); });
+    return () => { live = false; };
+  }, [outletId]);
+
   // The outlet's service / packaging / delivery charges (services/orderCharges.ts): offered on the running bill.
   const [outletCharges, setOutletCharges] = useState<OutletChargeView[]>([]);
   useEffect(() => {
@@ -354,7 +362,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_22rem] lg:grid-cols-[1fr_26rem]">
       {/* Enrolled counters lock after the Owner's auto-lock time, never mid-bill: unsent lines live only here. */}
       <CounterAutoLock busy={cart.lines.length > 0 || payingOrderId !== null || dialog !== null || configuring !== null || busy !== null} />
-      <MenuPanel ref={searchRef} items={menu} onPick={pick} />
+      <MenuPanel ref={searchRef} items={menu} onPick={pick} popular={popular} />
 
       <div className="flex min-h-0 flex-col border-l border-ink-200">
         <CartPanel

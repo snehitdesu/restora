@@ -8,14 +8,16 @@ import { Icon } from "@/components/ui/Icon";
 import { ITEM_KIND_LABEL, itemKind, type ItemKind } from "@/features/pos/itemKind";
 import { KindMark } from "@/components/ui/FoodKind";
 
-type Props = { items: MenuItemDTO[]; onPick: (item: MenuItemDTO) => void };
+/** popular: the outlet's most-sold dish ids, most sold first (UX plan 3.4); a "Popular" tab shows them when there are any. */
+type Props = { items: MenuItemDTO[]; onPick: (item: MenuItemDTO) => void; popular?: string[] };
+export const POPULAR_TAB = "popular";
 
 /** Owner spec: 4 px left border per tile, green veg, red non-veg, blue beverage. */
 const KIND_BORDER: Record<ItemKind, string> = { veg: "border-l-veg", nonveg: "border-l-nonveg", beverage: "border-l-beverage" };
 
 
 /** Vertical category rail + search + item grid. Sold-out / not-offered items are visible but not selectable. */
-export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel({ items, onPick }, searchRef) {
+export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel({ items, onPick, popular = [] }, searchRef) {
   const [category, setCategory] = useState<string>("all");
   const [query, setQuery] = useState("");
 
@@ -25,14 +27,20 @@ export const MenuPanel = forwardRef<HTMLInputElement, Props>(function MenuPanel(
     return [...map.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   }, [items]);
 
+  const popularItems = useMemo(() => {
+    const byId = new Map(items.map((i) => [i.id, i]));
+    return popular.map((id) => byId.get(id)).filter((i): i is MenuItemDTO => Boolean(i));
+  }, [items, popular]);
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter((i) => (category === "all" || i.categoryId === category) && (!q || i.name.toLowerCase().includes(q)));
-  }, [items, category, query]);
+    const pool = category === POPULAR_TAB ? popularItems : items.filter((i) => category === "all" || i.categoryId === category);
+    return pool.filter((i) => !q || i.name.toLowerCase().includes(q));
+  }, [items, popularItems, category, query]);
 
   const available = (i: MenuItemDTO) => i.offered && !i.effectiveSoldOut;
 
-  const tabs = [{ id: "all", name: "All" }, ...categories];
+  const tabs = [{ id: "all", name: "All" }, ...(popularItems.length ? [{ id: POPULAR_TAB, name: "Popular" }] : []), ...categories];
   /** Vertical tab list: Up / Down move between categories (Home / End jump), as screen-reader users expect. */
   function onRailKey(e: React.KeyboardEvent<HTMLDivElement>) {
     const i = tabs.findIndex((t) => t.id === category);
