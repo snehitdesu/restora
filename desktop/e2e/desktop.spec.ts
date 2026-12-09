@@ -52,6 +52,7 @@ const goto = (page: Page, p: string) => page.goto(new URL(p, page.url()).href);
 async function signIn(page: Page, email: string, password: string) {
   await expect(page).toHaveURL(/\/login/);
   await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }

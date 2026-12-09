@@ -51,6 +51,7 @@ export const PIN_APPROVAL_TTL_SECONDS = 120;
  */
 export const PIN_APPROVAL_SCOPES = {
   "order.discount": "apply a discount above the cashier's limit",
+  "order.cancel_sent": "remove an item the kitchen has not started",
 } as const;
 export type PinApprovalScope = keyof typeof PIN_APPROVAL_SCOPES;
 export const isPinApprovalScope = (v: unknown): v is PinApprovalScope => typeof v === "string" && Object.prototype.hasOwnProperty.call(PIN_APPROVAL_SCOPES, v);

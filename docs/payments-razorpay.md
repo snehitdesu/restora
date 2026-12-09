@@ -1,4 +1,9 @@
-# Razorpay online payments — LEGACY ONLY
+# Razorpay online payments
+
+> **Re-enabled on 2026-11-26 for per-restaurant checkout** (`docs/per-restaurant-payments.md`): each
+> restaurant connects its own Razorpay account and RESTORA never holds the money; live payments only on an
+> approved production deployment (`RESTORA_LIVE_PAYMENTS`). The sections below record the earlier retirement
+> (2026-10-20) and how payments made with the app-wide keys are still resolved.
 
 > **Retired for new checkouts on 2026-10-20** (owner decision: direct SBI UPI
 > collection replaces it — `docs/sbi-upi-integration.md`,

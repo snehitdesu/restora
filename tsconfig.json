@@ -19,5 +19,5 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next-desktop/types/**/*.ts"],
-  "exclude": ["node_modules", "build", "dist-desktop", "website"]
+  "exclude": ["node_modules", "build", "dist-desktop", "dist-desktop-*", "website"]
 }

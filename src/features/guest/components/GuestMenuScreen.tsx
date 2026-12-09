@@ -97,7 +97,7 @@ export function GuestMenuScreen() {
 }
 
 function Hero({ data, onOrder, heroRef, immersive }: { data: GuestMenuData; onOrder: () => void; heroRef: RefObject<HTMLElement | null>; immersive: boolean }) {
-  const { brand } = useStorefront();
+  const { brand, base } = useStorefront();
   const hours = data.restaurant.hours?.label ?? null;
   const closed = data.ordering?.open === false;
   const card = (
@@ -118,6 +118,9 @@ function Hero({ data, onOrder, heroRef, immersive }: { data: GuestMenuData; onOr
         </button>
         <a className="sf-btn sf-btn-outline-light sf-btn-lg" href="#menu" onClick={(e) => { e.preventDefault(); onOrder(); }}>
           View menu
+        </a>
+        <a className="sf-btn sf-btn-outline-light sf-btn-lg" href={`${base}/book`} data-testid="reserve-link">
+          Reserve a table
         </a>
       </div>
       {(hours || data.restaurant.address) && (

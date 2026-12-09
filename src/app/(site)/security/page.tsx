@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import { ProsePage } from "@/site/components/Prose";
 
-export const metadata: Metadata = {
-  title: "Security",
-  description: "How RESTORA Desktop protects restaurant accounts, payments and data: sessions, roles, re-authentication, encrypted secrets, audit log, local backups and the app's hardening.",
-  alternates: { canonical: "/security" },
-};
+export const metadata: Metadata = pageMetadata(PAGES.security);
 
 export default function SecurityPage() {
   return (

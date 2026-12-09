@@ -13,6 +13,10 @@ const PORT = Number(process.env.E2E_PORT ?? 3210);
 // SQLite by default; E2E_DATABASE_URL=postgresql://… runs the same suite on PostgreSQL
 // (client generated from prisma/postgres/schema.prisma; that database is force-reset).
 const E2E_DB_URL = process.env.E2E_DATABASE_URL ?? `file:${path.join(process.cwd(), "prisma", "e2e.db").replace(/\\/g, "/")}`;
+// AUTH-03: a production-mode server on PostgreSQL refuses to start unless its rate limits are shared through the
+// database (src/server/config/env.ts sharedRateLimitDeployment). Without this the PostgreSQL run never starts (P2-R21).
+// SQLite runs keep the default per-process store, as before.
+const E2E_RATE_LIMIT_STORE: Record<string, string> = /^postgres(ql)?:\/\//i.test(E2E_DB_URL) ? { RATE_LIMIT_STORE: "database" } : {};
 
 export default defineConfig({
   testDir: "e2e",
@@ -33,7 +37,10 @@ export default defineConfig({
   },
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
-    { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, dependencies: ["setup"] },
+    // A project's testIgnore replaces the top-level one, so it repeats it.
+    { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, dependencies: ["setup"], testIgnore: ["investor/**", "acceptance/**", /guest-phones\.spec\.ts/] },
+    // Roadmap G-28: the guest QR pages as a small Android phone shows them (Chromium, touch, 360 × 640 at 3×).
+    { name: "guest-phone", testMatch: /guest-phones\.spec\.ts/, use: { ...devices["Pixel 5"], viewport: { width: 360, height: 640 }, deviceScaleFactor: 3 }, dependencies: ["setup"] },
   ],
   webServer: {
     command: `npx tsx e2e/prepare-db.ts && npx next start -p ${PORT}`,
@@ -52,6 +59,9 @@ export default defineConfig({
     // responsive sweeps alone can run past the 15-minute default on a slower machine, after which every later spec
     // using a stored session gets 401 (measured locally: 16 failures after a 34-minute run). Idle expiry itself is
     // tested in tests/auth/session-security.test.ts.
-    env: { DATABASE_URL: E2E_DB_URL, NODE_ENV: "production", AUTH_SECRET: "e2e-test-auth-secret-not-a-real-production-value-0123456789", ALLOW_MOCK_PROVIDERS: "true", PUBLIC_BASE_URL: `http://localhost:${PORT}`, SESSION_IDLE_TIMEOUT_SECONDS: "14400" },
+    // RESTORA_*_ENVIRONMENT / PRODUCTION_DATABASE_HOST: on PostgreSQL this is a production-mode server with no platform
+    // variable, which must declare itself (src/server/config/database-environment.mjs). It is a disposable non-production
+    // server, so "staging"; the production host label is a reserved .invalid name that no test database can have.
+    env: { DATABASE_URL: E2E_DB_URL, NODE_ENV: "production", AUTH_SECRET: "e2e-test-auth-secret-not-a-real-production-value-0123456789", ALLOW_MOCK_PROVIDERS: "true", PUBLIC_BASE_URL: `http://localhost:${PORT}`, SESSION_IDLE_TIMEOUT_SECONDS: "14400", RESTORA_DEPLOYMENT_ENVIRONMENT: "staging", RESTORA_DATABASE_ENVIRONMENT: "staging", PRODUCTION_DATABASE_HOST: "production-database.invalid", ...E2E_RATE_LIMIT_STORE },
   },
 });

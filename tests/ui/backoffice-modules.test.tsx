@@ -325,7 +325,9 @@ describe("reports and exports", () => {
       "GET /api/reports/DAILY_SALES": (c) => ({ report: "DAILY_SALES", title: "Daily sales", columns: meta[0].columns, rows: [{ date: c.query.get("offset") === "200" ? "2026-09-02" : "2026-09-01", netSales: 1234.5 }], rowCount: 1, truncated: c.query.get("offset") !== "200", offset: Number(c.query.get("offset")), nextOffset: c.query.get("offset") === "200" ? null : 200 }),
     };
     renderAs(<ReportsScreen />, ["reports.view"]);
-    expect(await screen.findByText("₹1,234.50")).toBeInTheDocument();
+    // The amount is in the table, and again in the totals above it (UI pass 5).
+    expect(await screen.findAllByText("₹1,234.50")).toHaveLength(2);
+    expect(within(screen.getByRole("list", { name: "Totals" })).getByText("₹1,234.50")).toBeInTheDocument();
     const q = gets("/api/reports/DAILY_SALES")[0].query;
     expect(q.get("outletId")).toBe(OUT_A);
     expect(q.get("from")).toMatch(/^\d{4}-\d{2}-01$/);

@@ -19,7 +19,100 @@ import { Card, PageHeader, Tabs } from "@/components/ui/Page";
 import { Field, FormAlert, Input, Textarea } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
 
-export type SetupStatus = { setupCompleted: boolean; menuItems: number; recipes: number; approvedRecipes: number; draftRecipes: number; openingStockLines: number };
+export type SetupStatus = {
+  setupCompleted: boolean; menuItems: number; recipes: number; approvedRecipes: number; draftRecipes: number; openingStockLines: number; people?: number;
+  /** Roadmap G-40: the path to a first bill. */
+  tables?: number; printers?: number; firstBillAt?: string | null; startedAt?: string;
+};
+
+/** "12 minutes", "3 hours", "2 days": how long the first bill took after sign-up. */
+export function sinceText(fromIso: string, toIso: string): string {
+  const min = Math.max(0, Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 60_000));
+  if (min < 120) return `${min} minute${min === 1 ? "" : "s"}`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `${h} hours`;
+  return `${Math.round(h / 24)} days`;
+}
+
+/**
+ * Roadmap G-40: the shortest path to a first bill, each step read from what exists. Tables and a printer are optional
+ * (a takeaway counter needs no tables; a bill can be shown on screen until a printer is connected).
+ */
+export function FirstBillPath({ status, onMenu }: { status: SetupStatus; onMenu: () => void }) {
+  const steps = [
+    { key: "menu", done: status.menuItems > 0, title: "Add your menu", hint: "Import a list or start from the starter menu", action: <Button size="sm" onClick={onMenu}>Open menu step</Button> },
+    { key: "tables", done: (status.tables ?? 0) > 0, title: "Add your tables", hint: "Optional for a takeaway counter", action: <Link className="text-sm font-semibold underline underline-offset-2" href="/tables">Floors & tables</Link> },
+    { key: "printer", done: (status.printers ?? 0) > 0, title: "Connect a printer", hint: "Optional: bills show on screen until one is connected", action: <Link className="text-sm font-semibold underline underline-offset-2" href="/settings/printers">Printers</Link> },
+    { key: "bill", done: Boolean(status.firstBillAt), title: "Take your first bill", hint: "At the counter: choose dishes, take the payment", action: <Link className="text-sm font-semibold underline underline-offset-2" href="/pos">Open POS</Link> },
+  ];
+  const done = steps.filter((s) => s.done).length;
+  return (
+    <section aria-labelledby="first-bill-h" className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="first-bill-h" className="text-sm font-semibold text-ink-900">Your first bill</h2>
+        <p data-testid="first-bill-summary" className="text-xs text-ink-600">
+          {status.firstBillAt && status.startedAt ? `First bill taken ${sinceText(status.startedAt, status.firstBillAt)} after sign-up` : `${done} of ${steps.length} done · about 10 minutes from a menu to a bill`}
+        </p>
+      </div>
+      <ol className="mt-2 divide-y divide-ink-100">
+        {steps.map((s, i) => (
+          <li key={s.key} data-step={s.key} data-done={s.done ? "true" : "false"} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className="flex items-start gap-2">
+              <span aria-hidden className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${s.done ? "bg-ok-500 text-white" : "bg-ink-100 text-ink-700"}`}>{s.done ? "✓" : i + 1}</span>
+              <span>
+                <span className="block text-sm font-semibold text-ink-900">{s.title}{s.done && <span className="ml-2 text-xs font-medium text-ok-700">Done</span>}</span>
+                <span className="block text-xs text-ink-600">{s.hint}</span>
+              </span>
+            </span>
+            {!s.done && s.action}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** Which of the four setup steps are done (Finish is the fifth). Staff counts once someone besides the owner is active. */
+export function setupProgress(s: SetupStatus): { menu: boolean; recipes: boolean; stock: boolean; staff: boolean; done: number } {
+  const steps = { menu: s.menuItems > 0, recipes: s.approvedRecipes > 0, stock: s.openingStockLines > 0, staff: (s.people ?? 0) > 1 };
+  return { ...steps, done: Object.values(steps).filter(Boolean).length };
+}
+
+/** A small CSV reader for the preview (quoted fields, commas and doubled quotes inside quotes). The server checks the real import. */
+export function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], field = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); field = "";
+      if (row.some((x) => x.trim())) rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  row.push(field);
+  if (row.some((x) => x.trim())) rows.push(row);
+  return rows;
+}
+
+/** A chosen file's text (FileReader works in every browser, including older ones without File.text()). */
+function readFileText(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result ?? ""));
+    r.onerror = () => reject(r.error ?? new Error("Could not read the file"));
+    r.readAsText(file);
+  });
+}
+
+export const MENU_TEMPLATE_CSV = "category,itemName,price,isVeg,description,gst\nBeverages,Masala Chai,30,true,Fresh ginger tea,5\nMains,Chicken Biryani,220,false,\"Served with raita, salan\",5\n";
 type RowError = { row: number; itemName?: string; ingredientName?: string; error: string };
 type Step = "menu" | "recipes" | "stock" | "staff" | "finish";
 
@@ -101,6 +194,15 @@ function MenuStep({ status, onChanged }: { status: SetupStatus; onChanged: () =>
         </p>
       ) : (
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-ink-300 bg-paper px-3 py-1.5 font-medium hover:bg-ink-50">
+              Upload a CSV file
+              <input type="file" accept=".csv,text/csv" className="sr-only" aria-label="Upload a menu CSV file"
+                onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setCsv(await readFileText(f)); setCheck(null); a.clear(); } }} />
+            </label>
+            <a className="underline" download="restora-menu-template.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(MENU_TEMPLATE_CSV)}`}>Download the template</a>
+            <span className="text-xs text-ink-600">From Excel: File, Save as, CSV (comma delimited).</span>
+          </div>
           <Field label="Menu CSV" hint="Header row: category, itemName, price, isVeg, and optionally description, gst. Quote fields that contain commas; a trailing description may contain commas.">
             <Textarea rows={10} className="font-mono text-sm" value={csv} onChange={(e) => { setCsv(e.target.value); setCheck(null); a.clear(); }} placeholder={"category,itemName,price,isVeg,description\n…"} />
           </Field>
@@ -108,6 +210,7 @@ function MenuStep({ status, onChanged }: { status: SetupStatus; onChanged: () =>
           {check && (
             <div className="rounded-md border p-3 text-sm" data-testid="menu-check">
               <p>{check.summary.valid} ready, {check.summary.invalid} with problems.</p>
+              <MenuPreview csv={csv} />
               {check.invalid.length > 0 && <Problems error={null} rows={check.invalid} />}
             </div>
           )}
@@ -118,6 +221,22 @@ function MenuStep({ status, onChanged }: { status: SetupStatus; onChanged: () =>
         </div>
       )}
     </Card>
+  );
+}
+
+/** The first rows as they will be read, before importing. */
+function MenuPreview({ csv }: { csv: string }) {
+  const rows = parseCsvRows(csv);
+  if (rows.length < 2) return null;
+  const [head, ...body] = rows;
+  const col = (name: string) => head.findIndex((h) => h.trim().toLowerCase() === name.toLowerCase());
+  const cols = [["Category", col("category")], ["Item", col("itemName")], ["Price", col("price")], ["Veg", col("isVeg")]] as const;
+  return (
+    <table className="mt-2 w-full text-left text-xs" aria-label="Menu preview">
+      <thead><tr>{cols.map(([label]) => <th key={label} className="border-b py-1 pr-2">{label}</th>)}</tr></thead>
+      <tbody>{body.slice(0, 10).map((r, i) => <tr key={i}>{cols.map(([label, j]) => <td key={label} className="py-0.5 pr-2">{j >= 0 ? r[j] : ""}</td>)}</tr>)}</tbody>
+      {body.length > 10 && <tfoot><tr><td colSpan={4} className="pt-1 text-ink-600">and {body.length - 10} more rows</td></tr></tfoot>}
+    </table>
   );
 }
 
@@ -351,6 +470,34 @@ function FinishStep({ status, onChanged }: { status: SetupStatus; onChanged: () 
 }
 
 // ---------------------------------------------------------------- screen
+/** Leave setup now: the dashboard's Getting ready card keeps listing what is still open. */
+function FinishLater({ onDone }: { onDone: () => void }) {
+  const next = useSearchParams().get("next");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ setupCompleted: boolean }>("/api/setup/complete", { method: "POST" });
+      if (r.setupCompleted) {
+        onDone();
+        window.location.assign(next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard");
+      }
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="flex flex-col items-end gap-1">
+      <Button variant="secondary" onClick={go} loading={busy}>Finish later</Button>
+      {error && <span className="text-xs text-bad-700">{error}</span>}
+    </span>
+  );
+}
+
 export function SetupScreen() {
   const [step, setStep] = useState<Step>("menu");
   const [status, setStatus] = useState<SetupStatus | null>(null);
@@ -367,17 +514,30 @@ export function SetupScreen() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <PageHeader title="Restaurant setup" subtitle="Menu, recipes, opening stock and staff" badge={status?.setupCompleted ? <Badge tone="ok">Complete</Badge> : undefined} />
+      <PageHeader title="Restaurant setup" subtitle="Menu, recipes, opening stock and staff" badge={status?.setupCompleted ? <Badge tone="ok">Complete</Badge> : undefined}
+        actions={status && !status.setupCompleted ? <FinishLater onDone={refresh} /> : undefined} />
       <FormAlert message={loadError} />
+      {status && <FirstBillPath status={status} onMenu={() => setStep("menu")} />}
+      {status && (() => {
+        const pr = setupProgress(status);
+        return (
+          <div>
+            <div className="flex justify-between text-sm text-ink-700"><span>{pr.done} of 4 steps done</span>{!status.setupCompleted && <span className="text-ink-600">Nothing here is required to start. Use Finish later to go to the dashboard.</span>}</div>
+            <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={4} aria-valuenow={pr.done} className="mt-1 h-2 w-full overflow-hidden rounded-full bg-ink-100">
+              <div className="h-full rounded-full bg-brand-600" style={{ width: `${(pr.done / 4) * 100}%` }} />
+            </div>
+          </div>
+        );
+      })()}
       <Tabs
         label="Setup steps"
         value={step}
         onChange={setStep}
         options={[
-          { value: "menu", label: "1. Menu" },
-          { value: "recipes", label: "2. Recipes" },
-          { value: "stock", label: "3. Opening stock" },
-          { value: "staff", label: "4. Staff" },
+          { value: "menu", label: `1. Menu${status && setupProgress(status).menu ? " ✓" : ""}` },
+          { value: "recipes", label: `2. Recipes${status && setupProgress(status).recipes ? " ✓" : ""}` },
+          { value: "stock", label: `3. Opening stock${status && setupProgress(status).stock ? " ✓" : ""}` },
+          { value: "staff", label: `4. Staff${status && setupProgress(status).staff ? " ✓" : ""}` },
           { value: "finish", label: "5. Finish" },
         ]}
       />

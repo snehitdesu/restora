@@ -93,11 +93,28 @@ export async function raiseAnomaly(tx: Tx, ctx: AccessContext, input: RaiseAnoma
 
 export type DetectedAnomaly = { type: string; id: string; created: boolean };
 
+/**
+ * Display names for anomaly messages (OBS-V6-02). A message is read by staff on the Anomalies screen and in the
+ * notification, so it names the material / vendor, never a database id; the id stays in entityType / entityId for
+ * linking and dedupe. A row that cannot be found (should not happen: the ids come from this organization's own rows)
+ * is shown as "unknown material" / "unknown vendor", still without the id.
+ */
+async function namesById(tx: Tx, ctx: AccessContext, kind: "material" | "vendor", ids: Iterable<string>): Promise<(id: string) => string> {
+  const unique = [...new Set(ids)];
+  const rows = !unique.length
+    ? []
+    : kind === "material"
+      ? await tx.material.findMany({ where: { organizationId: ctx.organizationId, id: { in: unique } }, select: { id: true, name: true } })
+      : await tx.vendor.findMany({ where: { organizationId: ctx.organizationId, id: { in: unique } }, select: { id: true, name: true } });
+  const names = new Map(rows.map((r) => [r.id, r.name.trim()]));
+  return (id) => names.get(id) || `unknown ${kind}`;
+}
+
 /** Run all detectors for the caller's outlets (or one outlet). Returns every anomaly that fired. */
 export async function detectAnomalies(ctx: AccessContext, opts: { outletId?: string } = {}, db: Client = prisma): Promise<DetectedAnomaly[]> {
   if (opts.outletId) assertOutletAccess(ctx, opts.outletId);
   assertCan(ctx, "anomaly.view", opts.outletId);
-  const outletIds = opts.outletId ? [opts.outletId] : ctx.outletIds;
+  const outletIds = opts.outletId ? [opts.outletId] : ctx.outletIds.filter((o) => !(ctx.trainingOutletIds ?? []).includes(o));
   return runInTx(db, async (tx) => {
     const found: DetectedAnomaly[] = [];
     const push = (type: string, r: RaiseResult) => found.push({ type, id: r.anomaly.id, created: r.created });
@@ -106,9 +123,11 @@ export async function detectAnomalies(ctx: AccessContext, opts: { outletId?: str
 
     // 1. Negative stock (condition).
     for (const outletId of outletIds) {
-      for (const n of await negativeStock(tx, ctx, outletId)) {
+      const negatives = await negativeStock(tx, ctx, outletId);
+      const materialName = await namesById(tx, ctx, "material", negatives.map((n) => n.materialId));
+      for (const n of negatives) {
         const last = await tx.inventoryLedger.findFirst({ where: { organizationId: ctx.organizationId, outletId, materialId: n.materialId }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
-        push("NEGATIVE_STOCK", await raiseAnomaly(tx, ctx, { type: "NEGATIVE_STOCK", severity: "HIGH", recurrence: "WHILE_UNRESOLVED", evidenceAt: last?.createdAt, outletId, entityType: "Material", entityId: n.materialId, message: `Negative stock ${num(n.quantity)} for material ${n.materialId}` }));
+        push("NEGATIVE_STOCK", await raiseAnomaly(tx, ctx, { type: "NEGATIVE_STOCK", severity: "HIGH", recurrence: "WHILE_UNRESOLVED", evidenceAt: last?.createdAt, outletId, entityType: "Material", entityId: n.materialId, message: `Negative stock ${num(n.quantity)} for ${materialName(n.materialId)}` }));
       }
     }
 
@@ -142,13 +161,15 @@ export async function detectAnomalies(ctx: AccessContext, opts: { outletId?: str
       const k = `${r.grn.outletId}:${r.materialId}`;
       (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(r);
     }
+    const priceMaterial = await namesById(tx, ctx, "material", receipts.map((r) => r.materialId));
+    const priceVendor = await namesById(tx, ctx, "vendor", receipts.map((r) => r.grn.vendorId));
     for (const lines of byKey.values()) {
       if (lines.length < 2) continue;
       const [latest, ...prior] = lines;
       const avgPrior = prior.reduce((s, l) => s.plus(D(l.rate)), D(0)).div(prior.length);
       const spikePct = D(latest.rate).minus(avgPrior).div(avgPrior).times(100);
       if (spikePct.gte(ANOMALY_RULES.priceSpikePct)) {
-        push("PRICE_SPIKE", await raiseAnomaly(tx, ctx, { type: "PRICE_SPIKE", severity: spikePct.gte(50) ? "HIGH" : "MEDIUM", outletId: latest.grn.outletId, entityType: "GoodsReceiptLine", entityId: latest.id, message: `Vendor ${latest.grn.vendorId} rate ${num(latest.rate)} on ${latest.grn.number} is ${num(spikePct.toDecimalPlaces(1))}% above prior avg ${num(avgPrior.toDecimalPlaces(2))} for material ${latest.materialId}` }));
+        push("PRICE_SPIKE", await raiseAnomaly(tx, ctx, { type: "PRICE_SPIKE", severity: spikePct.gte(50) ? "HIGH" : "MEDIUM", outletId: latest.grn.outletId, entityType: "GoodsReceiptLine", entityId: latest.id, message: `Vendor ${priceVendor(latest.grn.vendorId)} rate ${num(latest.rate)} on ${latest.grn.number} is ${num(spikePct.toDecimalPlaces(1))}% above prior avg ${num(avgPrior.toDecimalPlaces(2))} for ${priceMaterial(latest.materialId)}` }));
       }
     }
 
@@ -160,11 +181,12 @@ export async function detectAnomalies(ctx: AccessContext, opts: { outletId?: str
       orderBy: { id: "asc" },
       take: ANOMALY_RULES.scanLimit,
     });
+    const countMaterial = await namesById(tx, ctx, "material", countLines.map((l) => l.materialId));
     for (const line of countLines) {
       const qtyHit = D(line.variance).abs().gte(ANOMALY_RULES.countVarianceQty);
       const costHit = D(line.costImpact).abs().gte(ANOMALY_RULES.countVarianceCost);
       if (qtyHit || costHit) {
-        push("COUNT_VARIANCE", await raiseAnomaly(tx, ctx, { type: "COUNT_VARIANCE", severity: costHit ? "HIGH" : "MEDIUM", outletId: line.count.outletId, entityType: "StockCountLine", entityId: line.id, message: `Count ${line.count.number}: variance ${num(line.variance)} (₹${num(line.costImpact)}) for material ${line.materialId}` }));
+        push("COUNT_VARIANCE", await raiseAnomaly(tx, ctx, { type: "COUNT_VARIANCE", severity: costHit ? "HIGH" : "MEDIUM", outletId: line.count.outletId, entityType: "StockCountLine", entityId: line.id, message: `Count ${line.count.number}: variance ${num(line.variance)} (₹${num(line.costImpact)}) for ${countMaterial(line.materialId)}` }));
       }
     }
 
@@ -188,7 +210,7 @@ const listSchema = z.object({
 function anomalyScope(ctx: AccessContext, outletId?: string) {
   if (outletId) return { organizationId: ctx.organizationId, outletId };
   if (ctx.isSuperAdmin || ctx.isOrgWide) return { organizationId: ctx.organizationId };
-  return { organizationId: ctx.organizationId, outletId: { in: ctx.outletIds } };
+  return { organizationId: ctx.organizationId, outletId: { in: ctx.outletIds.filter((o) => !(ctx.trainingOutletIds ?? []).includes(o)) } };
 }
 
 /**

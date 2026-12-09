@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import Link from "next/link";
 import { MoreLink } from "@/site/components/Section";
 import { SOLUTIONS, moduleBySlug } from "@/site/content";
 
-export const metadata: Metadata = {
-  title: "Solutions",
-  description: "How full-service restaurants, cafés, quick service, delivery kitchens and prep kitchens use RESTORA.",
-  alternates: { canonical: "/solutions" },
-};
+export const metadata: Metadata = pageMetadata(PAGES.solutions);
 
 export default function SolutionsPage() {
   return (

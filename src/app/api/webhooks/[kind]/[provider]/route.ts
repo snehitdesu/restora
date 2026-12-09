@@ -2,7 +2,8 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { receiveWebhook, type WebhookKind } from "@/server/services/webhooks";
-import { handleEmailWebhook, handleMessagingStatus } from "@/server/services/messaging";
+import { handleEmailWebhook, handleMessagingStatus, handleWhatsAppWebhook, verifyWhatsAppSubscription } from "@/server/services/messaging";
+import { WHATSAPP_CLOUD } from "@/integrations/messaging/whatsappCloud";
 import { prisma } from "@/server/db/client";
 import { fail } from "@/server/api/respond";
 import { clientIp, enforceRateLimit, RATE_POLICIES } from "@/server/api/rateLimit";
@@ -16,7 +17,7 @@ export const runtime = "nodejs";
 
 const kinds: Record<string, WebhookKind> = { pos: "POS", payment: "PAYMENT", aggregator: "AGGREGATOR" };
 const paramsSchema = z.object({ kind: z.enum(["pos", "payment", "aggregator", "messaging"]), provider: z.string().regex(/^[a-z0-9_-]{1,40}$/i) });
-// x-razorpay-signature: legacy Razorpay payments only. x-upi-emulator-signature: the test bank emulator (refused in production).
+// x-razorpay-signature: Razorpay (each restaurant's own webhook secret). x-upi-emulator-signature: the test bank emulator (refused in production).
 const SIGNATURE_HEADERS = ["x-signature", "x-webhook-signature", "x-razorpay-signature", "x-upi-emulator-signature", "x-petpooja-signature", "x-twilio-signature"];
 const MAX_BODY = 1_000_000;
 
@@ -30,6 +31,26 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ kind: stri
   const res = await withRequestContext({ requestId, method: "POST", path: req.nextUrl.pathname }, () => handle(req, ctx));
   res.headers.set("x-request-id", requestId);
   return res;
+}
+
+/**
+ * Meta's webhook subscription handshake (WhatsApp Cloud, roadmap G-35): GET with hub.mode / hub.verify_token /
+ * hub.challenge. The challenge is echoed only when the token matches a connected restaurant's own verify token.
+ */
+export async function GET(req: NextRequest, { params }: { params: Promise<{ kind: string; provider: string }> }) {
+  try {
+    const parsed = paramsSchema.safeParse(await params);
+    if (!parsed.success || parsed.data.kind !== "messaging" || parsed.data.provider.toLowerCase() !== WHATSAPP_CLOUD || !isFeatureEnabled("hostedOps")) {
+      return NextResponse.json({ ok: false, error: { code: "NotFound", message: "Unknown webhook endpoint" } }, { status: 404 });
+    }
+    await enforceRateLimit(RATE_POLICIES.webhook, `messaging:${WHATSAPP_CLOUD}:subscribe:${clientIp(req)}`);
+    const q = req.nextUrl.searchParams;
+    const challenge = await verifyWhatsAppSubscription(prisma, { mode: q.get("hub.mode"), token: q.get("hub.verify_token"), challenge: q.get("hub.challenge") });
+    observe("messaging", WHATSAPP_CLOUD, challenge ? "SUBSCRIBED" : "REFUSED", challenge ? 200 : 403);
+    return challenge ? new NextResponse(challenge, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }) : NextResponse.json({ ok: false, error: { code: "Forbidden", message: "Verification failed" } }, { status: 403 });
+  } catch (e) {
+    return fail(e);
+  }
 }
 
 /** Count + log one webhook outcome (fixed vocabularies only; never the payload or signature). */
@@ -53,6 +74,12 @@ async function handle(req: NextRequest, { params }: { params: Promise<{ kind: st
       // E-mail delivery events: JSON signed by Svix (id + timestamp + body), verified with the tenant's own secret.
       const r = await handleEmailWebhook(prisma, rawBody, { id: req.headers.get("svix-id") ?? undefined, timestamp: req.headers.get("svix-timestamp") ?? undefined, signature: req.headers.get("svix-signature") ?? undefined });
       observe("messaging", parsed.data.provider, r.status, r.httpStatus);
+      return NextResponse.json({ ok: r.httpStatus < 300, status: r.status }, { status: r.httpStatus });
+    }
+    if (parsed.data.kind === "messaging" && parsed.data.provider.toLowerCase() === WHATSAPP_CLOUD) {
+      // WhatsApp Cloud receipts: JSON signed X-Hub-Signature-256 with the restaurant's own app secret.
+      const r = await handleWhatsAppWebhook(prisma, rawBody, req.headers.get("x-hub-signature-256") ?? undefined);
+      observe("messaging", WHATSAPP_CLOUD, r.status, r.httpStatus);
       return NextResponse.json({ ok: r.httpStatus < 300, status: r.status }, { status: r.httpStatus });
     }
     if (parsed.data.kind === "messaging") {

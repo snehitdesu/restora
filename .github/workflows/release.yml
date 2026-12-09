@@ -1,0 +1,106 @@
+# Release (V6 release C-2 / C-7): a v* tag → the full CI (ci.yml, every job, including the Windows build, desktop E2E,
+# packaged-app verification and the DEF-01 guard) → a DRAFT GitHub Release holding exactly the bytes CI built:
+#   RESTORA-Setup-<version>.exe, RESTORA-Portable-<version>.exe, SHA256SUMS.txt, build-provenance.json.
+# A person reviews and publishes the draft. Nothing here deploys (deploy-production.yml is manual and protected).
+#
+# Refuses (before anything is built) a tag that does not match package.json's version, or that is not on a
+# release/** branch or main.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Tag matches package.json and a release branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: "Tag = v + package.json version"
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} does not match package.json version ${version}"; exit 1; }
+      - name: "Tag commit is on main or a release/** branch"
+        run: |
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*'
+          branches="$(git branch -r --contains "${GITHUB_SHA}" | sed 's/^ *//' | grep -E '^origin/(main|release/.+)$' || true)"
+          test -n "$branches" || { echo "tag commit ${GITHUB_SHA} is on neither main nor a release/** branch"; exit 1; }
+          echo "$branches"
+
+  ci:
+    name: Full CI
+    needs: preflight
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  draft-release:
+    name: Draft GitHub Release (verified artifacts)
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the draft release and upload its assets; nothing else
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: restora-windows-x64
+          path: release
+      - name: "Verify: checksums and provenance describe these bytes and this commit"
+        working-directory: release
+        run: |
+          version="$(node -p "require('../package.json').version")"
+          ls -l
+          test -f "RESTORA-Setup-${version}.exe" && test -f "RESTORA-Portable-${version}.exe"
+          sha256sum -c SHA256SUMS.txt
+          node -e '
+            const p = require("./build-provenance.json");
+            const fail = (m) => { console.error(m); process.exit(1); };
+            if (p.source.commit !== process.env.GITHUB_SHA) fail("provenance commit differs from the tag commit");
+            if (p.version !== process.argv[1]) fail("provenance version differs from package.json");
+            if (p.source.trackedFilesClean !== true) fail("the build checkout had modified tracked files");
+            console.log("provenance OK", p.source.commit, p.run && p.run.url);
+          ' "$version"
+      - name: "Release notes: source, run, toolchain, checksums"
+        run: |
+          node -e '
+            const p = require("./release/build-provenance.json");
+            const lines = [
+              `RESTORA ${p.version} (Windows x64). DRAFT: review before publishing.`,
+              "",
+              `- Source commit: ${p.source.commit} (${p.source.ref})`,
+              `- CI run: ${p.run ? p.run.url : "n/a"} (attempt ${p.run ? p.run.attempt : "n/a"})`,
+              `- Build environment: ${p.environment.image || p.environment.runnerOs} ${p.environment.runnerArch}, Node ${p.environment.node}, npm ${p.environment.npm}`,
+              `- Lockfile SHA-256: ${p.lockfile.sha256}`,
+              `- Electron ${p.toolchain.electron}, electron-builder ${p.toolchain.electronBuilder}`,
+              `- Code signing: ${p.signed ? "signed" : "UNSIGNED (Windows SmartScreen will warn)"}`,
+              "",
+              "SHA-256:",
+              "",
+              ...p.artifacts.map((a) => `    ${a.sha256}  ${a.file}`),
+              "",
+              "Release notes for operators: docs/release-qualification/v6/ (tracker, known issues, upgrade steps).",
+            ];
+            require("fs").writeFileSync("release-notes.md", lines.join("\n") + "\n");
+          '
+          cat release-notes.md
+      - name: "Draft release (never published automatically)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" --draft --verify-tag $prerelease \
+            --title "RESTORA ${GITHUB_REF_NAME#v}" --notes-file release-notes.md \
+            release/RESTORA-Setup-*.exe release/RESTORA-Portable-*.exe release/SHA256SUMS.txt release/build-provenance.json

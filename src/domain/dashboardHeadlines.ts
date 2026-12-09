@@ -20,7 +20,7 @@
  * unrounded value.
  */
 import { Prisma } from "@prisma/client";
-import { D, money } from "@/domain/money";
+import { D, type Decimalish, money } from "@/domain/money";
 
 type Dec = Prisma.Decimal;
 
@@ -151,9 +151,11 @@ export function trailingWeekdayAverage(days: PastDay[]): TrailingResult {
   const eligible: Dec[] = [];
   const excluded: { date: string; reason: string }[] = [];
   for (const d of days) {
-    if (!d.closed) excluded.push({ date: d.date, reason: "Not closed" });
+    // A planned closure (operating calendar, Slice 1B) is named first: such a day is usually never closed on the money
+    // desk, and "Not closed" would hide the real reason.
+    if (d.plannedClosure) excluded.push({ date: d.date, reason: "Planned closure" });
+    else if (!d.closed) excluded.push({ date: d.date, reason: "Not closed" });
     else if (d.incompleteData) excluded.push({ date: d.date, reason: "Incomplete data" });
-    else if (d.plannedClosure) excluded.push({ date: d.date, reason: "Planned closure" });
     else if (d.zeroSales || D(d.netSales).isZero()) excluded.push({ date: d.date, reason: "No sales, not counted" });
     else eligible.push(D(d.netSales));
   }
@@ -236,5 +238,63 @@ export function collectedAgainstBilled(orders: H3Order[], refunds: H3Refund[]): 
     netCollected: money(netCollected).toNumber(),
     gap: money(netCollected.minus(billedNet)).toNumber(),
     incompleteOrders: 0,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Slice 1C (daily sales targets, approved engineering proposal 2026-11-22): today's net sales against the target.
+
+export type TargetSource = "DATE" | "WEEKDAY";
+
+/**
+ * Where today should be by now to reach the day's target (the approved proposal: "against the target to the same time
+ * of day while the day is open"). FINAL once the day is closed (the whole target applies). INSUFFICIENT_DATA when
+ * fewer than TRAILING_MIN_ELIGIBLE_DAYS earlier same weekdays can be used: then no expected figure is shown.
+ */
+export type TargetPace =
+  | { state: "FINAL" }
+  | { state: "INSUFFICIENT_DATA"; eligible: number }
+  | { state: "OK"; expectedByNow: number; dayShare: number; sample: number; ahead: number };
+
+export type TargetProgress =
+  | { state: "NONE" }
+  | { state: "SET"; source: TargetSource; target: number; achieved: number; pct: number; displayPct: number; remaining: number; met: boolean; pace: TargetPace };
+
+/** An earlier same weekday: its net sales up to the same time of day as now, and over the whole day. */
+export type PaceDay = { sameTime: Decimalish; fullDay: Decimalish; closed: boolean; plannedClosure?: boolean };
+
+/**
+ * The share of a whole day's sales that earlier same weekdays had made by this time of day, from real closed days
+ * only (the 4-week average's rules: closed, not a planned closure, with sales). Sum of same-time sales over sum of
+ * full-day sales, kept within 0..1 (a late refund can push one day's same-time figure above its full day).
+ */
+export function targetPace(target: Decimalish, achieved: Decimalish, days: PaceDay[] | null): TargetPace {
+  if (days === null) return { state: "FINAL" };
+  const used = days.filter((d) => d.closed && !d.plannedClosure && D(d.fullDay).gt(0));
+  if (used.length < TRAILING_MIN_ELIGIBLE_DAYS) return { state: "INSUFFICIENT_DATA", eligible: used.length };
+  const same = used.reduce((a, d) => a.plus(D(d.sameTime)), D(0));
+  const full = used.reduce((a, d) => a.plus(D(d.fullDay)), D(0));
+  const share = Prisma.Decimal.min(1, Prisma.Decimal.max(0, same.div(full)));
+  const expected = money(D(target).times(share));
+  return { state: "OK", expectedByNow: expected.toNumber(), dayShare: share.toDecimalPlaces(4).toNumber(), sample: used.length, ahead: money(D(achieved)).minus(expected).toNumber() };
+}
+
+/** Weekday of a business date "YYYY-MM-DD" (Sunday = 0), independent of the server's time zone. */
+export const weekdayOf = (date: string): number => new Date(`${date}T00:00:00.000Z`).getUTCDay();
+
+/**
+ * Today's net sales against the day's target. A date override wins over the weekday target; no positive target means
+ * NONE (nothing is shown, no figure is invented). `paceDays` = earlier same weekdays while today is open, null once
+ * today is closed (see targetPace).
+ */
+export function targetProgress(netSales: Decimalish, target: { amount: Decimalish; source: TargetSource } | null, paceDays: PaceDay[] | null = null): TargetProgress {
+  if (!target || D(target.amount).lte(0)) return { state: "NONE" };
+  const t = money(target.amount);
+  const a = money(netSales);
+  const pct = a.div(t).times(100).toNumber();
+  const remaining = t.minus(a);
+  return {
+    state: "SET", source: target.source, target: t.toNumber(), achieved: a.toNumber(), pct, displayPct: displayPct(pct)!,
+    remaining: remaining.gt(0) ? remaining.toNumber() : 0, met: a.gte(t), pace: targetPace(t, a, paceDays),
   };
 }

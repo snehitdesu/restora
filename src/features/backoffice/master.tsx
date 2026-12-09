@@ -601,7 +601,7 @@ export function UnitsScreen() {
             key: "a", header: "", cell: (u) => master ? (
               <div className="flex justify-end gap-1">
                 <Button size="sm" onClick={() => setDialog(u)}>Edit</Button>
-                <ActionButton size="sm" variant={u.active ? "danger" : "success"} action={() => api(`/api/master/units/${u.id}`, { method: "PATCH", body: { active: !u.active } })} success={u.active ? "Unit deactivated" : "Unit activated"} onDone={units.reload}>{u.active ? "Deactivate" : "Activate"}</ActionButton>
+                <ActionButton size="sm" variant={u.active ? "ghost" : "success"} action={() => api(`/api/master/units/${u.id}`, { method: "PATCH", body: { active: !u.active } })} success={u.active ? "Unit deactivated" : "Unit activated"} onDone={units.reload}>{u.active ? "Deactivate" : "Activate"}</ActionButton>
               </div>
             ) : null,
           },

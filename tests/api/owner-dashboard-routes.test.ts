@@ -75,3 +75,36 @@ describe("owner-headlines route", () => {
     expect(r.json.data.outlet.id).toBe(outletB);
   });
 });
+
+describe("owner-profit route (roadmap G-20)", () => {
+  const profit = (session: string | undefined, outletId?: string) =>
+    call(Analytics, "GET", outletId === undefined ? "owner-profit" : `owner-profit?outletId=${encodeURIComponent(outletId)}`, { session });
+
+  it("no session → 401; missing outletId → 422", async () => {
+    expect((await profit(undefined, outletA)).status).toBe(401);
+    expect((await profit(s.OWNER)).status).toBe(422);
+  });
+
+  it.each(["OWNER", "ADMIN"])("%s → 200: a new outlet states no sales and no count, never zeros as facts", async (role) => {
+    const r = await profit(s[role], outletA);
+    expect(r.status).toBe(200);
+    const d = r.json.data;
+    expect(d.outlet).toEqual({ id: outletA, name: "Andheri" });
+    expect(d.window.days).toBe(7);
+    expect(d.foodCost).toEqual({ state: "NO_SALES" });
+    expect(d.countLoss).toEqual({ state: "NO_COUNT" });
+    expect(d.wastage).toEqual({ state: "NONE" });
+  });
+
+  it.each(["AREA_MANAGER", "MANAGER", "ACCOUNTANT", "CASHIER"])("%s → 403 from the route gate", async (role) => {
+    const r = await profit(s[role], outletA);
+    expect(r.status).toBe(403);
+    expect(JSON.stringify(r.json)).toContain("dashboard.owner");
+  });
+
+  it("other organizations' outlets are refused both ways; an unknown outlet is 404", async () => {
+    expect([403, 404]).toContain((await profit(s.FOREIGN_OWNER, outletA)).status);
+    expect([403, 404]).toContain((await profit(s.OWNER, foreignOutlet)).status);
+    expect((await profit(s.OWNER, `nope-${RUN}`)).status).toBe(404);
+  });
+});

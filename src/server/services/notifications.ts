@@ -28,9 +28,17 @@ export const NotificationType = [
   // Phase 6 operational events
   "NEW_ORDER", "BILL_REQUESTED", "PAYMENT_FAILED",
   // Group 6: a guest's low rating (private follow-up) and the morning summary
-  "LOW_RATING", "DAILY_SUMMARY",
+  "LOW_RATING", "DAILY_SUMMARY", "WEEKLY_SUMMARY",
   // Phase 3: the reorder engine's hourly alerts (new / escalated items to buy)
   "REPLENISHMENT",
+  "DAY_CLOSE",
+  "PRINT_FAILED",
+  "COST_RISE",
+  "SUPPORT_ACCESS",
+  "LATE_CREDIT_NOTE",
+  "BUYER_DETAILS_MISSING",
+  // Roadmap G-12: the kitchen asks a manager about a late ticket ("Tell the manager" on the KDS)
+  "KITCHEN_LATE",
 ] as const;
 export type NotificationTypeT = (typeof NotificationType)[number];
 
@@ -39,6 +47,15 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   LOW_STOCK: "inventory.view",
   // The people who buy: owner, manager, store (not the kitchen or the accountant).
   REPLENISHMENT: "purchase.create",
+  DAY_CLOSE: "finance.reconcile", // the people who can close the day are the ones told to
+  PRINT_FAILED: "outlet.manage", // the people who look after the printers
+  // The people who can step in on an order (owner, admin, area manager, manager), not the kitchen that raised it,
+  // the cashier or the captain.
+  KITCHEN_LATE: "order.cancel",
+  COST_RISE: "purchase.create", // the people who buy (and see the price of what they buy)
+  SUPPORT_ACCESS: "org.manage", // owners and admins: RESTORA support touched their data
+  BUYER_DETAILS_MISSING: "finance.view", // finance: a large invoice to an unregistered buyer without name and address
+  LATE_CREDIT_NOTE: "finance.view", // finance: a refund whose credit note is past the legal time limit
   PURCHASE_APPROVAL: "purchase.approve",
   VENDOR_DUE: "vendor.pay",
   RESERVATION: "reservation.manage",
@@ -48,6 +65,7 @@ export const NOTIFICATION_PERMISSION: Record<NotificationTypeT, Permission | nul
   PAYMENT_FAILED: "payment.take",
   LOW_RATING: "growth.view",
   DAILY_SUMMARY: "reports.view",
+  WEEKLY_SUMMARY: "reports.view",
   ANOMALY: "anomaly.view",
   TASK: null,
   LEAVE: null,

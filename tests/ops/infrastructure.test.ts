@@ -20,7 +20,7 @@ import { systemContext } from "@/server/auth/context";
 import type { AccessContext } from "@/server/db/scope";
 import { log, redact, scrub, setLogSink, withRequestContext } from "@/server/observability/log";
 import { counterValue, inc, renderPrometheus, resetMetrics } from "@/server/observability/metrics";
-import { raiseAlert, recordAuthFailure, resetAlerts, setAlertTransport } from "@/server/observability/alerts";
+import { alertBody, raiseAlert, recordAuthFailure, resetAlerts, setAlertTransport } from "@/server/observability/alerts";
 import { DEV_AUTH_SECRET_PLACEHOLDER, productionEnvWarnings, validateProductionEnv } from "@/server/config/env";
 import { beginRequest, inFlight, isDraining, onShutdown, resetLifecycleForTests, shutdown } from "@/server/ops/lifecycle";
 import { checkMigrations, EXPECTED_MIGRATION, readiness, resetReadinessCache } from "@/server/ops/readiness";
@@ -136,7 +136,11 @@ describe("structured logging", () => {
 
 describe("production configuration (Phase 9)", () => {
   // A PostgreSQL production server must share its rate limits (AUTH-03), so the valid baseline selects the database store.
-  const base = { NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789", RATE_LIMIT_STORE: "database" } as NodeJS.ProcessEnv;
+  // With no platform variable it must also declare its environment (Phase 2 WS-A3, tests/config/env-validation.test.ts).
+  const base = {
+    NODE_ENV: "production", DATABASE_URL: "postgresql://app@db/restora", AUTH_SECRET: "a-sufficiently-long-production-secret-value-0123456789", RATE_LIMIT_STORE: "database",
+    RESTORA_DEPLOYMENT_ENVIRONMENT: "production", RESTORA_DATABASE_ENVIRONMENT: "production", PRODUCTION_DATABASE_HOST: "db",
+  } as NodeJS.ProcessEnv;
   const fails = (over: Record<string, string>, re: RegExp) => expect(() => validateProductionEnv({ ...base, ...over })).toThrow(re);
 
   it("refuses development placeholder webhook secrets and mock providers unless mocks are explicitly allowed", () => {
@@ -163,7 +167,7 @@ describe("production configuration (Phase 9)", () => {
     expect(() => validateProductionEnv({ ...base, PUBLIC_BASE_URL: "https://pos.example.com", ALERT_WEBHOOK_URL: "https://hooks.example.com/x", METRICS_TOKEN: "m".repeat(32), LOG_LEVEL: "warn" })).not.toThrow();
   });
 
-  it("legacy Razorpay keys must be complete; test keys are flagged; live keys are refused on mock / demo deployments", () => {
+  it("app-wide Razorpay keys must be complete; test keys are flagged; live keys are refused on mock / demo deployments", () => {
     const rzp = { PAYMENT_PROVIDER: "razorpay", RAZORPAY_KEY_ID: "rzp_live_AbC123", RAZORPAY_KEY_SECRET: "live-secret-value", RAZORPAY_WEBHOOK_SECRET: "webhook-secret-value" };
     expect(() => validateProductionEnv({ ...base, ...rzp })).not.toThrow();
     fails({ ...rzp, RAZORPAY_KEY_ID: "" }, /RAZORPAY_KEY_ID must be a Razorpay key id/);
@@ -205,9 +209,9 @@ describe("production configuration (Phase 9)", () => {
     // SBI is selectable (it boots) but reports itself as not implemented: online payment stays unavailable.
     expect(() => validateProductionEnv({ ...base, PAYMENT_PROVIDER: "sbi_upi" })).not.toThrow();
     expect(productionEnvWarnings({ ...base, PAYMENT_PROVIDER: "sbi_upi" }).join("\n")).toMatch(/SBI UPI adapter is not implemented yet/);
-    // Razorpay boots (legacy settlement / refunds) but is announced as retired for new payments.
-    expect(productionEnvWarnings({ ...base, PAYMENT_PROVIDER: "razorpay", RAZORPAY_KEY_ID: "rzp_live_AbC123", RAZORPAY_KEY_SECRET: "s", RAZORPAY_WEBHOOK_SECRET: "w" }).join("\n")).toMatch(/Razorpay is retired for new online payments/);
-    // Legacy keys, when present, must be complete whatever the provider.
+    // Razorpay boots; the warning says production uses each restaurant's own connection, not the app-wide keys.
+    expect(productionEnvWarnings({ ...base, PAYMENT_PROVIDER: "razorpay", RAZORPAY_KEY_ID: "rzp_live_AbC123", RAZORPAY_KEY_SECRET: "s", RAZORPAY_WEBHOOK_SECRET: "w" }).join("\n")).toMatch(/each restaurant's own Razorpay connection/);
+    // App-wide keys, when present, must be complete whatever the provider.
     fails({ PAYMENT_PROVIDER: "sbi_upi", RAZORPAY_KEY_ID: "rzp_live_AbC123" }, /RAZORPAY_KEY_SECRET is required with RAZORPAY_KEY_ID/);
     // The fulfilment window and the recheck window are bounded.
     fails({ GUEST_FULFILMENT_WINDOW_MINUTES: "0" }, /GUEST_FULFILMENT_WINDOW_MINUTES/);
@@ -428,6 +432,38 @@ describe("metrics and alerts", () => {
     expect(body).toMatchObject({ source: "restora", key: "unit_test", severity: "critical", fields: { token: "[redacted]", count: 3 } });
     expect(sent.join()).not.toContain("tok-should-not-leak");
     expect(counterValue("restora_alerts_total", { key: "unit_test" })).toBeGreaterThanOrEqual(3);
+  });
+
+  it("a Discord or Slack webhook gets one readable chat message (redacted, no pings); any other address the JSON document", async () => {
+    const a = { source: "restora" as const, key: "high_error_rate", severity: "critical" as const, message: "20 server errors @everyone", fields: { count: 20, token: "[redacted]" }, ts: "2026-12-02T00:00:00.000Z", host: "web-1" };
+    const discord = JSON.parse(alertBody("https://discord.com/api/webhooks/1/abc", a));
+    expect(Object.keys(discord).sort()).toEqual(["allowed_mentions", "content"]);
+    expect(discord.allowed_mentions).toEqual({ parse: [] });
+    expect(discord.content).toBe("RESTORA CRITICAL: 20 server errors @everyone\ncheck: high_error_rate | count=20, token=[redacted]\nweb-1 | 2026-12-02T00:00:00.000Z");
+    expect(JSON.parse(alertBody("https://discordapp.com/api/webhooks/1/abc", a)).content).toBeDefined();
+    expect(JSON.parse(alertBody("https://hooks.slack.com/services/T/B/x", a))).toEqual({ text: discord.content });
+    expect(JSON.parse(alertBody("https://hooks.example.com/alert", a))).toEqual(a);
+    // A look-alike host is not Discord.
+    expect(JSON.parse(alertBody("https://discord.com.evil.example/api/webhooks/1", a))).toEqual(a);
+    const long = JSON.parse(alertBody("https://discord.com/api/webhooks/1/abc", { ...a, message: "x".repeat(5000) }));
+    expect(long.content.length).toBeLessThanOrEqual(1900);
+
+    const sent: Array<{ url: string; body: string }> = [];
+    setAlertTransport(async (url, body) => { sent.push({ url, body }); });
+    const prev = process.env.ALERT_WEBHOOK_URL;
+    process.env.ALERT_WEBHOOK_URL = "https://discord.com/api/webhooks/1/abc";
+    const c = capture();
+    try {
+      raiseAlert("discord_unit_test", "warning", "Backups are late", { token: "tok-should-not-leak" }, Date.now());
+      await new Promise((r) => setTimeout(r, 10));
+    } finally {
+      c.restore();
+      if (prev === undefined) delete process.env.ALERT_WEBHOOK_URL;
+      else process.env.ALERT_WEBHOOK_URL = prev;
+    }
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0].body).content).toMatch(/^RESTORA WARNING: Backups are late\ncheck: discord_unit_test \| token=\[redacted\]/);
+    expect(sent[0].body).not.toContain("tok-should-not-leak");
   });
 
   it("repeated sign-in failures raise the brute-force alert", () => {

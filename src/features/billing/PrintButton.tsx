@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
  * tell a page whether the dialog was cancelled or the printer failed, so the
  * status never claims "printed": it says what is known.
  */
-export function PrintButton({ label = "Print" }: { label?: string }) {
+export function PrintButton({ label = "Print", variant = "primary" }: { label?: string; /** "link": the quiet secondary "Print from this browser" next to the printer's own button. */ variant?: "primary" | "link" }) {
   const [msg, setMsg] = useState<string | null>(null);
   const print = () => {
     setMsg(null);
@@ -19,6 +19,12 @@ export function PrintButton({ label = "Print" }: { label?: string }) {
       setMsg("This browser could not open its print dialog. Use the browser menu's Print, or Send to printer if a receipt printer is set up.");
     }
   };
+  if (variant === "link")
+    return (
+      <button type="button" onClick={print} className="font-medium text-brand-700 underline-offset-2 hover:underline print:hidden">
+        {label}
+      </button>
+    );
   return (
     <span className="inline-flex flex-col items-end gap-1 print:hidden">
       <Button variant="primary" onClick={print} data-autofocus>

@@ -32,7 +32,8 @@ import { log } from "@/server/observability/log";
 import { inc } from "@/server/observability/metrics";
 import { raiseAlert } from "@/server/observability/alerts";
 import { isFeatureEnabled } from "@/server/config/edition";
-import { runReservationLateCheck, type LateCheckResult } from "@/server/services/reservations";
+import { expireStaleOnlineRequests, runReservationLateCheck, type LateCheckResult } from "@/server/services/reservations";
+import { runDayCloseJobs } from "@/server/services/dayCloseJobs";
 
 export const POS_REPULL = "POS_REPULL";
 export const REPULL_AT = { hour: 1, minute: 30 };
@@ -204,6 +205,28 @@ export async function runScheduledJobs(db: PrismaClient = prisma, now = new Date
   } catch (e) {
     inc("restora_job_failures_total", { type: "reservation_late" });
     log.error("late reservation check failed", { event: "reservation_late_failed", error: e });
+  }
+  // The public demo restaurant is rebuilt every night where it is on (services/demo.ts; loaded on demand).
+  try {
+    const { runDemoReset } = await import("@/server/services/demo");
+    await runDemoReset(db, now);
+  } catch (e) {
+    inc("restora_job_failures_total", { type: "demo_reset" });
+    log.error("demo reset failed", { event: "demo_reset_failed", error: e });
+  }
+  // Guest table requests nobody confirmed, an hour after the time they asked for: cleared, with a reason and an audit row.
+  try {
+    await expireStaleOnlineRequests(db, now);
+  } catch (e) {
+    inc("restora_job_failures_total", { type: "stale_requests" });
+    log.error("stale table requests check failed", { event: "stale_requests_failed", error: e });
+  }
+  // Closing the day: a reminder after closing time, and an automatic close of yesterday only when nothing blocks it.
+  try {
+    await runDayCloseJobs(db, now);
+  } catch (e) {
+    inc("restora_job_failures_total", { type: "day_close" });
+    log.error("day close jobs failed", { event: "day_close_jobs_failed", error: e });
   }
   // Group 6 automations (campaigns, feedback requests, booking messages, birthday / win-back offers, the 9 AM summary).
   // Loaded lazily: they import this module's claim helpers. A failure there never costs the POS re-pull its result.

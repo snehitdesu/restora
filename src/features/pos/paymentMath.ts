@@ -14,6 +14,8 @@ export const COUNTER_METHODS = [
   { value: "OTHER", label: "Other" },
 ] as const;
 export type CounterMethod = (typeof COUNTER_METHODS)[number]["value"];
+/** One-key choice of method in the payment window (UX fix list 2026-11-25): C cash, D card (debit), U UPI, W wallet. */
+export const METHOD_KEYS: Partial<Record<CounterMethod, string>> = { CASH: "C", CARD: "D", UPI: "U", WALLET: "W" };
 
 const round2 = (x: number) => Math.round((x + Number.EPSILON) * 100) / 100;
 

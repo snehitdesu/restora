@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Dialog } from "@/components/ui/Dialog";
 import { Checkbox, Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
-import { ActiveBadge, Card, PageHeader, StatusBadge, SubNav, Tabs } from "@/components/ui/Page";
+import { ActiveBadge, Card, PageHeader, StatusBadge, Tabs } from "@/components/ui/Page";
 import { ErrorState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
@@ -44,8 +44,8 @@ type LeaveRow = { id: string; outletId: string; userId: string; userName: string
 type Task = { id: string; outletId: string; title: string; description: string | null; assignedToId: string | null; priority: string; status: TaskStatusT; dueAt: string | null; completedById: string | null; createdAt: string };
 
 export function PeopleNav() {
-  const { can } = useShell();
-  return <SubNav label="People" items={[{ href: "/staff", label: "Team", hidden: !can("staff.manage") }, { href: "/staff/roster", label: "Roster" }, { href: "/staff/attendance", label: "Attendance" }, { href: "/staff/leave", label: "Leave" }, { href: "/staff/tasks", label: "Tasks", hidden: !can("task.view") }, { href: "/staff/checklists", label: "Checklists", hidden: !can("task.view") }]} />;
+  // The section's pages are tabs in the app frame now (components/layout/SectionTabs.tsx, UI phase 1).
+  return null;
 }
 
 function useOutletLabel() {
@@ -285,6 +285,11 @@ export function NewStaffDialog({ open, onClose, onDone, matrix, options }: { ope
       <PermissionSummary matrix={matrix} role={role} scope={scope} />
       <Checkbox label="E-mail them the invitation (needs an e-mail provider under Integrations)" checked={emailInvite && !emailOff} onChange={setEmailInvite} name="emailInvite" disabled={emailOff} />
       {emailOff && <p className="mt-1 text-xs text-ink-500" data-testid="invite-email-unavailable">Invitation e-mail is not available: {sentence(options?.email.reason)} You still get a one-time setup link to copy.</p>}
+      {!emailOff && options?.linkLocalOnly && (
+        <p className="mt-1 text-xs text-ink-500" data-testid="invite-email-local">
+          RESTORA runs on this computer, so the e-mail carries a link that opens here and a one-time setup code. The person opens it on this computer, or opens RESTORA here, chooses Forgot password, then Enter a reset code, and pastes the code.
+        </p>
+      )}
     </FormDialog>
   );
 }
@@ -385,7 +390,7 @@ export function TeamScreen() {
                       Invite
                     </ActionButton>
                   )}
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/staff/users/${r.id}/active`, { method: "POST", body: { active: !r.active } })}
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/staff/users/${r.id}/active`, { method: "POST", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "They can no longer sign in; existing sessions are revoked by the server.", danger: true, confirmLabel: "Deactivate" } : undefined}
                     success={r.active ? "Deactivated" : "Reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 </div>
@@ -442,7 +447,7 @@ function StaffPinDialog({ user, onClose }: { user: StaffRow; onClose: () => void
   );
 }
 
-type DiscountPolicy = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; updatedAt: string | null };
+type DiscountPolicy = { enforced: boolean; cashierMaxPct: number; managerMaxPct: number; adminMaxPct: number; refundLimit: number | null; updatedAt: string | null };
 
 /**
  * The Owner's staff discount limits (orderDiscountPolicy.ts). Enforced at the approved 5 / 20 / 100 % until the Owner
@@ -464,6 +469,7 @@ function DiscountLimitsCard() {
             <div><dt className="text-ink-500">Manager</dt><dd className="font-medium">{p.managerMaxPct}%</dd></div>
             <div><dt className="text-ink-500">Admin / area manager</dt><dd className="font-medium">{p.adminMaxPct}%</dd></div>
           </dl>
+          <p><span className="text-ink-500">Refund limit: </span><span className="font-medium">{p.refundLimit == null ? "None (managers may refund any amount)" : `₹${p.refundLimit.toFixed(2)}; bigger refunds are made by the Owner`}</span></p>
           <p className="text-xs text-ink-500">Owners are never limited. A larger discount is applied by someone whose limit covers it; their name is kept on the bill&apos;s history.</p>
         </div>
       )}
@@ -477,19 +483,23 @@ function DiscountLimitsDialog({ policy, onClose, onDone }: { policy: DiscountPol
   const [cashier, setCashier] = useState(String(policy.cashierMaxPct));
   const [manager, setManager] = useState(String(policy.managerMaxPct));
   const [admin, setAdmin] = useState(String(policy.adminMaxPct));
+  const [refundLimit, setRefundLimit] = useState(policy.refundLimit == null ? "" : String(policy.refundLimit));
   const pct = (label: string, value: string, set: (v: string) => void) => (
     <Field label={label} name={label}><Input type="number" inputMode="decimal" min="0" max="100" step="0.01" required value={value} onChange={(e) => set(e.target.value)} /></Field>
   );
   return (
     <FormDialog open onClose={onClose} title="Discount limits" submitLabel="Save limits"
       description="The most discount each role may give one bill, as a percentage of its value before discounts. Limits may not fall with seniority."
-      onSubmit={() => api("/api/staff/discount-policy", { method: "PATCH", body: { enforced, cashierMaxPct: Number(cashier), managerMaxPct: Number(manager), adminMaxPct: Number(admin) } })} onDone={onDone}>
+      onSubmit={() => api("/api/staff/discount-policy", { method: "PATCH", body: { enforced, cashierMaxPct: Number(cashier), managerMaxPct: Number(manager), adminMaxPct: Number(admin), refundLimit: refundLimit.trim() ? Number(refundLimit) : null } })} onDone={onDone}>
       <div className="grid gap-3 sm:grid-cols-3">
         {pct("Cashier %", cashier, setCashier)}
         {pct("Manager %", manager, setManager)}
         {pct("Admin / area manager %", admin, setAdmin)}
       </div>
       <Checkbox name="enforced" label="Enforce these limits" checked={enforced} onChange={setEnforced} />
+      <Field label="Refund limit (₹)" name="refundLimit" hint="The largest refund anyone but the Owner may make. Leave empty for no limit.">
+        <Input type="number" inputMode="decimal" min="0.01" step="0.01" value={refundLimit} onChange={(e) => setRefundLimit(e.target.value)} />
+      </Field>
     </FormDialog>
   );
 }

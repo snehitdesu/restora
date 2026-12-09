@@ -7,6 +7,9 @@ import { createCoupon, updateCoupon, listCoupons, couponRedemptions, applyCoupon
 import { getOrCreateReferralCode, attachReferral, listReferrals, referralSummary, customerReferrals } from "@/server/services/referrals";
 import { getConsent, setConsent, consentSummary } from "@/server/services/consent";
 import { createCampaign, updateCampaign, listCampaigns, campaignDetail, previewAudience, scheduleCampaign, cancelCampaign } from "@/server/services/campaigns";
+import { startHandSend, handSendList, markHandSent, undoHandSent, skipHandSend, finishHandSend } from "@/server/services/campaignHandSend";
+import { recordWhatsAppJoin } from "@/server/services/whatsappJoin";
+import { dailyWhatsAppList, markDailySent, undoDailySent } from "@/server/services/whatsappDaily";
 import { feedbackInbox, handleFeedback, feedbackTrends, feedbackAttention } from "@/server/services/feedbackLoop";
 import { digestPreview } from "@/server/services/digest";
 
@@ -52,6 +55,18 @@ export const { GET, POST, PATCH } = createRouter([
   { method: "GET", path: "campaigns/:id", permission: "growth.view", handler: ({ ctx, params }) => campaignDetail(prisma, ctx, params.id) },
   { method: "PATCH", path: "campaigns/:id", permission: "growth.manage", handler: ({ ctx, params, body }) => updateCampaign(ctx, params.id, body as never) },
   { method: "POST", path: "campaigns/:id/schedule", permission: "growth.manage", handler: ({ ctx, params, body }) => scheduleCampaign(ctx, params.id, (body as { at?: string } | undefined)?.at) },
+  // WhatsApp from the owner's own WhatsApp: RESTORA prepares the links, a person sends (campaignHandSend.ts).
+  { method: "POST", path: "campaigns/:id/hand-send", permission: "growth.manage", handler: ({ ctx, params }) => startHandSend(ctx, params.id) },
+  { method: "GET", path: "campaigns/:id/hand-send", permission: "growth.manage", handler: ({ ctx, params }) => handSendList(prisma, ctx, params.id) },
+  { method: "POST", path: "campaigns/:id/hand-send/finish", permission: "growth.manage", handler: ({ ctx, params }) => finishHandSend(ctx, params.id) },
+  { method: "POST", path: "campaigns/:id/hand-send/:recipientId/sent", permission: "growth.manage", handler: ({ ctx, params }) => markHandSent(ctx, params.id, params.recipientId) },
+  { method: "POST", path: "campaigns/:id/hand-send/:recipientId/undo", permission: "growth.manage", handler: ({ ctx, params }) => undoHandSent(ctx, params.id, params.recipientId) },
+  { method: "POST", path: "campaigns/:id/hand-send/:recipientId/skip", permission: "growth.manage", handler: ({ ctx, params }) => skipHandSend(ctx, params.id, params.recipientId) },
+  // Today's WhatsApp list: thank-yous, birthdays, anniversaries, win-backs, sent by hand (whatsappDaily.ts).
+  { method: "GET", path: "whatsapp-today", permission: "growth.manage", handler: ({ ctx }) => dailyWhatsAppList(prisma, ctx) },
+  { method: "POST", path: "whatsapp-today/sent", permission: "growth.manage", handler: ({ ctx, body }) => markDailySent(ctx, body as never) },
+  { method: "POST", path: "whatsapp-today/undo", permission: "growth.manage", handler: ({ ctx, body }) => undoDailySent(ctx, body as never) },
+  { method: "POST", path: "whatsapp-joins", permission: "customer.manage", handler: ({ ctx, body }) => recordWhatsAppJoin(ctx, body as never) },
   { method: "POST", path: "campaigns/:id/cancel", permission: "growth.manage", handler: ({ ctx, params }) => cancelCampaign(ctx, params.id) },
 
   { method: "GET", path: "feedback", permission: "customer.view", handler: ({ ctx, query }) => feedbackInbox(prisma, ctx, z.object({ outletId: z.string().optional(), status: z.enum(["NEW", "ACKNOWLEDGED", "RESOLVED"]).optional(), maxRating: z.coerce.number().int().min(1).max(5).optional(), source: z.enum(["STAFF", "GUEST"]).optional(), take, cursor: z.string().optional() }).parse(query)) },

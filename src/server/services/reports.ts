@@ -39,6 +39,8 @@ import { supplierPriceComparison } from "@/server/services/supplierPrices";
 import { countVarianceTrend, vendorNames } from "@/server/services/inventoryInsights";
 import { staffHours, salesByStaff } from "@/server/services/staffOps";
 import { outletCalendar } from "@/server/services/businessDay";
+import { wastageTrend } from "@/server/services/wastageTrend";
+import { vendorScorecard } from "@/server/services/vendorScorecard";
 import { businessDayRange } from "@/domain/time";
 
 // ---------------- filters ----------------
@@ -62,7 +64,7 @@ type ReportDef<F extends Base, Row> = {
   id: string;
   title: string;
   permission: Permission;
-  schema: z.ZodType<F, z.ZodTypeDef, unknown>;
+  schema: z.ZodType<F, unknown>;
   /** Hard cap on rows returned/exported per request. */
   maxRows: number;
   /** true = rows are aggregates computed in the DB (the whole set is small). */
@@ -81,6 +83,35 @@ const define =
 /** Window an in-memory aggregate list the same way DB-paged reports are windowed. */
 const windowed = <T>(rows: T[], a: { offset: number; limit: number }) => rows.slice(a.offset, a.offset + a.limit + 1);
 const dateRange = (f: Base) => (f.from || f.to ? { gte: f.from, lte: f.to } : undefined);
+
+type GstrLine = { kind: string; number: string; issuedAt: Date; buyerGstin: string | null; buyerName: string | null; placeOfSupply: string | null; total: number; against: string | null; reason: string | null; ratePct: number; hsnSac: string | null; taxable: number; cgst: number; sgst: number; igst: number };
+
+/** Invoice / credit note lines of valid-GSTIN sellers for the GSTR-1 reports, in issue order. */
+async function gstrLines(db: PrismaClient, ctx: AccessContext, f: Base, want: { kind?: "INVOICE" | "CREDIT_NOTE"; buyer?: "registered" | "none" }, limit: number, offset: number): Promise<GstrLine[]> {
+  const ids = authorizedOutletIds(ctx, { outletId: f.outletId }, "finance.view");
+  if (!ids.length) return [];
+  const rows = await db.taxInvoiceLine.findMany({
+    where: {
+      organizationId: ctx.organizationId,
+      invoice: {
+        outletId: { in: ids }, sellerGstin: { not: null }, supplyType: { not: "UNREGISTERED" },
+        ...(want.kind ? { kind: want.kind } : {}),
+        ...(want.buyer === "registered" ? { buyerGstin: { not: null } } : want.buyer === "none" ? { buyerGstin: null } : {}),
+        ...(dateRange(f) ? { issuedAt: dateRange(f) } : {}),
+      },
+    },
+    orderBy: [{ invoice: { issuedAt: "asc" } }, { invoice: { seq: "asc" } }, { id: "asc" }],
+    skip: offset, take: limit + 1,
+    select: { ratePct: true, hsnSac: true, taxableValue: true, cgst: true, sgst: true, igst: true, invoice: { select: { kind: true, number: true, issuedAt: true, buyerGstin: true, buyerName: true, placeOfSupply: true, total: true, reason: true, originalInvoiceId: true } } },
+  });
+  const originals = [...new Set(rows.map((r) => r.invoice.originalInvoiceId).filter((x): x is string => !!x))];
+  const numbers = new Map((originals.length ? await db.taxInvoice.findMany({ where: { organizationId: ctx.organizationId, id: { in: originals } }, select: { id: true, number: true } }) : []).map((o) => [o.id, o.number]));
+  return rows.map((l) => ({
+    kind: l.invoice.kind, number: l.invoice.number, issuedAt: l.invoice.issuedAt, buyerGstin: l.invoice.buyerGstin, buyerName: l.invoice.buyerName, placeOfSupply: l.invoice.placeOfSupply,
+    total: num(l.invoice.total), against: l.invoice.originalInvoiceId ? (numbers.get(l.invoice.originalInvoiceId) ?? null) : null, reason: l.invoice.reason, ratePct: num(l.ratePct), hsnSac: l.hsnSac,
+    taxable: num(l.taxableValue), cgst: num(l.cgst), sgst: num(l.sgst), igst: num(l.igst),
+  }));
+}
 
 async function outletCodes(db: PrismaClient, ctx: AccessContext, ids: string[]) {
   const rows = await db.outlet.findMany({ where: { organizationId: ctx.organizationId, id: { in: ids } }, select: { id: true, code: true } });
@@ -384,6 +415,18 @@ export const REPORTS: Record<string, AnyReport> = {
       { key: "material", header: "Material", value: (r) => r.material.name }, { key: "qty", header: "Qty", value: (r) => num(D(r.qty).abs()) }, { key: "cost", header: "Cost impact", value: (r) => num(D(r.amount).abs()) },
     ]),
 
+  // Roadmap G-21: what wastage cost over time, for the owner (costs, so reports.view).
+  WASTAGE_TREND: define({
+    id: "WASTAGE_TREND", title: "Wastage trend", permission: "reports.view", maxRows: 5000, aggregate: true,
+    schema: baseFilter.extend({ granularity: z.enum(["day", "week", "month"]).default("week") }).refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, ...w }) => windowed(await wastageTrend(db, ctx, f), w),
+  })([
+    { key: "period", header: "Period", value: (r) => r.period }, { key: "wastage", header: "Wastage", value: (r) => r.wastage },
+    { key: "spoilage", header: "Spoilage", value: (r) => r.spoilage }, { key: "staffMeals", header: "Staff meals", value: (r) => r.staffMeals },
+    { key: "total", header: "Total at cost", value: (r) => r.total }, { key: "entries", header: "Entries", value: (r) => r.entries },
+    { key: "topMaterial", header: "Largest item", value: (r) => r.topMaterial }, { key: "topCost", header: "Largest item cost", value: (r) => r.topCost },
+  ]),
+
   STOCK_COUNT_VARIANCE: define({
     id: "STOCK_COUNT_VARIANCE", title: "Stock count variance (physical vs system)", permission: "inventory.view", maxRows: 10000, aggregate: false,
     schema: baseFilter.refine(rangeOk, RANGE_MSG),
@@ -509,6 +552,76 @@ export const REPORTS: Record<string, AnyReport> = {
       // Tax charged with no seller GSTIN: not GST, kept apart for the owner / accountant (invoicing.ts).
       { key: "unclassified", header: "Tax without GSTIN (unclassified)", value: (r) => r.unclassifiedTax },
       { key: "totalTax", header: "Total tax", value: (r) => r.totalTax },
+    ]),
+
+  // ---- GSTR-1-ready month-end pack (must-do: month-end pack for the accountant). Documents issued with a valid seller
+  // GSTIN only: tax charged before a GSTIN was set is "unclassified" (invoicing.ts) and stays in TAX_SUMMARY for the CA.
+  GSTR1_B2B: define({
+    id: "GSTR1_B2B", title: "GSTR-1 B2B: invoices to GST-registered buyers (by rate)", permission: "finance.view", maxRows: 10000, aggregate: false,
+    schema: baseFilter.refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, limit, offset }) => gstrLines(db, ctx, f, { kind: "INVOICE", buyer: "registered" }, limit, offset),
+  })([
+      { key: "buyerGstin", header: "GSTIN of recipient", value: (r) => r.buyerGstin }, { key: "buyerName", header: "Receiver name", value: (r) => r.buyerName },
+      { key: "number", header: "Invoice number", value: (r) => r.number }, { key: "date", header: "Invoice date", value: (r) => r.issuedAt }, { key: "total", header: "Invoice value", value: (r) => r.total },
+      { key: "pos", header: "Place of supply (state code)", value: (r) => r.placeOfSupply }, { key: "rate", header: "Rate %", value: (r) => r.ratePct },
+      { key: "taxable", header: "Taxable value", value: (r) => r.taxable }, { key: "cgst", header: "CGST", value: (r) => r.cgst }, { key: "sgst", header: "SGST", value: (r) => r.sgst }, { key: "igst", header: "IGST", value: (r) => r.igst },
+    ]),
+
+  GSTR1_B2C: define({
+    id: "GSTR1_B2C", title: "GSTR-1 B2C (small): sales to consumers, by place of supply and rate", permission: "finance.view", maxRows: 1000, aggregate: true,
+    schema: baseFilter.refine(rangeOk, RANGE_MSG),
+    // Invoices minus credit notes (credit notes count negative), grouped as the B2CS table is.
+    run: async ({ db, ctx, f, ...w }) => {
+      const lines = await gstrLines(db, ctx, f, { buyer: "none" }, 100000, 0);
+      const acc = new Map<string, { pos: string | null; ratePct: number; taxable: number; cgst: number; sgst: number; igst: number }>();
+      for (const l of lines) {
+        const sign = l.kind === "CREDIT_NOTE" ? -1 : 1;
+        const k = `${l.placeOfSupply ?? ""}|${l.ratePct}`;
+        const a = acc.get(k) ?? { pos: l.placeOfSupply, ratePct: l.ratePct, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
+        a.taxable += sign * l.taxable; a.cgst += sign * l.cgst; a.sgst += sign * l.sgst; a.igst += sign * l.igst;
+        acc.set(k, a);
+      }
+      const r2 = (n: number) => Math.round(n * 100) / 100;
+      return windowed([...acc.values()].sort((x, y) => String(x.pos).localeCompare(String(y.pos)) || x.ratePct - y.ratePct).map((a) => ({ ...a, taxable: r2(a.taxable), cgst: r2(a.cgst), sgst: r2(a.sgst), igst: r2(a.igst) })), w);
+    },
+  })([
+      { key: "pos", header: "Place of supply (state code)", value: (r) => r.pos }, { key: "rate", header: "Rate %", value: (r) => r.ratePct },
+      { key: "taxable", header: "Taxable value (net of credit notes)", value: (r) => r.taxable }, { key: "cgst", header: "CGST", value: (r) => r.cgst }, { key: "sgst", header: "SGST", value: (r) => r.sgst }, { key: "igst", header: "IGST", value: (r) => r.igst },
+    ]),
+
+  GSTR1_CREDIT_NOTES: define({
+    id: "GSTR1_CREDIT_NOTES", title: "GSTR-1 credit notes (to registered and unregistered buyers, by rate)", permission: "finance.view", maxRows: 10000, aggregate: false,
+    schema: baseFilter.refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, limit, offset }) => gstrLines(db, ctx, f, { kind: "CREDIT_NOTE" }, limit, offset),
+  })([
+      { key: "buyerGstin", header: "GSTIN of recipient (blank = unregistered)", value: (r) => r.buyerGstin }, { key: "number", header: "Credit note number", value: (r) => r.number },
+      { key: "date", header: "Credit note date", value: (r) => r.issuedAt }, { key: "against", header: "Against invoice", value: (r) => r.against }, { key: "reason", header: "Reason", value: (r) => r.reason },
+      { key: "pos", header: "Place of supply (state code)", value: (r) => r.placeOfSupply }, { key: "rate", header: "Rate %", value: (r) => r.ratePct },
+      { key: "taxable", header: "Taxable value", value: (r) => r.taxable }, { key: "cgst", header: "CGST", value: (r) => r.cgst }, { key: "sgst", header: "SGST", value: (r) => r.sgst }, { key: "igst", header: "IGST", value: (r) => r.igst },
+    ]),
+
+  GSTR1_HSN: define({
+    id: "GSTR1_HSN", title: "GSTR-1 HSN / SAC summary (net of credit notes)", permission: "finance.view", maxRows: 1000, aggregate: true,
+    schema: baseFilter.refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, ...w }) => {
+      const lines = await gstrLines(db, ctx, f, {}, 100000, 0);
+      const acc = new Map<string, { hsn: string; ratePct: number; docs: Set<string>; taxable: number; cgst: number; sgst: number; igst: number }>();
+      for (const l of lines) {
+        const sign = l.kind === "CREDIT_NOTE" ? -1 : 1;
+        const hsn = l.hsnSac ?? "(not set)";
+        const k = `${hsn}|${l.ratePct}`;
+        const a = acc.get(k) ?? { hsn, ratePct: l.ratePct, docs: new Set<string>(), taxable: 0, cgst: 0, sgst: 0, igst: 0 };
+        if (l.kind === "INVOICE") a.docs.add(l.number);
+        a.taxable += sign * l.taxable; a.cgst += sign * l.cgst; a.sgst += sign * l.sgst; a.igst += sign * l.igst;
+        acc.set(k, a);
+      }
+      const r2 = (n: number) => Math.round(n * 100) / 100;
+      return windowed([...acc.values()].sort((x, y) => x.hsn.localeCompare(y.hsn) || x.ratePct - y.ratePct).map((a) => ({ hsn: a.hsn, ratePct: a.ratePct, invoices: a.docs.size, taxable: r2(a.taxable), cgst: r2(a.cgst), sgst: r2(a.sgst), igst: r2(a.igst), totalValue: r2(a.taxable + a.cgst + a.sgst + a.igst) })), w);
+    },
+  })([
+      { key: "hsn", header: "HSN / SAC", value: (r) => r.hsn }, { key: "rate", header: "Rate %", value: (r) => r.ratePct }, { key: "invoices", header: "Invoices", value: (r) => r.invoices },
+      { key: "taxable", header: "Taxable value", value: (r) => r.taxable }, { key: "cgst", header: "CGST", value: (r) => r.cgst }, { key: "sgst", header: "SGST", value: (r) => r.sgst }, { key: "igst", header: "IGST", value: (r) => r.igst },
+      { key: "totalValue", header: "Total value", value: (r) => r.totalValue },
     ]),
 
   INVOICES: define({
@@ -853,6 +966,19 @@ export const REPORTS: Record<string, AnyReport> = {
       { key: "receivedAt", header: "Received at", value: (r) => r.receivedAt }, { key: "vendor", header: "Vendor", value: (r) => r.vendor ?? "" }, { key: "document", header: "Document", value: (r) => r.document ?? "" },
       { key: "qty", header: "Quantity", value: (r) => r.qty }, { key: "rate", header: "Rate per base unit", value: (r) => r.rate }, { key: "change", header: "Change from previous receipt %", value: (r) => r.change ?? "" },
     ]),
+
+  // Roadmap G-22: how each vendor served the outlet (value, on time, damaged, price rises).
+  VENDOR_SCORECARD: define({
+    id: "VENDOR_SCORECARD", title: "Vendor scorecard", permission: "purchase.view", maxRows: 2000, aggregate: true,
+    schema: baseFilter.extend({ outletId: z.string().min(1, "Choose an outlet") }).refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, ...w }) => windowed(await vendorScorecard(db, ctx, f), w),
+  })([
+    { key: "vendor", header: "Vendor", value: (r) => r.vendor }, { key: "receipts", header: "Receipts", value: (r) => r.receipts },
+    { key: "value", header: "Received value", value: (r) => r.value }, { key: "sharePct", header: "Share of value %", value: (r) => r.sharePct },
+    { key: "onTimePct", header: "On time %", value: (r) => r.onTimePct ?? "" }, { key: "onTimeOf", header: "Receipts with an expected date", value: (r) => r.onTimeOf },
+    { key: "damagedPct", header: "Damaged %", value: (r) => r.damagedPct ?? "" },
+    { key: "priceRises", header: "Price rises", value: (r) => r.priceRises }, { key: "comparedOf", header: "Receipt lines compared", value: (r) => r.comparedOf },
+  ]),
 
   // Proposal p. 6: "variance trends over time tell you whether the leak is closing".
   COUNT_VARIANCE_TREND: define({

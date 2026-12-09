@@ -287,7 +287,11 @@ describe("full transaction: QR order -> verified guest payment -> KOT/KDS -> rec
     for (const k of mine) { await updateKOTStatus(kitchen, k.id, "READY"); await updateKOTStatus(kitchen, k.id, "SERVED"); }
     view = await getGuestOrder(placed.orderId, placed.accessKey);
     expect(view.fulfilment).toBe("COMPLETED");
-    expect(await prisma.notification.count({ where: { organizationId: orgId, type: "ORDER_READY", body: placed.orderId } })).toBe(1);
+    // One notification per order, worded for floor staff (table / channel, token, short reference), never the database id.
+    const readyNotes = await prisma.notification.findMany({ where: { organizationId: orgId, type: "ORDER_READY", body: { endsWith: `order #${placed.orderId.slice(-6).toUpperCase()}` } } });
+    expect(readyNotes).toHaveLength(1);
+    expect(readyNotes[0].body).not.toContain(placed.orderId);
+    expect(await prisma.notification.count({ where: { organizationId: orgId, type: "ORDER_READY", body: placed.orderId } })).toBe(0);
 
     // Staff bill == guest receipt, and a reprint is identical.
     const staffBill = await getOrderBill(prisma, cashier, placed.orderId);

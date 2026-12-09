@@ -83,7 +83,6 @@ type Tuple = { reorderLevel: string; minStock: string; parLevel: string | null }
 const fmt = (v: unknown) => D(v as never).toDecimalPlaces(4).toString();
 const hashOf = (t: Tuple) => createHash("sha256").update(JSON.stringify([t.reorderLevel, t.minStock, t.parLevel])).digest("hex");
 const tupleOfMaterial = (m: { reorderLevel: unknown; minStock: unknown; parLevel: unknown }): Tuple => ({ reorderLevel: fmt(m.reorderLevel), minStock: fmt(m.minStock), parLevel: m.parLevel === null || m.parLevel === undefined ? null : fmt(m.parLevel) });
-const same = (a: Tuple, b: Tuple) => hashOf(a) === hashOf(b);
 
 const NUMBER = /^\d{1,9}(\.\d{1,4})?$/;
 function parseSheetRow(row: string[]): { ok: true; tuple: Tuple } | { ok: false; reason: string } {

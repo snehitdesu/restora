@@ -367,7 +367,7 @@ describe("in-place approvals", () => {
     const { terminalId, cookie } = await enrol(owner, outletA);
     const c1 = cookieValue((await call(Pin, "POST", "switch", { terminal: cookie, body: { userId: cashier1Id, pin: "7391" } })).setCookie, SESSION_COOKIE)!;
     const orderId = await openOrder(c1);
-    const refused = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 10 } });
+    const refused = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 10 } });
     expect(refused.status).toBe(403);
     expect(refused.json.error.details).toMatchObject({ code: "DISCOUNT_LIMIT", discountPct: "10", limitPct: 5, approvalScope: "order.discount", targetId: orderId });
     expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).discount.toNumber()).toBe(0);
@@ -385,13 +385,13 @@ describe("in-place approvals", () => {
     expect((await prisma.pinApproval.findMany({ where: { targetId: orderId } }))[0].tokenHash).toBe(hashToken(token));
     // A token for THIS order does nothing for another order...
     const other = await openOrder(c1);
-    expect((await call(Orders, "POST", `${other}/discount`, { token: c1, body: { amount: 10, approvalToken: token } })).status).toBe(403);
+    expect((await call(Orders, "POST", `${other}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 10, approvalToken: token } })).status).toBe(403);
     expect((await prisma.order.findUniqueOrThrow({ where: { id: other } })).discount.toNumber()).toBe(0);
     // ...and a stranger's session cannot spend it either.
     const c2 = await login(cashier2Id);
-    expect((await call(Orders, "POST", `${orderId}/discount`, { token: c2, body: { amount: 10, approvalToken: token } })).status).toBe(403);
+    expect((await call(Orders, "POST", `${orderId}/discount`, { token: c2, body: { reason: "CUSTOMER_COMPLAINT", amount: 10, approvalToken: token } })).status).toBe(403);
     // The requester applies the discount with it.
-    const applied = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 10, approvalToken: token } });
+    const applied = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 10, approvalToken: token } });
     expect(applied.status, JSON.stringify(applied.json)).toBe(200);
     expect(Number(applied.json.data.discount)).toBe(10);
     const audit = (await prisma.auditLog.findMany({ where: { entityType: "Order", entityId: orderId, action: "UPDATE" }, orderBy: { createdAt: "desc" } }))[0];
@@ -400,11 +400,11 @@ describe("in-place approvals", () => {
     expect((await audits("PIN_APPROVAL_GRANTED")).some((r) => JSON.parse(r.after!).terminalId === terminalId && r.actorId === managerId)).toBe(true);
     expect((await audits("PIN_APPROVAL_USED")).some((r) => JSON.parse(r.after!).targetId === orderId)).toBe(true);
     // One-shot: the same token is spent.
-    const again = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 12, approvalToken: token } });
+    const again = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 12, approvalToken: token } });
     expect(again.status).toBe(403);
     expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).discount.toNumber()).toBe(10);
     // Lowering the discount needs no approval at all.
-    expect((await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 4 } })).status).toBe(200);
+    expect((await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 4 } })).status).toBe(200);
   });
 
   it("S-09 refused approvals: yourself, an equal, someone without the permission, a manager whose own limit is too low, an expired token, a token from another terminal", async () => {
@@ -423,12 +423,12 @@ describe("in-place approvals", () => {
     // The manager (20 %) approves, but the cashier then asks for 30 %: the approver's own limit is checked at consumption.
     const grant = await ask(managerId, "8020");
     expect(grant.status).toBe(200);
-    const tooMuch = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 30, approvalToken: grant.json.data.token } });
+    const tooMuch = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 30, approvalToken: grant.json.data.token } });
     expect(tooMuch.status).toBe(403);
     expect(tooMuch.json.error.message).toMatch(/approver's limit of 20%/);
     expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).discount.toNumber()).toBe(0);
     // The failed attempt consumed the one-shot token (the transaction rolled back, so it is still unused): a second try at 10 % works.
-    expect((await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 10, approvalToken: grant.json.data.token } })).status).toBe(200);
+    expect((await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 10, approvalToken: grant.json.data.token } })).status).toBe(200);
     // Expiry, checked at the service with an explicit clock.
     const terminal = (await resolveTerminal(prisma, cookie))!;
     const requester = await buildAccessContext(prisma, cashier1Id);
@@ -439,7 +439,7 @@ describe("in-place approvals", () => {
     // The owner has no limit: an owner's approval covers 30 %.
     const ownerGrant = await ask(ownerId, "140592");
     expect(ownerGrant.status).toBe(200);
-    const big = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 30, approvalToken: ownerGrant.json.data.token } });
+    const big = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 30, approvalToken: ownerGrant.json.data.token } });
     expect(big.status, JSON.stringify(big.json)).toBe(200);
     expect(Number(big.json.data.discount)).toBe(30);
   });
@@ -456,7 +456,7 @@ describe("in-place approvals", () => {
     const m = await prisma.membership.findFirstOrThrow({ where: { userId: tempManagerId, role: "MANAGER" } });
     await revokeMembership(await buildAccessContext(prisma, ownerId), m.id);
     expect(await prisma.staffPin.findUnique({ where: { userId: tempManagerId } })).toBeNull(); // the PIN went with the role
-    const r = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { amount: 10, approvalToken: grant.json.data.token } });
+    const r = await call(Orders, "POST", `${orderId}/discount`, { token: c1, body: { reason: "CUSTOMER_COMPLAINT", amount: 10, approvalToken: grant.json.data.token } });
     expect(r.status).toBe(403);
     expect((await prisma.order.findUniqueOrThrow({ where: { id: orderId } })).discount.toNumber()).toBe(0);
   });

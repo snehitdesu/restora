@@ -116,7 +116,7 @@ describe("F1. requests", () => {
 });
 
 describe("F2. the guest's answer", () => {
-  it("F2 a rating of 4-5 is shown the owner's review link, 1-3 goes privately to the manager and never to a public site; one answer per order", async () => {
+  it("F2 every rating is offered the owner's review link (no review gating); 1-3 also goes privately to the manager; one answer per order", async () => {
     const g = await guest(env, "Gauri");
     const happy = await paidDish(g.id, "Thali");
     const t1 = (await reqOf(happy))!.token;
@@ -132,7 +132,7 @@ describe("F2. the guest's answer", () => {
 
     const sad = await paidDish(g.id, "Thali");
     const r2 = await submitFeedbackByToken((await reqOf(sad))!.token, { rating: 2, comment: "Cold food" });
-    expect(r2).toEqual({ thanks: true, routedTo: "PRIVATE", reviewUrl: null, alreadyAnswered: false });
+    expect(r2).toEqual({ thanks: true, routedTo: "PRIVATE", reviewUrl: "https://g.page/r/abc/review", alreadyAnswered: false });
     expect(await prisma.feedback.findFirstOrThrow({ where: { orderId: sad } })).toMatchObject({ status: "NEW", routedTo: "PRIVATE" });
     // the managers' alert centre shows it
     const alerts = await listNotifications(prisma, env.manager, { outletId: env.outletA, take: 20 } as never);
@@ -143,9 +143,9 @@ describe("F2. the guest's answer", () => {
     expect(await submitFeedbackByToken((await reqOf(mid))!.token, { rating: 3 })).toMatchObject({ routedTo: "PRIVATE" });
     await saveGrowthSettings(env.manager, { lowRatingMax: 4 });
     const four = await paidDish(g.id, "Thali");
-    expect(await submitFeedbackByToken((await reqOf(four))!.token, { rating: 4 })).toMatchObject({ routedTo: "PRIVATE", reviewUrl: null });
+    expect(await submitFeedbackByToken((await reqOf(four))!.token, { rating: 4 })).toMatchObject({ routedTo: "PRIVATE", reviewUrl: "https://g.page/r/abc/review" });
     await saveGrowthSettings(env.manager, { lowRatingMax: 3 });
-    // no review link configured -> a happy guest simply gets thanks
+    // no review link configured -> the guest simply gets thanks
     await saveGrowthSettings(env.manager, { googleReviewUrl: null });
     const noLink = await paidDish(g.id, "Thali");
     expect(await submitFeedbackByToken((await reqOf(noLink))!.token, { rating: 5 })).toMatchObject({ routedTo: null, reviewUrl: null });

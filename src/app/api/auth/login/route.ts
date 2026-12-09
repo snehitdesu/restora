@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { prisma } from "@/server/db/client";
-import { loginWithPassword } from "@/server/auth/login";
+import { signInWithPassword } from "@/server/auth/login";
 import { insecureOriginProblem, setSessionCookie, SESSION_COOKIE } from "@/server/auth/cookies";
 import { ok, fail } from "@/server/api/respond";
 import { assertSameOrigin } from "@/server/api/router";
@@ -36,7 +36,14 @@ async function login(req: NextRequest, requestId: string) {
     const email = typeof (body as { email?: unknown })?.email === "string" ? (body as { email: string }).email.toLowerCase().trim().slice(0, 200) : "";
     if (email) await enforceRateLimit(RATE_POLICIES.loginPerEmail, email);
     const userAgent = req.headers.get("user-agent") ?? undefined;
-    const { session, user } = await loginWithPassword(prisma, body as never, { ip, userAgent }, { replacesToken: req.cookies.get(SESSION_COOKIE)?.value });
+    const outcome = await signInWithPassword(prisma, body as never, { ip, userAgent }, { replacesToken: req.cookies.get(SESSION_COOKIE)?.value });
+    if ("twoFactor" in outcome) {
+      // Two-step sign-in: no session yet. The browser sends this token with the code (POST /api/auth/login/code).
+      const res = ok({ twoFactorRequired: true, challenge: outcome.twoFactor.token, expiresAt: outcome.twoFactor.expiresAt }, { headers: { "Cache-Control": "no-store" } });
+      applyTimingHeaders(res.headers, requestId, performance.now() - started);
+      return res;
+    }
+    const { session, user } = outcome;
     await setSessionCookie(session.token, session.expiresAt);
     const res = ok({ user, expiresAt: session.expiresAt });
     const durationMs = performance.now() - started;

@@ -52,7 +52,7 @@ export function BillView({ bill }: { bill: Bill }) {
           <p>{bill.table ? `Table ${bill.table}` : CHANNEL[bill.channel] ?? humanize(bill.channel)}{bill.table && bill.channel === "QR" ? " · QR order" : ""}</p>
           <p className="text-ink-600">{formatDateTime(bill.createdAt, tz)}</p>
           {bill.invoice && <p>Invoice <span className="font-mono font-semibold" data-testid="invoice-number">{bill.invoice.number}</span> · {formatDateTime(bill.invoice.issuedAt, tz)}</p>}
-          {bill.invoice?.buyerGstin && <p className="text-xs">Buyer {bill.invoice.buyerName ?? ""} · GSTIN {bill.invoice.buyerGstin}</p>}
+          {(bill.invoice?.buyerGstin || bill.invoice?.buyerName) && <p className="text-xs">Bill to {bill.invoice.buyerName ?? ""}{bill.invoice.buyerGstin ? ` · GSTIN ${bill.invoice.buyerGstin}` : ""}{bill.invoice.buyerAddress ? ` · ${bill.invoice.buyerAddress}` : ""}</p>}
         </div>
         <span className={`rounded border-2 px-2 py-1 text-xs font-bold uppercase tracking-wide ${status.tone}`} data-testid="bill-payment-status">{status.label}</span>
       </div>
@@ -89,6 +89,7 @@ export function BillView({ bill }: { bill: Bill }) {
       <dl className="space-y-1 border-b border-dashed border-ink-300 py-3" aria-label="Totals">
         <Row label="Subtotal" value={formatMoney(bill.subtotal)} />
         {Number(bill.discount) > 0 && <Row label="Discount" value={`−${formatMoney(bill.discount)}`} />}
+        {(bill.charges ?? []).map((c) => <Row key={c.kind || c.name} label={c.name} value={formatMoney(c.amount)} />)}
         {bill.invoice && bill.invoice.supplyType !== "UNREGISTERED"
           ? bill.invoice.lines.flatMap((l) => {
               const half = String(Number(l.ratePct) / 2);

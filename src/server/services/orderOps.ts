@@ -28,6 +28,7 @@ import { assertNoTableConflict, lockSlots, releaseSlots } from "@/server/service
 import { requestHashOf } from "@/server/services/idempotency";
 import { lockTableQrCaps, MAX_WAITING_GUEST_ORDERS, maxUnpaidGuestOrders, tableQrLoad } from "@/server/services/guestOrdering";
 import { assertSplitWithinLimitTx, splitDiscountBaselineTx } from "@/server/services/orderDiscountPolicy";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -51,11 +52,13 @@ async function loadRunning(tx: Tx, ctx: AccessContext, orderId: string) {
 
 /** Money already on the bill (paid, part-paid or waiting for the provider) stays where it is: the bill is not reshaped. */
 async function assertNoPayments(tx: Tx, orderId: string, what: string) {
+  // tenant-scope: a child row of the order the caller loaded and checked
   const n = await tx.payment.count({ where: { orderId, status: { in: ["PENDING", "SUCCESS", "PARTIAL"] } } });
   if (n > 0) throw new ValidationError(`${what}: this bill already has a payment on it; settle or refund it first`);
 }
 
 async function assertNoCoupon(tx: Tx, orderId: string, what: string) {
+  // tenant-scope: a child row of the order the caller loaded and checked
   const c = await tx.couponRedemption.findFirst({ where: { orderId, status: "APPLIED" }, include: { coupon: { select: { code: true } } } });
   if (c) throw new ValidationError(`${what}: coupon ${c.coupon.code} is applied to this bill; remove the coupon first`);
 }
@@ -82,22 +85,22 @@ export async function transferOrderTable(ctx: AccessContext, orderId: string, in
     const target = await tx.restaurantTable.findUnique({ where: { id: tableId } });
     if (!target || target.organizationId !== ctx.organizationId || target.outletId !== order.outletId) throw new ValidationError("Table not in this outlet");
     if (target.status === "CLEANING") throw new ValidationError(`Table ${target.code} is being cleaned`);
-    const busy = await tx.order.count({ where: { tableId, status: { notIn: CLOSED } } });
+    const busy = await tx.order.count({ where: { organizationId: ctx.organizationId, tableId, status: { notIn: CLOSED } } });
     if (busy) throw new ValidationError(`Table ${target.code} already has a running order; merge the orders instead`);
 
     // A party seated from a reservation moves with the order (only when it is the only party at the old table).
-    const othersAtOld = await tx.order.count({ where: { tableId: order.tableId, id: { not: orderId }, status: { notIn: CLOSED } } });
+    const othersAtOld = await tx.order.count({ where: { organizationId: ctx.organizationId, tableId: order.tableId, id: { not: orderId }, status: { notIn: CLOSED } } });
     const seated = othersAtOld === 0 ? await tx.reservation.findMany({ where: { organizationId: ctx.organizationId, tableId: order.tableId, status: "SEATED" } }) : [];
     const moving = seated.length === 1 ? seated[0] : null;
     await assertNoTableConflict(tx, ctx, tableId, new Date(), moving?.id, moving?.durationMins);
 
-    await tx.order.update({ where: { id: orderId }, data: { tableId } });
+    await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { tableId } });
     await releaseTableTx(tx, order.tableId, orderId);
-    await tx.restaurantTable.update({ where: { id: tableId }, data: { status: order.status === "BILLED" ? "BILL_REQUESTED" : "OCCUPIED" } });
+    await tx.restaurantTable.update({ where: { organizationId: ctx.organizationId, id: tableId }, data: { status: order.status === "BILLED" ? "BILL_REQUESTED" : "OCCUPIED" } });
     if (moving) {
       await releaseSlots(tx, moving.id);
       await lockSlots(tx, ctx, tableId, moving.id, moving.seatedAt ?? moving.reservedAt, moving.durationMins);
-      await tx.reservation.update({ where: { id: moving.id }, data: { tableId } });
+      await tx.reservation.update({ where: { organizationId: ctx.organizationId, id: moving.id }, data: { tableId } });
       await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Reservation", entityId: moving.id, outletId: order.outletId, before: { tableId: order.tableId }, after: { tableId, via: "order moved" } });
     }
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { tableId: order.tableId, table: order.table!.code }, after: { tableId, table: target.code, transfer: true } });
@@ -166,7 +169,7 @@ export async function setOrderTable(ctx: AccessContext, orderId: string, input: 
     if (order.status === "CANCELLED" || order.status === "REFUNDED") throw new ValidationError(`The order is ${order.status.toLowerCase()}`);
     if (fromTableId !== undefined && order.tableId !== fromTableId) throw new ConflictError(TABLE_CHANGED);
     if (prepaid) {
-      const toServe = order.source === "QR" ? await tx.kot.count({ where: { orderId, status: { notIn: ["SERVED", "CANCELLED"] } } }) : 0;
+      const toServe = order.source === "QR" ? await tx.kot.count({ where: { organizationId: ctx.organizationId, orderId, status: { notIn: ["SERVED", "CANCELLED"] } } }) : 0;
       if (!toServe) throw new ValidationError("This order is finished; its table can no longer be changed");
     } else if (order.tableId) {
       throw new ConflictError("This order was just given a table by someone else; reload it");
@@ -176,14 +179,14 @@ export async function setOrderTable(ctx: AccessContext, orderId: string, input: 
     if (!target || target.organizationId !== ctx.organizationId || target.outletId !== order.outletId) throw new ValidationError("Table not in this outlet");
     if (target.status === "CLEANING") throw new ValidationError(`Table ${target.code} is being cleaned`);
     if (!prepaid) {
-      const running = await tx.order.count({ where: { tableId, status: { notIn: CLOSED } } });
+      const running = await tx.order.count({ where: { organizationId: ctx.organizationId, tableId, status: { notIn: CLOSED } } });
       if (!running) await assertNoTableConflict(tx, ctx, tableId, new Date());
     }
     // Compare-and-set on the table seen above: a concurrent assignment cannot be overwritten silently.
-    const changed = await tx.order.updateMany({ where: { id: orderId, tableId: order.tableId }, data: { tableId } });
+    const changed = await tx.order.updateMany({ where: { organizationId: ctx.organizationId, id: orderId, tableId: order.tableId }, data: { tableId } });
     if (changed.count !== 1) throw new ConflictError(TABLE_CHANGED);
     if (!prepaid && target.status !== "BILL_REQUESTED") {
-      await tx.restaurantTable.update({ where: { id: tableId }, data: { status: order.status === "BILLED" ? "BILL_REQUESTED" : "OCCUPIED" } });
+      await tx.restaurantTable.update({ where: { organizationId: ctx.organizationId, id: tableId }, data: { status: order.status === "BILLED" ? "BILL_REQUESTED" : "OCCUPIED" } });
     }
     // The table's guest limits, counted with this order on it. Taken after the table row (as a guest order's
     // transaction does: createOrderTx marks the table, then its afterCreate takes this lock), so the two never wait
@@ -256,11 +259,12 @@ export async function mergeOrders(ctx: AccessContext, targetOrderId: string, inp
     await assertNoCoupon(tx, from.id, `Cannot merge order #${ref(from.id)}`);
     if (D(from.discount).gt(0)) throw new ValidationError(`Cannot merge order #${ref(from.id)}: it carries a discount of ${money(from.discount).toFixed(2)}; remove it first`);
 
-    const lines = await tx.orderItem.updateMany({ where: { orderId: from.id }, data: { orderId: target.id } });
-    const tickets = await tx.kot.updateMany({ where: { orderId: from.id }, data: { orderId: target.id } });
+    const lines = await tx.orderItem.updateMany({ where: { organizationId: ctx.organizationId, orderId: from.id }, data: { orderId: target.id } });
+    const tickets = await tx.kot.updateMany({ where: { organizationId: ctx.organizationId, orderId: from.id }, data: { orderId: target.id } });
+    if (tickets.count) signalKitchen(target.outletId); // roadmap G-13: the boards show the tickets under the merged order
     const rank = Math.max(KITCHEN_RANK.indexOf(target.status), KITCHEN_RANK.indexOf(from.status));
     await tx.order.update({
-      where: { id: target.id },
+      where: { organizationId: ctx.organizationId, id: target.id },
       data: {
         status: KITCHEN_RANK[Math.max(rank, 0)],
         covers: target.covers + from.covers,
@@ -276,7 +280,7 @@ export async function mergeOrders(ctx: AccessContext, targetOrderId: string, inp
     await recomputeTotals(tx, from.id);
     // The folded order's held token: handed to the target above (no release), or released with the order.
     if (target.tokenNo == null && from.tokenNo != null) await tx.order.update({ where: { id: from.id, organizationId: ctx.organizationId }, data: { activeTokenId: null } });
-    await tx.order.update({ where: { id: from.id }, data: { status: "CANCELLED", notes: `Merged into order #${ref(target.id)}` } });
+    await tx.order.update({ where: { organizationId: ctx.organizationId, id: from.id }, data: { status: "CANCELLED", notes: `Merged into order #${ref(target.id)}` } });
     await releaseOrderTokenTx(tx, ctx, from.id, `merged into order #${ref(target.id)}`);
     if (from.tableId && from.tableId !== target.tableId) await releaseTableTx(tx, from.tableId, from.id);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: from.id, outletId: from.outletId, before: { status: from.status, tableId: from.tableId }, after: { status: "CANCELLED", mergedInto: target.id, lines: lines.count, tickets: tickets.count } });
@@ -333,7 +337,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
   await assertNoPayments(tx, orderId, "Cannot split");
   await assertNoCoupon(tx, orderId, "Cannot split");
   const discountBaseline = await splitDiscountBaselineTx(tx, ctx, orderId);
-  const items = await tx.orderItem.findMany({ where: { orderId }, include: { modifiers: true, kotItems: { include: { kot: { select: { status: true } } } } } });
+  const items = await tx.orderItem.findMany({ where: { organizationId: ctx.organizationId, orderId }, include: { modifiers: true, kotItems: { include: { kot: { select: { status: true } } } } } });
   const byId = new Map(items.map((i) => [i.id, i]));
 
   // The plan: which lines move whole, which are divided, and how much.
@@ -341,6 +345,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
   const plan = data.lines.map((l) => {
     const item = byId.get(l.orderItemId);
     if (!item) throw new ValidationError("A line to split is not on this order");
+    if (item.kind === "CHARGE") throw new ValidationError(`${item.name} is not moved: each bill carries its own charges`);
     if (seen.has(item.id)) throw new ValidationError(`${item.name} is listed twice`);
     seen.add(item.id);
     const qty = l.qty === undefined ? D(item.qty) : D(l.qty);
@@ -349,7 +354,7 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
     if (item.kotItems.length && item.kotItems.every((k) => k.kot.status === "CANCELLED")) throw new ValidationError(`${item.name} was voided by the kitchen; remove it from the bill (manager approval) before splitting`);
     return { item, qty, whole: qty.eq(D(item.qty)) };
   });
-  if (plan.every((p) => p.whole) && plan.length === items.length) throw new ValidationError("Leave at least one item on the original bill (to move the whole order, move it to another table)");
+  if (plan.every((p) => p.whole) && plan.length === items.filter((i) => i.kind !== "CHARGE").length) throw new ValidationError("Leave at least one item on the original bill (to move the whole order, move it to another table)");
 
   const newOrder = await tx.order.create({
     data: {
@@ -359,15 +364,17 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
       token: source.token, tokenNo: source.tokenNo, tokenDate: source.tokenDate,
       // Cyclic tokens: both bills hold the same number; it is free again only when both are done.
       activeTokenId: source.activeTokenId,
+      // The guest's choices about charges hold for both bills (services/orderCharges.ts).
+      chargeChoices: source.chargeChoices,
     },
   });
-  await tx.order.update({ where: { id: orderId }, data: { covers: Math.max(1, source.covers - (data.covers ?? 1)) } });
+  await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { covers: Math.max(1, source.covers - (data.covers ?? 1)) } });
 
   // Lines: whole lines change order; a divided line leaves a smaller copy behind and a new line on the new bill.
   const moved = new Map<string, { newItemId: string; qty: Prisma.Decimal; whole: boolean }>();
   for (const { item, qty, whole } of plan) {
     if (whole) {
-      await tx.orderItem.update({ where: { id: item.id }, data: { orderId: newOrder.id } });
+      await tx.orderItem.update({ where: { organizationId: ctx.organizationId, id: item.id }, data: { orderId: newOrder.id } });
       moved.set(item.id, { newItemId: item.id, qty, whole: true });
       continue;
     }
@@ -379,17 +386,18 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
         modifiers: item.modifiers.length ? { create: item.modifiers.map((m) => ({ name: m.name, optionId: m.optionId, priceDelta: m.priceDelta })) } : undefined,
       },
     });
-    await tx.orderItem.update({ where: { id: item.id }, data: { qty: D(item.qty).minus(qty), discount: money(D(item.discount).minus(movedDiscount)) } });
+    await tx.orderItem.update({ where: { organizationId: ctx.organizationId, id: item.id }, data: { qty: D(item.qty).minus(qty), discount: money(D(item.discount).minus(movedDiscount)) } });
     moved.set(item.id, { newItemId: clone.id, qty, whole: false });
   }
 
   // Kitchen tickets: a ticket whose lines all moved goes with them; one that is shared is divided into two tickets in the same state.
-  const tickets = await tx.kot.findMany({ where: { orderId }, include: { items: true } });
+  const tickets = await tx.kot.findMany({ where: { organizationId: ctx.organizationId, orderId }, include: { items: true } });
   for (const kot of tickets) {
     const touched = kot.items.filter((ki) => ki.orderItemId && moved.has(ki.orderItemId));
     if (!touched.length) continue;
+    signalKitchen(kot.outletId); // roadmap G-13
     if (kot.items.every((ki) => ki.orderItemId && moved.get(ki.orderItemId)?.whole)) {
-      await tx.kot.update({ where: { id: kot.id }, data: { orderId: newOrder.id } });
+      await tx.kot.update({ where: { organizationId: ctx.organizationId, id: kot.id }, data: { orderId: newOrder.id } });
       continue;
     }
     const twin = await tx.kot.create({
@@ -411,14 +419,14 @@ async function splitInTx(tx: Tx, ctx: AccessContext, orderId: string, data: z.ou
 
   // The order-level discount is shared by the value each bill now carries.
   const worth = async (id: string) => {
-    const rows = await tx.orderItem.findMany({ where: { orderId: id }, include: { modifiers: true } });
+    const rows = await tx.orderItem.findMany({ where: { organizationId: ctx.organizationId, orderId: id }, include: { modifiers: true } });
     return calculateOrderTotals(rows.map((r) => ({ qty: r.qty, unitPrice: r.unitPrice, discount: r.discount, taxPct: r.taxPct, modifiersPerUnit: r.modifiers.reduce((a, m) => a.plus(D(m.priceDelta)), D(0)) })), 0).subtotal;
   };
   const [keptValue, movedValue] = [await worth(orderId), await worth(newOrder.id)];
   const discount = D(source.discount);
   const newShare = discount.gt(0) && keptValue.plus(movedValue).gt(0) ? money(discount.times(movedValue).div(keptValue.plus(movedValue))) : D(0);
-  await tx.order.update({ where: { id: newOrder.id }, data: { discount: newShare } });
-  await tx.order.update({ where: { id: orderId }, data: { discount: discount.minus(newShare) } });
+  await tx.order.update({ where: { organizationId: ctx.organizationId, id: newOrder.id }, data: { discount: newShare } });
+  await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { discount: discount.minus(newShare) } });
   const before = { subtotal: money(source.subtotal).toFixed(2), tax: money(source.tax).toFixed(2), total: money(source.total).toFixed(2) };
   const kept = await recomputeTotals(tx, orderId);
   const created = await recomputeTotals(tx, newOrder.id);

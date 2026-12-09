@@ -1,6 +1,6 @@
 {
   "name": "aharos",
-  "version": "1.0.0-rc.6",
+  "version": "1.0.0-rc.10",
   "private": true,
   "description": "RESTORA — The Operating System for Restaurants",
   "scripts": {
@@ -36,7 +36,15 @@
     "desktop:dist": "node desktop/scripts/build.mjs && electron-builder --win --publish never",
     "desktop:dist:mac": "node desktop/scripts/build.mjs && electron-builder --mac --publish never",
     "desktop:verify": "tsx desktop/scripts/verify-package.ts",
-    "desktop:e2e": "playwright test -c playwright.desktop.config.ts"
+    "desktop:e2e": "playwright test -c playwright.desktop.config.ts",
+    "provision:owner": "tsx scripts/provision-owner.ts",
+    "ops:health": "tsx scripts/ops/platform-health.ts",
+    "test:safe": "vitest run --maxWorkers=2",
+    "migration:pin": "node scripts/ops/pin-migration.mjs",
+    "migration:new": "node scripts/ops/new-migration.mjs",
+    "migration:check": "node scripts/ops/pin-migration.mjs --check",
+    "secrets:scan": "node scripts/ops/secret-scan.mjs",
+    "release:lineage": "node scripts/ops/check-lineage.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -46,11 +54,13 @@
     "bcryptjs": "^2.4.3",
     "jose": "^5.9.6",
     "jsqr": "1.4.0",
-    "next": "15.5.28",
+    "next": "15.5.29",
+    "nodemailer": "10.3.1",
     "qrcode": "1.5.4",
     "react": "19.0.8",
     "react-dom": "19.0.8",
-    "zod": "^3.24.1"
+    "recharts": "3.10.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
@@ -60,23 +70,25 @@
     "@testing-library/user-event": "^14.6.7",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.10.5",
+    "@types/nodemailer": "8.0.2",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.4",
     "@types/react-dom": "^19.0.2",
     "autoprefixer": "^10.4.20",
     "axe-core": "^4.13.0",
-    "electron": "44.5.1",
+    "electron": "44.12.1",
     "electron-builder": "26.15.3",
     "esbuild": "0.28.2",
     "eslint": "^8.57.1",
-    "eslint-config-next": "15.5.28",
+    "eslint-config-next": "15.5.29",
     "jsdom": "^25.0.1",
     "postcss": "8.5.32",
     "prisma": "^6.2.1",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "^2.1.8"
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "postcss": "8.5.32",

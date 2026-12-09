@@ -71,8 +71,8 @@ async function applyTxn(tx: Tx, ctx: AccessContext, customerId: string, type: Lo
   // Recompute cache + tier from the ledger.
   const balance = await ledgerBalance(tx, ctx, customerId);
   const tier = await tierCodeFor(tx, ctx, customerId);
-  const before = await tx.loyaltyAccount.findUnique({ where: { customerId }, select: { tier: true } });
-  await tx.loyaltyAccount.update({ where: { customerId }, data: { pointsBalance: balance, tier } });
+  const before = await tx.loyaltyAccount.findUnique({ where: { organizationId: ctx.organizationId, customerId }, select: { tier: true } });
+  await tx.loyaltyAccount.update({ where: { organizationId: ctx.organizationId, customerId }, data: { pointsBalance: balance, tier } });
   if (before && before.tier !== tier) await writeAudit(tx, ctx, { action: "UPDATE", entityType: "LoyaltyAccount", entityId: customerId, outletId: opts.outletId, before: { tier: before.tier }, after: { tier } });
   await writeAudit(tx, ctx, { action: "CREATE", entityType: "LoyaltyTransaction", entityId: txn.id, outletId: opts.outletId, after: { customerId, type, points, orderId: opts.orderId, balance } });
   return { txn, balance, tier };
@@ -93,7 +93,7 @@ async function tierCodeFor(tx: Tx, ctx: AccessContext, customerId: string): Prom
 async function earnMultiplierPct(tx: Tx, ctx: AccessContext, customerId: string): Promise<number> {
   const tiers = await activeTiers(tx, ctx.organizationId);
   if (!tiers.length) return 100;
-  const acct = await tx.loyaltyAccount.findUnique({ where: { customerId }, select: { tier: true } });
+  const acct = await tx.loyaltyAccount.findUnique({ where: { organizationId: ctx.organizationId, customerId }, select: { tier: true } });
   return tiers.find((t) => t.code === acct?.tier)?.earnMultiplierPct ?? 100;
 }
 
@@ -110,6 +110,7 @@ export async function grantPointsTx(tx: Tx, ctx: AccessContext, customerId: stri
 }
 
 async function orderNetValue(tx: Tx, orderId: string, total: ReturnType<typeof D>) {
+  // tenant-scope: refunds of the order the caller loaded and checked
   const refunds = await tx.refund.aggregate({ where: { payment: { orderId } }, _sum: { amount: true } });
   return total.minus(money(D(refunds._sum.amount ?? 0))); // 2 dp: SQLite adds refunds in floating point
 }
@@ -125,7 +126,8 @@ export async function awardOrderLoyaltyTx(tx: Tx, ctx: AccessContext, orderId: s
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
   if (order.status !== "PAID") throw new ValidationError(`Order is ${order.status}; only PAID orders earn loyalty`);
   if (!order.customerId) return { status: "NO_CUSTOMER", points: 0 };
-  const existing = await tx.loyaltyTransaction.findUnique({ where: { customerId_orderId_type: { customerId: order.customerId, orderId, type: "EARN" } } });
+  if ((await tx.outlet.findFirst({ where: { id: order.outletId, organizationId: ctx.organizationId }, select: { isTraining: true } }))?.isTraining) return { status: "ZERO_POINTS", points: 0 };
+  const existing = await tx.loyaltyTransaction.findUnique({ where: { organizationId: ctx.organizationId, customerId_orderId_type: { customerId: order.customerId, orderId, type: "EARN" } } });
   if (existing) return { status: "DUPLICATE", points: existing.points, txnId: existing.id, balance: await ledgerBalance(tx, ctx, order.customerId) };
   const base = pointsForOrderValue((await orderNetValue(tx, orderId, D(order.total))).toNumber());
   const points = Math.floor((base * (await earnMultiplierPct(tx, ctx, order.customerId))) / 100);
@@ -138,11 +140,11 @@ export async function awardOrderLoyaltyTx(tx: Tx, ctx: AccessContext, orderId: s
 export async function reverseOrderLoyaltyTx(tx: Tx, ctx: AccessContext, orderId: string) {
   const earn = await tx.loyaltyTransaction.findFirst({ where: { organizationId: ctx.organizationId, orderId, type: "EARN" } });
   if (!earn) return null;
-  const done = await tx.loyaltyTransaction.findUnique({ where: { customerId_orderId_type: { customerId: earn.customerId, orderId, type: "ADJUST" } } });
+  const done = await tx.loyaltyTransaction.findUnique({ where: { organizationId: ctx.organizationId, customerId_orderId_type: { customerId: earn.customerId, orderId, type: "ADJUST" } } });
   if (done) return done;
   const reversible = Math.min(earn.points, await ledgerBalance(tx, ctx, earn.customerId));
   if (reversible <= 0) return null;
-  const order = await tx.order.findUnique({ where: { id: orderId }, select: { outletId: true } });
+  const order = await tx.order.findUnique({ where: { organizationId: ctx.organizationId, id: orderId }, select: { outletId: true } });
   return (await applyTxn(tx, ctx, earn.customerId, "ADJUST", -reversible, { orderId, note: "Reversal: order refunded", outletId: order?.outletId })).txn;
 }
 
@@ -176,7 +178,7 @@ export async function redeemPoints(ctx: AccessContext, input: z.input<typeof red
       const order = await loadOrderForLoyalty(tx, ctx, data.orderId);
       if (order.customerId !== data.customerId) throw new ValidationError("Order belongs to a different customer");
       if (["CANCELLED", "REFUNDED"].includes(order.status)) throw new ValidationError(`Cannot redeem against a ${order.status} order`);
-      const already = await tx.loyaltyTransaction.findUnique({ where: { customerId_orderId_type: { customerId: data.customerId, orderId: data.orderId, type: "REDEEM" } } });
+      const already = await tx.loyaltyTransaction.findUnique({ where: { organizationId: ctx.organizationId, customerId_orderId_type: { customerId: data.customerId, orderId: data.orderId, type: "REDEEM" } } });
       if (already) throw new ValidationError("Points were already redeemed on this order");
       outletId = order.outletId;
     } else {

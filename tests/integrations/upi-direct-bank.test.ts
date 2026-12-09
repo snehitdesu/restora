@@ -169,21 +169,21 @@ describe("SBI adapter: explicitly unavailable until built from SBI's specificati
   });
 });
 
-describe("provider selection: Razorpay is legacy-only, mocks never in production", () => {
+describe("provider selection: Razorpay (re-enabled) and SBI for checkout, mocks never in production", () => {
   afterEach(() => vi.unstubAllEnvs());
-  it("new checkouts can use only SBI, the emulator or the mock; never Razorpay", () => {
-    expect([...CHECKOUT_PROVIDERS].sort()).toEqual(["mock", "sbi_upi", "upi_emulator"]);
+  it("new checkouts can use Razorpay, SBI, the emulator or the mock", () => {
+    expect([...CHECKOUT_PROVIDERS].sort()).toEqual(["mock", "razorpay", "sbi_upi", "upi_emulator"]);
     vi.stubEnv("PAYMENT_PROVIDER", "razorpay");
-    expect(() => getCheckoutProvider()).toThrow(ProviderUnavailableError);
+    expect(getCheckoutProvider().name).toBe("razorpay");
     vi.stubEnv("PAYMENT_PROVIDER", "sbi_upi");
     expect(getCheckoutProvider().name).toBe("sbi_upi");
   });
-  it("Razorpay stays resolvable by name for legacy verification / webhooks / refunds, without any checkout capability", () => {
+  it("Razorpay can create and reopen a checkout, verify and refund", () => {
     expect(GATEWAY_PROVIDERS.has("razorpay")).toBe(true);
     const rzp = getPaymentProvider("razorpay");
     expect(rzp).toBeInstanceOf(RazorpayPaymentProvider);
-    expect(rzp.createCheckout).toBeUndefined();
-    expect(rzp.resumeCheckout).toBeUndefined();
+    expect(typeof rzp.createCheckout).toBe("function");
+    expect(typeof rzp.resumeCheckout).toBe("function");
     expect(typeof rzp.verify).toBe("function");
     expect(typeof rzp.refund).toBe("function");
   });

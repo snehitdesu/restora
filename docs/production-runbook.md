@@ -15,9 +15,12 @@ webhook + metrics scraper. Details: `docs/production-infrastructure.md`.
 ### 1.1 Provision (once)
 1. PostgreSQL 16; create the database **owned by the migration role**:
    ```sql
-   CREATE ROLE restora_owner LOGIN PASSWORD '<strong>';   -- migrations only
+   CREATE ROLE restora_owner LOGIN;                       -- migrations only
    CREATE DATABASE restora OWNER restora_owner;
+   \password restora_owner
    ```
+   Set the password with psql's `\password` (it prompts, hashes on the client, and keeps the password out of psql
+   history and the server log). Do not write `PASSWORD '…'` in a statement.
 2. App host: Node 20+, the release build (see §1.2), a persistent private `EXPORT_DIR`.
 3. Reverse proxy: HTTPS (sign-in refuses plain `http://` on non-loopback addresses: the session cookie is `Secure`), HSTS, forwards `X-Forwarded-For`; forward the public `Host` (or `X-Forwarded-Host`) — otherwise set `PUBLIC_BASE_URL` to the public https origin so browser requests from it pass the same-origin check; health check `GET /api/health/ready`, liveness `GET /api/health/live`; on stop send SIGTERM and wait ≥ 30 s.
 4. Secrets (secrets manager): `AUTH_SECRET`, `INTEGRATION_SECRETS_KEY`, webhook secrets, provider keys, `METRICS_TOKEN`, `BACKUP_ENCRYPTION_KEY` (stored apart from backups), database passwords for `restora_owner`, `restora_app`, `restora_backup`.
@@ -36,9 +39,11 @@ NODE_ENV=production npx next build     # the app uses the PostgreSQL client gene
 # migrations as the OWNER role (never db push / migrate reset / the demo seed)
 DATABASE_URL=postgresql://restora_owner:…@db/restora npm run db:pg:deploy
 DATABASE_URL=postgresql://restora_owner:…@db/restora npx prisma migrate status --schema prisma/postgres/schema.prisma
-# least-privilege roles + append-only audit / ledger
-psql "postgresql://<admin>@db/restora" -v ON_ERROR_STOP=1 \
-  -v owner_password="'…'" -v app_password="'…'" -v backup_password="'…'" -f scripts/ops/pg-roles.sql
+# least-privilege roles + append-only audit / ledger. Role passwords come from a private JSON file
+# ({"owner": "…", "app": "…", "backup": "…"}) or a secret store and reach psql on standard input: never type them on
+# a command line (`psql -v owner_password=…` shows them in the process list and in shell history).
+ROLES_ADMIN_URL="postgresql://<admin>@db/restora" ROLE_PASSWORDS_FILE=/secure/role-passwords.json \
+  node scripts/ops/apply-roles.mjs
 # first organization, outlet and owner (refuses on a non-empty database)
 BOOTSTRAP_ORG_NAME="…" BOOTSTRAP_OUTLET_NAME="…" BOOTSTRAP_OUTLET_CODE="…" \
 BOOTSTRAP_OWNER_NAME="…" BOOTSTRAP_OWNER_EMAIL="…" \
@@ -54,7 +59,8 @@ DATABASE_URL=postgresql://restora_app:…@db:5432/restora?sslmode=require&connec
 AUTH_SECRET=…  INTEGRATION_SECRETS_KEY=…  METRICS_TOKEN=…  ALERT_WEBHOOK_URL=https://…
 TRUSTED_PROXY_HOPS=1  PUBLIC_BASE_URL=https://pos.example.com  EXPORT_DIR=/var/lib/restora/exports
 PAYMENT_PROVIDER=sbi_upi   # direct SBI UPI: NOT implemented yet -> online payment / QR ordering shows "unavailable" (docs/sbi-upi-integration.md)
-# RAZORPAY_KEY_ID / _SECRET / _WEBHOOK_SECRET only while legacy Razorpay payments remain (docs/payments-razorpay.md "Legacy-only")
+# RAZORPAY_KEY_ID / _SECRET / _WEBHOOK_SECRET: not needed in production; each restaurant connects its own Razorpay account (docs/per-restaurant-payments.md)
+# RESTORA_LIVE_PAYMENTS=enabled only on the approved production deployment (default off: no live payments)
 BACKUP_STATUS_FILE=/var/backups/restora/last-backup.json
 npx next start -p 3000
 ```
@@ -65,8 +71,9 @@ Check: the boot log has `server started` and only the `config_warning`s you expe
 Guest QR orders are paid online (direct-bank UPI QR) before they reach the kitchen; while
 online payment is unavailable, QR ordering is refused and guests order through the staff.
 1. **SBI UPI is not implemented yet.** Follow `docs/sbi-upi-integration.md` (SBI onboarding,
-   specification, UAT) before anything here can be enabled. Razorpay is retired for new
-   payments (`docs/payments-razorpay.md`).
+   specification, UAT) before anything here can be enabled. Razorpay: each restaurant
+   connects its own account (`docs/per-restaurant-payments.md`); live payments also need
+   `RESTORA_LIVE_PAYMENTS=enabled` on the approved production deployment.
 2. Once SBI is implemented: register the callback URL SBI requires
    (`https://pos.example.com/api/webhooks/payment/sbi_upi`), and bind the merchant id in
    Settings → Integrations → Payment · sbi_upi. Callbacks of an unbound merchant are refused.

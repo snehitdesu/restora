@@ -199,17 +199,25 @@ function HistoryDialog({ booking, onClose }: { booking: Reservation; onClose: ()
   );
 }
 
+/** A guest's own table request that staff have not confirmed yet. */
+export function isOnlineRequest(r: Pick<Reservation, "source" | "status">): boolean {
+  return r.source === "ONLINE" && r.status === "BOOKED";
+}
+
 function ReservationActions({ r, defaultDuration, onDone }: { r: Reservation; defaultDuration: number; onDone: () => void }) {
   const [dialog, setDialog] = useState<"seat" | "edit" | "history" | null>(null);
   const next = RESERVATION_TRANSITIONS[r.status] ?? [];
   const version = r.updatedAt ? { expectedUpdatedAt: r.updatedAt } : {};
   const post = (path: string, body?: Record<string, unknown>) => () => api(`/api/reservations/${r.id}/${path}`, { method: "POST", body: { ...version, ...(body ?? {}) } });
   const editable = ["BOOKED", "CONFIRMED", "ARRIVED", "SEATED"].includes(r.status);
+  const needsConfirming = isOnlineRequest(r);
   return (
     <div className="flex flex-wrap justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-      {next.includes("ARRIVED") && <ActionButton size="sm" action={post("check-in")} success="Checked in" onDone={onDone}>Check in</ActionButton>}
-      {next.includes("SEATED") && <Button size="sm" variant="primary" onClick={() => setDialog("seat")}>Seat</Button>}
-      {next.includes("CONFIRMED") && <ActionButton size="sm" action={post("confirm")} success="Reservation confirmed" onDone={onDone}>Confirm</ActionButton>}
+      {/* A guest's online request is answered first: confirm it (usually after a phone call). Check-in and Seat come after. */}
+      {needsConfirming && next.includes("CONFIRMED") && <ActionButton size="sm" variant="primary" action={post("confirm")} success="Request confirmed" onDone={onDone}>Confirm request</ActionButton>}
+      {!needsConfirming && next.includes("ARRIVED") && <ActionButton size="sm" action={post("check-in")} success="Checked in" onDone={onDone}>Check in</ActionButton>}
+      {!needsConfirming && next.includes("SEATED") && <Button size="sm" variant="primary" onClick={() => setDialog("seat")}>Seat</Button>}
+      {!needsConfirming && next.includes("CONFIRMED") && <ActionButton size="sm" action={post("confirm")} success="Reservation confirmed" onDone={onDone}>Confirm</ActionButton>}
       {next.includes("COMPLETED") && <ActionButton size="sm" variant="success" action={post("complete")} success="Party left — reservation completed" onDone={onDone}>Complete</ActionButton>}
       {editable && <Button size="sm" onClick={() => setDialog("edit")}>{r.status === "SEATED" ? "Stay / notes" : "Edit"}</Button>}
       {next.includes("NO_SHOW") && <ActionButton size="sm" action={post("no-show")} confirm={{ title: "Mark as no-show?", message: `${guestOf(r) ?? "The guest"} did not come. The table's time is released.` }} success="Marked no-show" onDone={onDone}>No-show</ActionButton>}
@@ -241,7 +249,7 @@ function Timeline({ rows, tables, day, tz, onPick }: { rows: Reservation[]; tabl
   const unassigned = live.filter((r) => !r.tableId);
   const now = Date.now();
   return (
-    <div className="overflow-x-auto rounded-lg border border-ink-200 bg-white" data-testid="reservation-timeline">
+    <div className="overflow-x-auto rounded-xl border border-ink-200/70 bg-paper shadow-card" data-testid="reservation-timeline">
       <div className="min-w-[720px]">
         <div className="relative ml-20 h-6 border-b border-ink-100 text-[11px] text-ink-500">
           {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2" style={{ left: pct(t) }}>{hhmm(new Date(t), tz)}</span>)}
@@ -367,7 +375,7 @@ function Bookings() {
               { key: "g", header: "Guest", cell: (r) => (guestOf(r) ? <span><span className="font-medium text-ink-900">{guestOf(r)}</span>{phoneOf(r) && <span className="block text-xs text-ink-500">{phoneOf(r)}</span>}</span> : <span className="text-ink-500">Unnamed guest</span>) },
               { key: "p", header: "Party", numeric: true, cell: (r) => r.partySize },
               { key: "t", header: "Table", cell: (r) => tableCode(r.tableId) },
-              { key: "s", header: "Status", cell: (r) => <span><StatusBadge status={r.status} />{r.late && <span className="ml-1 rounded bg-bad-100 px-1 text-xs font-medium text-bad-700" data-testid={`late-${r.id}`}>Late {r.minutesLate} min</span>}{r.source && <span className="block text-xs text-ink-500">{SOURCE_LABEL[r.source] ?? r.source}</span>}</span> },
+              { key: "s", header: "Status", cell: (r) => <span><StatusBadge status={r.status} />{r.late && <span className="ml-1 rounded bg-bad-100 px-1 text-xs font-medium text-bad-700" data-testid={`late-${r.id}`}>Late {r.minutesLate} min</span>}{isOnlineRequest(r) ? <span className="mt-1 block w-fit rounded bg-warn-100 px-1.5 text-xs font-medium text-warn-800" data-testid={`online-request-${r.id}`}>Online request: needs confirming</span> : r.source && <span className="block text-xs text-ink-500">{SOURCE_LABEL[r.source] ?? r.source}</span>}</span> },
               { key: "n", header: "Notes", cell: (r) => <span className="text-ink-500">{r.notes ?? "—"}{r.staffNotes && <span className="block text-xs italic">Staff: {r.staffNotes}</span>}{r.cancelReason && <span className="block text-xs">Cancelled: {r.cancelReason}</span>}</span> },
               { key: "a", header: "", cell: (r) => <ReservationActions r={r} defaultDuration={defaultDuration} onDone={list.reload} /> },
             ]} />

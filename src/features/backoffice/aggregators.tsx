@@ -14,14 +14,14 @@ import { createKeyedSubmitter } from "@/lib/idempotency";
 import { useQuery } from "@/lib/hooks/useApi";
 import { useOutletId, useShell } from "@/lib/shellContext";
 import { parseStatementCsv } from "@/lib/statementCsv";
-import { formatDate, formatMoney, humanize, isoDay } from "@/lib/format";
+import { formatDate, formatMoney, humanize, isoDay, formatKpiMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Card, PageHeader, Stat, Tabs } from "@/components/ui/Page";
 import { DataTable } from "@/components/ui/Table";
 import { ActionButton } from "@/components/ui/Confirm";
-import { Field, FormAlert, FormDialog, Input, Select, Textarea, formError, opt } from "@/components/ui/Form";
+import { Field, FormAlert, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 
@@ -75,10 +75,10 @@ function CheckPanel({ check, reload, canReview, outletId, aggregatorId }: { chec
   return (
     <Card title={`${humanize(check.aggregator)} · statement ${check.statementRef}`} actions={canReview ? <ActionButton size="sm" action={() => api("/api/finance/aggregators/review", { method: "POST", body: { outletId, aggregatorId, statementRef: check.statementRef } })} success="Reviewed; a discrepancy was flagged if money is missing" onDone={reload}>Review and flag</ActionButton> : undefined}>
       <div className="mb-3 grid gap-3 sm:grid-cols-4" data-testid="statement-summary">
-        <Stat label="Expected (known orders)" value={formatMoney(s.expectedNet)} />
-        <Stat label="Paid" value={formatMoney(s.paidNet)} />
-        <Stat label="Shortfall" value={formatMoney(s.shortfall)} tone={s.shortfall > 0 ? "bad" : "ok"} hint={s.shortfall > 0 ? `${formatMoney(s.shortfallFromCommission)} of it is commission` : undefined} />
-        <Stat label="Paid more than expected" value={formatMoney(s.overpaid)} tone={s.overpaid > 0 ? "bad" : undefined} hint={s.paidForUnknownOrders > 0 ? `plus ${formatMoney(s.paidForUnknownOrders)} for orders we never received` : undefined} />
+        <Stat label="Expected (known orders)" value={formatKpiMoney(s.expectedNet)} />
+        <Stat label="Paid" value={formatKpiMoney(s.paidNet)} />
+        <Stat label="Shortfall" value={formatKpiMoney(s.shortfall)} tone={s.shortfall > 0 ? "bad" : "ok"} hint={s.shortfall > 0 ? `${formatMoney(s.shortfallFromCommission)} of it is commission` : undefined} />
+        <Stat label="Paid more than expected" value={formatKpiMoney(s.overpaid)} tone={s.overpaid > 0 ? "bad" : undefined} hint={s.paidForUnknownOrders > 0 ? `plus ${formatMoney(s.paidForUnknownOrders)} for orders we never received` : undefined} />
       </div>
       <p className="mb-2 flex flex-wrap gap-2 text-xs">{Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => <Badge key={k} tone={VERDICT_TONE[k] ?? "neutral"}>{humanize(k)} {n}</Badge>)}</p>
       <DataTable label="Statement lines against orders" rows={check.rows} rowKey={(r) => r.externalId} empty="No lines"
@@ -134,7 +134,7 @@ function OutstandingTab({ outletId, platforms }: { outletId: string; platforms: 
       </div>
       {!aggregatorId ? <p className="text-sm text-ink-500">Choose a platform to see the orders no statement has paid yet.</p> : q.error ? <ErrorState error={q.error} onRetry={q.reload} /> : !q.data ? <LoadingState /> : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2"><Stat label="Orders not yet paid" value={q.data.count} /><Stat label="Owed to you" value={formatMoney(q.data.owed)} tone={q.data.owed > 0 ? "bad" : "ok"} /></div>
+          <div className="grid gap-3 sm:grid-cols-2"><Stat label="Orders not yet paid" value={q.data.count} /><Stat label="Owed to you" value={formatKpiMoney(q.data.owed)} tone={q.data.owed > 0 ? "bad" : "ok"} /></div>
           <DataTable label="Unpaid orders" rows={q.data.orders} rowKey={(o) => o.externalId} empty="Every order older than the grace period appears in a statement"
             columns={[{ key: "o", header: "Order", cell: (o) => o.externalId }, { key: "d", header: "Placed", cell: (o) => formatDate(o.placedAt) }, { key: "e", header: "Expected net", numeric: true, cell: (o) => formatMoney(o.expectedNet) }]} />
         </>

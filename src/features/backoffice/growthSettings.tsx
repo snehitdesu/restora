@@ -99,7 +99,7 @@ function SettingsForm({ initial, coupons, canManage, onSaved }: { initial: Setti
           <Checkbox label="Send yesterday's figures every morning" checked={s.digestEnabled} onChange={(v) => set("digestEnabled", v)} disabled={!canManage} />
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <Field label="Send at" name="digestHour"><HourSelect value={s.digestHour} onChange={(v) => set("digestHour", v)} /></Field>
-            <Field label="Owner's mobile number" name="digestPhone" hint="Optional. Without a number the summary appears as a notification in the app."><Input type="tel" inputMode="tel" value={s.digestPhone ?? ""} onChange={(e) => set("digestPhone", e.target.value)} maxLength={20} disabled={!canManage || !s.digestEnabled} /></Field>
+            <Field label="Owner's mobile number" name="digestPhone" hint="Optional. Without a number the summary appears as a notification in the app. When e-mail is connected (Integrations > Messaging) it is also e-mailed to the Owner accounts."><Input type="tel" inputMode="tel" value={s.digestPhone ?? ""} onChange={(e) => set("digestPhone", e.target.value)} maxLength={20} disabled={!canManage || !s.digestEnabled} /></Field>
           </div>
         </Card>
       </FormErrors>

@@ -12,6 +12,7 @@ import { api } from "@/lib/api/client";
 import { usePaged } from "@/lib/hooks/useApi";
 import { useShell } from "@/lib/shellContext";
 import { formatDateTime, humanize } from "@/lib/format";
+import { notificationLink } from "@/lib/notificationLinks";
 import { AnomalyStatus, AnomalyType, AnomalySeverity, ANOMALY_TRANSITIONS } from "@/constants/enums";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -131,6 +132,7 @@ export function NotificationsScreen() {
           { key: "t", header: "Type", cell: (r) => <Badge tone={r.type === "ANOMALY" ? "bad" : r.type === "LOW_STOCK" || r.type === "VENDOR_DUE" ? "warn" : "info"}>{humanize(r.type)}</Badge> },
           { key: "m", header: "Message", cell: (r) => <span className={r.readAt ? "text-ink-500" : "font-medium text-ink-900"}>{r.title}{r.body && <span className="block text-xs font-normal text-ink-500">{r.body}</span>}</span> },
           { key: "w", header: "To", cell: (r) => (r.userId === user.id ? "You" : "Broadcast") },
+          { key: "o", header: "", cell: (r) => { const href = notificationLink(r.type); return href ? <Link href={href} className="text-sm font-medium text-brand-700 underline underline-offset-2" data-testid={`open-${r.id}`}>Open</Link> : null; } },
           { key: "a", header: "", cell: (r) => (r.readAt ? <span className="text-xs text-ink-500">Read</span> : <ActionButton size="sm" action={() => api(`/api/notifications/${r.id}/read`, { method: "POST" })} onDone={refresh}>Mark read</ActionButton>) },
         ]} />
       <Pager {...list} />

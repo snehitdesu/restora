@@ -4,6 +4,7 @@
  * The roster (who works which shift on which day) and checklists (opening / closing / training duty lists that become the
  * day's tasks). The staff service enforces everything; the screens only show what the actor may do.
  */
+import { STANDARD_CHECKLISTS } from "@/domain/standardChecklists";
 import { useState } from "react";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
@@ -109,7 +110,7 @@ export function RosterScreen() {
           {grid.error ? <ErrorState error={grid.error} onRetry={grid.reload} /> : !g ? <LoadingState /> : g.days[0].shifts.length === 0 ? (
             <EmptyState title="No shifts yet" hint="Add the shifts this outlet runs (for example Lunch and Dinner), then put people on them." icon="clock" />
           ) : (
-            <ScrollRegion label="Roster (scrolls sideways)" className="rounded-lg border border-ink-200 bg-paper">
+            <ScrollRegion label="Roster (scrolls sideways)" className="rounded-xl border border-ink-200/70 bg-paper shadow-card">
               <table className="w-full min-w-[56rem] border-collapse text-left text-sm">
                 <caption className="sr-only">Roster for the week starting {from}</caption>
                 <thead className="bg-ink-50 text-xs text-ink-600">
@@ -217,6 +218,16 @@ export function ChecklistsScreen() {
     <>
       <PageHeader title="Checklists" subtitle="Opening, closing and training duty lists" actions={manage && <Button variant="primary" onClick={() => setDialog("new")}><Icon name="plus" /> New checklist</Button>} />
       <PeopleNav />
+      {manage && list.data && STANDARD_CHECKLISTS.some((c) => !list.data!.some((t) => t.name === c.name)) && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-ink-200 bg-ink-50 px-3 py-2 text-sm">
+          <span className="text-ink-700">Ready-made lists:</span>
+          {STANDARD_CHECKLISTS.filter((c) => !list.data!.some((t) => t.name === c.name)).map((c) => (
+            <ActionButton key={c.name} size="sm" action={() => api("/api/staff/checklists", { method: "POST", body: { outletId, name: c.name, kind: c.kind, items: c.items } })} success={`${c.name} checklist added`} onDone={list.reload}>
+              Add the {c.name.toLowerCase()} checklist
+            </ActionButton>
+          ))}
+        </div>
+      )}
       <DataTable label="Checklists" rows={list.data ?? []} rowKey={(t) => t.id} loading={list.loading} error={list.error} onRetry={list.reload} empty="No checklists yet"
         columns={[
           { key: "n", header: "Checklist", cell: (t) => <span><span className="font-medium text-ink-900">{t.name}</span><span className="block text-xs text-ink-500">{t.items.length} {t.items.length === 1 ? "item" : "items"}</span></span> },

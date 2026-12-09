@@ -28,19 +28,19 @@ afterAll(async () => { await prisma.$disconnect(); });
 describe("discount limits on the order routes", () => {
   it("POST /:id/discount: cashier up to 5%, manager up to 20%, a captain not at all", async () => {
     const b = await bill();
-    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.CAPTAIN, body: { amount: 10 } })).status).toBe(403);
-    const over = await call(Orders, "POST", `${b.id}/discount`, { session: s.CASHIER, body: { amount: 50.01 } });
+    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.CAPTAIN, body: { reason: "CUSTOMER_COMPLAINT", amount: 10 } })).status).toBe(403);
+    const over = await call(Orders, "POST", `${b.id}/discount`, { session: s.CASHIER, body: { reason: "CUSTOMER_COMPLAINT", amount: 50.01 } });
     expect(over.status).toBe(403);
     expect(JSON.stringify(over.json)).toMatch(/above your limit of 5%/);
-    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.CASHIER, body: { amount: 50 } })).status).toBe(200);
-    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.MANAGER, body: { amount: 200.01 } })).status).toBe(403);
-    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.MANAGER, body: { amount: 200 } })).status).toBe(200);
+    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.CASHIER, body: { reason: "CUSTOMER_COMPLAINT", amount: 50 } })).status).toBe(200);
+    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.MANAGER, body: { reason: "CUSTOMER_COMPLAINT", amount: 200.01 } })).status).toBe(403);
+    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.MANAGER, body: { reason: "CUSTOMER_COMPLAINT", amount: 200 } })).status).toBe(200);
     expect(await discountOf(b.id)).toBe(200);
   });
 
   it("PATCH items/:id: line discounts and quantity cuts are measured with the order discount", async () => {
     const b = await bill();
-    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.CASHIER, body: { amount: 30 } })).status).toBe(200);
+    expect((await call(Orders, "POST", `${b.id}/discount`, { session: s.CASHIER, body: { reason: "CUSTOMER_COMPLAINT", amount: 30 } })).status).toBe(200);
     expect((await call(Orders, "PATCH", `items/${b.lassi}`, { session: s.CASHIER, body: { discount: 20.01 } })).status).toBe(403);
     expect((await call(Orders, "PATCH", `items/${b.lassi}`, { session: s.CASHIER, body: { discount: 20 } })).status).toBe(200);
     expect((await call(Orders, "PATCH", `items/${b.lassi}`, { session: s.CASHIER, body: { qty: 3 } })).status).toBe(403); // 50 / 900

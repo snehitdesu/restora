@@ -3,7 +3,7 @@ import { prisma } from "@/server/db/client";
 import { PATH_HEADER, safeReturnPath } from "@/constants/auth";
 import { requireShell } from "@/lib/auth/shell";
 import { unreadCount } from "@/server/services/notifications";
-import { visibleNav } from "@/lib/nav";
+import { withKitchenDisplay, visibleNav } from "@/lib/nav";
 import { AppShell } from "@/components/layout/AppShell";
 import { ToastProvider } from "@/components/ui/Toast";
 import { ReauthProvider } from "@/components/auth/ReauthProvider";
@@ -21,7 +21,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <ToastProvider>
       <ReauthProvider>
-      <AppShell shell={shell} nav={visibleNav(new Set(shell.permissions), undefined, new Set(shell.features))} unread={unread}>
+      <AppShell shell={shell} nav={withKitchenDisplay(visibleNav(new Set(shell.permissions), undefined, new Set(shell.features)), shell.outlets.find((o) => o.id === shell.outletId)?.kdsEnabled ?? true)} unread={unread}>
         {children}
       </AppShell>
       </ReauthProvider>

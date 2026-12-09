@@ -113,6 +113,7 @@ test.describe("authorization", () => {
     await vp.goto("/dashboard");
     await expect(vp).toHaveURL(/\/login\?next=%2Fdashboard$/);
     await vp.getByLabel("Email").fill("manager2@demo.local");
+    await vp.getByRole("button", { name: "Continue" }).click();
     await vp.getByLabel("Password").fill("Demo@12345");
     await vp.getByRole("button", { name: "Sign in" }).click();
     await expect(vp.locator('[role="alert"]:not(#__next-route-announcer__)')).toBeVisible();

@@ -33,10 +33,13 @@ afterAll(async () => {
 const MIGRATIONS = loadMigrations(path.join(process.cwd(), "prisma", "migrations"));
 /** What a pre-AUTH-06 build ships: every migration before the marker. */
 const PRE_AUTH06 = MIGRATIONS.filter((m) => m.name < MARKER);
+/** The marker and every migration released after it (e.g. 20261119100000_print_owner_defaults). */
+const FROM_MARKER = MIGRATIONS.filter((m) => m.name >= MARKER).map((m) => m.name);
 
 describe("AUTH-06 marker migration", () => {
-  it("is this build's expected migration, present and byte-identical in both histories, with no SQL to run", () => {
-    expect(EXPECTED_MIGRATION).toBe(MARKER);
+  it("is in this build (its expected migration or an earlier one), byte-identical in both histories, with no SQL to run", () => {
+    expect(MIGRATIONS.map((m) => m.name)).toContain(MARKER);
+    expect(EXPECTED_MIGRATION >= MARKER).toBe(true);
     const sqlite = fs.readFileSync(path.join("prisma", "migrations", MARKER, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
     const pg = fs.readFileSync(path.join("prisma", "postgres", "migrations", MARKER, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
     expect(pg).toBe(sqlite);
@@ -47,7 +50,7 @@ describe("AUTH-06 marker migration", () => {
     const db = open(path.join(tmp, "upgrade.db"));
     await applyMigrations(db, PRE_AUTH06);
     const r = await applyMigrations(db, MIGRATIONS);
-    expect(r.applied).toEqual([MARKER]);
+    expect(r.applied).toEqual(FROM_MARKER);
     expect(r.status).toMatchObject({ pending: [], problems: [] });
   });
 });
@@ -59,7 +62,7 @@ describe("downgrade: a pre-AUTH-06 build opening an upgraded database", () => {
     const before = await db.$queryRawUnsafe<{ n: bigint }[]>('SELECT COUNT(*) AS n FROM "_prisma_migrations"');
 
     const status = await inspectMigrations(db, PRE_AUTH06);
-    expect(status.problems).toEqual([`Migration ${MARKER} is not known to this Aharos version (the database was written by a newer version)`]);
+    expect([...status.problems].sort()).toEqual(FROM_MARKER.map((n) => `Migration ${n} is not known to this Aharos version (the database was written by a newer version)`).sort());
     await expect(applyMigrations(db, PRE_AUTH06)).rejects.toBeInstanceOf(MigrationRefusedError);
 
     const after = await db.$queryRawUnsafe<{ n: bigint }[]>('SELECT COUNT(*) AS n FROM "_prisma_migrations"');

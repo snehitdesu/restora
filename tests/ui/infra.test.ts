@@ -48,11 +48,11 @@ describe("API client", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(429, { ok: false, error: { code: "RateLimitError", message: "slow" } }, { "retry-after": "30" })));
     const limited = await api("/api/x").catch((x: ApiError) => x) as ApiError;
     expect(limited.retryAfterSeconds).toBe(30);
-    expect(describeError(limited)).toBe("Too many requests. Try again in 30s.");
+    expect(describeError(limited)).toBe("Too many tries in a short time. Try again in 30 seconds.");
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     const offline = await api("/api/x").catch((x: ApiError) => x) as ApiError;
     expect(offline.kind).toBe("network");
-    expect(describeError(new ApiError(500, "X", "stack trace leak"))).toBe("Something went wrong on the server. Please try again.");
+    expect(describeError(new ApiError(500, "X", "stack trace leak"))).toBe("RESTORA couldn't finish that. Try again in a moment; if it keeps happening, tell the Owner what you were doing and when.");
     // A validation error shown on one line gives the server's actual reason, not "Validation failed".
     expect(describeError(new ApiError(422, "ValidationError", "Validation failed", { formErrors: [], fieldErrors: { entries: ["Physical quantity cannot be negative"] } }))).toBe("Physical quantity cannot be negative");
     expect(describeError(new ApiError(422, "ValidationError", "Validation failed", { formErrors: ["Pick a vendor"], fieldErrors: { qty: ["Required"] } }))).toBe("Pick a vendor");

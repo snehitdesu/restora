@@ -18,6 +18,7 @@ import { Field, FormDialog, Input } from "@/components/ui/Form";
 import { DataTable } from "@/components/ui/Table";
 import { Card, PageHeader } from "@/components/ui/Page";
 import { ActionButton } from "@/components/ui/Confirm";
+import { PrintStationsSection } from "./printStations";
 
 export type TerminalRow = { id: string; outletId: string; name: string; enrolledById: string; lastSeenAt: string | null; revokedAt: string | null; createdAt: string };
 
@@ -63,6 +64,7 @@ export function TerminalsScreen() {
             ) : null,
           },
         ]} />
+      <PrintStationsSection />
       <FormDialog
         open={enrolling}
         onClose={() => { setEnrolling(false); setName(""); }}

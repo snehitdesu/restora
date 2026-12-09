@@ -11,6 +11,7 @@ import { statePath, apiData, apiCall, outletByCode, CENTRAL } from "./helpers";
 test.use({ storageState: statePath("owner") });
 const RUN = Date.now().toString(36).slice(-5).toUpperCase();
 let materialId = "";
+const materialName = `Cardamom ${RUN}`;
 
 test.describe.serial("anomalies and notifications", () => {
   test.beforeAll(async ({ browser }) => {
@@ -19,7 +20,7 @@ test.describe.serial("anomalies and notifications", () => {
     const outlet = await outletByCode(req, CENTRAL);
     const units = await apiData<Array<{ id: string; code: string }>>(req, "/api/master/units");
     const kg = (units.find((u) => u.code === "kg") ?? units[0]).id;
-    const m = await apiCall<{ id: string }>(req, "POST", "/api/master/materials", { sku: `CRD-${RUN}`, name: `Cardamom ${RUN}`, baseUnitId: kg });
+    const m = await apiCall<{ id: string }>(req, "POST", "/api/master/materials", { sku: `CRD-${RUN}`, name: materialName, baseUnitId: kg });
     expect(m.status, JSON.stringify(m.body?.error)).toBe(200);
     materialId = m.body!.data.id;
     const vendors = await apiData<{ items: Array<{ id: string; active: boolean }> }>(req, "/api/master/vendors?take=200");
@@ -38,8 +39,10 @@ test.describe.serial("anomalies and notifications", () => {
     await page.getByRole("button", { name: "Run detection" }).click();
     await expect(page.getByText(/^Detection finished — \d+ new/)).toBeVisible();
     await page.locator("#filter-status").selectOption("");
-    const row = page.getByRole("table", { name: "Anomalies" }).getByRole("row").filter({ hasText: materialId });
+    // OBS-V6-02: the message names the material (and vendor), never the database id.
+    const row = page.getByRole("table", { name: "Anomalies" }).getByRole("row").filter({ hasText: materialName });
     await expect(row).toHaveCount(1);
+    await expect(row).not.toContainText(materialId);
     await expect(row).toContainText("Price spike");
     await expect(row).toContainText(/High/i);
     await expect(row).toContainText("200% above prior avg 100");
@@ -58,12 +61,13 @@ test.describe.serial("anomalies and notifications", () => {
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
     const table = page.getByRole("table", { name: "Notifications" });
-    const row = table.getByRole("row").filter({ hasText: materialId });
+    const row = table.getByRole("row").filter({ hasText: materialName });
     await expect(row).toHaveCount(1);
+    await expect(row).not.toContainText(materialId);
     await expect(row).toContainText("Anomaly: PRICE_SPIKE");
     await row.getByRole("button", { name: "Mark read" }).click();
     await expect(row).toHaveCount(0);
     await page.getByRole("tab", { name: "All" }).click();
-    await expect(table.getByRole("row").filter({ hasText: materialId })).toContainText("Read");
+    await expect(table.getByRole("row").filter({ hasText: materialName })).toContainText("Read");
   });
 });

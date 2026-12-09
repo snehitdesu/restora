@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import Link from "next/link";
 import { ProsePage } from "@/site/components/Prose";
 import { release } from "@/site/release";
 
-export const metadata: Metadata = {
-  title: "Release notes",
-  description: `RESTORA Desktop ${release.version} release notes: what is included, upgrade notes and known limitations.`,
-  alternates: { canonical: "/resources/release-notes" },
-};
+export const metadata: Metadata = pageMetadata(PAGES.releaseNotes);
 
 /** Public summary of the restaurant app's docs/release-notes.md and docs/archived-features.md. */
 export default function ReleaseNotesPage() {

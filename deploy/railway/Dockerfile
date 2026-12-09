@@ -17,12 +17,17 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
+# Non-root (Phase 2 WS-A1), as in the root Dockerfile: install, build, migrate-on-start and the server run as the
+# image's unprivileged `node` user (uid 1000), which owns /app. Railway's $PORT is above 1024.
+RUN chown node:node /app
+USER node
+
 # Electron is a devDependency for the desktop build only; skip its binary download.
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     PRISMA_CLIENT=postgresql
 
-COPY --from=source /staged/package.json /staged/package-lock.json ./
+COPY --from=source --chown=node:node /staged/package.json /staged/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 # NEXT_PUBLIC_* values are compiled into the build (canonical links, sitemap, Open Graph, same-origin checks).
@@ -32,7 +37,7 @@ ARG NEXT_PUBLIC_SITE_URL
 RUN case "$NEXT_PUBLIC_SITE_URL" in https://?*) ;; *) echo "NEXT_PUBLIC_SITE_URL must be set to the service's https address (https://\${{RAILWAY_PUBLIC_DOMAIN}})" >&2; exit 1;; esac
 ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 
-COPY --from=source /staged/ ./
+COPY --from=source --chown=node:node /staged/ ./
 RUN npm run build
 
 ENV NODE_ENV=production

@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager, type Column } from "@/components/ui/Table";
-import { Card, Details, PageHeader, StatusBadge, Stat, SubNav } from "@/components/ui/Page";
+import { Card, Details, PageHeader, StatusBadge, Stat } from "@/components/ui/Page";
 import { LoadingState, ErrorState } from "@/components/ui/States";
 import { FilterBar, SelectFilter } from "@/components/ui/Filters";
 import { DocumentList, TransitionBar, cancelConfirm, type Doc } from "@/features/backoffice/documents";
@@ -31,22 +31,8 @@ import { LineEditor, emptyLine, toApiLines, type LineDraft, type LineField } fro
 import { type MaterialRow, VendorSelect, materialLabel, unitOf, useDepartments, useMaterials, useVendors, vendorLabel } from "@/features/backoffice/lookups";
 
 export function ProcureNav() {
-  const { can } = useShell();
-  return (
-    <SubNav
-      label="Procurement"
-      items={[
-        { href: "/procurement/queue", label: "Queue", hidden: !can("purchase.view") && !can("indent.create") },
-        { href: "/procurement/reorder", label: "Reorder", hidden: !can("purchase.view") },
-        { href: "/procurement/rfqs", label: "Quotations", hidden: !can("purchase.view") },
-        { href: "/procurement/indents", label: "Indents", hidden: !can("purchase.view") && !can("indent.create") },
-        { href: "/procurement/purchase-orders", label: "Purchase orders", hidden: !can("purchase.view") },
-        { href: "/procurement/grns", label: "Goods receipts", hidden: !can("purchase.view") },
-        { href: "/procurement/bills", label: "Bills", hidden: !can("purchase.view") },
-        { href: "/procurement/payments", label: "Payments", hidden: !can("finance.view") },
-      ]}
-    />
-  );
+  // The section's pages are tabs in the app frame now (components/layout/SectionTabs.tsx, UI phase 1).
+  return null;
 }
 
 type IndentLine = { id: string; materialId: string; qty: string; unitId: string | null };

@@ -23,7 +23,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, type Column } from "@/components/ui/Table";
-import { Card, PageHeader, Stat, SubNav } from "@/components/ui/Page";
+import { Card, PageHeader, Stat } from "@/components/ui/Page";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, type DateRange } from "@/components/ui/Filters";
 import { useToast } from "@/components/ui/Toast";
@@ -38,12 +38,8 @@ type Worksheet = { outletId: string; businessDate: string; showCost: boolean; ro
 type MenuItemRow = { id: string; name: string; active: boolean; station: string };
 
 export function ProductionNav() {
-  return (
-    <SubNav label="Production" items={[
-      { href: "/inventory/worksheet", label: "Dish worksheet" },
-      { href: "/inventory/production", label: "Sub-recipe batches" },
-    ]} />
-  );
+  // The section's pages are tabs in the app frame now (components/layout/SectionTabs.tsx, UI phase 1).
+  return null;
 }
 
 function useToday() {
@@ -343,7 +339,7 @@ function CountTrendCard({ range, departmentId }: { range: DateRange; departmentI
               { key: "dep", header: "Counted", cell: (r) => `${r.department} · ${r.itemsCounted} items` },
               { key: "l", header: "Loss found", numeric: true, cell: (r) => (
                 <span className="inline-flex items-center justify-end gap-2">
-                  <span aria-hidden className="inline-block h-2 rounded-sm bg-[#3a6ea5]" style={{ width: `${Math.max(2, (r.loss / max) * 96)}px` }} />
+                  <span aria-hidden className="inline-block h-2 rounded-sm bg-info-500" style={{ width: `${Math.max(2, (r.loss / max) * 96)}px` }} />
                   <span className={r.loss > 0 ? "font-medium text-bad-700" : undefined}>{formatMoney(r.loss)}</span>
                 </span>
               ) },

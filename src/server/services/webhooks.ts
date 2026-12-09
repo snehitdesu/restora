@@ -83,7 +83,7 @@ export function resolveProvider(kind: WebhookKind, name: string): POSProvider | 
     if (n === "upi_emulator") return mock(new UpiEmulatorPaymentProvider());
     // Not implemented: refuses every callback (401) until built from SBI's specification (integrations/payment/sbiUpi.ts).
     if (n === "sbi_upi") return new SbiUpiPaymentProvider();
-    // Legacy only: settles / refunds Razorpay payments created before Razorpay was retired for new checkouts.
+    // Razorpay: verified with the restaurant's own webhook secret (webhookTenant, B4); the payment's own connection settles it.
     if (n === "razorpay") return new RazorpayPaymentProvider();
   } else if (["mock", "zomato", "swiggy"].includes(n)) {
     // Only mock aggregator adapters exist; real partner APIs are not integrated.

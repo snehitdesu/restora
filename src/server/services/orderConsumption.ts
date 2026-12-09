@@ -24,7 +24,6 @@
  * the stock comes off the outlet's unassigned stock, as before.
  */
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/server/db/client";
 import type { AccessContext } from "@/server/db/scope";
 import { getActiveVersionForMenuItem, explodeRecipe, convertToBase } from "@/server/services/recipe";
 import { appendLedger, getAvgCost } from "@/server/services/inventory";
@@ -75,11 +74,19 @@ export async function explodeOrderLine(tx: Tx, ctx: AccessContext, item: LineFor
 
 /** Consume inventory for a settled/paid order. Safe to call more than once. */
 export async function consumeInventoryForOrder(tx: Tx, ctx: AccessContext, orderId: string, opts: { at?: Date } = {}): Promise<ConsumptionSummary> {
-  const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { modifiers: true } } } });
+  // Dishes only: a charge line (services/orderCharges.ts) uses no stock.
+  const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { where: { kind: "ITEM" }, include: { modifiers: true } } } });
   if (!order || order.organizationId !== ctx.organizationId) throw new Error("Order not found");
 
   if (order.stockConsumed) {
     return { consumed: false, alreadyConsumed: true, materials: [], unmapped: [], totalCost: "0" };
+  }
+  // A practice order at a training outlet never moves stock; it is marked done so nothing retries it.
+  const outlet = await tx.outlet.findFirst({ where: { id: order.outletId, organizationId: ctx.organizationId }, select: { isTraining: true } });
+  if (outlet?.isTraining) {
+    // tenant-scope: the order was loaded and checked against the organization above
+    await tx.order.update({ where: { id: orderId }, data: { stockConsumed: true } });
+    return { consumed: false, alreadyConsumed: false, materials: [], unmapped: [], totalCost: "0" };
   }
 
   // key "<departmentId>|<materialId>" ("" = unassigned stock)

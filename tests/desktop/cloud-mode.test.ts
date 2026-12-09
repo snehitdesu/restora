@@ -41,11 +41,21 @@ describe("resolveDesktopMode", () => {
 });
 
 describe("first-run choice and the mode page's answer", () => {
-  it("is asked only on a brand-new install with no restaurant database", () => {
-    expect(needsModeChoice(true, false)).toBe(true);
-    expect(needsModeChoice(true, true)).toBe(false); // config lost but the restaurant is here: never offer to leave it
-    expect(needsModeChoice(false, false)).toBe(false);
-    expect(needsModeChoice(false, true)).toBe(false);
+  it("is asked whenever no mode is chosen and there is no restaurant database", () => {
+    // A brand-new install, and a first run closed or killed on the mode page (its config.json exists, without a mode),
+    // look the same here: both are asked, so the second is never silently local.
+    expect(needsModeChoice({}, false)).toBe(true);
+    expect(needsModeChoice({ mode: undefined }, false)).toBe(true);
+  });
+
+  it("never asks an install that already chose, or that has a restaurant database", () => {
+    expect(needsModeChoice({}, true)).toBe(false); // an install from before Cloud Mode (no mode, database): stays local
+    expect(needsModeChoice({ mode: "local" }, true)).toBe(false);
+    expect(needsModeChoice({ mode: "local" }, false)).toBe(false); // chose local; the database is created next
+    expect(needsModeChoice({ mode: "cloud" }, false)).toBe(false); // cloud never gets a database
+    expect(needsModeChoice({ mode: "cloud" }, true)).toBe(false);
+    expect(needsModeChoice({ mode: "bogus" }, false)).toBe(false); // handled by resolveDesktopMode as misconfigured
+    expect(resolveDesktopMode({})).toEqual({ mode: "local" }); // a pre-Cloud-Mode config without a mode is local
   });
 
   it("accepts exactly { mode: 'local' } or { mode: 'cloud', cloudOrigin }", () => {

@@ -30,6 +30,7 @@ window.aharosMode.info().then((info) => {
     $("current").hidden = false;
     $("current").textContent = info.mode === "cloud" ? `This computer is connected to ${info.origin}.` : "This computer runs its own local restaurant.";
     if (info.origin) $("cloud-origin").value = info.origin;
+    if (info.hasPrintStation) $("print-station-hint").textContent = "A print station token is saved on this computer. Leave this empty to keep it, or paste a new one to replace it.";
   }
 });
 
@@ -40,5 +41,6 @@ $("choose-cloud").addEventListener("click", () => {
 });
 $("cloud-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  void choose({ mode: "cloud", cloudOrigin: $("cloud-origin").value });
+  const token = $("print-station-token").value.trim();
+  void choose(token ? { mode: "cloud", cloudOrigin: $("cloud-origin").value, printStationToken: token } : { mode: "cloud", cloudOrigin: $("cloud-origin").value });
 });

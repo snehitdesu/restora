@@ -3,6 +3,7 @@
  * pages). Uses the same session path as the API (getCurrentContext). Never
  * import from a client component.
  */
+import { isDemoOrganization } from "@/server/services/demo";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -15,13 +16,16 @@ import type { AccessContext } from "@/server/db/scope";
 import { servedFeatures } from "@/server/config/edition";
 import type { Feature } from "@/lib/edition";
 
-export type ShellOutlet = { id: string; code: string; name: string; timezone: string };
+/** kdsEnabled: the outlet uses a kitchen display screen (false = printed kitchen tickets only; services/kitchenDisplay.ts). */
+export type ShellOutlet = { id: string; code: string; name: string; timezone: string; kdsEnabled: boolean; isTraining?: boolean };
 
 export type ShellData = {
   user: { id: string; name: string; email: string };
   roles: string[];
   outlets: ShellOutlet[];
   outletId: string | null;
+  /** The public demo restaurant (services/demo.ts): a banner says it is shared and rebuilt every night. */
+  demo?: boolean;
   /** Permissions held at the selected outlet (UI hints only; the API re-checks). */
   permissions: Permission[];
   /**
@@ -35,6 +39,8 @@ export type ShellData = {
   accessScope: "organization" | "outlets";
   /** Installed desktop app (loopback Next.js), not the hosted deployment. */
   desktop: boolean;
+  /** rc.10: this is a cloud-mode counter's own engine, billing offline (AHAROS_OFFLINE_COUNTER=1). */
+  offlineCounter?: boolean;
   /** Features this edition serves (lib/edition.ts): deferred ones are hidden; their APIs answer 404 anyway. */
   features: Feature[];
 };
@@ -50,11 +56,11 @@ const loadShell = cache(async (): Promise<{ shell: ShellData; ctx: AccessContext
   const outlets = await prisma.outlet.findMany({
     where: { organizationId: ctx.organizationId, active: true, ...(ctx.isOrgWide || ctx.isSuperAdmin ? {} : { id: { in: ctx.outletIds } }) },
     orderBy: { code: "asc" },
-    select: { id: true, code: true, name: true, timezone: true },
+    select: { id: true, code: true, name: true, timezone: true, kdsEnabled: true, isTraining: true },
   });
   const preferred = (await cookies()).get(OUTLET_COOKIE)?.value;
   const outletId = outlets.find((o) => o.id === preferred)?.id ?? outlets[0]?.id ?? null;
-  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, ...shellPermissions(ctx, outletId), desktop: process.env.AHAROS_DESKTOP === "1", features: servedFeatures() } };
+  return { ctx, shell: { user: { id: user.id, name: user.name, email: user.email }, roles: ctx.roles, outlets, outletId, ...shellPermissions(ctx, outletId), desktop: process.env.AHAROS_DESKTOP === "1", ...(process.env.AHAROS_OFFLINE_COUNTER === "1" ? { offlineCounter: true } : {}), features: servedFeatures(), ...((await isDemoOrganization(prisma, ctx.organizationId)) ? { demo: true } : {}) } };
 });
 
 /** Resolve the session or send the user to /login (with a return path). */

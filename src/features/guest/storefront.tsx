@@ -12,11 +12,12 @@
  * again when it is placed.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { request } from "@/lib/api/client";
+import { ApiError, request } from "@/lib/api/client";
 import { cartItemCount, cartReducer, emptyCart, lineKey, type CartAction, type CartLine, type CartState } from "@/features/pos/cart";
 import { estimateTotals } from "@/features/pos/estimate";
 import type { MenuItemDTO } from "@/features/pos/types";
-import { loadCart, loadCoupon, saveCart, saveCoupon } from "@/features/guest/session";
+import { loadCart, loadCoupon, loadSharedCode, pendingSubmission, saveCart, saveCoupon, saveSharedCode } from "@/features/guest/session";
+import { SHARED_POLL_MS, SHARED_SEND_DELAY_MS, fromSharedItems, mergeLines, shareLink, syncKey, toSharedItems, type SharedCartView } from "@/features/guest/sharedCart";
 import { brandFor, type Brand } from "@/features/guest/brand";
 
 export type GuestMenuData = {
@@ -46,12 +47,16 @@ type StoreAction =
   /** Replace one line (edit size / add-ons / note / qty); merges into an identical line if one exists. */
   | { type: "replace"; key: string; line: Omit<CartLine, "key"> }
   /** Server re-pricing of existing lines (prices changed at the restaurant). */
-  | { type: "reprice"; prices: Array<{ key: string; unitPrice: number; modifiersPerUnit: number; taxPct: number }> };
+  | { type: "reprice"; prices: Array<{ key: string; unitPrice: number; modifiersPerUnit: number; taxPct: number }> }
+  /** A shared cart's lines, as the others at the table left them (roadmap G-18). */
+  | { type: "setLines"; lines: CartLine[] };
 
 function storeReducer(state: CartState, action: StoreAction): CartState {
   switch (action.type) {
     case "load":
       return action.state;
+    case "setLines":
+      return { ...state, lines: action.lines, selectedKey: null };
     case "replace": {
       const idx = state.lines.findIndex((l) => l.key === action.key);
       if (idx < 0) return state;
@@ -107,6 +112,14 @@ type StorefrontValue = {
   /** The phone typed at checkout, for a coupon's per-guest rules (only sent with a coupon code). */
   setQuotePhone: (phone: string | undefined) => void;
   dismissRepriced: () => void;
+  /** Roadmap G-18: the shared cart this phone is in, or null. */
+  shared: { code: string; version: number; link: string } | null;
+  /** Start sharing this phone's cart; resolves to the link for the others, or null when it could not start. */
+  startSharing: () => Promise<string | null>;
+  /** Stop sharing on this phone (the cart stays here as it is). */
+  leaveSharing: () => void;
+  /** After an order from the shared cart: this phone is no longer in it. */
+  sharedOrdered: () => void;
 };
 
 type QuoteState = { quote: (Quote & { sig: string; at: number }) | null; loading: boolean; error: string | null; repriced: string[] };
@@ -259,6 +272,153 @@ export function StorefrontProvider({ token, initial, children }: { token: string
   }, [token]);
   const dismissRepriced = useCallback(() => setQuoteState((s) => ({ ...s, repriced: [] })), []);
 
+  // ---------------- shared cart (roadmap G-18) ----------------
+  const [shared, setShared] = useState<{ code: string; version: number } | null>(null);
+  /** syncKey of the cart this phone last agreed with the server on: its own changes are what differs from it. */
+  const lastSync = useRef<string>("");
+  /** One change on its way at a time; the next one goes on the version this one returns. */
+  const sending = useRef(false);
+  const [sendTick, setSendTick] = useState(0);
+  const sharedRef = useRef(shared);
+  sharedRef.current = shared;
+  const cartUrl = useCallback((code: string) => `/api/qr/t/${encodeURIComponent(token)}/carts/${encodeURIComponent(code)}`, [token]);
+
+  /** Take the server's cart; `mine` (joining from a link) are this phone's own dishes, added to it and sent next. */
+  const adopt = useCallback((c: SharedCartView, mine: CartLine[] = []) => {
+    const theirs = fromSharedItems(c.items, menu.current);
+    lastSync.current = syncKey(theirs);
+    dispatch({ type: "setLines", lines: mine.length ? mergeLines(theirs, mine, GUEST_MAX_QTY, GUEST_MAX_LINES) : theirs });
+    sharedRef.current = { code: c.code, version: c.version };
+    setShared(sharedRef.current);
+    saveSharedCode(token, c.code);
+  }, [token]);
+  /** This phone is no longer in the shared cart (it left, it ordered, or the cart ended); its cart stays as it is. */
+  const leave = useCallback(() => {
+    sharedRef.current = null;
+    setShared(null);
+    saveSharedCode(token, null);
+  }, [token]);
+  const ended = useCallback((ordered: boolean, code?: string) => {
+    // This phone's own order for this cart is on its way (checkout): the checkout shows how it went, not "someone else".
+    if (ordered && code && pendingSubmission(token)?.body.sharedCartCode === code) return leave();
+    leave();
+    if (ordered) {
+      dispatch({ type: "setLines", lines: [] });
+      showToast("Someone at your table placed this order");
+    } else showToast("The shared cart has ended");
+  }, [token, leave, showToast]);
+
+  // Join from a shared link (?cart=…), or rejoin after a refresh, once this phone's cart is restored.
+  useEffect(() => {
+    if (!cartReady) return;
+    const fromLink = new URLSearchParams(window.location.search).get("cart");
+    const saved = loadSharedCode(token);
+    const code = fromLink ?? saved;
+    if (!code) return;
+    // This phone was already in this cart (a refresh, or its link opened again): the server's cart is the cart.
+    const rejoin = !fromLink || fromLink === saved;
+    let alive = true;
+    request<SharedCartView>(cartUrl(code))
+      .then((c) => {
+        if (!alive) return;
+        if (c.status !== "OPEN") {
+          if (rejoin) return ended(true, c.code);
+          return showToast("That shared cart was already ordered. Your own cart is unchanged.");
+        }
+        // A phone not yet in any shared cart brings its own dishes along.
+        const mine = rejoin || saved ? [] : cartLines.current;
+        adopt(c, mine);
+        if (mine.length) showToast("Your dishes were added to your table's shared cart");
+      })
+      .catch(() => {
+        if (!alive) return;
+        if (rejoin) ended(false);
+        else showToast("That shared cart has ended. Your own cart is unchanged.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cartReady, token, cartUrl, adopt, ended, showToast]);
+
+  // Send this phone's own changes: a burst of taps as one change, one change on its way at a time.
+  useEffect(() => {
+    if (!shared || sending.current || syncKey(cart.lines) === lastSync.current) return;
+    const t = window.setTimeout(() => {
+      const s = sharedRef.current;
+      if (!s || sending.current) return;
+      const items = toSharedItems(cartLines.current);
+      const json = JSON.stringify(items);
+      if (json === lastSync.current) return;
+      sending.current = true;
+      const done = (retryMs = 0) => {
+        sending.current = false;
+        // Changes made while this one was on its way go next; after a network failure, a little later.
+        if (retryMs) window.setTimeout(() => setSendTick((n) => n + 1), retryMs);
+        else setSendTick((n) => n + 1);
+      };
+      request<SharedCartView>(cartUrl(s.code), { method: "POST", body: { version: s.version, items } })
+        .then((c) => {
+          // What this phone sent is now the shared cart, however the server spells it back.
+          lastSync.current = json;
+          sharedRef.current = { code: c.code, version: c.version };
+          setShared(sharedRef.current);
+          done();
+        })
+        .catch(async (e) => {
+          try {
+            if (!(e instanceof ApiError)) return done(SHARED_POLL_MS);
+            if (e.status === 404) {
+              ended(false);
+              return done();
+            }
+            // Behind (409) or refused (422): read the cart again; an ordered cart ends here too.
+            const now = await request<SharedCartView>(cartUrl(s.code));
+            if (now.status !== "OPEN") ended(true, now.code);
+            else {
+              showToast(e.status === 409 ? "Someone at your table changed the cart: here it is now" : e.message);
+              adopt(now);
+            }
+            done();
+          } catch {
+            done(SHARED_POLL_MS);
+          }
+        });
+    }, SHARED_SEND_DELAY_MS);
+    return () => window.clearTimeout(t);
+  }, [cart.lines, shared, sendTick, cartUrl, adopt, ended, showToast]);
+
+  // Read the others' changes: not while the page is hidden, nor while this phone has a change of its own to send.
+  useEffect(() => {
+    if (!shared) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "hidden" || sending.current) return;
+      const s = sharedRef.current;
+      if (!s) return;
+      request<SharedCartView>(cartUrl(s.code))
+        .then((c) => {
+          const cur = sharedRef.current;
+          if (!cur || cur.code !== c.code) return;
+          if (c.status !== "OPEN") return ended(true, c.code);
+          if (c.version > cur.version && !sending.current && syncKey(cartLines.current) === lastSync.current) adopt(c);
+        })
+        .catch((e) => {
+          if (e instanceof ApiError && e.status === 404 && sharedRef.current?.code === s.code) ended(false);
+        });
+    }, SHARED_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [shared, cartUrl, adopt, ended]);
+
+  const startSharing = useCallback(async () => {
+    try {
+      const c = await request<SharedCartView>(`/api/qr/t/${encodeURIComponent(token)}/carts`, { method: "POST", body: { items: toSharedItems(cartLines.current) } });
+      adopt(c);
+      return shareLink(window.location.origin, base, c.code);
+    } catch {
+      showToast("Could not start a shared cart. Please try again.");
+      return null;
+    }
+  }, [token, base, adopt, showToast]);
+
   const value: StorefrontValue = {
     token,
     data,
@@ -284,6 +444,10 @@ export function StorefrontProvider({ token, initial, children }: { token: string
     runQuote,
     setQuotePhone,
     dismissRepriced,
+    shared: shared ? { ...shared, link: shareLink(typeof window === "undefined" ? "" : window.location.origin, base, shared.code) } : null,
+    startSharing,
+    leaveSharing: leave,
+    sharedOrdered: leave,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

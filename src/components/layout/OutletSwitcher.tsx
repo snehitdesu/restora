@@ -17,8 +17,8 @@ export function OutletSwitcher({ outlets, outletId, dark = false }: { outlets: S
     );
   }
   return (
-    <label className={`flex items-center gap-1.5 rounded-md border pl-2.5 text-sm transition-colors ${dark ? "border-white/20 bg-white/5 focus-within:border-white/40" : "border-ink-300 bg-paper hover:border-ink-400 focus-within:border-brand-400"}`}>
-      <Icon name="store" className={`h-4 w-4 ${dark ? "text-white/60" : "text-ink-400"}`} />
+    <label className={`flex min-w-0 max-w-[11.5rem] items-center gap-1.5 rounded-lg border pl-2.5 text-sm transition-colors sm:max-w-xs ${dark ? "border-white/20 bg-white/5 focus-within:border-white/40" : "border-ink-300 bg-paper hover:border-ink-400 focus-within:border-brand-400"}`}>
+      <Icon name="store" className={`h-4 w-4 shrink-0 ${dark ? "text-white/60" : "text-ink-400"}`} />
       <span className="sr-only">Outlet</span>
       <select
         value={outletId ?? ""}
@@ -26,7 +26,7 @@ export function OutletSwitcher({ outlets, outletId, dark = false }: { outlets: S
           document.cookie = `${OUTLET_COOKIE}=${encodeURIComponent(e.target.value)}; path=/; max-age=31536000; samesite=lax`;
           router.refresh();
         }}
-        className={`h-9 cursor-pointer appearance-none rounded-md bg-transparent pr-7 text-sm font-medium outline-none ${dark ? "text-white [&>option]:text-ink-900" : "text-ink-900"}`}
+        className={`h-11 w-full min-w-0 cursor-pointer appearance-none truncate rounded-lg bg-transparent pr-7 text-sm font-medium outline-none lg:h-9 ${dark ? "text-white [&>option]:text-ink-900" : "text-ink-900"}`}
         style={{ backgroundImage: "none" }}
       >
         {outlets.map((o) => (
