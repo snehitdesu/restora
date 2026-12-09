@@ -57,6 +57,7 @@ async function nextSeq(tx: Tx, organizationId: string, outletId: string, fiscalY
 
 /** The seller's GST identity for an outlet: its own GSTIN, else the organization's; only a valid one counts. */
 async function sellerOf(tx: Tx | PrismaClient, outletId: string) {
+  // tenant-scope: the outlet of the order the caller loaded and checked
   const outlet = await tx.outlet.findUniqueOrThrow({ where: { id: outletId }, include: { organization: { select: { name: true, legalName: true, gstin: true } } } });
   const raw = outlet.gstin ?? outlet.organization.gstin;
   const check = raw ? validateGstin(raw) : null;
@@ -141,7 +142,7 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
     },
     include: invoiceInclude,
   });
-  await tx.order.update({ where: { id: orderId }, data: { invoiceNo: number } });
+  await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { invoiceNo: number } });
   // An unregistered buyer on a bill of ₹50,000 or more needs the buyer's name and address on the invoice (Rule 46; the
   // threshold is from secondary sources: the CA confirms). The sale is never blocked: finance is told, once.
   if (!buyer?.valid && D(order.total).gte(LARGE_BILL_BUYER_DETAILS) && (!order.buyerName || !order.buyerAddress)) {
@@ -164,10 +165,10 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
  */
 export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id: string; amount: unknown; paymentId: string }, reason?: string) {
   const sourceKey = `cn:${refund.id}`;
-  const existing = await tx.taxInvoice.findUnique({ where: { sourceKey } });
+  const existing = await tx.taxInvoice.findUnique({ where: { organizationId: ctx.organizationId, sourceKey } });
   if (existing) return existing;
-  const payment = await tx.payment.findUniqueOrThrow({ where: { id: refund.paymentId }, select: { orderId: true } });
-  const invoice = await tx.taxInvoice.findUnique({ where: { sourceKey: `inv:${payment.orderId}` }, include: { lines: true } });
+  const payment = await tx.payment.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: refund.paymentId }, select: { orderId: true } });
+  const invoice = await tx.taxInvoice.findUnique({ where: { organizationId: ctx.organizationId, sourceKey: `inv:${payment.orderId}` }, include: { lines: true } });
   if (!invoice) return null; // not invoiced here (e.g. external platform order)
   const amount = money(D(refund.amount as never));
   const ratio = D(invoice.total).isZero() ? D(0) : amount.div(D(invoice.total));
@@ -183,7 +184,7 @@ export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id
     const largest = lines.reduce((a, l) => (l.taxable.gt(a.taxable) ? l : a));
     largest.taxable = largest.taxable.plus(residue);
   }
-  const outlet = await tx.outlet.findUniqueOrThrow({ where: { id: invoice.outletId }, select: { code: true, invoiceSeries: true, timezone: true } });
+  const outlet = await tx.outlet.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: invoice.outletId }, select: { code: true, invoiceSeries: true, timezone: true } });
   const today = isoDayIn(new Date(), outlet.timezone);
   const fiscalYear = fiscalYearOf(today);
   // Past the legal time limit a credit note no longer reduces the tax of the invoice's year: it is still issued (the
@@ -252,7 +253,7 @@ export async function setOrderBuyer(ctx: AccessContext, orderId: string, input: 
     assertOutletAccess(ctx, order.outletId);
     assertCan(ctx, "order.modify", order.outletId);
     if (order.invoiceNo || ["PAID", "CANCELLED", "REFUNDED"].includes(order.status)) throw new ValidationError("Buyer details can only be set before the order is paid and invoiced");
-    const updated = await tx.order.update({ where: { id: orderId }, data: { ...(gstin !== undefined ? { buyerGstin: gstin } : {}), ...(data.name !== undefined ? { buyerName: data.name } : {}), ...(data.address !== undefined ? { buyerAddress: data.address } : {}) } });
+    const updated = await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { ...(gstin !== undefined ? { buyerGstin: gstin } : {}), ...(data.name !== undefined ? { buyerName: data.name } : {}), ...(data.address !== undefined ? { buyerAddress: data.address } : {}) } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { buyerGstin: order.buyerGstin, buyerName: order.buyerName, hasAddress: !!order.buyerAddress }, after: { buyerGstin: updated.buyerGstin, buyerName: updated.buyerName, hasAddress: !!updated.buyerAddress } });
     return updated;
   });
@@ -261,6 +262,7 @@ export async function setOrderBuyer(ctx: AccessContext, orderId: string, input: 
 // ---------------- queries ----------------
 
 export async function getOrderInvoices(db: PrismaClient | Tx, orderId: string) {
+  // tenant-scope: invoices of the order the caller loaded and checked
   return db.taxInvoice.findMany({ where: { orderId }, include: invoiceInclude, orderBy: [{ issuedAt: "asc" }, { seq: "asc" }] });
 }
 

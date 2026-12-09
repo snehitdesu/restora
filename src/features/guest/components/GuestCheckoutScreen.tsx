@@ -49,7 +49,7 @@ export const phoneValid = (raw: string) => !raw.trim() || /^\+?\d{10,15}$/.test(
  * allowed to run.
  */
 export function GuestCheckoutScreen({ navigate = (url: string) => window.location.assign(url), timing }: { navigate?: (url: string) => void; timing?: OrderSubmitTiming }) {
-  const { token, cart, cartReady, data, base, estimate, dispatch, refreshMenu, setCouponCode } = useStorefront();
+  const { token, cart, cartReady, data, base, estimate, dispatch, refreshMenu, setCouponCode, shared, sharedOrdered } = useStorefront();
   const online = data.payment.online;
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -92,6 +92,8 @@ export function GuestCheckoutScreen({ navigate = (url: string) => window.locatio
       items: toOrderItems(cart).map((i) => ({ ...i, notes: i.notes || undefined })), notes: cart.notes.trim() || undefined, ...(customer ? { customer } : {}), paymentMethod: "ONLINE",
       ...(quote ? guardTotal(quote) : {}),
       ...(coupon ? { couponCode: coupon } : {}), ...(referralCode ? { referralCode } : {}), ...(marketingOptIn ? { marketingOptIn } : {}),
+      // Roadmap G-18: an order from the shared cart ends it for everyone at the table (once).
+      ...(shared ? { sharedCartCode: shared.code } : {}),
     })) as Record<string, unknown>;
     await submit({ fingerprint: fp, key: submissionKey(token, fp), body });
   }
@@ -153,6 +155,7 @@ export function GuestCheckoutScreen({ navigate = (url: string) => window.locatio
     saveCoupon(token, null);
     setCouponCode(null);
     saveCart(token, { ...cart, lines: [], notes: "" });
+    if (pending.body.sharedCartCode) sharedOrdered();
     dispatch({ type: "clear" });
     // A full page load: the order page is where the payment gateway's script is allowed (CSP).
     navigate(`${orderUrl(placed.orderId, placed.accessKey)}&new=1&pay=1`);

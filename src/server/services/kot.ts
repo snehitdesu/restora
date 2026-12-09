@@ -48,7 +48,9 @@ export async function nextKotNumber(tx: Tx, outletId: string, organizationId?: s
  */
 export async function nextKotRoundTx(tx: Tx, orderId: string): Promise<number> {
   const [top, legacy] = await Promise.all([
+    // tenant-scope: tickets of the order the caller loaded and checked
     tx.kot.aggregate({ where: { orderId }, _max: { round: true } }),
+    // tenant-scope: tickets of the order the caller loaded and checked
     tx.kot.count({ where: { orderId, round: null } }),
   ]);
   return Math.max(top._max.round ?? 0, legacy > 0 ? 1 : 0) + 1;
@@ -83,7 +85,7 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   const round = await nextKotRoundTx(tx, orderId);
   const created = [];
   for (const [stationName, items] of byStation) {
-    const stationRec = await tx.kitchenStation.findFirst({ where: { outletId: order.outletId, name: stationName } });
+    const stationRec = await tx.kitchenStation.findFirst({ where: { organizationId: ctx.organizationId, outletId: order.outletId, name: stationName } });
     const number = await nextKotNumber(tx, order.outletId, order.organizationId);
     // createdAt from the same clock as the lifecycle stamps (updateKOTStatus), not the Prisma
     // engine's @default(now()): on Windows the two differ by milliseconds and a ticket could
@@ -172,16 +174,16 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     const stamp = KOT_STAMP[to];
     const recall = isKotRecall(kot.status, to);
     const moved = await tx.kot.updateMany({
-      where: { id: kotId, status: kot.status },
+      where: { organizationId: ctx.organizationId, id: kotId, status: kot.status },
       data: { status: to, ...(stamp && kot[stamp] === null ? { [stamp]: new Date() } : {}), ...(recall ? { readyAt: null } : {}) },
     });
     if (moved.count !== 1) {
       // Another request moved the ticket between our read and this write.
-      const now = await tx.kot.findUnique({ where: { id: kotId } });
+      const now = await tx.kot.findUnique({ where: { organizationId: ctx.organizationId, id: kotId } });
       if (now?.status === to) return now; // the same move already happened: no-op, as above
       throw new ConflictError(`KOT changed to ${now?.status ?? "deleted"} while moving it to ${to}; refresh and try again`);
     }
-    const updated = await tx.kot.findUniqueOrThrow({ where: { id: kotId } });
+    const updated = await tx.kot.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: kotId } });
     // A dish cancelled on its own (orders.cancelSentItem) stays cancelled whatever the ticket does next.
     await tx.kotItem.updateMany({ where: { kotId, status: { not: "CANCELLED" } }, data: { status: to } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: kot.outletId, before: recall ? { status: kot.status, readyAt: kot.readyAt?.toISOString() ?? null } : { status: kot.status }, after: recall ? { status: to, recalled: true } : { status: to } });
@@ -189,7 +191,7 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     // Cyclic tokens: the last ticket of a paid order served (or cancelled) frees its token.
     if (to === "SERVED" || to === "CANCELLED") await releaseIfCompleteTx(tx, ctx, kot.orderId);
     if (to === "READY") {
-      const pending = await tx.kot.count({ where: { orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
+      const pending = await tx.kot.count({ where: { organizationId: ctx.organizationId, orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
       if (pending === 0) {
         await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "ORDER_READY", title: "Order ready", body: await orderReadyBody(tx, ctx.organizationId, kot.orderId), dedupeWindowMinutes: 60 });
         orderReady = kot.orderId;
@@ -337,9 +339,9 @@ export async function routeKOTToStation(ctx: AccessContext, kotId: string, stati
   const kot = await db.kot.findUnique({ where: { id: kotId } });
   if (!kot || kot.organizationId !== ctx.organizationId) throw new NotFoundError("KOT not found");
   assertCan(ctx, "kot.update", kot.outletId);
-  const station = await db.kitchenStation.findUnique({ where: { id: stationId } });
+  const station = await db.kitchenStation.findUnique({ where: { organizationId: ctx.organizationId, id: stationId } });
   if (!station || station.outletId !== kot.outletId) throw new ValidationError("Station not in this outlet");
-  const moved = await db.kot.update({ where: { id: kotId }, data: { stationId } });
+  const moved = await db.kot.update({ where: { organizationId: ctx.organizationId, id: kotId }, data: { stationId } });
   signalKitchen(kot.outletId);
   return moved;
 }

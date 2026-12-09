@@ -97,20 +97,20 @@ export async function deliverItemAvailability(ctx: AccessContext, deliveryId: st
   if (d.attempts >= d.maxAttempts) return d;
   const p = JSON.parse(d.payload) as { connectionId: string; storeRef: string; itemCode: string | null; available: boolean };
   const conn = await db.integrationConnection.findFirst({ where: { id: p.connectionId, organizationId: ctx.organizationId } });
-  if (!conn || conn.status !== "CONNECTED") return db.integrationDelivery.update({ where: { id: d.id }, data: { status: "SKIPPED", lastError: "The store is no longer connected", nextAttemptAt: null } });
+  if (!conn || conn.status !== "CONNECTED") return db.integrationDelivery.update({ where: { organizationId: ctx.organizationId, id: d.id }, data: { status: "SKIPPED", lastError: "The store is no longer connected", nextAttemptAt: null } });
   const now = d.sourceId ? await itemState(db, ctx.organizationId, d.sourceId, conn.outletId) : null;
-  if (!now || now.available !== p.available) return db.integrationDelivery.update({ where: { id: d.id }, data: { status: "SKIPPED", lastError: "Superseded: the item has been switched since", nextAttemptAt: null } });
+  if (!now || now.available !== p.available) return db.integrationDelivery.update({ where: { organizationId: ctx.organizationId, id: d.id }, data: { status: "SKIPPED", lastError: "Superseded: the item has been switched since", nextAttemptAt: null } });
   const resolved = adapterFor(conn);
-  if ("error" in resolved) return db.integrationDelivery.update({ where: { id: d.id }, data: { status: "SKIPPED", lastError: resolved.error, nextAttemptAt: null } });
+  if ("error" in resolved) return db.integrationDelivery.update({ where: { organizationId: ctx.organizationId, id: d.id }, data: { status: "SKIPPED", lastError: resolved.error, nextAttemptAt: null } });
   const { adapter } = resolved;
-  if (!adapter.setItemAvailability || !p.itemCode) return db.integrationDelivery.update({ where: { id: d.id }, data: { status: "SKIPPED", attempts: d.attempts + 1, lastError: !p.itemCode ? "The item has no POS code" : `${adapter.name} does not accept item updates`, nextAttemptAt: null } });
+  if (!adapter.setItemAvailability || !p.itemCode) return db.integrationDelivery.update({ where: { organizationId: ctx.organizationId, id: d.id }, data: { status: "SKIPPED", attempts: d.attempts + 1, lastError: !p.itemCode ? "The item has no POS code" : `${adapter.name} does not accept item updates`, nextAttemptAt: null } });
   const attempts = d.attempts + 1;
   try {
     const r = await adapter.setItemAvailability({ storeRef: p.storeRef, itemCode: p.itemCode, available: p.available });
-    return await db.integrationDelivery.update({ where: { id: d.id }, data: { status: "SENT", attempts, providerRef: r.providerRef, sentAt: new Date(), lastError: null, nextAttemptAt: null } });
+    return await db.integrationDelivery.update({ where: { organizationId: ctx.organizationId, id: d.id }, data: { status: "SENT", attempts, providerRef: r.providerRef, sentAt: new Date(), lastError: null, nextAttemptAt: null } });
   } catch (e) {
     inc("restora_integration_failures_total", { kind: "aggregator_item" });
     log.warn("aggregator item update failed", { event: "integration_failed", kind: "AGGREGATOR_ITEM", deliveryId: d.id, provider: d.provider, attempt: attempts, error: e });
-    return db.integrationDelivery.update({ where: { id: d.id }, data: { status: "FAILED", attempts, lastError: safeMessage(e), nextAttemptAt: attempts < d.maxAttempts ? nextAttemptAt(attempts) : null } });
+    return db.integrationDelivery.update({ where: { organizationId: ctx.organizationId, id: d.id }, data: { status: "FAILED", attempts, lastError: safeMessage(e), nextAttemptAt: attempts < d.maxAttempts ? nextAttemptAt(attempts) : null } });
   }
 }

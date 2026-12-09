@@ -356,7 +356,10 @@ export async function quoteGuestCart(token: string, input: unknown, db: PrismaCl
 
 // ---------------- placing an order ----------------
 
-const guestItem = z
+/** A shared cart's code (roadmap G-18, services/sharedCart.ts): 16 random bytes, base64url. */
+export const SHARED_CART_CODE = /^[A-Za-z0-9_-]{22}$/;
+
+export const guestItem = z
   .object({
     menuItemId: z.string().min(1).max(64),
     variantId: z.string().min(1).max(64).optional(),
@@ -399,6 +402,8 @@ const guestOrderSchema = z
      * on its way to the kitchen.
      */
     paymentMethod: z.enum(["CASH", "ONLINE"]).optional(),
+    /** Placed from a shared cart (roadmap G-18): the cart becomes ORDERED in this order's transaction, once. */
+    sharedCartCode: z.string().regex(SHARED_CART_CODE).optional(),
     /**
      * The total the guest was shown at checkout. Never used as a price: the order
      * is always priced here. When this request's own pricing differs (a price,
@@ -588,6 +593,12 @@ export async function placeGuestOrder(token: string, input: unknown, idempotency
         if ((await tx.order.count({ where: { ...atTable, status: "OPEN" } })) > MAX_WAITING_GUEST_ORDERS) throw new ValidationError(TABLE_WAITING_FULL);
         const unpaidCap = maxUnpaidGuestOrders();
         if ((await tx.order.count({ where: { ...atTable, status: { in: UNSETTLED_STATUSES } } })) > unpaidCap) throw new ValidationError(tableUnpaidFull(unpaidCap));
+      }
+      // A shared cart (roadmap G-18) is ordered once: a second phone placing the same cart is refused, and this
+      // order rolls back with nothing left behind.
+      if (data.sharedCartCode) {
+        const ordered = await tx.sharedCart.updateMany({ where: { code: data.sharedCartCode, organizationId: t.ctx.organizationId, outletId: t.outlet.id, tableId: table?.id ?? null, status: "OPEN", expiresAt: { gt: new Date() } }, data: { status: "ORDERED", orderId: placed.id } });
+        if (ordered.count !== 1) throw new ValidationError("This shared cart was already ordered or has ended");
       }
       await writeAudit(tx, t.ctx, { action: "CREATE", entityType: "Order", entityId: placed.id, outletId: t.outlet.id, after: { via: table ? "guest-qr" : "guest-qr-common", table: table?.code ?? null, total: money(placed.total).toString(), ...(guestName ? { guestName } : {}), ...(data.paymentMethod ? { paymentMethod: data.paymentMethod } : {}) }, ip: meta.ip, userAgent: meta.userAgent?.slice(0, 200) });
       // Staff (POS / captain alert centre) learn about the order in-app.

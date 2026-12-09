@@ -31,7 +31,7 @@ test.describe("guest table requests and the pause switch", () => {
       await g.goto(`/t/${token}/book`);
       const form = g.getByRole("form", { name: "Table request" });
       await form.getByLabel("Your name").fill(guestName);
-      await form.getByLabel("Mobile number").fill(phone);
+      await form.getByRole("textbox", { name: "Mobile number" }).fill(phone);
       await form.getByLabel("How many people").fill("2");
       const tomorrow = new Date(Date.now() + 36 * 3600_000).toISOString().slice(0, 10);
       await form.getByLabel("Date").fill(tomorrow);

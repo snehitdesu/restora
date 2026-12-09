@@ -69,7 +69,7 @@ export async function assignShift(ctx: AccessContext, input: z.input<typeof assi
     if (!user.active) throw new ValidationError(`${user.name} is not active`);
     if (!(await worksAt(tx, ctx, user.id, shift.outletId))) throw new ValidationError(`${user.name} has no active role at this outlet`);
 
-    const existing = await tx.shiftAssignment.findUnique({ where: { shiftId_userId_date: { shiftId: shift.id, userId: user.id, date: data.date } } });
+    const existing = await tx.shiftAssignment.findUnique({ where: { organizationId: ctx.organizationId, shiftId_userId_date: { shiftId: shift.id, userId: user.id, date: data.date } } });
     if (existing) return { assignment: existing, created: false };
 
     const leaves = await tx.leaveRequest.findMany({ where: { organizationId: ctx.organizationId, userId: user.id, status: "APPROVED" }, select: { fromDate: true, toDate: true } });
@@ -87,7 +87,7 @@ export async function assignShift(ctx: AccessContext, input: z.input<typeof assi
     try {
       row = await tx.shiftAssignment.create({ data: { organizationId: ctx.organizationId, outletId: shift.outletId, shiftId: shift.id, userId: user.id, date: data.date, createdById: actor(ctx) } });
     } catch (err) {
-      if ((err as { code?: string })?.code === "P2002") return { assignment: await tx.shiftAssignment.findUniqueOrThrow({ where: { shiftId_userId_date: { shiftId: shift.id, userId: user.id, date: data.date } } }), created: false };
+      if ((err as { code?: string })?.code === "P2002") return { assignment: await tx.shiftAssignment.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, shiftId_userId_date: { shiftId: shift.id, userId: user.id, date: data.date } } }), created: false };
       throw err;
     }
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "ShiftAssignment", entityId: row.id, outletId: shift.outletId, after: { shift: shift.name, userId: user.id, date: data.date } });
@@ -101,7 +101,7 @@ export async function unassignShift(ctx: AccessContext, assignmentId: string, db
     if (!a || a.organizationId !== ctx.organizationId) throw new NotFoundError("Roster entry not found");
     assertOutletAccess(ctx, a.outletId);
     assertCan(ctx, "staff.schedule", a.outletId);
-    await tx.shiftAssignment.delete({ where: { id: a.id } });
+    await tx.shiftAssignment.delete({ where: { organizationId: ctx.organizationId, id: a.id } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "ShiftAssignment", entityId: a.id, outletId: a.outletId, before: { shift: a.shift.name, userId: a.userId, date: a.date } });
     return { id: a.id, removed: true };
   });
@@ -184,7 +184,7 @@ export async function createChecklistTemplate(ctx: AccessContext, input: z.input
   return runInTx(db, async (tx) => {
     const outlet = await tx.outlet.findUnique({ where: { id: data.outletId }, select: { organizationId: true } });
     if (!outlet || outlet.organizationId !== ctx.organizationId) throw new NotFoundError("Outlet not found");
-    if (await tx.checklistTemplate.findUnique({ where: { outletId_name: { outletId: data.outletId, name: data.name } } })) throw new ValidationError(`A checklist called "${data.name}" already exists at this outlet`);
+    if (await tx.checklistTemplate.findUnique({ where: { organizationId: ctx.organizationId, outletId_name: { outletId: data.outletId, name: data.name } } })) throw new ValidationError(`A checklist called "${data.name}" already exists at this outlet`);
     const t = await tx.checklistTemplate.create({
       data: {
         organizationId: ctx.organizationId, outletId: data.outletId, name: data.name, kind: data.kind, createdById: actor(ctx),
@@ -208,7 +208,7 @@ export async function updateChecklistTemplate(ctx: AccessContext, id: string, pa
   return runInTx(db, async (tx) => {
     const t = await loadTemplate(tx, ctx, id);
     assertCan(ctx, "task.manage", t.outletId);
-    if (data.name && data.name !== t.name && (await tx.checklistTemplate.findUnique({ where: { outletId_name: { outletId: t.outletId, name: data.name } } }))) throw new ValidationError(`A checklist called "${data.name}" already exists at this outlet`);
+    if (data.name && data.name !== t.name && (await tx.checklistTemplate.findUnique({ where: { organizationId: ctx.organizationId, outletId_name: { outletId: t.outletId, name: data.name } } }))) throw new ValidationError(`A checklist called "${data.name}" already exists at this outlet`);
     if (data.items) {
       const known = new Set(t.items.map((i) => i.id));
       for (const i of data.items) if (i.id && !known.has(i.id)) throw new ValidationError("An item does not belong to this checklist");
@@ -220,7 +220,7 @@ export async function updateChecklistTemplate(ctx: AccessContext, id: string, pa
         else await tx.checklistTemplateItem.create({ data: { templateId: id, title: i.title, description: i.description ?? null, priority: i.priority, sortOrder: n } });
       }
     }
-    await tx.checklistTemplate.update({ where: { id }, data: { name: data.name, kind: data.kind, active: data.active } });
+    await tx.checklistTemplate.update({ where: { organizationId: ctx.organizationId, id }, data: { name: data.name, kind: data.kind, active: data.active } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "ChecklistTemplate", entityId: id, outletId: t.outletId, before: { name: t.name, kind: t.kind, active: t.active, items: t.items.length }, after: { ...data, items: data.items?.length } });
     return loadTemplate(tx, ctx, id);
   });
@@ -273,7 +273,7 @@ export async function startChecklist(ctx: AccessContext, templateId: string, inp
     if (date > addDays(today, 30)) throw new ValidationError("A checklist can be started at most 30 days ahead");
     if (data.assignedToId && !(await worksAt(tx, ctx, data.assignedToId, t.outletId))) throw new ValidationError("The person has no active role at this outlet");
     if (data.assignedToId && !(await seesTasksAt(tx, ctx, data.assignedToId, t.outletId))) throw new ValidationError("That person's role cannot see tasks at this outlet (no access to Tasks), so they could not work through this checklist. Assign it to someone who can, or leave it unassigned.");
-    const have = new Set((await tx.task.findMany({ where: { templateItemId: { in: t.items.map((i) => i.id) }, runDate: date }, select: { templateItemId: true } })).map((x) => x.templateItemId));
+    const have = new Set((await tx.task.findMany({ where: { organizationId: ctx.organizationId, templateItemId: { in: t.items.map((i) => i.id) }, runDate: date }, select: { templateItemId: true } })).map((x) => x.templateItemId));
     let created = 0;
     for (const item of t.items) {
       if (have.has(item.id)) continue;

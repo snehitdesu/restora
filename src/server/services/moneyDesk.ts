@@ -166,8 +166,11 @@ async function pettyCashDay(db: Db, ctx: AccessContext, outletId: string, day: D
   // Month to date (proposal p. 9: "month-to-date petty spend, always visible").
   const monthStart = businessDayRange(`${day.date.slice(0, 8)}01`, day.zone).start;
   const [before, rows, month] = await Promise.all([
+    // tenant-scope: base carries organizationId
     db.pettyCashTxn.aggregate({ where: { ...base, createdAt: { lt: day.start } }, _sum: { amount: true } }),
+    // tenant-scope: base carries organizationId
     db.pettyCashTxn.findMany({ where: { ...base, createdAt: { gte: day.start, lt: day.end } }, select: { amount: true, category: true, type: true } }),
+    // tenant-scope: base carries organizationId
     db.pettyCashTxn.groupBy({ by: ["category"], where: { ...base, amount: { lt: 0 }, createdAt: { gte: monthStart, lt: day.end } }, _sum: { amount: true } }),
   ]);
   const monthByCat = month.map((g) => ({ category: g.category ?? "Uncategorised", amount: m2(D(g._sum.amount ?? 0).abs()) })).sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
@@ -202,8 +205,8 @@ async function computeDay(db: Db, ctx: AccessContext, outletId: string, business
     refundsInDay(db, ctx, outletId, day),
     commissions(db, ctx, outletId, day),
     expectedByMethod(db, ctx, outletId, day.date),
-    db.reconciliation.findUnique({ where: reconKey("PAYMENTS"), include: { lines: true } }),
-    db.reconciliation.findUnique({ where: reconKey("SALES"), include: { lines: true } }),
+    db.reconciliation.findUnique({ where: { ...reconKey("PAYMENTS"), organizationId: ctx.organizationId }, include: { lines: true } }),
+    db.reconciliation.findUnique({ where: { ...reconKey("SALES"), organizationId: ctx.organizationId }, include: { lines: true } }),
     db.bankDeposit.findMany({ where: { organizationId: ctx.organizationId, outletId, businessDate: day.key }, orderBy: [{ depositedAt: "asc" }, { id: "asc" }] }),
     pettyCashDay(db, ctx, outletId, day),
     db.expense.aggregate({ where: { organizationId: ctx.organizationId, outletId, voidedAt: null, spentAt: { gte: day.start, lt: day.end } }, _sum: { amount: true }, _count: true }),
@@ -430,7 +433,7 @@ export async function declareSales(ctx: AccessContext, input: z.input<typeof dec
       note: declared.get(k)?.note,
     }));
     const recon = await saveReconciliationTx(tx, ctx, { outletId: data.outletId, businessDate: day.date, kind: "SALES", lines, notes: data.notes });
-    return tx.reconciliation.findUniqueOrThrow({ where: { id: recon.id }, include: { lines: true } });
+    return tx.reconciliation.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: recon.id }, include: { lines: true } });
   });
 }
 
@@ -483,7 +486,7 @@ export async function voidBankDeposit(ctx: AccessContext, depositId: string, rea
     if (!d || d.organizationId !== ctx.organizationId) throw new NotFoundError("Deposit not found");
     authorizeWrite(ctx, d.outletId);
     if (d.status === "VOIDED") throw new ValidationError("This deposit is already void");
-    const updated = await tx.bankDeposit.update({ where: { id: depositId }, data: { status: "VOIDED", voidReason: why, voidedById: actor(ctx), voidedAt: new Date() } });
+    const updated = await tx.bankDeposit.update({ where: { organizationId: ctx.organizationId, id: depositId }, data: { status: "VOIDED", voidReason: why, voidedById: actor(ctx), voidedAt: new Date() } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "BankDeposit", entityId: depositId, outletId: d.outletId, before: { status: d.status, amount: num(D(d.amount)) }, after: { status: "VOIDED", reason: why } });
     return updated;
   });
@@ -563,9 +566,9 @@ export async function reopenDay(ctx: AccessContext, input: z.input<typeof reopen
   return runInTx(db, async (tx) => {
     const { day, close: latest } = await latestDayClose(tx, ctx, data.outletId, data.businessDate);
     if (latest?.status !== "CLOSED") throw new ConflictError(`Business day ${day.date} is not closed`);
-    const updated = await tx.dayClose.update({ where: { id: latest.id }, data: { status: "REOPENED", reopenedById: actor(ctx), reopenedAt: new Date(), reopenReason: data.reason } });
+    const updated = await tx.dayClose.update({ where: { organizationId: ctx.organizationId, id: latest.id }, data: { status: "REOPENED", reopenedById: actor(ctx), reopenedAt: new Date(), reopenReason: data.reason } });
     for (const kind of ["PAYMENTS", "SALES"]) {
-      const r = await tx.reconciliation.findUnique({ where: { outletId_businessDate_kind: { outletId: data.outletId, businessDate: day.key, kind } } });
+      const r = await tx.reconciliation.findUnique({ where: { organizationId: ctx.organizationId, outletId_businessDate_kind: { outletId: data.outletId, businessDate: day.key, kind } } });
       if (r) await reopenReconciliationTx(tx, ctx, r.id, data.reason);
     }
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "DayClose", entityId: latest.id, outletId: data.outletId, before: { status: "CLOSED", revision: latest.revision }, after: { status: "REOPENED", reason: data.reason } });
