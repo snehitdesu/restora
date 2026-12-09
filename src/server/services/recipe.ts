@@ -135,7 +135,7 @@ async function explodeInto(
       const subVersion = await getActiveVersion(db, ctx, line.subRecipeId);
       // `effective` is the required quantity of the sub-recipe's output, in its yield unit.
       if (stock) {
-        const sub = await db.recipe.findUnique({ where: { id: line.subRecipeId }, select: { stocked: true, outputMaterialId: true } });
+        const sub = await db.recipe.findUnique({ where: { organizationId: ctx.organizationId, id: line.subRecipeId }, select: { stocked: true, outputMaterialId: true } });
         if (sub?.stocked && sub.outputMaterialId) {
           const inBase = await convertToBase(db, ctx, sub.outputMaterialId, effective, subVersion.yieldUnitId);
           acc.set(sub.outputMaterialId, (acc.get(sub.outputMaterialId) ?? D(0)).plus(inBase));
@@ -294,7 +294,7 @@ async function insertLine(tx: Tx, ctx: AccessContext, version: { id: string; rec
     if (sub.outputType !== "SUB_RECIPE") throw new ValidationError("Only SUB_RECIPE recipes can be used as components");
     await assertNoCycleOnAdd(tx, ctx, version.recipeId, sub.id);
   }
-  const count = await tx.recipeLine.count({ where: { recipeVersionId: version.id } });
+  const count = await tx.recipeLine.count({ where: { organizationId: ctx.organizationId, recipeVersionId: version.id } });
   return tx.recipeLine.create({
     data: {
       organizationId: ctx.organizationId, recipeVersionId: version.id, componentType: l.componentType,
@@ -365,7 +365,7 @@ export async function setRecipeStocked(ctx: AccessContext, recipeId: string, sto
       const open = await tx.productionBatch.count({ where: { organizationId: ctx.organizationId, outputMaterialId: recipe.outputMaterialId, status: { in: ["DRAFT", "IN_PROGRESS"] } } });
       if (open) throw new ValidationError(`${recipe.name} has ${open} open production batch(es); complete or cancel them first`);
     }
-    const updated = await tx.recipe.update({ where: { id: recipeId }, data: { stocked } });
+    const updated = await tx.recipe.update({ where: { organizationId: ctx.organizationId, id: recipeId }, data: { stocked } });
     await writeAudit(tx, ctx, { action: "RECIPE_CHANGE", entityType: "Recipe", entityId: recipeId, before: { stocked: recipe.stocked }, after: { stocked } });
     return updated;
   });
@@ -391,9 +391,9 @@ export async function createRecipeVersion(ctx: AccessContext, recipeId: string, 
   assertRecipeAuthority(ctx, "recipe.manage");
   return runInTx(db, async (tx) => {
     await loadRecipe(tx, ctx, recipeId);
-    const draft = await tx.recipeVersion.findFirst({ where: { recipeId, status: "DRAFT" } });
+    const draft = await tx.recipeVersion.findFirst({ where: { organizationId: ctx.organizationId, recipeId, status: "DRAFT" } });
     if (draft) throw new ValidationError(`Version ${draft.version} is still a draft; edit or approve it first`);
-    const latest = await tx.recipeVersion.findFirst({ where: { recipeId }, orderBy: { version: "desc" }, include: { lines: true } });
+    const latest = await tx.recipeVersion.findFirst({ where: { organizationId: ctx.organizationId, recipeId }, orderBy: { version: "desc" }, include: { lines: true } });
     const source = data.copyFromVersionId
       ? await tx.recipeVersion.findFirst({ where: { id: data.copyFromVersionId, recipeId }, include: { lines: true } })
       : latest;
@@ -426,7 +426,7 @@ export async function updateRecipeVersion(ctx: AccessContext, versionId: string,
   return runInTx(db, async (tx) => {
     const v = await loadDraft(tx, ctx, versionId);
     const updated = await tx.recipeVersion.update({
-      where: { id: versionId },
+      where: { organizationId: ctx.organizationId, id: versionId },
       data: { ...data, ...(data.yieldQty !== undefined ? { yieldQty: D(data.yieldQty) } : {}), ...(data.servingSize !== undefined ? { servingSize: D(data.servingSize) } : {}), ...(data.overheadPct !== undefined ? { overheadPct: D(data.overheadPct) } : {}) },
     });
     await writeAudit(tx, ctx, { action: "RECIPE_CHANGE", entityType: "RecipeVersion", entityId: versionId, before: { yieldQty: num(v.yieldQty), effectiveFrom: v.effectiveFrom, estimated: v.estimated }, after: data });
@@ -450,7 +450,7 @@ export async function removeRecipeLine(ctx: AccessContext, lineId: string, db: C
     const line = await tx.recipeLine.findUnique({ where: { id: lineId } });
     if (!line || line.organizationId !== ctx.organizationId) throw new NotFoundError("Recipe line not found");
     await loadDraft(tx, ctx, line.recipeVersionId);
-    await tx.recipeLine.delete({ where: { id: lineId } });
+    await tx.recipeLine.delete({ where: { organizationId: ctx.organizationId, id: lineId } });
     await writeAudit(tx, ctx, { action: "RECIPE_CHANGE", entityType: "RecipeVersion", entityId: line.recipeVersionId, before: { removedLine: lineId, materialId: line.materialId, subRecipeId: line.subRecipeId, qty: num(line.qty) } });
     return { removed: lineId };
   });
@@ -471,7 +471,7 @@ export async function approveRecipeVersion(ctx: AccessContext, recipeVersionId: 
     if (version.estimated) {
       throw new ValidationError(`Version ${version.version} holds estimated quantities that the kitchen has not confirmed. Check every ingredient quantity, mark them confirmed, then approve: an approved recipe drives stock consumption and food cost.`, { code: RECIPE_ESTIMATED });
     }
-    const lines = await tx.recipeLine.findMany({ where: { recipeVersionId } });
+    const lines = await tx.recipeLine.findMany({ where: { organizationId: ctx.organizationId, recipeVersionId } });
     if (!lines.length) throw new ValidationError("Cannot approve a recipe version with no lines");
     for (const l of lines.filter((x) => x.componentType === "SUB_RECIPE")) {
       if (!(await findActiveVersion(tx, ctx, l.subRecipeId!, new Date(Math.max(Date.now(), version.effectiveFrom.getTime()))))) {
@@ -479,7 +479,7 @@ export async function approveRecipeVersion(ctx: AccessContext, recipeVersionId: 
       }
     }
     await explodeRecipe(tx, ctx, recipeVersionId, version.yieldQty); // runtime cycle/unit validation
-    const updated = await tx.recipeVersion.update({ where: { id: recipeVersionId }, data: { status: "APPROVED", approvedById: actor(ctx), approvedAt: new Date() } });
+    const updated = await tx.recipeVersion.update({ where: { organizationId: ctx.organizationId, id: recipeVersionId }, data: { status: "APPROVED", approvedById: actor(ctx), approvedAt: new Date() } });
     // Both people on the record: who drafted the version (requested) and who approved it (the audit actor).
     await writeAudit(tx, ctx, { action: "APPROVE", entityType: "RecipeVersion", entityId: recipeVersionId, before: { status: "DRAFT" }, after: { status: "APPROVED", effectiveFrom: version.effectiveFrom, requestedById: version.createdById, approvedById: actor(ctx) } });
     return updated;
@@ -497,7 +497,7 @@ export async function archiveRecipeVersion(ctx: AccessContext, recipeVersionId: 
     if (!v || v.organizationId !== ctx.organizationId) throw new NotFoundError("Recipe version not found");
     if (v.status !== "DRAFT") assertRecipeAuthority(ctx, "recipe.approve");
     if (!canTransition(RECIPE_VERSION_TRANSITIONS, v.status as RecipeStatus, "ARCHIVED")) throw new ValidationError("Version is already archived");
-    const updated = await tx.recipeVersion.update({ where: { id: recipeVersionId }, data: { status: "ARCHIVED" } });
+    const updated = await tx.recipeVersion.update({ where: { organizationId: ctx.organizationId, id: recipeVersionId }, data: { status: "ARCHIVED" } });
     await writeAudit(tx, ctx, { action: "RECIPE_CHANGE", entityType: "RecipeVersion", entityId: recipeVersionId, before: { status: v.status }, after: { status: "ARCHIVED" } });
     return updated;
   });
@@ -607,7 +607,7 @@ export async function menuItemCostAndMargin(db: Client, ctx: AccessContext, menu
   const version = await getActiveVersionForMenuItem(db, ctx, menuItemId);
   if (!version) throw new ValidationError(`${item.name} has no approved recipe`);
   const cost = await calculateRecipeCost(db, ctx, version.id, { outletId, quantity: 1 });
-  const override = await db.outletMenuItem.findUnique({ where: { outletId_menuItemId: { outletId, menuItemId } }, select: { price: true } });
+  const override = await db.outletMenuItem.findUnique({ where: { organizationId: ctx.organizationId, outletId_menuItemId: { outletId, menuItemId } }, select: { price: true } });
   const price = D(override?.price ?? item.price);
   if (cost.unpricedMaterialIds.length) {
     // Unpriced ingredients: there is no plate cost, margin or food cost % to report, only the gap.

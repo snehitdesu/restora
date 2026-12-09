@@ -39,10 +39,10 @@ export async function addVendorContact(ctx: AccessContext, vendorId: string, inp
   assertCatalogue(ctx, "vendor.manage");
   return runInTx(db, async (tx) => {
     await loadVendor(tx, ctx, vendorId);
-    if ((await tx.vendorContact.count({ where: { vendorId } })) >= MAX_CONTACTS_PER_VENDOR) throw new ValidationError(`A vendor can have at most ${MAX_CONTACTS_PER_VENDOR} contacts`);
-    const first = (await tx.vendorContact.count({ where: { vendorId } })) === 0;
+    if ((await tx.vendorContact.count({ where: { organizationId: ctx.organizationId, vendorId } })) >= MAX_CONTACTS_PER_VENDOR) throw new ValidationError(`A vendor can have at most ${MAX_CONTACTS_PER_VENDOR} contacts`);
+    const first = (await tx.vendorContact.count({ where: { organizationId: ctx.organizationId, vendorId } })) === 0;
     const primary = data.isPrimary ?? first; // the first contact is the main one unless said otherwise
-    if (primary) await tx.vendorContact.updateMany({ where: { vendorId, isPrimary: true }, data: { isPrimary: false } });
+    if (primary) await tx.vendorContact.updateMany({ where: { organizationId: ctx.organizationId, vendorId, isPrimary: true }, data: { isPrimary: false } });
     const c = await tx.vendorContact.create({ data: { organizationId: ctx.organizationId, vendorId, name: data.name, role: data.role ?? null, phone: data.phone ?? null, email: data.email ?? null, isPrimary: primary } });
     await writeAudit(tx, ctx, { action: "CREATE", entityType: "VendorContact", entityId: c.id, after: { vendorId, name: c.name, role: c.role, isPrimary: c.isPrimary } });
     return c;
@@ -55,8 +55,8 @@ export async function updateVendorContact(ctx: AccessContext, contactId: string,
   return runInTx(db, async (tx) => {
     const c = await tx.vendorContact.findUnique({ where: { id: contactId } });
     if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Contact not found");
-    if (data.isPrimary) await tx.vendorContact.updateMany({ where: { vendorId: c.vendorId, isPrimary: true, id: { not: c.id } }, data: { isPrimary: false } });
-    const updated = await tx.vendorContact.update({ where: { id: contactId }, data });
+    if (data.isPrimary) await tx.vendorContact.updateMany({ where: { organizationId: ctx.organizationId, vendorId: c.vendorId, isPrimary: true, id: { not: c.id } }, data: { isPrimary: false } });
+    const updated = await tx.vendorContact.update({ where: { organizationId: ctx.organizationId, id: contactId }, data });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "VendorContact", entityId: contactId, before: { name: c.name, role: c.role, isPrimary: c.isPrimary }, after: data });
     return updated;
   });
@@ -67,11 +67,11 @@ export async function removeVendorContact(ctx: AccessContext, contactId: string,
   return runInTx(db, async (tx) => {
     const c = await tx.vendorContact.findUnique({ where: { id: contactId } });
     if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Contact not found");
-    await tx.vendorContact.delete({ where: { id: contactId } });
+    await tx.vendorContact.delete({ where: { organizationId: ctx.organizationId, id: contactId } });
     // The main contact leaving hands the role to the next person, so a vendor with contacts always has one.
     if (c.isPrimary) {
-      const next = await tx.vendorContact.findFirst({ where: { vendorId: c.vendorId }, orderBy: [{ name: "asc" }, { id: "asc" }] });
-      if (next) await tx.vendorContact.update({ where: { id: next.id }, data: { isPrimary: true } });
+      const next = await tx.vendorContact.findFirst({ where: { organizationId: ctx.organizationId, vendorId: c.vendorId }, orderBy: [{ name: "asc" }, { id: "asc" }] });
+      if (next) await tx.vendorContact.update({ where: { organizationId: ctx.organizationId, id: next.id }, data: { isPrimary: true } });
     }
     await writeAudit(tx, ctx, { action: "VOID", entityType: "VendorContact", entityId: contactId, before: { vendorId: c.vendorId, name: c.name } });
     return { removed: true };

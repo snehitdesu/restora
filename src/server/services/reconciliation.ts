@@ -71,10 +71,10 @@ export async function saveReconciliationTx(tx: Tx, ctx: AccessContext, args: { o
   if (existing && existing.organizationId !== ctx.organizationId) throw new NotFoundError("Reconciliation not found");
   if (existing?.status === "COMPLETED") throw new ValidationError(`${args.kind} reconciliation for this date is already completed and locked`);
   const recon = existing
-    ? await tx.reconciliation.update({ where: { id: existing.id }, data: { notes: args.notes, createdById: actor(ctx) } })
+    ? await tx.reconciliation.update({ where: { organizationId: ctx.organizationId, id: existing.id }, data: { notes: args.notes, createdById: actor(ctx) } })
     : await tx.reconciliation.create({ data: { organizationId: ctx.organizationId, outletId: args.outletId, businessDate: day, kind: args.kind, status: "DRAFT", notes: args.notes, createdById: actor(ctx) } });
   // DRAFT lines are a working sheet recomputed from source data; they freeze on completion.
-  await tx.reconciliationLine.deleteMany({ where: { reconciliationId: recon.id } });
+  await tx.reconciliationLine.deleteMany({ where: { organizationId: ctx.organizationId, reconciliationId: recon.id } });
   for (const l of args.lines) {
     const expected = money(l.expected);
     const actual = money(l.actual);
@@ -92,7 +92,7 @@ export async function completeReconciliationTx(tx: Tx, ctx: AccessContext, recon
   assertCan(ctx, "finance.reconcile", recon.outletId);
   if (recon.status === "COMPLETED") throw new ValidationError("Reconciliation is already completed");
   const exceptions = recon.lines.filter(isException);
-  await tx.reconciliation.update({ where: { id: recon.id }, data: { status: "COMPLETED" } });
+  await tx.reconciliation.update({ where: { organizationId: ctx.organizationId, id: recon.id }, data: { status: "COMPLETED" } });
   await writeAudit(tx, ctx, {
     action: "APPROVE", entityType: "Reconciliation", entityId: recon.id, outletId: recon.outletId, before: { status: recon.status },
     after: { kind: recon.kind, status: "COMPLETED", exceptions: exceptions.map((l) => ({ ref: l.method, status: l.note, difference: num(l.difference) })) },
@@ -105,7 +105,7 @@ export async function completeReconciliationTx(tx: Tx, ctx: AccessContext, recon
       message: `${recon.kind} ${date}: ${l.method} ${l.note ? `${l.note} ` : ""}(expected ₹${num(l.expected)}, actual ₹${num(l.actual)})`,
     });
   }
-  return tx.reconciliation.findUniqueOrThrow({ where: { id: recon.id }, include: { lines: true } });
+  return tx.reconciliation.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: recon.id }, include: { lines: true } });
 }
 
 /**
@@ -117,7 +117,7 @@ export async function reopenReconciliationTx(tx: Tx, ctx: AccessContext, reconci
   const recon = await tx.reconciliation.findUnique({ where: { id: reconciliationId } });
   if (!recon || recon.organizationId !== ctx.organizationId) throw new NotFoundError("Reconciliation not found");
   if (recon.status !== "COMPLETED") return recon;
-  const updated = await tx.reconciliation.update({ where: { id: recon.id }, data: { status: "DRAFT" } });
+  const updated = await tx.reconciliation.update({ where: { organizationId: ctx.organizationId, id: recon.id }, data: { status: "DRAFT" } });
   await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Reconciliation", entityId: recon.id, outletId: recon.outletId, before: { status: "COMPLETED" }, after: { status: "DRAFT", kind: recon.kind, reopened: true, reason } });
   return updated;
 }
@@ -154,7 +154,7 @@ async function persist(ctx: AccessContext, opts: RunOpts, kind: ReconciliationKi
   return runInTx(db, async (tx) => {
     const recon = await saveReconciliationTx(tx, ctx, { outletId: opts.outletId, businessDate: opts.businessDate, kind, lines, notes });
     if (opts.finalize) return completeReconciliationTx(tx, ctx, recon.id);
-    return tx.reconciliation.findUniqueOrThrow({ where: { id: recon.id }, include: { lines: true } });
+    return tx.reconciliation.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: recon.id }, include: { lines: true } });
   });
 }
 
@@ -361,7 +361,7 @@ export async function runAggregatorReconciliation(ctx: AccessContext, opts: RunO
   const rows = await provider.getSettlements({ ...range, outletId: opts.outletId });
   const expected = await db.aggregatorOrder.findMany({ where: { organizationId: ctx.organizationId, outletId: opts.outletId, aggregatorId: aggregator.id, placedAt: { gte: range.from, lte: range.to } } });
   const knownIds = [...new Set(rows.map((r) => r.externalId))];
-  const knownElsewhere = await db.aggregatorOrder.findMany({ where: { aggregatorId: aggregator.id, externalId: { in: knownIds } } });
+  const knownElsewhere = await db.aggregatorOrder.findMany({ where: { organizationId: ctx.organizationId, aggregatorId: aggregator.id, externalId: { in: knownIds } } });
   const byExt = new Map([...knownElsewhere, ...expected].map((o) => [o.externalId, o]));
 
   const lines: ReconLineInput[] = [];
@@ -392,7 +392,7 @@ export async function runAggregatorReconciliation(ctx: AccessContext, opts: RunO
     });
     const recon = await saveReconciliationTx(tx, ctx, { outletId: opts.outletId, businessDate: opts.businessDate, kind: "AGGREGATOR", lines, notes: `aggregator=${aggregator.name}` });
     if (opts.finalize) return completeReconciliationTx(tx, ctx, recon.id);
-    return tx.reconciliation.findUniqueOrThrow({ where: { id: recon.id }, include: { lines: true } });
+    return tx.reconciliation.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: recon.id }, include: { lines: true } });
   });
 }
 

@@ -114,7 +114,7 @@ export async function updateDepartment(ctx: AccessContext, id: string, patch: z.
     if (!dept || dept.organizationId !== ctx.organizationId) throw new NotFoundError("Department not found");
     assertOutletAccess(ctx, dept.outletId);
     assertCan(ctx, "outlet.manage", dept.outletId);
-    const updated = await unique(() => tx.department.update({ where: { id }, data }), `Department "${data.name}" already exists at this outlet`);
+    const updated = await unique(() => tx.department.update({ where: { organizationId: ctx.organizationId, id }, data }), `Department "${data.name}" already exists at this outlet`);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Department", entityId: id, outletId: dept.outletId, before: { name: dept.name, kind: dept.kind, active: dept.active }, after: data });
     return updated;
   });
@@ -140,7 +140,7 @@ export async function updateFloor(ctx: AccessContext, id: string, patch: z.input
     if (!floor || floor.organizationId !== ctx.organizationId) throw new NotFoundError("Floor not found");
     assertOutletAccess(ctx, floor.outletId);
     assertCan(ctx, "outlet.manage", floor.outletId);
-    const updated = await unique(() => tx.floor.update({ where: { id }, data }), `Floor "${data.name}" already exists`);
+    const updated = await unique(() => tx.floor.update({ where: { organizationId: ctx.organizationId, id }, data }), `Floor "${data.name}" already exists`);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Floor", entityId: id, outletId: floor.outletId, before: { name: floor.name, sortOrder: floor.sortOrder }, after: data });
     return updated;
   });
@@ -268,7 +268,7 @@ export async function listAttendance(db: PrismaClient, ctx: AccessContext, input
     take: f.take + 1,
     ...cursorArgs(f.cursor),
   });
-  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.userId))] } }, select: { id: true, name: true } });
+  const users = await db.user.findMany({ where: { organizationId: ctx.organizationId, id: { in: [...new Set(rows.map((r) => r.userId))] } }, select: { id: true, name: true } });
   const names = new Map(users.map((u) => [u.id, u.name]));
   return paged(rows.map((r) => ({ ...r, userName: names.get(r.userId) ?? "—" })), f.take);
 }
@@ -285,7 +285,7 @@ export async function listLeave(db: PrismaClient, ctx: AccessContext, input: z.i
     take: f.take + 1,
     ...cursorArgs(f.cursor),
   });
-  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.userId, r.approvedById ?? ""]))] } }, select: { id: true, name: true } });
+  const users = await db.user.findMany({ where: { organizationId: ctx.organizationId, id: { in: [...new Set(rows.flatMap((r) => [r.userId, r.approvedById ?? ""]))] } }, select: { id: true, name: true } });
   const names = new Map(users.map((u) => [u.id, u.name]));
   return paged(rows.map((r) => ({ ...r, userName: names.get(r.userId) ?? "—", approvedByName: r.approvedById ? names.get(r.approvedById) ?? null : null })), f.take);
 }
@@ -325,7 +325,7 @@ export async function listRefunds(db: PrismaClient, ctx: AccessContext, input: z
     include: { payment: { select: { method: true, orderId: true, order: { select: { invoiceNo: true, token: true } } } } },
   });
   // Who issued each refund (null: the system, e.g. a gateway webhook or an aggregator cancellation).
-  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } });
+  const users = await db.user.findMany({ where: { organizationId: ctx.organizationId, id: { in: [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } });
   const name = new Map(users.map((u) => [u.id, u.name]));
   return paged(rows.map(({ idempotencyKey: _k, ...r }) => ({ ...r, amount: num(r.amount), actorName: r.actorId ? name.get(r.actorId) ?? null : null })), f.take);
 }
@@ -363,7 +363,7 @@ export async function listDrawerSessions(db: PrismaClient, ctx: AccessContext, i
     take: f.take + 1,
     ...cursorArgs(f.cursor),
   });
-  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.openedById ?? ""))] } }, select: { id: true, name: true } });
+  const users = await db.user.findMany({ where: { organizationId: ctx.organizationId, id: { in: [...new Set(rows.map((r) => r.openedById ?? ""))] } }, select: { id: true, name: true } });
   const names = new Map(users.map((u) => [u.id, u.name]));
   return paged(rows.map((r) => ({ ...r, openingFloat: num(r.openingFloat), closingCount: r.closingCount === null ? null : num(r.closingCount), expectedCash: r.expectedCash === null ? null : num(r.expectedCash), variance: r.variance === null ? null : num(r.variance), openedByName: r.openedById ? names.get(r.openedById) ?? null : null })), f.take);
 }
@@ -432,7 +432,7 @@ export async function listAuditLogs(db: PrismaClient, ctx: AccessContext, input:
     ...cursorArgs(f.cursor),
     select: { id: true, outletId: true, actorId: true, action: true, entityType: true, entityId: true, before: true, after: true, createdAt: true },
   });
-  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actorId ?? ""))] } }, select: { id: true, name: true } });
+  const users = await db.user.findMany({ where: { organizationId: ctx.organizationId, id: { in: [...new Set(rows.map((r) => r.actorId ?? ""))] } }, select: { id: true, name: true } });
   const names = new Map(users.map((u) => [u.id, u.name]));
   const parse = (s: string | null) => {
     if (s === null) return null;
