@@ -8,8 +8,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/server/db/client";
-import { systemContext } from "@/server/auth/context";
-import { buildDigest, profitLine } from "@/server/services/digest";
+import { contextFromMemberships, systemContext } from "@/server/auth/context";
+import { buildDigest, digestPreview, profitLine } from "@/server/services/digest";
 import { queueDigestEmails } from "@/server/services/messaging";
 import { connectMock } from "./growthSupport";
 
@@ -43,6 +43,24 @@ beforeAll(async () => {
   await prisma.inventoryLedger.create({ data: { organizationId: orgId, outletId: A, materialId: oil, txnType: "WASTAGE", qty: -1, rate: 70, amount: -70, createdAt: ist("2026-06-08", "15:00") } });
 });
 afterAll(async () => { await prisma.$disconnect(); });
+
+describe("the summary preview on screen", () => {
+  it("shows a Manager only their own outlet and none of the week's profit lines; an Owner sees every outlet", async () => {
+    const outlets = [{ id: A, active: true }, { id: quiet, active: true }];
+    const manager = contextFromMemberships({ id: `mgr-${RUN}`, organizationId: orgId, isSuperAdmin: false }, [{ role: "MANAGER", outletId: quiet }], outlets);
+    const m = await digestPreview(prisma, manager, "2026-06-10");
+    expect(m.outlets.map((o) => o.outletId)).toEqual([quiet]);
+    expect(m.text).not.toContain("Andheri");
+    const managerA = contextFromMemberships({ id: `mga-${RUN}`, organizationId: orgId, isSuperAdmin: false }, [{ role: "MANAGER", outletId: A }], outlets);
+    const ma = await digestPreview(prisma, managerA, "2026-06-10");
+    expect(ma.outlets.map((o) => [o.outletId, o.profit])).toEqual([[A, null]]);
+    expect(ma.text).not.toContain("Last 7 days");
+    const owner = contextFromMemberships({ id: `own-${RUN}`, organizationId: orgId, isSuperAdmin: false }, [{ role: "OWNER", outletId: null }], outlets);
+    const o = await digestPreview(prisma, owner, "2026-06-10");
+    expect(o.outlets.map((x) => x.outletId).sort()).toEqual([A, quiet].sort());
+    expect(o.outlets.find((x) => x.outletId === A)!.profit).not.toBeNull();
+  });
+});
 
 describe("the week in the morning summary", () => {
   it("each outlet with sales gets its week; an outlet without sales does not", async () => {

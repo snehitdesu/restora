@@ -9,7 +9,7 @@
  * counts, and supplier price rises. A cockpit that cannot be read leaves the line out; it never stops the summary.
  */
 import type { PrismaClient } from "@prisma/client";
-import { assertCan } from "@/server/auth/rbac";
+import { assertCan, can } from "@/server/auth/rbac";
 import { type AccessContext } from "@/server/db/scope";
 import { systemContext } from "@/server/auth/context";
 import { businessDayRange } from "@/domain/time";
@@ -58,11 +58,17 @@ export type Digest = { date: string; restaurant: string; outlets: DigestOutlet[]
  * Build the digest for business date `date` (YYYY-MM-DD). Each outlet is summed over ITS business day of that date
  * (its day-start calendar), so the digest agrees with the outlet's day close and reports. Internal: callers authorize.
  */
-export async function buildDigest(db: PrismaClient, organizationId: string, date: string): Promise<Digest> {
+/**
+ * Whose digest: the scheduled one (sent to the owner) covers every outlet with the week's profit lines; a preview
+ * covers only `outletIds`, with profit lines only where `profit(outletId)` allows them.
+ */
+export type DigestScope = { outletIds?: string[]; profit?: (outletId: string) => boolean };
+
+export async function buildDigest(db: PrismaClient, organizationId: string, date: string, scope: DigestScope = {}): Promise<Digest> {
   const ctx = systemContext(organizationId);
   const settings = await getGrowthSettings(db, organizationId);
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { name: true } });
-  const outlets = await db.outlet.findMany({ where: { organizationId, active: true, isTraining: false }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+  const outlets = await db.outlet.findMany({ where: { organizationId, active: true, isTraining: false, ...(scope.outletIds ? { id: { in: scope.outletIds } } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true } });
   const rows: DigestOutlet[] = [];
   const cals = await loadDayCalendars(db, outlets.map((o) => o.id));
   for (const o of outlets) {
@@ -74,7 +80,7 @@ export async function buildDigest(db: PrismaClient, organizationId: string, date
     const unhappy = await db.feedback.count({ where: { organizationId, outletId: o.id, createdAt: { gte: start, lt: end }, rating: { lte: settings.lowRatingMax } } });
     const itemsToReorder = (await lowStock(db, ctx, o.id)).length;
     const anomalies = await db.anomaly.count({ where: { organizationId, outletId: o.id, status: "OPEN" } });
-    const profit = await weekProfit(db, organizationId, o.id, end);
+    const profit = !scope.profit || scope.profit(o.id) ? await weekProfit(db, organizationId, o.id, end) : null;
     rows.push({ outletId: o.id, name: o.name, orders, revenue: revenue.toNumber(), averageOrder: orders ? money(revenue.div(orders)).toNumber() : 0, unhappyFeedback: unhappy, itemsToReorder, openAnomalies: anomalies, profit });
   }
   const inr = rs;
@@ -91,7 +97,11 @@ export async function digestPreview(db: PrismaClient, ctx: AccessContext, date?:
   // Yesterday's business date (the org's single outlet calendar, or midnight in the org zone for several outlets).
   const zone = await orgDayZone(db, ctx);
   const d = date ?? businessDayRange(new Date(businessDayRange(new Date(), zone).start.getTime() - 1), zone).date;
-  return buildDigest(db, ctx.organizationId, d);
+  // The preview shows what the caller may see elsewhere: the outlets where they hold reports.view (every outlet for an
+  // organization-wide role), and the week's profit lines (food cost, wastage, stock losses, supplier prices) only where
+  // they hold the owner dashboard. The scheduled digest itself goes to the owner and covers everything.
+  const outletIds = ctx.isOrgWide ? undefined : ctx.outletIds.filter((id) => can(ctx, "reports.view", id));
+  return buildDigest(db, ctx.organizationId, d, { outletIds, profit: (outletId) => can(ctx, "dashboard.owner", outletId) });
 }
 
 // ---------------------------------------------------------------- weekly
