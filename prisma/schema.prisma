@@ -1031,13 +1031,6 @@ model RestaurantTable {
   capacity       Int      @default(4)
   status         String   @default("AVAILABLE") // AVAILABLE | OCCUPIED | ORDERING | PREPARING | READY | BILL_REQUESTED | BILLED | RESERVED | CLEANING
   qrToken        String?  @unique
-  // Floor plan (roadmap G-26): the table's cell and size on its floor's grid (src/domain/floorPlan.ts); planX/planY
-  // null = not placed yet. The shape is only drawn.
-  planX          Int?
-  planY          Int?
-  planW          Int      @default(2)
-  planH          Int      @default(2)
-  planShape      String   @default("SQUARE") // SQUARE | ROUND
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
