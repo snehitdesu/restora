@@ -3,7 +3,7 @@
 import { allergenLabels, parseAllergens } from "@/domain/allergens";
 import { useState } from "react";
 import type { KdsTicket } from "@/features/kitchen/kds";
-import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand, isPaidNotStarted, paidWaitMinutes, paidWaitIsOverdue } from "@/features/kitchen/kds";
+import { NO_EXPECTATIONS, RECALL_ACTION, WAIT_BAND_LABEL, canCancel, canRecall, canTickItems, isItemDone, itemProgress, needsTable, primaryAction, ticketLabel, ticketLateness, waitBand, type PrepExpectations, type WaitBand, paidWaitMinutes, paidWaitIsOverdue } from "@/features/kitchen/kds";
 import type { KOTStatus } from "@/constants/enums";
 import { formatElapsed, formatQty, shortRef } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
@@ -24,12 +24,18 @@ const BAND: Record<WaitBand, { header: string; timer: string; label: string }> =
 };
 
 /** One kitchen ticket: large type for monitors; actions follow the backend lifecycle. `justIn`: arrived while the board was open. */
-export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectations = NO_EXPECTATIONS, justIn = false }: { ticket: KdsTicket; now: number; pending: boolean; canUpdate: boolean; onAction: (to: KOTStatus) => void; expectations?: PrepExpectations; justIn?: boolean }) {
+/**
+ * `onTellManager`: offered on a late ticket still being prepared (roadmap G-12); `managerTold` once it was sent.
+ * `onToggleItem`: tick one dish done / not done while the ticket is being prepared (roadmap G-11).
+ */
+export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectations = NO_EXPECTATIONS, justIn = false, onTellManager, managerTold = false, onToggleItem }: { ticket: KdsTicket; now: number; pending: boolean; canUpdate: boolean; onAction: (to: KOTStatus) => void; expectations?: PrepExpectations; justIn?: boolean; onTellManager?: () => void; managerTold?: boolean; onToggleItem?: (itemId: string, done: boolean) => void }) {
   const action = primaryAction(ticket.status);
   const { level, expected } = ticketLateness(ticket, now, expectations);
   const band = waitBand(ticket.createdAt, now);
   const paidWait = paidWaitMinutes(ticket, now);
   const [confirmVoid, setConfirmVoid] = useState(false);
+  const ticking = canUpdate && Boolean(onToggleItem) && canTickItems(ticket.status);
+  const progress = itemProgress(ticket);
   return (
     // The accessible name stays "KOT n, <table / channel>" (what kitchen tooling and tests address a ticket by); the token
     // is the card's first, largest line and is announced with it through aria-describedby.
@@ -61,23 +67,50 @@ export function TicketCard({ ticket, now, pending, canUpdate, onAction, expectat
             : <span data-testid="kot-paid-waiting" className="rounded-md bg-ok-100 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ok-800">Paid: guest is waiting</span>)}
           {level === "late" && <span className="text-[11px] font-bold uppercase tracking-wide text-bad-700">Running late</span>}
           {expected !== null && ticket.status !== "READY" && <span className="text-[11px] text-ink-500" data-testid="kds-usual">usually ~{Math.round(expected)} min</span>}
+          {canTickItems(ticket.status) && progress.total > 1 && <span data-testid="kot-progress" className="text-xs font-bold text-ink-700">{progress.done} of {progress.total} done</span>}
         </div>
       </header>
       <ul className="flex-1 space-y-2.5 px-3.5 py-3">
-        {ticket.items.map((i) => (
-          <li key={i.id} className="flex items-start gap-3">
+        {ticket.items.map((i) => {
+          const cancelled = i.status === "CANCELLED";
+          // Shown only while cooking: on a ready ticket every dish is done, and the pass reads it plainly.
+          const done = !cancelled && canTickItems(ticket.status) && isItemDone(i.status);
+          return (
+          <li key={i.id} data-item-status={i.status} className="flex items-start gap-3">
             {/* Big, bold, inverted quantity: read from across the kitchen. */}
-            <span className="inline-flex h-10 min-w-[2.75rem] shrink-0 items-center justify-center rounded-lg bg-ink-900 px-2 text-xl font-extrabold text-paper">{formatQty(i.qty)} ×</span>{" "}
-            <span className="min-w-0 pt-1.5 text-lg font-semibold leading-snug text-ink-900">
+            <span className={`inline-flex h-10 min-w-[2.75rem] shrink-0 items-center justify-center rounded-lg px-2 text-xl font-extrabold ${done || cancelled ? "bg-ink-300 text-ink-700" : "bg-ink-900 text-paper"}`}>{formatQty(i.qty)} ×</span>{" "}
+            <span className={`min-w-0 flex-1 pt-1.5 text-lg font-semibold leading-snug ${done || cancelled ? "text-ink-500 line-through decoration-2" : "text-ink-900"}`}>
               {i.name}
+              {cancelled && <span className="ml-2 inline-block rounded bg-ink-200 px-1.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-wide text-ink-700 no-underline">Cancelled</span>}
+              {done && <span className="ml-2 inline-block rounded bg-ok-100 px-1.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-wide text-ok-800 no-underline">Done</span>}
               {i.orderItem?.modifiers && i.orderItem.modifiers.length > 0 && <span className="block text-sm font-normal text-ink-700">{i.orderItem.modifiers.map((m) => m.name).join(" · ")}</span>}
               {(i.notes || i.orderItem?.notes) && <span className="block text-sm font-semibold italic text-warn-700">“{i.notes ?? i.orderItem?.notes}”</span>}
               {parseAllergens(i.orderItem?.menuItem?.allergens).length > 0 && <span data-testid="kot-allergy" className="block text-sm font-bold text-bad-700">Allergy: {allergenLabels(parseAllergens(i.orderItem?.menuItem?.allergens)).join(", ")}</span>}
             </span>
+            {ticking && !cancelled && (
+              <button
+                type="button"
+                aria-pressed={done}
+                aria-label={done ? `${i.name}: done. Tap to mark not done` : `Mark ${i.name} done`}
+                disabled={pending}
+                onClick={() => onToggleItem?.(i.id, !done)}
+                className={`inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border-2 px-2 text-sm font-bold outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50 ${done ? "border-ok-600 bg-ok-500 text-white" : "border-ink-300 bg-paper text-ink-700 hover:border-ink-400"}`}
+              >
+                {done ? "Done" : "Tick"}
+              </button>
+            )}
           </li>
-        ))}
+          );
+        })}
       </ul>
       {ticket.order?.notes && <p className="border-t border-ink-200 px-3.5 py-2 text-sm italic text-ink-700">Order note: {ticket.order.notes}</p>}
+      {canUpdate && onTellManager && level === "late" && (
+        <div className="border-t border-bad-200 bg-bad-50 px-2.5 py-2">
+          <Button variant={managerTold ? "secondary" : "danger"} size="lg" className="w-full font-bold" disabled={pending || managerTold} onClick={onTellManager}>
+            {managerTold ? "Manager told" : "Tell the manager"}
+          </Button>
+        </div>
+      )}
       {canUpdate && (
         <footer className="flex gap-2 border-t border-ink-200 p-2.5">
           {action && (

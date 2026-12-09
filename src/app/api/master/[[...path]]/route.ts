@@ -12,7 +12,7 @@ import {
   createMaterial, updateMaterial, listMaterials, getMaterial,
   createVendor, updateVendor, setVendorStatus, listVendors, getVendor, linkVendorMaterial,
   createOutlet, updateOutlet, listOutlets, getOnlineOrderingState, setOnlineOrderingPaused,
-  createFloor, createTable, updateTable, setTableStatus, rotateTableQr, revokeTableQr, getOutletCommonQr, rotateOutletCommonQr, revokeOutletCommonQr, listTables,
+  createFloor, createTable, updateTable, setTableStatus, rotateTableQr, revokeTableQr, getOutletCommonQr, rotateOutletCommonQr, revokeOutletCommonQr, listTables, saveFloorPlan,
 } from "@/server/services/masterData";
 import {
   getOrganization, updateOrganization, listDepartments, createDepartment, updateDepartment,
@@ -21,6 +21,7 @@ import {
 import { listIntegrations, upsertIntegration } from "@/server/services/integrations";
 import { importMasterData } from "@/server/services/bulkImport";
 import { addVendorContact, updateVendorContact, removeVendorContact, listVendorContacts } from "@/server/services/vendorContacts";
+import { listOutletCharges, saveOutletCharge } from "@/server/services/orderCharges";
 
 export const runtime = "nodejs";
 
@@ -60,7 +61,7 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "PATCH", path: "materials/:id", permission: "master.manage", handler: ({ ctx, params, body }) => updateMaterial(ctx, params.id, body as never) },
   // vendors
   // bulk import from a CSV (audit MD-21): a dry run by default; `commit: true` writes, all or nothing
-  { method: "POST", path: "import/:kind", permission: ["master.manage", "vendor.manage"], handler: ({ ctx, params, body }) => importMasterData(ctx, z.enum(["materials", "vendors"]).parse(params.kind), body as never) },
+  { method: "POST", path: "import/:kind", permission: ["master.manage", "vendor.manage"], rateLimit: RATE_POLICIES.importPerUser, handler: ({ ctx, params, body }) => importMasterData(ctx, z.enum(["materials", "vendors"]).parse(params.kind), body as never) },
   // vendor contacts: several people to call per vendor (audit MD-15)
   { method: "GET", path: "vendors/:id/contacts", permission: "vendor.view", handler: ({ ctx, params }) => listVendorContacts(prisma, ctx, params.id) },
   { method: "POST", path: "vendors/:id/contacts", permission: "vendor.manage", handler: ({ ctx, params, body }) => addVendorContact(ctx, params.id, body as never) },
@@ -80,6 +81,10 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: "outlets/:id/online-pause", permission: "outlet.manage", handler: ({ ctx, params, body }) => setOnlineOrderingPaused(ctx, params.id, z.object({ paused: z.boolean() }).strict().parse(body).paused) },
   { method: "PATCH", path: "outlets/:id", permission: "outlet.manage", reauth: "settings.manage", handler: ({ ctx, params, body }) => updateOutlet(ctx, params.id, body as never) },
   // Customer token numbering (daily / cyclic range), held tokens and their release (services/orderToken.ts).
+  // Service / packaging / delivery charges (services/orderCharges.ts): the till reads them to offer the charges that
+  // apply; only the Owner or an Admin sets them (they change every bill and invoice).
+  { method: "GET", path: "outlets/:id/charges", permission: ["outlet.manage", "order.create", "order.modify"], handler: ({ ctx, params }) => listOutletCharges(prisma, ctx, params.id) },
+  { method: "POST", path: "outlets/:id/charges", permission: "outlet.structure", reauth: "settings.manage", handler: ({ ctx, params, body }) => saveOutletCharge(ctx, params.id, body as never) },
   { method: "GET", path: "outlets/:id/tokens", permission: "outlet.manage", handler: ({ ctx, params }) => getTokenSettings(prisma, ctx, params.id) },
   { method: "PATCH", path: "outlets/:id/tokens", permission: "outlet.manage", handler: ({ ctx, params, body }) => updateTokenSettings(ctx, params.id, body as never) },
   { method: "POST", path: "outlets/:id/tokens/release-settled", permission: "outlet.manage", handler: ({ ctx, params }) => releaseSettledTokens(ctx, params.id) },
@@ -92,6 +97,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   { method: "POST", path: "floors", permission: "outlet.manage", handler: ({ ctx, body }) => createFloor(ctx, body as never) },
   { method: "GET", path: "tables", permission: ["order.view", "reservation.manage", "outlet.manage"], handler: ({ ctx, query }) => listTables(prisma, ctx, outletQuery.parse(query).outletId) },
   { method: "POST", path: "tables", permission: "outlet.manage", handler: ({ ctx, body }) => createTable(ctx, body as never) },
+  // Floor plan (roadmap G-26): save where one floor's tables stand.
+  { method: "POST", path: "tables/layout", permission: "outlet.manage", handler: ({ ctx, body }) => saveFloorPlan(ctx, body as never) },
   { method: "PATCH", path: "tables/:id", permission: "outlet.manage", handler: ({ ctx, params, body }) => updateTable(ctx, params.id, body as never) },
   { method: "POST", path: "tables/:id/status", permission: ["outlet.manage", "order.modify"], handler: ({ ctx, params, body }) => setTableStatus(ctx, params.id, z.object({ status: z.string() }).parse(body).status) },
   { method: "POST", path: "tables/:id/qr", permission: "outlet.manage", feature: "guestQr", handler: ({ ctx, params }) => rotateTableQr(ctx, params.id) },

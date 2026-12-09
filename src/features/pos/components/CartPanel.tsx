@@ -7,6 +7,7 @@ import { POS_ORDER_TYPES } from "@/features/pos/cart";
 import { estimateTotals } from "@/features/pos/estimate";
 import { amountDue } from "@/features/pos/paymentMath";
 import type { OrderDTO, TableDTO } from "@/features/pos/types";
+import type { OutletChargeView } from "@/features/backoffice/outletCharges";
 import { formatMoney, formatQty, toNumber } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -30,7 +31,20 @@ type Props = {
   onRemoveVoided?: (item: OrderDTO["items"][number]) => void;
   /** Staff who may change an order (order.modify) may remove an item the kitchen has not started; the server asks a manager when needed. */
   onRemoveSent?: (item: OrderDTO["items"][number]) => void;
+  /** The outlet's charges (services/orderCharges.ts) and, for staff who may change an order, adding / taking one off. */
+  charges?: OutletChargeView[];
+  onSetCharge?: (kind: string, on: boolean) => void;
 };
+
+/** The order type a charge setting speaks of (services/orderCharges.ts chargeChannelOf). */
+function chargeChannel(channel: string): string | null {
+  if (channel === "DINE_IN" || channel === "QR") return "DINE_IN";
+  if (channel === "TAKEAWAY") return "TAKEAWAY";
+  if (channel === "DELIVERY" || channel === "ONLINE") return "DELIVERY";
+  return null;
+}
+const PLATFORM_SOURCES = new Set(["PETPOOJA", "ZOMATO", "SWIGGY"]);
+const chargeRate = (c: OutletChargeView) => (c.mode === "PERCENT" ? `${Number(c.value)}%` : formatMoney(c.value));
 
 /** Lines sent to the kitchen whose every ticket is still New or Accepted: they can be removed before cooking starts (owner decision 2026-11-28). */
 export function notStartedLineIds(order: OrderDTO | null): Set<string> {
@@ -65,7 +79,7 @@ function Row({ label, value, strong = false }: { label: string; value: string; s
   );
 }
 
-export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided, onRemoveSent, shortcuts = [] }: Props) {
+export function CartPanel({ state, dispatch, tables, running, onPickTable, onPickCustomer, canUseCustomers, canRemoveVoided = false, onRemoveVoided, onRemoveSent, shortcuts = [], charges = [], onSetCharge }: Props) {
   const table = tables.find((t) => t.id === state.tableId);
   const voided = voidedLineIds(running);
   const notStarted = notStartedLineIds(running);
@@ -73,6 +87,13 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
   const locked = Boolean(running); // order type/table are fixed once the order exists
   // Some money already collected (shares or part payments) and some still due: said here, not only in the payment dialog.
   const due = running ? amountDue(toNumber(running.total), running.payments) : 0;
+  // Charge lines are shown under the subtotal, never as dishes.
+  const dishes = running ? running.items.filter((i) => i.kind !== "CHARGE") : [];
+  const chargeLines = running ? running.items.filter((i) => i.kind === "CHARGE") : [];
+  const dishSubtotal = running ? chargeLines.reduce((a, c) => a - toNumber(c.lineTotal), toNumber(running.subtotal)) : 0;
+  const offered = running && !PLATFORM_SOURCES.has(running.source ?? "")
+    ? charges.filter((c) => c.active && (c.channels as string[]).includes(chargeChannel(running.channel) ?? "") && !chargeLines.some((l) => l.chargeKind === c.kind))
+    : [];
   const partDue = running && !["PAID", "CANCELLED", "REFUNDED"].includes(running.status) && due > 0 && due < toNumber(running.total) ? due : null;
   // In-app dialog (Electron does not implement window.prompt).
   const [noteFor, setNoteFor] = useState<{ key: string; name: string; text: string } | null>(null);
@@ -148,11 +169,11 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
       </div>
 
       <ScrollRegion axis="y" label="Current order items (scrolls)" className="min-h-0 flex-1">
-        {running && running.items.length > 0 && (
+        {running && dishes.length > 0 && (
           <div className="border-b border-ink-200 bg-ink-50 px-3 py-2">
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-500">Already ordered</p>
             <ul className="space-y-1">
-              {running.items.map((i) => (
+              {dishes.map((i) => (
                 <li key={i.id} className="flex justify-between gap-2 text-sm text-ink-700">
                   <span>
                     {formatQty(i.qty)} × {i.name}
@@ -202,6 +223,8 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
             )}
           </div>
         ) : (
+          <>
+          <div aria-hidden className="flex justify-between border-b border-ink-200 bg-ink-50 px-3 py-1.5 text-xs font-semibold uppercase tracking-eyebrow text-ink-600"><span>Item · Qty</span><span>Price</span></div>
           <ul aria-label="New items" className="divide-y divide-ink-100">
             {state.lines.map((l) => {
               const selected = state.selectedKey === l.key;
@@ -216,15 +239,15 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
                     <span className="shrink-0 text-sm font-semibold tabular-nums">{formatMoney(l.qty * (l.unitPrice + l.modifiersPerUnit))}</span>
                   </div>
                   <div className="mt-1.5 flex items-center gap-1.5">
-                    <Button size="sm" onClick={() => dispatch({ type: "dec", key: l.key })} aria-label={`Decrease ${l.name}`}><Icon name="minus" /></Button>
+                    <Button size="md" onClick={() => dispatch({ type: "dec", key: l.key })} aria-label={`Decrease ${l.name}`}><Icon name="minus" /></Button>
                     <input
                       aria-label={`Quantity of ${l.name}`}
                       inputMode="numeric"
                       value={l.qty}
                       onChange={(e) => dispatch({ type: "setQty", key: l.key, qty: Number(e.target.value) })}
-                      className="h-8 w-12 rounded border border-ink-300 text-center text-sm tabular-nums"
+                      className="h-10 w-12 rounded border border-ink-300 text-center text-base tabular-nums"
                     />
-                    <Button size="sm" onClick={() => dispatch({ type: "inc", key: l.key })} aria-label={`Increase ${l.name}`}><Icon name="plus" /></Button>
+                    <Button size="md" onClick={() => dispatch({ type: "inc", key: l.key })} aria-label={`Increase ${l.name}`}><Icon name="plus" /></Button>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -241,14 +264,38 @@ export function CartPanel({ state, dispatch, tables, running, onPickTable, onPic
               );
             })}
           </ul>
+          </>
         )}
       </ScrollRegion>
 
       <div className="space-y-1 border-t border-ink-200 p-3">
         {running ? (
           <>
-            <Row label="Subtotal" value={formatMoney(running.subtotal)} />
+            <Row label="Subtotal" value={formatMoney(dishSubtotal)} />
             {toNumber(running.discount) > 0 && <Row label="Discount" value={`− ${formatMoney(running.discount)}`} />}
+            {chargeLines.map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-2 text-sm text-ink-700">
+                <span className="flex items-center gap-1">
+                  {c.name}
+                  {onSetCharge && (
+                    <Button size="sm" variant="ghost" className="h-7 px-1.5 text-xs text-bad-600" onClick={() => onSetCharge(c.chargeKind ?? "", false)} aria-label={`Take ${c.name} off this bill`}>
+                      Remove
+                    </Button>
+                  )}
+                </span>
+                <span className="tabular-nums">{formatMoney(c.lineTotal)}</span>
+              </div>
+            ))}
+            {onSetCharge && offered.length > 0 && dishes.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 py-1">
+                {offered.map((c) => (
+                  <Button key={c.kind} size="sm" variant="secondary" onClick={() => onSetCharge(c.kind, true)}
+                    title={c.kind === "SERVICE" ? "Only when the guest agrees to pay it" : undefined}>
+                    + {c.label} ({chargeRate(c)}){c.kind === "SERVICE" ? " · guest agreed" : ""}
+                  </Button>
+                ))}
+              </div>
+            )}
             <Row label="Tax" value={formatMoney(running.tax)} />
             <Row label="Total" value={formatMoney(running.total)} strong />
             {state.lines.length > 0 && <p className="pt-1 text-xs text-ink-500">+ new items ≈ {formatMoney(estimate.total)} (priced by the server when sent)</p>}

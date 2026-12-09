@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis, ZAxis } from "recharts";
 import { EmptyState } from "@/components/ui/States";
 import { formatMoney } from "@/lib/format";
 
@@ -16,7 +16,7 @@ import { formatMoney } from "@/lib/format";
  * - Reduced motion: no animation.
  */
 
-type ChartColors = { brand: string; brandSoft: string; brandMid: string; ok: string; info: string; warn: string; grid: string; axis: string; card: string; text: string };
+type ChartColors = { brand: string; brandSoft: string; brandMid: string; ok: string; info: string; warn: string; grid: string; axis: string; card: string; text: string; dark: boolean };
 
 function readColors(): ChartColors {
   const css = getComputedStyle(document.documentElement);
@@ -32,6 +32,8 @@ function readColors(): ChartColors {
     axis: v("--c-ink-500"),
     card: v("--c-paper"),
     text: v("--c-ink-900"),
+    // The evening canvas: the card colour is dark (palette.ts paper #1C1917 against #FFFFFF by day).
+    dark: (css.getPropertyValue("--c-paper").trim() || "255 255 255").split(/\s+/).map(Number).reduce((a, b) => a + b, 0) < 384,
   };
 }
 
@@ -95,6 +97,96 @@ function TooltipBox({ title, lines }: { title: string; lines: Array<[string, str
           <span className="font-semibold tabular-nums text-ink-900">{v}</span>
         </p>
       ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- purchase price history (roadmap G-22)
+
+/**
+ * Vendor identity on the price chart: the dataviz reference palette's slots 1-3, validated all-pairs (every point can sit
+ * next to any other) on this app's surfaces: light #FFFFFF (CVD ΔE 12.6, normal 23.0; orange and aqua under 3:1, so the
+ * history table under the chart is the relief) and dark #1C1917 (CVD 12.8, normal 19.4, all >= 3:1). A fourth vendor and
+ * beyond fold into "Other" in the axis grey. Each slot also has its own shape: colour is never the only cue.
+ */
+const VENDOR_HUES = { light: ["#257de0", "#f47230", "#00b894"], dark: ["#338ced", "#e76624", "#00a888"] } as const;
+const VENDOR_SHAPES = ["circle", "square", "triangle", "diamond"] as const;
+export const NO_VENDOR = "No vendor recorded";
+
+export type PriceReceipt = { id: string; receivedAt: string; ratePerBase: number; vendor: string | null };
+export type PricePoint = { id: string; t: number; rate: number; vendor: string; slot: number };
+export type PriceSeries = { points: PricePoint[]; vendors: Array<{ name: string; slot: number }>; first: number; last: number; low: number; high: number; changePct: number | null };
+
+/** The receipts in time order, each vendor in a fixed slot by first appearance (never by rank), the 4th+ as "Other". */
+export function priceSeries(receipts: PriceReceipt[]): PriceSeries | null {
+  if (receipts.length < 2) return null;
+  const sorted = [...receipts].sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.id.localeCompare(b.id));
+  const order: string[] = [];
+  for (const r of sorted) if (!order.includes(r.vendor ?? NO_VENDOR)) order.push(r.vendor ?? NO_VENDOR);
+  const slotOf = (v: string) => Math.min(order.indexOf(v), 3);
+  const points = sorted.map((r) => ({ id: r.id, t: Date.parse(r.receivedAt), rate: r.ratePerBase, vendor: r.vendor ?? NO_VENDOR, slot: slotOf(r.vendor ?? NO_VENDOR) }));
+  const vendors = order.slice(0, 3).map((name, slot) => ({ name, slot }));
+  if (order.length > 3) vendors.push({ name: `Other (${order.length - 3} vendor${order.length - 3 === 1 ? "" : "s"})`, slot: 3 });
+  const rates = points.map((p) => p.rate);
+  const first = rates[0];
+  const last = rates[rates.length - 1];
+  return { points, vendors, first, last, low: Math.min(...rates), high: Math.max(...rates), changePct: first > 0 ? Math.round(((last - first) / first) * 1000) / 10 : null };
+}
+
+function VendorSwatch({ slot, color }: { slot: number; color?: string }) {
+  const shape = VENDOR_SHAPES[slot];
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden className="shrink-0" style={{ color: color ?? "currentColor" }}>
+      {shape === "circle" && <circle cx="5" cy="5" r="4.5" fill="currentColor" />}
+      {shape === "square" && <rect x="1" y="1" width="8" height="8" fill="currentColor" />}
+      {shape === "triangle" && <path d="M5 0.5 L9.5 9.5 L0.5 9.5 Z" fill="currentColor" />}
+      {shape === "diamond" && <path d="M5 0 L10 5 L5 10 L0 5 Z" fill="currentColor" />}
+    </svg>
+  );
+}
+
+/** What one material cost per base unit at each receipt, the line in time order and each point marked by vendor. */
+export function PriceHistoryChart({ receipts, unit, formatDay, height = 200 }: { receipts: PriceReceipt[]; unit: string; formatDay: (t: number) => string; height?: number }) {
+  const colors = useChartColors();
+  const reduced = useReducedMotion();
+  const s = priceSeries(receipts);
+  if (!s) return null;
+  const change = s.changePct === null ? "" : ` (${s.changePct > 0 ? "+" : ""}${s.changePct}%)`;
+  const summary = `Price per ${unit} over ${s.points.length} receipts: first ${formatMoney(s.first)}, latest ${formatMoney(s.last)}${change}, lowest ${formatMoney(s.low)}, highest ${formatMoney(s.high)}.`;
+  const hue = (slot: number) => (!colors ? undefined : slot === 3 ? colors.axis : VENDOR_HUES[colors.dark ? "dark" : "light"][slot]);
+  return (
+    <div className="mb-3">
+      <Frame summary={summary} height={height} testId="price-history-chart">
+        {colors && (
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart accessibilityLayer={false} data={s.points} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+              <CartesianGrid stroke={colors.grid} vertical={false} />
+              <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={(t: number) => formatDay(t)} tick={{ fill: colors.axis, fontSize: 11 }} tickLine={false} axisLine={{ stroke: colors.grid }} minTickGap={24} />
+              <YAxis dataKey="rate" tickFormatter={compactMoney} tick={{ fill: colors.axis, fontSize: 11 }} tickLine={false} axisLine={false} width={56} domain={["auto", "auto"]} />
+              <ZAxis range={[80, 80]} />
+              <Tooltip
+                cursor={{ stroke: colors.axis, strokeDasharray: "3 3" }}
+                content={({ active, payload }) => {
+                  const p = active ? (payload?.[0]?.payload as PricePoint | undefined) : undefined;
+                  return p ? <TooltipBox title={formatDay(p.t)} lines={[["Vendor", p.vendor], [`Per ${unit}`, formatMoney(p.rate)]]} /> : null;
+                }}
+              />
+              <Line dataKey="rate" stroke={colors.axis} strokeWidth={2} dot={false} activeDot={false} isAnimationActive={!reduced} />
+              {[0, 1, 2, 3].map((slot) => {
+                const pts = s.points.filter((p) => p.slot === slot);
+                return pts.length ? <Scatter key={slot} data={pts} dataKey="rate" fill={hue(slot)} shape={VENDOR_SHAPES[slot]} isAnimationActive={!reduced} /> : null;
+              })}
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
+      </Frame>
+      {s.vendors.length > 1 && (
+        <ul aria-label="Vendors on the chart" className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-700">
+          {s.vendors.map((v) => (
+            <li key={v.name} className="flex items-center gap-1.5"><VendorSwatch slot={v.slot} color={hue(v.slot)} />{v.name}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -160,7 +160,9 @@ async function qSalesSummary(db: PrismaClient, ctx: AccessContext, ids: Ids, fil
   if (!ids.length) return EMPTY_SUMMARY;
   const where = orderWhere(ctx, filter, ids);
   const [agg, refundedOrders, refunds] = await Promise.all([
+    // tenant-scope: orderWhere() carries organizationId
     db.order.aggregate({ where, _sum: { subtotal: true, discount: true, tax: true, total: true, covers: true }, _count: true }),
+    // tenant-scope: orderWhere() carries organizationId
     db.order.count({ where: { ...where, status: "REFUNDED" } }),
     qRefundSplits(db, ctx, ids, filter, true),
   ]);
@@ -187,6 +189,7 @@ function summarize(o: { orders: number; refundedOrders: number; covers: number; 
 
 async function qLedgerSum(db: PrismaClient, ctx: AccessContext, ids: Ids, filter: AnalyticsFilter, types: string[], abs: boolean) {
   if (!ids.length) return 0;
+  // tenant-scope: ledgerWhere() carries organizationId
   const agg = await db.inventoryLedger.aggregate({ where: ledgerWhere(ctx, filter, ids, types), _sum: { amount: true } });
   const v = D(agg._sum.amount ?? 0);
   return m2(abs ? v.abs() : v);
@@ -317,6 +320,7 @@ async function materialNames(db: PrismaClient, ctx: AccessContext, ids: string[]
 export async function stockVariance(db: PrismaClient, ctx: AccessContext, filter: AnalyticsFilter = {}) {
   const ids = authorizedOutletIds(ctx, filter);
   if (!ids.length) return [];
+  // tenant-scope: ledgerWhere() carries organizationId
   const grouped = await db.inventoryLedger.groupBy({
     by: ["materialId"],
     where: ledgerWhere(ctx, filter, ids, ["COUNT_ADJUSTMENT"]),
@@ -341,13 +345,16 @@ type LineAgg = { menuItemId: string | null; variantId: string | null; name: stri
 async function qLineSales(db: PrismaClient, ctx: AccessContext, ids: Ids, filter: AnalyticsFilter): Promise<LineAgg[]> {
   if (!ids.length) return [];
   const createdAt = dateRange(filter);
-  const base = { organizationId: ctx.organizationId, outletId: { in: ids } };
+  // Dishes only: a service / packaging / delivery charge line is not an item sold, and takes no share of the discount.
+  const base = { organizationId: ctx.organizationId, outletId: { in: ids }, kind: "ITEM" };
   const orderBase = createdAt ? { createdAt } : {};
   const plain = (status: string) =>
+    // tenant-scope: base carries organizationId
     db.orderItem.groupBy({ by: ["menuItemId", "variantId", "name"], where: { ...base, order: { ...orderBase, status, discount: 0 } }, _sum: { qty: true, lineTotal: true } });
   const [paid, refunded, discounted] = await Promise.all([
     plain("PAID"),
     plain("REFUNDED"),
+    // tenant-scope: base carries organizationId
     db.orderItem.findMany({
       where: { ...base, order: { ...orderBase, status: { in: SETTLED_ORDER_STATUSES }, discount: { gt: 0 } } },
       select: { orderId: true, menuItemId: true, variantId: true, name: true, qty: true, lineTotal: true, order: { select: { discount: true, status: true } } },
@@ -739,7 +746,9 @@ export async function outletComparison(db: PrismaClient, ctx: AccessContext, fil
   if (!ids.length) return [];
   const where = orderWhere(ctx, filter, ids);
   const [grouped, refundedCounts, refunds, outlets] = await Promise.all([
+    // tenant-scope: orderWhere() carries organizationId
     db.order.groupBy({ by: ["outletId"], where, _sum: { subtotal: true, discount: true, tax: true, total: true, covers: true }, _count: true }),
+    // tenant-scope: orderWhere() carries organizationId
     db.order.groupBy({ by: ["outletId"], where: { ...where, status: "REFUNDED" }, _count: true }),
     qRefundSplits(db, ctx, ids, filter, true),
     db.outlet.findMany({ where: { organizationId: ctx.organizationId, id: { in: ids } }, select: { id: true, code: true, name: true } }),
@@ -772,8 +781,10 @@ export async function materialConsumption(db: PrismaClient, ctx: AccessContext, 
   if (!ids.length) return [];
   const where = ledgerWhere(ctx, filter, ids, [...USAGE_TYPES, ...WASTE_TYPES]);
   const [grouped, zeroValued] = await Promise.all([
+    // tenant-scope: ledgerWhere() carries organizationId
     db.inventoryLedger.groupBy({ by: ["materialId", "txnType"], where, _sum: { qty: true, amount: true } }),
     // Stock that moved while the material had no cost at the outlet is recorded at ₹0: its value is unknown, not nil.
+    // tenant-scope: ledgerWhere() carries organizationId
     db.inventoryLedger.groupBy({ by: ["materialId", "txnType"], where: { ...where, amount: 0, qty: { not: 0 } }, _count: { _all: true } }),
   ]);
   const uncosted = new Set(zeroValued.map((g) => `${g.materialId}:${WASTE_TYPES.includes(g.txnType) ? "wastage" : "used"}`));
@@ -809,7 +820,9 @@ export async function inventoryMovement(db: PrismaClient, ctx: AccessContext, fi
   const createdAt = dateRange(filter);
   const base = { organizationId: ctx.organizationId, outletId: { in: ids }, ...(createdAt ? { createdAt } : {}) };
   const [ins, outs] = await Promise.all([
+    // tenant-scope: base carries organizationId
     db.inventoryLedger.groupBy({ by: ["txnType"], where: { ...base, qty: { gt: 0 } }, _sum: { amount: true }, _count: true }),
+    // tenant-scope: base carries organizationId
     db.inventoryLedger.groupBy({ by: ["txnType"], where: { ...base, qty: { lt: 0 } }, _sum: { amount: true }, _count: true }),
   ]);
   const types = [...new Set([...ins, ...outs].map((g) => g.txnType))].sort();
@@ -866,6 +879,7 @@ export async function vendorPurchasing(db: PrismaClient, ctx: AccessContext, fil
   if (!ids.length) return [];
   const createdAt = dateRange(filter);
   const [received, bills] = await Promise.all([
+    // tenant-scope: ledgerWhere() carries organizationId
     db.inventoryLedger.groupBy({ by: ["sourceId"], where: { ...ledgerWhere(ctx, filter, ids, ["PURCHASE_RECEIPT"]), sourceType: "GRN" }, _sum: { amount: true } }),
     db.purchaseBill.groupBy({
       by: ["vendorId"],
@@ -918,7 +932,9 @@ export async function stockAgeing(db: PrismaClient, ctx: AccessContext, filter: 
   const base = { organizationId: ctx.organizationId, outletId: { in: ids }, txnType: { in: USAGE_TYPES } };
   const [stock, used, lastUse] = await Promise.all([
     db.inventoryLedger.groupBy({ by: ["outletId", "materialId"], where: { organizationId: ctx.organizationId, outletId: { in: ids }, createdAt: { lte: asOf } }, _sum: { qty: true } }),
+    // tenant-scope: base carries organizationId
     db.inventoryLedger.groupBy({ by: ["outletId", "materialId"], where: { ...base, createdAt: { gt: since, lte: asOf } }, _sum: { qty: true } }),
+    // tenant-scope: base carries organizationId
     db.inventoryLedger.groupBy({ by: ["outletId", "materialId"], where: { ...base, createdAt: { lte: asOf } }, _max: { createdAt: true } }),
   ]);
   const costRows = await db.outletMaterialCost.findMany({ where: { organizationId: ctx.organizationId, outletId: { in: ids } }, select: { outletId: true, materialId: true, avgCost: true } });

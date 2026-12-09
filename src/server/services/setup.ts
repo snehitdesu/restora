@@ -19,19 +19,29 @@ export async function isSetupComplete(db: Client, organizationId: string): Promi
   return org?.setupCompleted ?? false;
 }
 
-/** What the organization already has, for the setup screen. Counts only; scoped to the caller's organization. */
+/**
+ * What the organization already has, for the setup screen. Counts only; scoped to the caller's organization.
+ * Roadmap G-40 adds the path to a first bill: tables, printers, when the first bill was paid and when the restaurant
+ * was created (so the screen can say how long the first bill took).
+ */
 export async function setupStatus(db: Client, ctx: AccessContext) {
   const organizationId = ctx.organizationId;
-  const [org, menuItems, recipes, approvedRecipes, openingStockLines, people] = await Promise.all([
-    db.organization.findUnique({ where: { id: organizationId }, select: { setupCompleted: true } }),
+  const [org, menuItems, recipes, approvedRecipes, openingStockLines, people, tables, printers, firstBill] = await Promise.all([
+    db.organization.findUnique({ where: { id: organizationId }, select: { setupCompleted: true, createdAt: true } }),
     db.menuItem.count({ where: { organizationId } }),
     db.recipe.count({ where: { organizationId } }),
     db.recipe.count({ where: { organizationId, versions: { some: { status: "APPROVED" } } } }),
     db.inventoryLedger.count({ where: { organizationId, txnType: "OPENING_BALANCE" } }),
     db.user.count({ where: { organizationId, active: true } }),
+    db.restaurantTable.count({ where: { organizationId } }),
+    db.printer.count({ where: { organizationId } }),
+    db.order.findFirst({ where: { organizationId, status: { in: ["PAID", "REFUNDED"] }, paidAt: { not: null } }, orderBy: { paidAt: "asc" }, select: { paidAt: true } }),
   ]);
   if (!org) throw new NotFoundError("Organization not found");
-  return { setupCompleted: org.setupCompleted, menuItems, recipes, approvedRecipes, draftRecipes: recipes - approvedRecipes, openingStockLines, people };
+  return {
+    setupCompleted: org.setupCompleted, menuItems, recipes, approvedRecipes, draftRecipes: recipes - approvedRecipes, openingStockLines, people,
+    tables, printers, firstBillAt: firstBill?.paidAt?.toISOString() ?? null, startedAt: org.createdAt.toISOString(),
+  };
 }
 
 function assertOwner(ctx: AccessContext) {

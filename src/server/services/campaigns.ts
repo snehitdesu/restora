@@ -157,7 +157,7 @@ export async function updateCampaign(ctx: AccessContext, id: string, patch: Part
     const v = view(c);
     const d = campaignSchema.parse({ name: v.name, channel: v.channel, kind: v.kind, audience: v.audience, body: v.body, couponId: v.couponId, scheduledAt: v.scheduledAt, ...patch });
     await checkCampaign(tx, ctx, d);
-    const row = await tx.campaign.update({ where: { id }, data: { name: d.name, channel: d.channel, kind: d.kind, audience: JSON.stringify(d.audience), body: d.body, couponId: d.couponId ?? null, scheduledAt: d.scheduledAt ?? null } });
+    const row = await tx.campaign.update({ where: { organizationId: ctx.organizationId, id }, data: { name: d.name, channel: d.channel, kind: d.kind, audience: JSON.stringify(d.audience), body: d.body, couponId: d.couponId ?? null, scheduledAt: d.scheduledAt ?? null } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Campaign", entityId: id, before: v, after: view(row) });
     return view(row);
   });
@@ -184,7 +184,7 @@ export async function scheduleCampaign(ctx: AccessContext, id: string, at?: Date
     if (!(process.env.PUBLIC_BASE_URL ?? "").trim()) throw new ValidationError("PUBLIC_BASE_URL must be set so every marketing message can carry an unsubscribe link");
     const matching = (await resolveAudience(tx as unknown as PrismaClient, ctx.organizationId, c.channel as MessageChannel, JSON.parse(c.audience) as Audience)).length;
     if (matching === 0) throw new ValidationError("Nobody matches this audience (guests must have agreed to offers on this channel)");
-    const row = await tx.campaign.update({ where: { id }, data: { status: "SCHEDULED", scheduledAt: when } });
+    const row = await tx.campaign.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "SCHEDULED", scheduledAt: when } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Campaign", entityId: id, before: { status: "DRAFT" }, after: { status: "SCHEDULED", scheduledAt: when, matching } });
     return view(row);
   });
@@ -198,8 +198,8 @@ export async function cancelCampaign(ctx: AccessContext, id: string, db: Client 
     // HAND_SENDING: a WhatsApp campaign the owner sends from his own WhatsApp (campaignHandSend.ts).
     if (!["DRAFT", "SCHEDULED", "SENDING", "HAND_SENDING"].includes(c.status)) throw new ConflictError(`A ${c.status.toLowerCase()} campaign cannot be cancelled`);
     // Whoever is still QUEUED is dropped; what was already sent stays sent.
-    await tx.campaignRecipient.updateMany({ where: { campaignId: id, status: "QUEUED" }, data: { status: "SKIPPED", skipReason: "Campaign cancelled" } });
-    const row = await tx.campaign.update({ where: { id }, data: { status: "CANCELLED", completedAt: new Date() } });
+    await tx.campaignRecipient.updateMany({ where: { organizationId: ctx.organizationId, campaignId: id, status: "QUEUED" }, data: { status: "SKIPPED", skipReason: "Campaign cancelled" } });
+    const row = await tx.campaign.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "CANCELLED", completedAt: new Date() } });
     await writeAudit(tx, ctx, { action: "VOID", entityType: "Campaign", entityId: id, before: { status: c.status }, after: { status: "CANCELLED" } });
     return view(row);
   });
@@ -215,8 +215,8 @@ export async function campaignDetail(db: PrismaClient, ctx: AccessContext, id: s
   assertCan(ctx, "growth.view");
   const c = await db.campaign.findUnique({ where: { id } });
   if (!c || c.organizationId !== ctx.organizationId) throw new NotFoundError("Campaign not found");
-  const g = await db.campaignRecipient.groupBy({ by: ["status"], where: { campaignId: id }, _count: { _all: true } });
-  const skips = await db.campaignRecipient.groupBy({ by: ["skipReason"], where: { campaignId: id, status: "SKIPPED" }, _count: { _all: true } });
+  const g = await db.campaignRecipient.groupBy({ by: ["status"], where: { organizationId: ctx.organizationId, campaignId: id }, _count: { _all: true } });
+  const skips = await db.campaignRecipient.groupBy({ by: ["skipReason"], where: { organizationId: ctx.organizationId, campaignId: id, status: "SKIPPED" }, _count: { _all: true } });
   const delivered = await db.integrationDelivery.groupBy({ by: ["status"], where: { organizationId: ctx.organizationId, batchId: id, kind: "MESSAGE" }, _count: { _all: true } });
   return {
     campaign: view(c),
@@ -281,41 +281,41 @@ export async function runCampaigns(db: PrismaClient = prisma, now = new Date(), 
   for (const c of due) {
     // Claim: a scheduled campaign starts exactly once; a SENDING one is resumed by whoever gets here.
     if (c.status === "SCHEDULED") {
-      const claimed = await db.campaign.updateMany({ where: { id: c.id, status: "SCHEDULED" }, data: { status: "SENDING", startedAt: now } });
+      const claimed = await db.campaign.updateMany({ where: { organizationId: c.organizationId, id: c.id, status: "SCHEDULED" }, data: { status: "SENDING", startedAt: now } });
       if (claimed.count !== 1) continue;
       const members = await resolveAudience(db, c.organizationId, c.channel as MessageChannel, JSON.parse(c.audience) as Audience, now);
       for (let i = 0; i < members.length; i += 500) await db.campaignRecipient.createMany({ data: members.slice(i, i + 500).map((m) => ({ organizationId: c.organizationId, campaignId: c.id, customerId: m.customerId })) });
-      await db.campaign.update({ where: { id: c.id }, data: { recipientCount: members.length } });
+      await db.campaign.update({ where: { organizationId: c.organizationId, id: c.id }, data: { recipientCount: members.length } });
     }
     res.campaigns++;
     const ctx = systemContext(c.organizationId);
-    const coupon = c.couponId ? await db.coupon.findUnique({ where: { id: c.couponId }, select: { code: true, active: true } }) : null;
+    const coupon = c.couponId ? await db.coupon.findUnique({ where: { organizationId: ctx.organizationId, id: c.couponId }, select: { code: true, active: true } }) : null;
     const org = await db.organization.findUnique({ where: { id: c.organizationId }, select: { name: true } });
-    const batch = await db.campaignRecipient.findMany({ where: { campaignId: c.id, status: "QUEUED" }, orderBy: { id: "asc" }, take: CAMPAIGN_BATCH });
+    const batch = await db.campaignRecipient.findMany({ where: { organizationId: ctx.organizationId, campaignId: c.id, status: "QUEUED" }, orderBy: { id: "asc" }, take: CAMPAIGN_BATCH });
     let deferred = false;
     for (const r of batch) {
-      const cust = await db.customer.findUnique({ where: { id: r.customerId }, select: { name: true } });
+      const cust = await db.customer.findUnique({ where: { organizationId: ctx.organizationId, id: r.customerId }, select: { name: true } });
       let body: string;
       try {
         const referral = usesReferral(c.body) ? await referralCodeFor(db, c.organizationId, r.customerId) : null;
         body = renderBody(c.body, { name: cust?.name ?? "", code: coupon?.active ? coupon.code : "", restaurant: org?.name ?? "", referral }) + marketingFooter(r.customerId, c.channel as MessageChannel);
       } catch (e) {
-        await db.campaignRecipient.update({ where: { id: r.id }, data: { status: "SKIPPED", skipReason: e instanceof Error ? e.message : "Could not build the message" } });
+        await db.campaignRecipient.update({ where: { organizationId: ctx.organizationId, id: r.id }, data: { status: "SKIPPED", skipReason: e instanceof Error ? e.message : "Could not build the message" } });
         res.skipped++;
         continue;
       }
       const q = await queueCustomerMessage(ctx, { customerId: r.customerId, channel: c.channel as MessageChannel, purpose: "MARKETING", key: `camp:${c.id}:${r.customerId}`, template: `CAMPAIGN_${c.kind}`, subject: c.name, body, batchId: c.id, now }, db);
       if (q.status === "DEFERRED") { res.deferred++; deferred = true; break; }
       if (q.status === "QUEUED" || q.status === "DUPLICATE") {
-        await db.campaignRecipient.update({ where: { id: r.id }, data: { status: "SENT", deliveryId: q.deliveryId ?? null } });
+        await db.campaignRecipient.update({ where: { organizationId: ctx.organizationId, id: r.id }, data: { status: "SENT", deliveryId: q.deliveryId ?? null } });
         res.sent++;
       } else {
-        await db.campaignRecipient.update({ where: { id: r.id }, data: { status: "SKIPPED", skipReason: q.reason ?? "Skipped" } });
+        await db.campaignRecipient.update({ where: { organizationId: ctx.organizationId, id: r.id }, data: { status: "SKIPPED", skipReason: q.reason ?? "Skipped" } });
         res.skipped++;
       }
     }
-    if (!deferred && (await db.campaignRecipient.count({ where: { campaignId: c.id, status: "QUEUED" } })) === 0) {
-      await db.campaign.updateMany({ where: { id: c.id, status: "SENDING" }, data: { status: "SENT", completedAt: now } });
+    if (!deferred && (await db.campaignRecipient.count({ where: { organizationId: ctx.organizationId, campaignId: c.id, status: "QUEUED" } })) === 0) {
+      await db.campaign.updateMany({ where: { organizationId: ctx.organizationId, id: c.id, status: "SENDING" }, data: { status: "SENT", completedAt: now } });
       await db.$transaction((tx) => writeAudit(tx, ctx, { action: "UPDATE", entityType: "Campaign", entityId: c.id, before: { status: "SENDING" }, after: { status: "SENT" } }));
       res.completed++;
     }

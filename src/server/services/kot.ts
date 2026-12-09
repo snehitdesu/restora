@@ -16,6 +16,7 @@ import { runAfterCommit, isRootClient } from "@/server/services/afterCommit";
 import { assertKitchenReleasableTx } from "@/server/services/kitchenGate";
 import { nextCounter, KOT_PERIOD } from "@/server/services/counters";
 import { assignOrderTokenTx, reacquireTokenTx, releaseIfCompleteTx } from "@/server/services/orderToken";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 type Client = PrismaClient | Tx;
@@ -47,7 +48,9 @@ export async function nextKotNumber(tx: Tx, outletId: string, organizationId?: s
  */
 export async function nextKotRoundTx(tx: Tx, orderId: string): Promise<number> {
   const [top, legacy] = await Promise.all([
+    // tenant-scope: tickets of the order the caller loaded and checked
     tx.kot.aggregate({ where: { orderId }, _max: { round: true } }),
+    // tenant-scope: tickets of the order the caller loaded and checked
     tx.kot.count({ where: { orderId, round: null } }),
   ]);
   return Math.max(top._max.round ?? 0, legacy > 0 ? 1 : 0) + 1;
@@ -62,7 +65,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: { include: { kotItems: true } } } });
   if (!order || order.organizationId !== ctx.organizationId) throw new NotFoundError("Order not found");
 
-  const pending = order.items.filter((it) => it.kotItems.length === 0);
+  // Charge lines (services/orderCharges.ts) are never cooked.
+  const pending = order.items.filter((it) => it.kotItems.length === 0 && it.kind !== "CHARGE");
   if (pending.length === 0) return [];
   await assertKitchenReleasableTx(tx, order);
   // Confirmation: the order's customer token is issued with its first kitchen ticket (kept for later rounds).
@@ -81,7 +85,7 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
   const round = await nextKotRoundTx(tx, orderId);
   const created = [];
   for (const [stationName, items] of byStation) {
-    const stationRec = await tx.kitchenStation.findFirst({ where: { outletId: order.outletId, name: stationName } });
+    const stationRec = await tx.kitchenStation.findFirst({ where: { organizationId: ctx.organizationId, outletId: order.outletId, name: stationName } });
     const number = await nextKotNumber(tx, order.outletId, order.organizationId);
     // createdAt from the same clock as the lifecycle stamps (updateKOTStatus), not the Prisma
     // engine's @default(now()): on Windows the two differ by milliseconds and a ticket could
@@ -103,6 +107,8 @@ export async function createKOTsForOrder(tx: Tx, ctx: AccessContext, orderId: st
     });
     created.push(kot);
   }
+  // Open kitchen boards read again (roadmap G-13; the signal is delayed until after this transaction commits).
+  if (created.length) signalKitchen(order.outletId);
   return created;
 }
 
@@ -168,23 +174,24 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
     const stamp = KOT_STAMP[to];
     const recall = isKotRecall(kot.status, to);
     const moved = await tx.kot.updateMany({
-      where: { id: kotId, status: kot.status },
+      where: { organizationId: ctx.organizationId, id: kotId, status: kot.status },
       data: { status: to, ...(stamp && kot[stamp] === null ? { [stamp]: new Date() } : {}), ...(recall ? { readyAt: null } : {}) },
     });
     if (moved.count !== 1) {
       // Another request moved the ticket between our read and this write.
-      const now = await tx.kot.findUnique({ where: { id: kotId } });
+      const now = await tx.kot.findUnique({ where: { organizationId: ctx.organizationId, id: kotId } });
       if (now?.status === to) return now; // the same move already happened: no-op, as above
       throw new ConflictError(`KOT changed to ${now?.status ?? "deleted"} while moving it to ${to}; refresh and try again`);
     }
-    const updated = await tx.kot.findUniqueOrThrow({ where: { id: kotId } });
-    await tx.kotItem.updateMany({ where: { kotId }, data: { status: to } });
+    const updated = await tx.kot.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: kotId } });
+    // A dish cancelled on its own (orders.cancelSentItem) stays cancelled whatever the ticket does next.
+    await tx.kotItem.updateMany({ where: { kotId, status: { not: "CANCELLED" } }, data: { status: to } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Kot", entityId: kotId, outletId: kot.outletId, before: recall ? { status: kot.status, readyAt: kot.readyAt?.toISOString() ?? null } : { status: kot.status }, after: recall ? { status: to, recalled: true } : { status: to } });
     if (to === "CANCELLED") cancelledOrder = kot.orderId;
     // Cyclic tokens: the last ticket of a paid order served (or cancelled) frees its token.
     if (to === "SERVED" || to === "CANCELLED") await releaseIfCompleteTx(tx, ctx, kot.orderId);
     if (to === "READY") {
-      const pending = await tx.kot.count({ where: { orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
+      const pending = await tx.kot.count({ where: { organizationId: ctx.organizationId, orderId: kot.orderId, status: { notIn: ["READY", "SERVED", "CANCELLED"] } } });
       if (pending === 0) {
         await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "ORDER_READY", title: "Order ready", body: await orderReadyBody(tx, ctx.organizationId, kot.orderId), dedupeWindowMinutes: 60 });
         orderReady = kot.orderId;
@@ -198,7 +205,64 @@ export async function updateKOTStatus(ctx: AccessContext, kotId: string, to: KOT
   // A ticket the kitchen printer already printed gets a VOID slip (V6 3b), after the commit.
   const voidedOrder = cancelledOrder as string | null;
   if (voidedOrder && isRootClient(db)) runAfterCommit("kots-cancelled", async () => (await import("@/server/services/integrationHooks")).afterKotsCancelled(ctx, voidedOrder));
+  signalKitchen(updated.outletId);
   return updated;
+}
+
+/**
+ * Item-level completion on the KDS (roadmap G-11). While a ticket is being prepared (PREPARING) the kitchen ticks each
+ * dish when it is done (KotItem READY) or unticks it (back to PREPARING); a cancelled dish is never ticked and does not
+ * count. Ticking the last live dish makes the ticket READY through updateKOTStatus, called after this change has
+ * committed and on the caller's client, so the stamp, audit row, "Order ready" alert and guest message are exactly
+ * those of a whole-ticket "Ready" (inside a transaction its after-commit messages would silently never fire); two cooks
+ * ticking the last two dishes at once are settled by its compare-and-set. Before a ticket is started, or once it is
+ * ready, the whole-ticket actions apply (Start, Not ready).
+ */
+export async function setKotItemDone(ctx: AccessContext, kotId: string, kotItemId: string, done: boolean, db: Client = prisma) {
+  const to = done ? "READY" : "PREPARING";
+  const { remaining, outletId } = await runInTx(db, async (tx) => {
+    const item = await tx.kotItem.findFirst({ where: { id: kotItemId, kotId, kot: { organizationId: ctx.organizationId } }, select: { status: true, name: true, kot: { select: { number: true, status: true, outletId: true } } } });
+    if (!item) throw new NotFoundError("Dish not found on this ticket");
+    assertOutletAccess(ctx, item.kot.outletId);
+    assertCan(ctx, "kot.update", item.kot.outletId);
+    if (item.status === "CANCELLED") throw new ValidationError(`${item.name} was cancelled on this ticket`);
+    if (item.kot.status !== "PREPARING") throw new ValidationError(`Dishes are ticked while KOT ${item.kot.number} is being prepared (it is ${item.kot.status.toLowerCase()})`);
+    if (item.status !== to) {
+      const moved = await tx.kotItem.updateMany({ where: { id: kotItemId, status: item.status }, data: { status: to } });
+      if (moved.count !== 1) {
+        const now = await tx.kotItem.findFirst({ where: { id: kotItemId, kotId }, select: { status: true } });
+        if (now?.status !== to) throw new ConflictError(`${item.name} changed while ticking it; refresh and try again`);
+      } else {
+        await writeAudit(tx, ctx, { action: "UPDATE", entityType: "KotItem", entityId: kotItemId, outletId: item.kot.outletId, before: { status: item.status }, after: { status: to, kotId } });
+      }
+    }
+    return { remaining: await tx.kotItem.count({ where: { kotId, status: { notIn: ["READY", "CANCELLED"] } } }), outletId: item.kot.outletId };
+  });
+  signalKitchen(outletId);
+  // The last dish is done: the whole ticket is ready.
+  const ticket = done && remaining === 0 ? await updateKOTStatus(ctx, kotId, "READY", db) : await db.kot.findFirstOrThrow({ where: { id: kotId, organizationId: ctx.organizationId, outletId } });
+  return { kotId, kotItemId, itemStatus: to, ticketStatus: ticket.status, remaining };
+}
+
+/** Tickets the kitchen may ask a manager about: still waiting or being cooked. */
+const LATE_ALERT_STATUSES: readonly string[] = ["NEW", "ACCEPTED", "PREPARING"];
+
+/**
+ * "Tell the manager" on a late KDS ticket (roadmap G-12): an in-app alert (KITCHEN_LATE) for the outlet's managers, who
+ * see it with order.cancel. The title names the ticket, so repeated taps within 30 minutes add nothing while the first
+ * alert is unread: a worried cook cannot flood the alert list. Only a ticket still being prepared can be escalated.
+ */
+export async function alertManagerLateTicket(ctx: AccessContext, kotId: string, db: Client = prisma) {
+  return runInTx(db, async (tx) => {
+    const kot = await tx.kot.findFirst({ where: { id: kotId, organizationId: ctx.organizationId }, select: { number: true, status: true, outletId: true, orderId: true } });
+    if (!kot) throw new NotFoundError("KOT not found");
+    assertOutletAccess(ctx, kot.outletId);
+    assertCan(ctx, "kot.update", kot.outletId);
+    if (!LATE_ALERT_STATUSES.includes(kot.status)) throw new ValidationError(`KOT ${kot.number} is no longer being prepared, so there is nothing to tell the manager`);
+    const where = await orderReadyBody(tx, ctx.organizationId, kot.orderId);
+    const r = await createNotificationTx(tx, ctx, { outletId: kot.outletId, type: "KITCHEN_LATE", title: `Kitchen: KOT ${kot.number} is running late`, body: `${where}. The kitchen asked for a manager.`, dedupeWindowMinutes: 30 });
+    return { told: true, alreadyTold: r.deduplicated };
+  });
 }
 
 /** Dashboard KPI: live ticket total + ready count without loading ticket payloads. */
@@ -217,6 +281,27 @@ export async function kitchenTicketCounts(db: PrismaClient, ctx: AccessContext, 
     if (r.status === "READY") ready = r._count._all;
   }
   return { total, ready };
+}
+
+/**
+ * Tickets still to cook per station (UX plan §5: station tabs with counts): NEW, ACCEPTED and PREPARING, so a cook sees
+ * at a glance how much waits at each station; READY food is the pass's, not a station's. "none" = tickets with no station.
+ */
+export async function kitchenStationCounts(db: PrismaClient, ctx: AccessContext, outletId: string): Promise<{ total: number; byStation: Record<string, number> }> {
+  assertOutletAccess(ctx, outletId);
+  assertCan(ctx, "kot.view", outletId);
+  const rows = await db.kot.groupBy({
+    by: ["stationId"],
+    where: { organizationId: ctx.organizationId, outletId, status: { in: ["NEW", "ACCEPTED", "PREPARING"] } },
+    _count: { _all: true },
+  });
+  const byStation: Record<string, number> = {};
+  let total = 0;
+  for (const r of rows) {
+    byStation[r.stationId ?? "none"] = r._count._all;
+    total += r._count._all;
+  }
+  return { total, byStation };
 }
 
 /** Most live tickets a KDS board loads. */
@@ -254,7 +339,9 @@ export async function routeKOTToStation(ctx: AccessContext, kotId: string, stati
   const kot = await db.kot.findUnique({ where: { id: kotId } });
   if (!kot || kot.organizationId !== ctx.organizationId) throw new NotFoundError("KOT not found");
   assertCan(ctx, "kot.update", kot.outletId);
-  const station = await db.kitchenStation.findUnique({ where: { id: stationId } });
+  const station = await db.kitchenStation.findUnique({ where: { organizationId: ctx.organizationId, id: stationId } });
   if (!station || station.outletId !== kot.outletId) throw new ValidationError("Station not in this outlet");
-  return db.kot.update({ where: { id: kotId }, data: { stationId } });
+  const moved = await db.kot.update({ where: { organizationId: ctx.organizationId, id: kotId }, data: { stationId } });
+  signalKitchen(kot.outletId);
+  return moved;
 }

@@ -7,7 +7,7 @@ import { requestExport, getExportJob, downloadExport, toExportJobDTO } from "@/s
 
 export const runtime = "nodejs";
 
-const exportBody = z.object({ report: z.string().min(1), filters: z.record(z.unknown()).default({}), mode: z.enum(["inline", "background"]).default("inline") });
+const exportBody = z.object({ report: z.string().min(1), filters: z.record(z.string(), z.unknown()).default({}), mode: z.enum(["inline", "background"]).default("inline") });
 
 const csvResponse = (csv: string, filename: string, headers: Record<string, string>) =>
   new Response(csv, { status: 200, headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store", ...headers } });

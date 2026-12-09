@@ -18,6 +18,7 @@ import type { Prisma } from "@prisma/client";
 import type { AccessContext } from "@/server/db/scope";
 import { writeAudit } from "@/server/audit/log";
 import { releaseIfCompleteTx } from "@/server/services/orderToken";
+import { signalKitchen } from "@/server/services/kitchenEvents";
 
 type Tx = Prisma.TransactionClient;
 
@@ -45,6 +46,7 @@ export async function closeTicketsWithoutKdsTx(tx: Tx, ctx: AccessContext, order
     await tx.kot.updateMany({ where: { id: k.id, organizationId: ctx.organizationId, status: OPEN_TICKET }, data: { status: "SERVED", ...(k.servedAt === null ? { servedAt: now } : {}) } });
     await tx.kotItem.updateMany({ where: { kotId: k.id, status: OPEN_TICKET }, data: { status: "SERVED" } });
   }
+  signalKitchen(order.outletId); // roadmap G-13: open boards drop the closed tickets
   const numbers = open.map((k) => k.number).sort((a, b) => a - b);
   await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, after: { kotsClosed: numbers, via, reason: "no kitchen display at this outlet" } });
   return numbers;

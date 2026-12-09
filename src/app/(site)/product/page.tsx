@@ -1,14 +1,12 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import Link from "next/link";
 import { Screen } from "@/site/components/Screen";
 import { MoreLink } from "@/site/components/Section";
 import { MODULES } from "@/site/content";
 
-export const metadata: Metadata = {
-  title: "Product",
-  description: "The RESTORA Desktop restaurant operating system: POS, kitchen display, inventory, procurement, finance, analytics, staff roles and integrations.",
-  alternates: { canonical: "/product" },
-};
+export const metadata: Metadata = pageMetadata(PAGES.product);
 
 export default function ProductIndex() {
   return (

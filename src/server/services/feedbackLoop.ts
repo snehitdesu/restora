@@ -41,7 +41,7 @@ export async function scheduleFeedbackRequestTx(tx: Tx, ctx: AccessContext, orde
   if (!settings.feedbackEnabled) return false;
   const order = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, organizationId: true, outletId: true, customerId: true, paidAt: true, status: true } });
   if (!order || order.organizationId !== ctx.organizationId || order.status !== "PAID") return false;
-  if (await tx.feedbackRequest.findUnique({ where: { orderId } })) return false;
+  if (await tx.feedbackRequest.findUnique({ where: { organizationId: ctx.organizationId, orderId } })) return false;
   const base = order.paidAt ?? new Date();
   await tx.feedbackRequest.create({ data: { organizationId: ctx.organizationId, outletId: order.outletId, orderId, customerId: order.customerId, token: token(), dueAt: new Date(base.getTime() + settings.feedbackDelayMinutes * 60_000) } });
   return true;
@@ -54,22 +54,23 @@ const CHANNEL_ORDER: MessageChannel[] = ["WHATSAPP", "SMS", "EMAIL"];
 export async function runFeedbackRequests(db: PrismaClient = prisma, now = new Date(), organizationId?: string): Promise<FeedbackRunResult> {
   const out: FeedbackRunResult = { due: 0, sent: 0, skipped: 0, deferred: 0, expired: 0 };
   const where: Prisma.FeedbackRequestWhereInput = { status: "PENDING", dueAt: { lte: now }, ...(organizationId ? { organizationId } : {}) };
+  // tenant-scope: the scheduled job reads every restaurant's due requests; each is handled with its own organizationId
   const due = await db.feedbackRequest.findMany({ where, orderBy: { dueAt: "asc" }, take: 200 });
   out.due = due.length;
   const base = (process.env.PUBLIC_BASE_URL ?? "").replace(/\/+$/, "");
   for (const r of due) {
     const ctx = systemContext(r.organizationId, [r.outletId]);
     if (now.getTime() - r.dueAt.getTime() > FEEDBACK_REQUEST_TTL_DAYS * 86400_000) {
-      await db.feedbackRequest.updateMany({ where: { id: r.id, status: "PENDING" }, data: { status: "EXPIRED" } });
+      await db.feedbackRequest.updateMany({ where: { organizationId: ctx.organizationId, id: r.id, status: "PENDING" }, data: { status: "EXPIRED" } });
       out.expired++;
       continue;
     }
-    const skip = async (reason: string) => { await db.feedbackRequest.updateMany({ where: { id: r.id, status: "PENDING" }, data: { status: "SKIPPED", skipReason: reason } }); out.skipped++; };
+    const skip = async (reason: string) => { await db.feedbackRequest.updateMany({ where: { organizationId: ctx.organizationId, id: r.id, status: "PENDING" }, data: { status: "SKIPPED", skipReason: reason } }); out.skipped++; };
     if (await db.feedback.count({ where: { organizationId: r.organizationId, orderId: r.orderId, source: "GUEST" } })) { await skip("Already answered"); continue; }
     if (!r.customerId) { await skip("The order has no guest record"); continue; }
     if (!base) { await skip("PUBLIC_BASE_URL is not set, so there is no link to send"); continue; }
-    const customer = await db.customer.findUnique({ where: { id: r.customerId }, select: { name: true } });
-    const outlet = await db.outlet.findUnique({ where: { id: r.outletId }, select: { name: true } });
+    const customer = await db.customer.findUnique({ where: { organizationId: ctx.organizationId, id: r.customerId }, select: { name: true } });
+    const outlet = await db.outlet.findUnique({ where: { organizationId: ctx.organizationId, id: r.outletId }, select: { name: true } });
     const body = `Hi ${customer?.name?.split(" ")[0] || "there"}, thank you for dining at ${outlet?.name ?? "us"}. How was it? Tell us in 20 seconds: ${base}/f/${r.token}`;
     let result: Awaited<ReturnType<typeof queueCustomerMessage>> | null = null;
     for (const channel of CHANNEL_ORDER) {
@@ -77,7 +78,7 @@ export async function runFeedbackRequests(db: PrismaClient = prisma, now = new D
       if (res.status === "QUEUED" || res.status === "DUPLICATE") { result = res; break; }
     }
     if (result) {
-      await db.feedbackRequest.updateMany({ where: { id: r.id, status: "PENDING" }, data: { status: "SENT", sentAt: now } });
+      await db.feedbackRequest.updateMany({ where: { organizationId: ctx.organizationId, id: r.id, status: "PENDING" }, data: { status: "SENT", sentAt: now } });
       out.sent++;
     } else await skip("No channel could reach the guest (no provider, no consent or no address)");
   }
@@ -92,9 +93,9 @@ export type GuestFeedbackResult = { thanks: true; routedTo: "GOOGLE" | "PRIVATE"
 async function recordAnswerTx(tx: Tx, ctx: AccessContext, order: { id: string; outletId: string; customerId: string | null }, input: z.output<typeof answerSchema>): Promise<GuestFeedbackResult> {
   const settings = await getGrowthSettings(tx as unknown as PrismaClient, ctx.organizationId);
   // The first answer wins; the request row is the lock (created on demand for the order-page form).
-  let req = await tx.feedbackRequest.findUnique({ where: { orderId: order.id } });
+  let req = await tx.feedbackRequest.findUnique({ where: { organizationId: ctx.organizationId, orderId: order.id } });
   if (!req) req = await tx.feedbackRequest.create({ data: { organizationId: ctx.organizationId, outletId: order.outletId, orderId: order.id, customerId: order.customerId, token: token(), dueAt: new Date() } });
-  const claimed = await tx.feedbackRequest.updateMany({ where: { id: req.id, status: { not: "ANSWERED" } }, data: { status: "ANSWERED", answeredAt: new Date() } });
+  const claimed = await tx.feedbackRequest.updateMany({ where: { organizationId: ctx.organizationId, id: req.id, status: { not: "ANSWERED" } }, data: { status: "ANSWERED", answeredAt: new Date() } });
   if (claimed.count !== 1) {
     const prior = await tx.feedback.findFirst({ where: { organizationId: ctx.organizationId, orderId: order.id, source: "GUEST" }, orderBy: { createdAt: "asc" } });
     return { thanks: true, routedTo: (prior?.routedTo as "GOOGLE" | "PRIVATE" | null) ?? null, reviewUrl: settings.googleReviewUrl ?? null, alreadyAnswered: true };
@@ -107,7 +108,7 @@ async function recordAnswerTx(tx: Tx, ctx: AccessContext, order: { id: string; o
       source: "GUEST", status: low ? "NEW" : "RESOLVED", routedTo, resolution: low ? null : "No action needed",
     },
   });
-  await tx.feedbackRequest.update({ where: { id: req.id }, data: { feedbackId: fb.id } });
+  await tx.feedbackRequest.update({ where: { organizationId: ctx.organizationId, id: req.id }, data: { feedbackId: fb.id } });
   if (low) {
     await createNotificationTx(tx, ctx, { outletId: order.outletId, type: "LOW_RATING", title: `${input.rating}-star feedback`, body: [input.comment ? `“${input.comment.slice(0, 140)}”` : "No comment", "Open Customers › Feedback to follow up."].join(" "), dedupeWindowMinutes: 1 });
   }
@@ -136,7 +137,7 @@ export async function feedbackLinkInfo(tokenValue: unknown, db: PrismaClient = p
   if (!t.success) throw new NotFoundError("This feedback link is not valid");
   const req = await db.feedbackRequest.findUnique({ where: { token: t.data } });
   if (!req) throw new NotFoundError("This feedback link is not valid");
-  const outlet = await db.outlet.findUnique({ where: { id: req.outletId }, select: { name: true } });
+  const outlet = await db.outlet.findUnique({ where: { organizationId: req.organizationId, id: req.outletId }, select: { name: true } });
   return { restaurant: outlet?.name ?? "", answered: req.status === "ANSWERED" };
 }
 
@@ -166,7 +167,7 @@ export async function feedbackInbox(db: PrismaClient, ctx: AccessContext, f: Fee
     orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: take + 1, ...(f.cursor ? { cursor: { id: f.cursor }, skip: 1 } : {}),
   });
   const items = rows.slice(0, take);
-  const customers = new Map((await db.customer.findMany({ where: { id: { in: items.map((x) => x.customerId).filter((x): x is string => !!x) } }, select: { id: true, name: true, phone: true } })).map((c) => [c.id, c]));
+  const customers = new Map((await db.customer.findMany({ where: { organizationId: ctx.organizationId, id: { in: items.map((x) => x.customerId).filter((x): x is string => !!x) } }, select: { id: true, name: true, phone: true } })).map((c) => [c.id, c]));
   return { items: items.map((x) => ({ ...x, customerName: x.customerId ? customers.get(x.customerId)?.name ?? null : null })), nextCursor: rows.length > take ? items[items.length - 1].id : null };
 }
 
@@ -181,7 +182,7 @@ export async function handleFeedback(ctx: AccessContext, feedbackId: string, inp
     if (fb.status === "RESOLVED") throw new ConflictError("This feedback is already resolved");
     if (d.status === "ACKNOWLEDGED" && fb.status !== "NEW") throw new ValidationError("Only new feedback can be acknowledged");
     if (d.status === "RESOLVED" && !d.resolution) throw new ValidationError("Say what was done", { fieldErrors: { resolution: ["Required"] } });
-    const row = await tx.feedback.update({ where: { id: fb.id }, data: { status: d.status, handledById: ctx.userId === "system" ? null : ctx.userId, handledAt: new Date(), ...(d.resolution ? { resolution: d.resolution } : {}) } });
+    const row = await tx.feedback.update({ where: { organizationId: ctx.organizationId, id: fb.id }, data: { status: d.status, handledById: ctx.userId === "system" ? null : ctx.userId, handledAt: new Date(), ...(d.resolution ? { resolution: d.resolution } : {}) } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Feedback", entityId: fb.id, outletId: fb.outletId, before: { status: fb.status }, after: { status: row.status, resolution: row.resolution } });
     return row;
   });

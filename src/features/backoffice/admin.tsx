@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/Toast";
 import { tokenRangeProblem } from "@/domain/token";
 import { SignInTimingCard } from "@/features/backoffice/signInTiming";
+import { OutletChargesDialog } from "@/features/backoffice/outletCharges";
 
 export type AuditRow = { id: string; outletId: string | null; actorId: string | null; actorName: string | null; action: string; entityType: string; entityId: string | null; before: unknown; after: unknown; createdAt: string };
 type Org = { id: string; name: string; legalName: string | null; gstin: string | null; currency: string; timezone: string; active: boolean; createdAt: string; canManage: boolean };
@@ -225,6 +226,7 @@ export function OutletsScreen() {
   const list = useQuery<Outlet[]>("/api/master/outlets");
   const [editing, setEditing] = useState<Outlet | "new" | null>(null);
   const [tokens, setTokens] = useState<Outlet | null>(null);
+  const [charges, setCharges] = useState<Outlet | null>(null);
   return (
     <>
       <PageHeader title="Outlets" subtitle="Locations in this organization you can access" actions={can("org.manage") && <Button variant="primary" onClick={() => setEditing("new")}><Icon name="plus" /> New outlet</Button>} />
@@ -241,12 +243,13 @@ export function OutletsScreen() {
               <div className="flex justify-end gap-1">
                 {can("outlet.manage") && <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>}
                 {can("outlet.manage") && <Button size="sm" onClick={() => setTokens(r)}>Tokens</Button>}
+                {can("outlet.structure") && <Button size="sm" onClick={() => setCharges(r)}>Charges</Button>}
                 {can("outlet.manage") && r.active && (
                   <ActionButton size="sm" variant={r.onlineOrderingPaused ? "success" : "secondary"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { onlineOrderingPaused: !r.onlineOrderingPaused } })}
                     success={r.onlineOrderingPaused ? "Online ordering resumed" : "Online ordering paused"} onDone={list.reload}>{r.onlineOrderingPaused ? "Resume online ordering" : "Pause online ordering"}</ActionButton>
                 )}
                 {can("outlet.structure") && (
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/master/outlets/${r.id}`, { method: "PATCH", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "The outlet disappears from outlet pickers; its history is kept.", danger: true, confirmLabel: "Deactivate" } : undefined}
                     success={r.active ? "Outlet deactivated" : "Outlet reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 )}
@@ -256,6 +259,7 @@ export function OutletsScreen() {
         ]} />
       {editing && <OutletDialog outlet={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onDone={list.reload} />}
       {tokens && <TokenSettingsDialog outlet={tokens} onClose={() => setTokens(null)} />}
+      {charges && <OutletChargesDialog outlet={charges} onClose={() => setCharges(null)} />}
     </>
   );
 }
@@ -424,7 +428,7 @@ export function DepartmentsScreen() {
               manage ? (
                 <div className="flex justify-end gap-1">
                   <Button size="sm" onClick={() => setEditing(r)}>Edit</Button>
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/master/departments/${r.id}`, { method: "PATCH", body: { active: !r.active } })} success={r.active ? "Department deactivated" : "Department reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/master/departments/${r.id}`, { method: "PATCH", body: { active: !r.active } })} success={r.active ? "Department deactivated" : "Department reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 </div>
               ) : null,
           },

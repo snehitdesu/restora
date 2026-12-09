@@ -475,7 +475,7 @@ export function MenuItemDetail({ id }: { id: string }) {
                 key: "a", header: "", cell: (v) => orgManage ? (
                   <div className="flex justify-end gap-1">
                     <Button size="sm" onClick={() => setDialog(v)}>Edit</Button>
-                    <ActionButton size="sm" variant={v.active ? "danger" : "success"} action={() => api(`/api/menu/variants/${v.id}`, { method: "PATCH", body: { active: !v.active } })} success={v.active ? "Variant deactivated" : "Variant activated"} onDone={menu.reload}>{v.active ? "Deactivate" : "Activate"}</ActionButton>
+                    <ActionButton size="sm" variant={v.active ? "ghost" : "success"} action={() => api(`/api/menu/variants/${v.id}`, { method: "PATCH", body: { active: !v.active } })} success={v.active ? "Variant deactivated" : "Variant activated"} onDone={menu.reload}>{v.active ? "Deactivate" : "Activate"}</ActionButton>
                   </div>
                 ) : null,
               },
@@ -545,7 +545,7 @@ export function MenuCategoriesScreen() {
             key: "a", header: "", cell: (c) => orgManage ? (
               <div className="flex justify-end gap-1">
                 <Button size="sm" onClick={() => setEditing(c)}>Edit</Button>
-                <ActionButton size="sm" variant={c.active ? "danger" : "success"} action={() => api(`/api/menu/categories/${c.id}`, { method: "PATCH", body: { active: !c.active } })} success={c.active ? "Category deactivated" : "Category activated"} onDone={cats.reload}>{c.active ? "Deactivate" : "Activate"}</ActionButton>
+                <ActionButton size="sm" variant={c.active ? "ghost" : "success"} action={() => api(`/api/menu/categories/${c.id}`, { method: "PATCH", body: { active: !c.active } })} success={c.active ? "Category deactivated" : "Category activated"} onDone={cats.reload}>{c.active ? "Deactivate" : "Activate"}</ActionButton>
               </div>
             ) : null,
           },
@@ -632,7 +632,7 @@ export function ModifiersScreen() {
                 <>
                   <Button size="sm" onClick={() => setDialog({ kind: "option", group: g })}><Icon name="plus" /> Option</Button>
                   <Button size="sm" onClick={() => setDialog({ kind: "group", group: g })}>Edit</Button>
-                  <ActionButton size="sm" variant={g.active ? "danger" : "success"} action={() => api(`/api/menu/modifier-groups/${g.id}`, { method: "PATCH", body: { active: !g.active } })} success={g.active ? "Group deactivated" : "Group activated"} onDone={groups.reload}
+                  <ActionButton size="sm" variant={g.active ? "ghost" : "success"} action={() => api(`/api/menu/modifier-groups/${g.id}`, { method: "PATCH", body: { active: !g.active } })} success={g.active ? "Group deactivated" : "Group activated"} onDone={groups.reload}
                     confirm={g.active ? { title: `Deactivate ${g.name}?`, message: "Items stop offering these options (and stop requiring a choice). It can be reactivated.", danger: true, confirmLabel: "Deactivate" } : undefined}>
                     {g.active ? "Deactivate" : "Activate"}
                   </ActionButton>
@@ -648,7 +648,7 @@ export function ModifiersScreen() {
                       key: "a", header: "", cell: (o) => orgManage ? (
                         <div className="flex justify-end gap-1">
                           <Button size="sm" onClick={() => setDialog({ kind: "option", group: g, option: o })}>Edit</Button>
-                          <ActionButton size="sm" variant={o.active ? "danger" : "success"} action={() => api(`/api/menu/modifier-options/${o.id}`, { method: "PATCH", body: { active: !o.active } })} success={o.active ? "Option deactivated" : "Option activated"} onDone={groups.reload}>{o.active ? "Deactivate" : "Activate"}</ActionButton>
+                          <ActionButton size="sm" variant={o.active ? "ghost" : "success"} action={() => api(`/api/menu/modifier-options/${o.id}`, { method: "PATCH", body: { active: !o.active } })} success={o.active ? "Option deactivated" : "Option activated"} onDone={groups.reload}>{o.active ? "Deactivate" : "Activate"}</ActionButton>
                         </div>
                       ) : null,
                     },

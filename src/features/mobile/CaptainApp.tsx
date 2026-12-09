@@ -181,6 +181,14 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
             ))}
           </div>
           {boardError && !board ? <ErrorState error={boardError} onRetry={refreshBoard} /> : !board ? <LoadingState label="Loading tables…" /> : (
+            <>
+            {/* UI phase 7: what the colours mean. */}
+            <ul aria-label="What the colours mean" className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-600">
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-ok-200 bg-paper" />Free</li>
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-brand-300 bg-brand-50" />Eating</li>
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-ok-500 bg-ok-50" />Food ready</li>
+              <li className="flex items-center gap-1"><span aria-hidden className="h-3 w-3 rounded border-2 border-warn-500 bg-warn-50" />Bill / payment</li>
+            </ul>
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {board.tables.filter((t) => filter === "all" || t.tags.includes(filter as Exclude<TableFilter, "all">)).map((t) => (
                 <li key={t.id}>
@@ -209,6 +217,7 @@ export function CaptainApp({ outletId, outletName, perms, timeZone }: { outletId
                 </li>
               ))}
             </ul>
+            </>
           )}
         </section>
       )}
@@ -332,7 +341,8 @@ function TablePanel({ outletId, table, tables, perms, online, onSave, onChanged,
     for (const k of order?.kots ?? []) for (const it of k.items ?? []) m.set(it.orderItemId, { number: k.number, status: k.status });
     return m;
   }, [order]);
-  const unsent = order?.items.filter((i) => !kotOfItem.has(i.id)) ?? [];
+  // A charge line (services/orderCharges.ts) is never sent to the kitchen.
+  const unsent = order?.items.filter((i) => !kotOfItem.has(i.id) && i.kind !== "CHARGE") ?? [];
   const paid = (order?.payments ?? []).filter((p) => p.status === "SUCCESS" || p.status === "PARTIAL").reduce((a, p) => a + toNumber(p.amount) - (p.refunds ?? []).reduce((r, x) => r + toNumber(x.amount), 0), 0);
   const total = order ? toNumber(order.total) : 0;
   // Every running order at this table, oldest first (several after a split bill, or beside a guest's own QR order).
@@ -383,7 +393,9 @@ function TablePanel({ outletId, table, tables, perms, online, onSave, onChanged,
                     {i.notes && <p className="text-xs italic text-ink-500">“{i.notes}”</p>}
                   </div>
                   <span className="text-sm tabular-nums">{formatMoney(i.lineTotal)}</span>
-                  {k ? (
+                  {i.kind === "CHARGE" ? (
+                    <Badge tone="neutral">Charge</Badge>
+                  ) : k ? (
                     <Badge tone={KOT_TONE[k.status] ?? "neutral"}>{KOT_LABEL[k.status] ?? k.status}</Badge>
                   ) : perms.modify && !closed ? (
                     <Button size="sm" variant="ghost" aria-label={`Remove ${i.name}`} loading={busy === `rm-${i.id}`} onClick={() => act(`rm-${i.id}`, () => api(`/api/orders/items/${i.id}`, { method: "DELETE" }), `${i.name} removed`)}><Icon name="trash" /></Button>

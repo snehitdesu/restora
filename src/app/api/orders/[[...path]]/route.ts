@@ -10,6 +10,7 @@ import { releaseOrderToken } from "@/server/services/orderToken";
 import { issueInvoice, setOrderBuyer } from "@/server/services/invoicing";
 import { runAfterCommit } from "@/server/services/afterCommit";
 import type { AccessContext } from "@/server/db/scope";
+import { setOrderCharge } from "@/server/services/orderCharges";
 
 /** New kitchen tickets → auto-print / guest message, after the commit (never fails the request). */
 function kotsCreated<T>(ctx: AccessContext, orderId: string, result: T): T {
@@ -34,6 +35,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
       return placeOrder(ctx, input as never).then((o) => ((input as { submit?: unknown }).submit === true && !o.replayed ? kotsCreated(ctx, o.id, o) : o));
     },
   },
+  // The offline counter's own status (bills waiting, when offline billing stops); before ":id" like the routes below.
+  { method: "GET", path: "offline-counter", permission: "order.view", handler: async ({ ctx, query }) => (await import("@/server/services/offlineEngine")).offlineCounterStatus(prisma, ctx, z.object({ outletId: z.string().min(1) }).parse(query).outletId) },
   // Guest QR orders that may still need a table (the common QR carries none); before ":id" so it is not read as an order id.
   { method: "GET", path: "qr-tables", permission: "order.view", handler: ({ ctx, query }) => listQrOrdersForTables(ctx, query) },
   // Discounts, staff meals and complimentary items by reason and person (reads the audit rows; nothing new is stored).
@@ -42,6 +45,8 @@ export const { GET, POST, PATCH, DELETE } = createRouter([
   // Bill / receipt (view, print, reprint): a rendering of the server's order — identical on every request.
   { method: "GET", path: ":id/bill", permission: "order.view", handler: ({ ctx, params }) => getOrderBill(prisma, ctx, params.id) },
   // B2B buyer details (before payment) and invoice issuance for already-paid orders.
+  // Add or take off one charge on an open bill (service charge only on the guest's word).
+  { method: "POST", path: ":id/charges", permission: "order.modify", handler: ({ ctx, params, body }) => setOrderCharge(ctx, params.id, body as never) },
   { method: "POST", path: ":id/buyer", permission: "order.modify", handler: ({ ctx, params, body }) => setOrderBuyer(ctx, params.id, body as never) },
   { method: "POST", path: ":id/invoice", permission: "payment.take", handler: ({ ctx, params }) => issueInvoice(ctx, params.id) },
   { method: "POST", path: ":id/items", permission: "order.modify", handler: ({ ctx, params, body }) => addOrderItem(ctx, params.id, body as never) },

@@ -89,6 +89,7 @@ export function BillView({ bill }: { bill: Bill }) {
       <dl className="space-y-1 border-b border-dashed border-ink-300 py-3" aria-label="Totals">
         <Row label="Subtotal" value={formatMoney(bill.subtotal)} />
         {Number(bill.discount) > 0 && <Row label="Discount" value={`−${formatMoney(bill.discount)}`} />}
+        {(bill.charges ?? []).map((c) => <Row key={c.kind || c.name} label={c.name} value={formatMoney(c.amount)} />)}
         {bill.invoice && bill.invoice.supplyType !== "UNREGISTERED"
           ? bill.invoice.lines.flatMap((l) => {
               const half = String(Number(l.ratePct) / 2);

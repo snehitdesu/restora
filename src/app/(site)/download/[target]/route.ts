@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { NextResponse, type NextRequest } from "next/server";
-import { TARGETS, artifactUrl, localArtifactPath, signedArtifactUrl, type TargetKey } from "@/site/release";
+import { TARGETS, artifactUrl, latestForDesktop, localArtifactPath, signedArtifactUrl, type TargetKey } from "@/site/release";
 
 // Read RESTORA_DOWNLOAD_BASE_URL per request: the release host can be changed
 // without rebuilding the website.
@@ -20,6 +20,11 @@ const CONTENT_TYPES: Record<string, string> = {
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ target: string }> }) {
   const { target } = await params;
+  // Installed desktops ask this for their update button (desktop/main/updater.ts). 404 when nothing is published.
+  if (target === "latest.json") {
+    const latest = latestForDesktop();
+    return NextResponse.json(latest ?? { error: "No desktop release is published" }, { status: latest ? 200 : 404, headers: { "Cache-Control": "public, max-age=300" } });
+  }
   if (!Object.hasOwn(TARGETS, target)) return new NextResponse("Not found", { status: 404 });
   const key = target as TargetKey;
   const url = artifactUrl(key);

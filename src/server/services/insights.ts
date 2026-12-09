@@ -77,6 +77,42 @@ function addDays(date: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export type MaterialPriceChange = { materialId: string; material: string; vendorId: string; vendor: string; latest: number; prior: number; changePct: number; grn: string };
+
+/**
+ * The price-change rule on its own (shared with the profit cockpit): for each material, the newest posted receipt rate
+ * in the last INSIGHT_RULES.priceRecentDays against the average of the earlier receipts in the lookback, when it moved by
+ * INSIGHT_RULES.priceChangePct or more. Newest receipts first, as the insight lists them.
+ */
+export async function materialPriceChanges(db: PrismaClient, ctx: AccessContext, outletId: string, asOf: Date): Promise<MaterialPriceChange[]> {
+  const since = new Date(asOf.getTime() - INSIGHT_RULES.priceLookbackDays * 86400000);
+  const recentSince = new Date(asOf.getTime() - INSIGHT_RULES.priceRecentDays * 86400000);
+  const lines = await db.goodsReceiptLine.findMany({
+    where: { organizationId: ctx.organizationId, rate: { gt: 0 }, grn: { status: "POSTED", outletId, receivedAt: { gte: since, lte: asOf } } },
+    select: { materialId: true, rate: true, grn: { select: { vendorId: true, number: true, receivedAt: true } } },
+    orderBy: [{ grn: { receivedAt: "desc" } }, { id: "desc" }],
+    take: INSIGHT_RULES.scanLimit,
+  });
+  const byMaterial = new Map<string, typeof lines>();
+  for (const l of lines) (byMaterial.get(l.materialId) ?? byMaterial.set(l.materialId, []).get(l.materialId)!).push(l);
+  const changes: Array<{ materialId: string; latest: number; prior: number; changePct: number; grn: string; vendorId: string }> = [];
+  for (const [materialId, ls] of byMaterial) {
+    const [latest, ...prior] = ls;
+    if (!prior.length || latest.grn.receivedAt < recentSince) continue;
+    const avg = prior.reduce((a, l) => a.plus(D(l.rate)), D(0)).div(prior.length);
+    const change = D(latest.rate).minus(avg).div(avg).times(100);
+    if (change.abs().gte(INSIGHT_RULES.priceChangePct)) changes.push({ materialId, latest: num(latest.rate), prior: r2(avg), changePct: num(change.toDecimalPlaces(1)), grn: latest.grn.number, vendorId: latest.grn.vendorId });
+  }
+  if (!changes.length) return [];
+  const [mats, vendors] = await Promise.all([
+    db.material.findMany({ where: { organizationId: ctx.organizationId, id: { in: changes.map((c) => c.materialId) } }, select: { id: true, name: true } }),
+    db.vendor.findMany({ where: { organizationId: ctx.organizationId, id: { in: changes.map((c) => c.vendorId) } }, select: { id: true, name: true } }),
+  ]);
+  const mn = new Map(mats.map((m) => [m.id, m.name]));
+  const vn = new Map(vendors.map((v) => [v.id, v.name]));
+  return changes.map((c) => ({ ...c, material: mn.get(c.materialId) ?? c.materialId, vendor: vn.get(c.vendorId) ?? c.vendorId }));
+}
+
 export async function businessInsights(db: PrismaClient, ctx: AccessContext, input: { outletId: string; asOf?: Date }): Promise<{ outletId: string; asOf: string; window: { from: string; to: string }; insights: Insight[]; rules: typeof INSIGHT_RULES }> {
   const { outletId } = input;
   assertOutletAccess(ctx, outletId);
@@ -235,35 +271,12 @@ export async function businessInsights(db: PrismaClient, ctx: AccessContext, inp
 
   if (allowed.has("purchase.view")) {
     tasks.push((async () => {
-      const since = new Date(asOf.getTime() - INSIGHT_RULES.priceLookbackDays * 86400000);
-      const recentSince = new Date(asOf.getTime() - INSIGHT_RULES.priceRecentDays * 86400000);
-      const lines = await db.goodsReceiptLine.findMany({
-        where: { organizationId: ctx.organizationId, rate: { gt: 0 }, grn: { status: "POSTED", outletId, receivedAt: { gte: since, lte: asOf } } },
-        select: { materialId: true, rate: true, grn: { select: { vendorId: true, number: true, receivedAt: true } } },
-        orderBy: [{ grn: { receivedAt: "desc" } }, { id: "desc" }],
-        take: INSIGHT_RULES.scanLimit,
-      });
-      const byMaterial = new Map<string, typeof lines>();
-      for (const l of lines) (byMaterial.get(l.materialId) ?? byMaterial.set(l.materialId, []).get(l.materialId)!).push(l);
-      const changes: Array<{ materialId: string; latest: number; prior: number; changePct: number; grn: string; vendorId: string }> = [];
-      for (const [materialId, ls] of byMaterial) {
-        const [latest, ...prior] = ls;
-        if (!prior.length || latest.grn.receivedAt < recentSince) continue;
-        const avg = prior.reduce((a, l) => a.plus(D(l.rate)), D(0)).div(prior.length);
-        const change = D(latest.rate).minus(avg).div(avg).times(100);
-        if (change.abs().gte(INSIGHT_RULES.priceChangePct)) changes.push({ materialId, latest: num(latest.rate), prior: r2(avg), changePct: num(change.toDecimalPlaces(1)), grn: latest.grn.number, vendorId: latest.grn.vendorId });
-      }
+      const changes = await materialPriceChanges(db, ctx, outletId, asOf);
       if (changes.length) {
-        const [mats, vendors] = await Promise.all([
-          db.material.findMany({ where: { organizationId: ctx.organizationId, id: { in: changes.map((c) => c.materialId) } }, select: { id: true, name: true } }),
-          db.vendor.findMany({ where: { organizationId: ctx.organizationId, id: { in: changes.map((c) => c.vendorId) } }, select: { id: true, name: true } }),
-        ]);
-        const mn = new Map(mats.map((m) => [m.id, m.name]));
-        const vn = new Map(vendors.map((v) => [v.id, v.name]));
         const rises = changes.filter((c) => c.changePct > 0);
         out.push({
           code: "VENDOR_PRICE_CHANGE", severity: rises.length ? "WARNING" : "INFO", category: "purchasing", title: `${changes.length} material price changes of ${INSIGHT_RULES.priceChangePct}%+`,
-          detail: changes.slice(0, 5).map((c) => `${mn.get(c.materialId) ?? c.materialId}: ${rupees(c.latest)} on ${c.grn} from ${vn.get(c.vendorId) ?? c.vendorId} vs ${rupees(c.prior)} average before (${c.changePct > 0 ? "+" : ""}${c.changePct}%)`).join("; ") +
+          detail: changes.slice(0, 5).map((c) => `${c.material}: ${rupees(c.latest)} on ${c.grn} from ${c.vendor} vs ${rupees(c.prior)} average before (${c.changePct > 0 ? "+" : ""}${c.changePct}%)`).join("; ") +
             `. Rule: the newest posted receipt rate in the last ${INSIGHT_RULES.priceRecentDays} days differs from the average of earlier receipts (last ${INSIGHT_RULES.priceLookbackDays} days) by ${INSIGHT_RULES.priceChangePct}% or more.`,
           evidence: { materials: changes.length, increases: rises.length, decreases: changes.length - rises.length },
           link: "/procurement/grns",

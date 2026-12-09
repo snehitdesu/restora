@@ -39,6 +39,8 @@ import { supplierPriceComparison } from "@/server/services/supplierPrices";
 import { countVarianceTrend, vendorNames } from "@/server/services/inventoryInsights";
 import { staffHours, salesByStaff } from "@/server/services/staffOps";
 import { outletCalendar } from "@/server/services/businessDay";
+import { wastageTrend } from "@/server/services/wastageTrend";
+import { vendorScorecard } from "@/server/services/vendorScorecard";
 import { businessDayRange } from "@/domain/time";
 
 // ---------------- filters ----------------
@@ -62,7 +64,7 @@ type ReportDef<F extends Base, Row> = {
   id: string;
   title: string;
   permission: Permission;
-  schema: z.ZodType<F, z.ZodTypeDef, unknown>;
+  schema: z.ZodType<F, unknown>;
   /** Hard cap on rows returned/exported per request. */
   maxRows: number;
   /** true = rows are aggregates computed in the DB (the whole set is small). */
@@ -412,6 +414,18 @@ export const REPORTS: Record<string, AnyReport> = {
       { key: "reason", header: "Reason", value: (r) => r.reason }, { key: "txnType", header: "Type", value: (r) => r.txnType }, { key: "sku", header: "SKU", value: (r) => r.material.sku },
       { key: "material", header: "Material", value: (r) => r.material.name }, { key: "qty", header: "Qty", value: (r) => num(D(r.qty).abs()) }, { key: "cost", header: "Cost impact", value: (r) => num(D(r.amount).abs()) },
     ]),
+
+  // Roadmap G-21: what wastage cost over time, for the owner (costs, so reports.view).
+  WASTAGE_TREND: define({
+    id: "WASTAGE_TREND", title: "Wastage trend", permission: "reports.view", maxRows: 5000, aggregate: true,
+    schema: baseFilter.extend({ granularity: z.enum(["day", "week", "month"]).default("week") }).refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, ...w }) => windowed(await wastageTrend(db, ctx, f), w),
+  })([
+    { key: "period", header: "Period", value: (r) => r.period }, { key: "wastage", header: "Wastage", value: (r) => r.wastage },
+    { key: "spoilage", header: "Spoilage", value: (r) => r.spoilage }, { key: "staffMeals", header: "Staff meals", value: (r) => r.staffMeals },
+    { key: "total", header: "Total at cost", value: (r) => r.total }, { key: "entries", header: "Entries", value: (r) => r.entries },
+    { key: "topMaterial", header: "Largest item", value: (r) => r.topMaterial }, { key: "topCost", header: "Largest item cost", value: (r) => r.topCost },
+  ]),
 
   STOCK_COUNT_VARIANCE: define({
     id: "STOCK_COUNT_VARIANCE", title: "Stock count variance (physical vs system)", permission: "inventory.view", maxRows: 10000, aggregate: false,
@@ -952,6 +966,19 @@ export const REPORTS: Record<string, AnyReport> = {
       { key: "receivedAt", header: "Received at", value: (r) => r.receivedAt }, { key: "vendor", header: "Vendor", value: (r) => r.vendor ?? "" }, { key: "document", header: "Document", value: (r) => r.document ?? "" },
       { key: "qty", header: "Quantity", value: (r) => r.qty }, { key: "rate", header: "Rate per base unit", value: (r) => r.rate }, { key: "change", header: "Change from previous receipt %", value: (r) => r.change ?? "" },
     ]),
+
+  // Roadmap G-22: how each vendor served the outlet (value, on time, damaged, price rises).
+  VENDOR_SCORECARD: define({
+    id: "VENDOR_SCORECARD", title: "Vendor scorecard", permission: "purchase.view", maxRows: 2000, aggregate: true,
+    schema: baseFilter.extend({ outletId: z.string().min(1, "Choose an outlet") }).refine(rangeOk, RANGE_MSG),
+    run: async ({ db, ctx, f, ...w }) => windowed(await vendorScorecard(db, ctx, f), w),
+  })([
+    { key: "vendor", header: "Vendor", value: (r) => r.vendor }, { key: "receipts", header: "Receipts", value: (r) => r.receipts },
+    { key: "value", header: "Received value", value: (r) => r.value }, { key: "sharePct", header: "Share of value %", value: (r) => r.sharePct },
+    { key: "onTimePct", header: "On time %", value: (r) => r.onTimePct ?? "" }, { key: "onTimeOf", header: "Receipts with an expected date", value: (r) => r.onTimeOf },
+    { key: "damagedPct", header: "Damaged %", value: (r) => r.damagedPct ?? "" },
+    { key: "priceRises", header: "Price rises", value: (r) => r.priceRises }, { key: "comparedOf", header: "Receipt lines compared", value: (r) => r.comparedOf },
+  ]),
 
   // Proposal p. 6: "variance trends over time tell you whether the leak is closing".
   COUNT_VARIANCE_TREND: define({

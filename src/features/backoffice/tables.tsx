@@ -12,6 +12,7 @@
  * grouping rows by table.
  */
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api/client";
 import { useQuery } from "@/lib/hooks/useApi";
@@ -28,12 +29,16 @@ import { PageHeader, Stat, StatusBadge } from "@/components/ui/Page";
 import { FilterBar, SelectFilter, rangeToQuery } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
 import { QrCode, qrSvgDocument } from "@/components/ui/QrCode";
+import { QR_CARD_COLOURS, QR_CARD_DEFAULT_LINE, QR_CARD_SIZES, qrCardSvg, type QrCardColour, type QrCardSize } from "@/lib/qrSvg";
 import { whatsAppJoinLink } from "@/domain/receiptTemplate";
 import type { DesktopGuestQr } from "@/lib/sync/wire";
 import { TABLE_BAND_LABEL, tableActivity, tableBand, type TableBand } from "@/features/backoffice/tableBand";
+import { FloorPlanEditor, GRID_STYLE } from "@/features/backoffice/floorPlanEditor";
+import { FLOOR_PLAN_COLS, FLOOR_PLAN_ROWS } from "@/domain/floorPlan";
 
 export type FloorRow = { id: string; outletId: string; name: string; sortOrder: number; tableCount: number };
-export type TableRow = { id: string; outletId: string; floorId: string | null; code: string; capacity: number; status: string; qrToken: string | null; floor: { name: string } | null; guestUrl?: string | null };
+export type TableRow = { id: string; outletId: string; floorId: string | null; code: string; capacity: number; status: string; qrToken: string | null; floor: { name: string } | null; guestUrl?: string | null; planX?: number | null; planY?: number | null; planW?: number; planH?: number; planShape?: string };
+const onPlan = (t: TableRow) => t.planX !== null && t.planX !== undefined && t.planY !== null && t.planY !== undefined;
 type RunningOrder = { id: string; tableId: string | null; status: string; total: string | number; invoiceNo: string | null; createdAt: string };
 type Booking = { id: string; tableId: string | null; partySize: number; reservedAt: string; status: string; customer?: { name: string } | null };
 
@@ -197,6 +202,51 @@ function downloadQr(svg: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Branded QR card (roadmap G-29): the restaurant's name on a coloured band, the code black on white (it scans whatever
+ * the colour), the table and an instruction line, at its printed size. A live preview, then a download to print.
+ */
+export function QrCardDesigner({ url, restaurant, label, filename }: { url: string; restaurant: string; label: string; filename: string }) {
+  const [colour, setColour] = useState<QrCardColour>("espresso");
+  const [size, setSize] = useState<QrCardSize>("tent");
+  const [line, setLine] = useState(QR_CARD_DEFAULT_LINE);
+  const svg = useMemo(() => qrCardSvg({ url, restaurant, label, line, colour, size }), [url, restaurant, label, line, colour, size]);
+  return (
+    <section aria-label="Printed card" className="mt-4 w-full space-y-2 rounded-lg border border-ink-200 p-3">
+      <h3 className="text-sm font-semibold text-ink-900">Printed card</h3>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+        <div className="space-y-2">
+          <fieldset>
+            <legend className="text-xs text-ink-500">Colour</legend>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {(Object.keys(QR_CARD_COLOURS) as QrCardColour[]).map((k) => (
+                <label key={k} className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs ${colour === k ? "border-ink-900 font-semibold" : "border-ink-200"}`}>
+                  <input type="radio" name="qr-card-colour" value={k} checked={colour === k} onChange={() => setColour(k)} className="sr-only" />
+                  <span aria-hidden className="h-4 w-4 rounded-sm" style={{ background: QR_CARD_COLOURS[k].hex }} />
+                  {QR_CARD_COLOURS[k].label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className="flex flex-col gap-0.5 text-xs text-ink-500">
+            Size
+            <select value={size} onChange={(e) => setSize(e.target.value as QrCardSize)} className="h-10 rounded-md border border-ink-300 bg-paper px-2 text-sm text-ink-900">
+              {(Object.keys(QR_CARD_SIZES) as QrCardSize[]).map((k) => <option key={k} value={k}>{QR_CARD_SIZES[k].label}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-0.5 text-xs text-ink-500">
+            Line under the code
+            <input value={line} maxLength={60} onChange={(e) => setLine(e.target.value)} className="h-10 rounded-md border border-ink-300 bg-paper px-2 text-sm text-ink-900" />
+          </label>
+        </div>
+        {/* The card exactly as it will print. */}
+        <Image unoptimized src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} alt={`Preview of the printed card for ${label}`} width={QR_CARD_SIZES[size].w * 2} height={QR_CARD_SIZES[size].h * 2} className="h-auto w-full rounded border border-ink-200 bg-white" />
+      </div>
+      <Button onClick={() => downloadQr(svg, filename)}>Download card to print (SVG)</Button>
+    </section>
+  );
+}
+
 function QrDialog({ table, onClose, onDone }: { table: TableRow; onClose: () => void; onDone: () => void }) {
   const { outlet } = useShell();
   const hostedQr = useHostedQr(table.outletId);
@@ -221,6 +271,7 @@ function QrDialog({ table, onClose, onDone }: { table: TableRow; onClose: () => 
           <div className="mt-3 flex flex-wrap gap-2">
             <Button onClick={() => downloadQr(qrSvgDocument(link.url, `${outlet?.name ?? ""} · Table ${table.code}`.replace(/^ · /, "")), `table-${table.code}-qr.svg`)}>Download QR (SVG)</Button>
           </div>
+          <QrCardDesigner url={link.url} restaurant={outlet?.name ?? ""} label={`Table ${table.code}`} filename={`table-${table.code}-card.svg`} />
         </>
       ) : hosted ? <p role="note" className="rounded-md border border-warn-100 bg-warn-50 px-3 py-2 text-sm text-warn-700">{hosted.message}</p>
         : <p className="text-sm text-ink-700">No QR code is issued for this table: guests cannot order from it by QR.</p>}
@@ -268,6 +319,7 @@ function CommonQrCard({ outletId }: { outletId: string }) {
             {hosted && <p className="text-xs text-ink-600">{HOSTED_NOTE}</p>}
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => downloadQr(qrSvgDocument(link.url, `${name} · scan to order`), "restaurant-qr.svg")}>Download QR (SVG)</Button>
+              <QrCardDesigner url={link.url} restaurant={name} label="Any table" filename="restaurant-qr-card.svg" />
               {!hosted && <>
               <ActionButton variant="danger" action={() => api(`/api/master/outlets/${outletId}/common-qr`, { method: "POST" })} success="Restaurant QR rotated" onDone={q.reload}
                 confirm={{ title: "Rotate the restaurant QR?", message: "Every printed restaurant QR stops working immediately; reprint them all with the new code. Table QR codes are not affected.", danger: true, confirmLabel: "Rotate" }}>
@@ -306,6 +358,8 @@ export function TablesScreen() {
   const [floorFilter, setFloorFilter] = useState("");
   const [status, setStatus] = useState("");
   const [dialog, setDialog] = useState<null | { kind: "floor"; floor?: FloorRow } | { kind: "table"; table?: TableRow } | { kind: "status" | "qr"; table: TableRow }>(null);
+  /** The floor being arranged (roadmap G-26): its id, or "" for the tables without a floor. */
+  const [arranging, setArranging] = useState<string | null>(null);
   // Live floor: timers tick and tables / running bills refresh every 30 s while this screen is visible.
   const [now, setNow] = useState(() => Date.now());
   const reloadTables = tables.reload;
@@ -396,13 +450,59 @@ export function TablesScreen() {
             const tiles = rows.filter((t) => (floor.id ? t.floorId === floor.id : !t.floorId));
             if (!tiles.length && floorFilter !== "none") return null;
             if (!tiles.length) return null;
+            // Roadmap G-26: the floor as it is laid out, on screens wide enough to read it; phones keep the tiles.
+            const planned = tiles.filter(onPlan);
+            const unplaced = tiles.filter((t) => !onPlan(t));
+            const floorTables = all.filter((t) => (floor.id ? t.floorId === floor.id : !t.floorId));
+            if (manage && outletId && arranging === floor.id) {
+              return (
+                <div key={floor.id || "none"} className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
+                  <h2 className="mb-2 text-sm font-semibold text-ink-900">Arrange {floor.name}</h2>
+                  <FloorPlanEditor outletId={outletId} floorId={floor.id || null} floorName={floor.name}
+                    tables={floorTables.map((t) => ({ id: t.id, code: t.code, capacity: t.capacity, planX: t.planX ?? null, planY: t.planY ?? null, planW: t.planW ?? 2, planH: t.planH ?? 2, planShape: t.planShape ?? "SQUARE" }))}
+                    onCancel={() => setArranging(null)} onSaved={() => { setArranging(null); tables.reload(); }} />
+                </div>
+              );
+            }
             return (
               <div key={floor.id || "none"} className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
                 <div className="mb-3 flex items-baseline justify-between gap-2">
                   <h2 className="text-sm font-semibold text-ink-900">{floor.name}</h2>
-                  <span className="text-xs tabular-nums text-ink-500">{tiles.filter((t) => tableBand(t.status) === "available").length} of {tiles.length} free</span>
+                  <span className="flex items-baseline gap-3">
+                    <span className="text-xs tabular-nums text-ink-500">{tiles.filter((t) => tableBand(t.status) === "available").length} of {tiles.length} free</span>
+                    {manage && <Button size="sm" className="hidden md:inline-flex" onClick={() => setArranging(floor.id)}>{planned.length ? "Arrange tables" : "Lay out this floor"}</Button>}
+                  </span>
                 </div>
-                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+                {planned.length > 0 && (
+                  <div className="hidden md:block">
+                    <div data-testid="floor-plan" className="relative w-full overflow-hidden rounded-lg bg-paper-warm" style={{ aspectRatio: GRID_STYLE.aspectRatio }}>
+                      {planned.map((t) => {
+                        const band = tableBand(t.status);
+                        const { bill, since } = tableActivity(orderByTable.get(t.id) ?? []);
+                        const elapsed = since ? formatElapsed(since, now) : null;
+                        const small = (t.planW ?? 2) < 2 || (t.planH ?? 2) < 2;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            data-band={band}
+                            data-table={t.code}
+                            onClick={() => canStatus && setDialog({ kind: "status", table: t })}
+                            aria-label={`Table ${t.code}, ${TABLE_BAND_LABEL[band]}, ${t.capacity} seats${elapsed ? `, seated ${elapsed}, bill ${formatMoney(bill)}` : ""}`}
+                            className={`absolute flex flex-col items-center justify-center overflow-hidden border-2 p-1 text-center shadow-card ${t.planShape === "ROUND" ? "rounded-full" : "rounded-lg"} ${BAND_TILE[band]} ${canStatus ? "hover:shadow-raised" : "cursor-default"}`}
+                            style={{ left: `${((t.planX ?? 0) / FLOOR_PLAN_COLS) * 100}%`, top: `${((t.planY ?? 0) / FLOOR_PLAN_ROWS) * 100}%`, width: `${((t.planW ?? 2) / FLOOR_PLAN_COLS) * 100}%`, height: `${((t.planH ?? 2) / FLOOR_PLAN_ROWS) * 100}%` }}
+                          >
+                            <span className="text-base font-extrabold leading-5 text-ink-900">{t.code}</span>
+                            {!small && <span className={`text-[10px] font-bold uppercase tracking-wide ${BAND_TEXT[band]}`}>{TABLE_BAND_LABEL[band]}</span>}
+                            {!small && elapsed && <span className="text-[10px] font-semibold tabular-nums text-ink-700">{elapsed} · {formatMoney(bill)}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {unplaced.length > 0 && <p className="mt-2 text-xs text-ink-600">Not on the plan yet: {unplaced.map((t) => t.code).join(", ")}{manage ? " (Arrange tables to place them)" : ""}</p>}
+                  </div>
+                )}
+                <ul className={`grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 ${planned.length > 0 ? "md:hidden" : ""}`}>
                   {tiles.map((t) => {
                     const band = tableBand(t.status);
                     const running = orderByTable.get(t.id) ?? [];

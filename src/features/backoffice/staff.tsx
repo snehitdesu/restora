@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Dialog } from "@/components/ui/Dialog";
 import { Checkbox, Field, FormDialog, Input, Select, Textarea, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
-import { ActiveBadge, Card, PageHeader, StatusBadge, SubNav, Tabs } from "@/components/ui/Page";
+import { ActiveBadge, Card, PageHeader, StatusBadge, Tabs } from "@/components/ui/Page";
 import { ErrorState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
@@ -44,8 +44,8 @@ type LeaveRow = { id: string; outletId: string; userId: string; userName: string
 type Task = { id: string; outletId: string; title: string; description: string | null; assignedToId: string | null; priority: string; status: TaskStatusT; dueAt: string | null; completedById: string | null; createdAt: string };
 
 export function PeopleNav() {
-  const { can } = useShell();
-  return <SubNav label="People" items={[{ href: "/staff", label: "Team", hidden: !can("staff.manage") }, { href: "/staff/roster", label: "Roster" }, { href: "/staff/attendance", label: "Attendance" }, { href: "/staff/leave", label: "Leave" }, { href: "/staff/tasks", label: "Tasks", hidden: !can("task.view") }, { href: "/staff/checklists", label: "Checklists", hidden: !can("task.view") }]} />;
+  // The section's pages are tabs in the app frame now (components/layout/SectionTabs.tsx, UI phase 1).
+  return null;
 }
 
 function useOutletLabel() {
@@ -390,7 +390,7 @@ export function TeamScreen() {
                       Invite
                     </ActionButton>
                   )}
-                  <ActionButton size="sm" variant={r.active ? "danger" : "success"} action={() => api(`/api/staff/users/${r.id}/active`, { method: "POST", body: { active: !r.active } })}
+                  <ActionButton size="sm" variant={r.active ? "ghost" : "success"} action={() => api(`/api/staff/users/${r.id}/active`, { method: "POST", body: { active: !r.active } })}
                     confirm={r.active ? { title: `Deactivate ${r.name}?`, message: "They can no longer sign in; existing sessions are revoked by the server.", danger: true, confirmLabel: "Deactivate" } : undefined}
                     success={r.active ? "Deactivated" : "Reactivated"} onDone={list.reload}>{r.active ? "Deactivate" : "Activate"}</ActionButton>
                 </div>

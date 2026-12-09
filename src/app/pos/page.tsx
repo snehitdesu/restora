@@ -8,6 +8,7 @@ import { CloudSyncBadge } from "@/features/pos/components/CloudSyncBadge";
 import { LockTerminalButton } from "@/features/pos/components/LockTerminalButton";
 import { SoundToggle } from "@/components/ui/SoundToggle";
 import { ConnectionBanner } from "@/components/layout/ConnectionBanner";
+import { OfflineBillingBanner } from "@/components/layout/OfflineBillingBanner";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "POS — RESTORA" };
@@ -24,7 +25,8 @@ export default async function PosPage() {
           <SoundToggle />
           <LockTerminalButton />
         </OperatorBar>
-        <ConnectionBanner desktop={shell.desktop} />
+        <OfflineBillingBanner active={shell.offlineCounter} outletId={shell.outletId} />
+        {!shell.offlineCounter && <ConnectionBanner desktop={shell.desktop} />}
         {!shell.outletId ? (
           <ForbiddenPage title="No outlet" reason="You don't have access to any active outlet." />
         ) : !has.has("order.create") ? (

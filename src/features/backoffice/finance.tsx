@@ -19,7 +19,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Field, FormDialog, FormAlert, Input, Select, Textarea, formError, opt } from "@/components/ui/Form";
 import { DataTable, Pager } from "@/components/ui/Table";
-import { Card, Details, PageHeader, StatusBadge, Stat, SubNav, Tabs } from "@/components/ui/Page";
+import { Card, Details, PageHeader, StatusBadge, Stat, Tabs } from "@/components/ui/Page";
 import { ErrorState, LoadingState } from "@/components/ui/States";
 import { DateRangeFilter, FilterBar, SelectFilter, rangeToQuery, type DateRange } from "@/components/ui/Filters";
 import { ActionButton } from "@/components/ui/Confirm";
@@ -40,14 +40,8 @@ type ReconLine = { id: string; method: string; expected: string; actual: string;
 type Recon = { id: string; businessDate: string; kind: string; status: string; notes: string | null; createdAt: string; lines?: ReconLine[] };
 
 function FinanceNav() {
-  const { can, feature } = useShell();
-  const fv = !can("finance.view");
-  return (
-    <SubNav label="Finance" items={[
-      { href: "/finance/money-desk", label: "Money desk", hidden: fv }, { href: "/finance", label: "Overview", hidden: fv }, { href: "/finance/payments", label: "Payments & refunds", hidden: fv }, { href: "/finance/expenses", label: "Expenses", hidden: fv },
-      { href: "/finance/petty-cash", label: "Petty cash", hidden: fv && !can("finance.petty_cash") }, { href: "/finance/drawer", label: "Cash drawer", hidden: fv && !can("payment.take") }, { href: "/finance/reconciliation", label: "Reconciliation", hidden: fv }, { href: "/finance/aggregators", label: "Aggregators", hidden: fv || !feature("aggregators") },
-    ]} />
-  );
+  // The section's pages are tabs in the app frame now (components/layout/SectionTabs.tsx, UI phase 1).
+  return null;
 }
 
 function useToday() {

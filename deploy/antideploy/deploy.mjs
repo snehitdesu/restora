@@ -8,7 +8,8 @@
  *       (scripts/hosted-prisma-config.ts): a wrong value fails that step before any migration.
  *   node deploy/antideploy/deploy.mjs live --app <applicationId>
  *       Prints the id of the newest succeeded deployment: the rollback target, recorded BEFORE deploying.
- *   node deploy/antideploy/deploy.mjs deploy --app <applicationId> --archive <restora-upload.tgz>
+ *   node deploy/antideploy/deploy.mjs deploy --app <applicationId> --archive <restora-upload.tgz> [--skip-hosted-build-check]
+ *       First builds the upload with the PostgreSQL client exactly as the platform will (scripts/ops/hosted-build-check.mjs).
  *       Uploads the archive built by build-upload.mjs, then polls until `succeeded` or `failed` (exit 0 / 1). Prints the
  *       status, the failed step and the platform's error sentence; never a log body, a URL with credentials or a token.
  *       With --smoke <https base url>, a succeeded deploy is then checked from outside (deploy/railway/smoke.mjs:
@@ -19,7 +20,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAncestor } from "../../scripts/ops/check-lineage.mjs";
 
 export const API = "https://antideploy.com/api/v1";
@@ -174,6 +175,16 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(`lineage: the upload (${source.slice(0, 10)}) contains the live commit ${liveCommit}`);
     } else {
       console.log("lineage: not checked (pass --live-commit <sha> to refuse an upload that misses what is live)");
+    }
+    // Hosted-build check (roadmap G-03): the platform type-checks against the PostgreSQL client; build the upload the same
+    // way here first, so a defect that only shows there is refused before anything is uploaded (rc.10, 2026-12-04).
+    if (argv.includes("--skip-hosted-build-check")) console.log("hosted-build: SKIPPED (--skip-hosted-build-check)");
+    else {
+      const { checkHostedBuild, stageDirOf } = await import("../../scripts/ops/hosted-build-check.mjs");
+      const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+      const hb = checkHostedBuild({ stage: stageDirOf(archive), repo });
+      if (hb.killed) throw new DeployError("refused: the hosted-build check was stopped before it finished (see above); nothing was uploaded");
+      if (!hb.ok) throw new DeployError("refused: the upload does not build with the PostgreSQL client (see the errors above); nothing was uploaded");
     }
     const smokeBase = arg("--smoke", argv);
     if (smokeBase && !/^https:\/\//.test(smokeBase)) throw new DeployError("--smoke needs the site's https address");

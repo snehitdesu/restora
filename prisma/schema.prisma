@@ -997,6 +997,30 @@ model Floor {
   @@index([organizationId])
 }
 
+/// A cart several guests at one table fill from their own phones (roadmap G-18). Dishes only: no names, numbers or
+/// payments. Reached only with the table's QR token AND the cart's own unguessable code; ends after a few hours.
+model SharedCart {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  /// null: the restaurant's common QR (no table yet)
+  tableId        String?
+  /// The code in the share link: 128 random bits, base64url.
+  code           String   @unique
+  /// JSON array of guest cart lines (menuItemId, variantId?, modifierOptionIds?, qty, notes?), priced only at order time.
+  items          String   @default("[]")
+  /// Bumped on every change: a phone sending an older version is told to read the cart again.
+  version        Int      @default(0)
+  status         String   @default("OPEN") // OPEN | ORDERED
+  orderId        String?
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, outletId])
+  @@index([expiresAt])
+}
+
 model RestaurantTable {
   id             String   @id @default(cuid())
   organizationId String
@@ -1007,6 +1031,13 @@ model RestaurantTable {
   capacity       Int      @default(4)
   status         String   @default("AVAILABLE") // AVAILABLE | OCCUPIED | ORDERING | PREPARING | READY | BILL_REQUESTED | BILLED | RESERVED | CLEANING
   qrToken        String?  @unique
+  // Floor plan (roadmap G-26): the table's cell and size on its floor's grid (src/domain/floorPlan.ts); planX/planY
+  // null = not placed yet. The shape is only drawn.
+  planX          Int?
+  planY          Int?
+  planW          Int      @default(2)
+  planH          Int      @default(2)
+  planShape      String   @default("SQUARE") // SQUARE | ROUND
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -1247,6 +1278,10 @@ model Order {
   buyerName       String?
   /// The buyer's address (B2B, or an unregistered buyer on a bill of ₹50,000 or more); asked at the till.
   buyerAddress    String?
+  /// The till's choices about this bill's charges (services/orderCharges.ts), JSON { "SERVICE": true, "PACKAGING": false }:
+  /// service charge only when the guest agreed (never by default: CCPA guidelines 2022, upheld by the Delhi High Court
+  /// 2025); packaging / delivery on by default where the outlet says so, removable. Null = the defaults.
+  chargeChoices   String?
   createdById     String?
   billedAt        DateTime?
   paidAt          DateTime?
@@ -1301,6 +1336,11 @@ model OrderItem {
   lineCost       Decimal?
   // HSN / SAC snapshot at order time.
   hsnSac         String?
+  /// ITEM (a dish) | CHARGE (service, packaging or delivery charge, services/orderCharges.ts): a charge line is priced
+  /// and taxed like any line but never goes to the kitchen, never uses stock and is not a dish in item reports.
+  kind           String    @default("ITEM")
+  /// SERVICE | PACKAGING | DELIVERY on a CHARGE line.
+  chargeKind     String?
   station        String    @default("KITCHEN")
   notes          String?
   createdAt      DateTime  @default(now())
@@ -3472,6 +3512,34 @@ model OutletClosure {
 /// Owner Dashboard Slice 1C (daily sales targets, approved engineering proposal 2026-11-22): a net-sales target
 /// (ex-tax, the owner view's H1 basis) per outlet. key = "dow:0".."dow:6" (weekday of the business date, Sunday = 0)
 /// or "date:YYYY-MM-DD" (an override for one business day, which wins over the weekday).
+/// A charge an outlet adds to bills (owner 2026-12-01; CA pack G2): service, packaging or delivery. One of each kind per
+/// outlet. PERCENT of the dishes' value after discounts, or a FIXED amount per bill. Its GST rate and SAC are the
+/// owner's (default 5% and 996331, the restaurant rate, until the CA confirms). Service charge is never added by default.
+model OutletCharge {
+  id             String   @id @default(cuid())
+  organizationId String
+  outletId       String
+  /// SERVICE | PACKAGING | DELIVERY
+  kind           String
+  label          String
+  /// PERCENT | FIXED
+  mode           String
+  value          Decimal
+  taxPct         Decimal  @default(5)
+  hsnSac         String?
+  /// Order types it applies to, comma-separated: DINE_IN,TAKEAWAY,DELIVERY.
+  channels       String
+  /// Added to every bill of those types unless the cashier removes it. Always false for SERVICE.
+  auto           Boolean  @default(false)
+  active         Boolean  @default(true)
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([outletId, kind])
+  @@index([organizationId, outletId])
+}
+
 model OutletSalesTarget {
   id             String   @id @default(cuid())
   organizationId String
@@ -3499,8 +3567,19 @@ model PrintStation {
   createdAt      DateTime  @default(now())
   lastSeenAt     DateTime?
   revokedAt      DateTime?
+  /// rc.10 offline billing (docs/rc10-offline-billing-plan.md): this counter's own invoice series (CT1, CT2, ...), used
+  /// only for bills it makes while offline. Never equal to the outlet's series; fixed once an invoice used it.
+  offlineSeries     String?
+  /// When the Owner turned offline billing on for this counter (null = off).
+  offlineEnabledAt  DateTime?
+  /// Reported by the counter: when its last offline bills reached the cloud, how many are still waiting, and since when
+  /// it has been offline (null = online). Read by the day close.
+  offlineLastSyncAt DateTime?
+  offlinePending    Int       @default(0)
+  offlineSince      DateTime?
 
   @@unique([outletId, name])
+  @@unique([outletId, offlineSeries])
   @@index([organizationId, outletId])
 }
 

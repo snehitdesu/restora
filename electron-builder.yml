@@ -9,7 +9,7 @@
 appId: com.aharos.desktop
 productName: RESTORA
 copyright: Copyright © RESTORA
-electronVersion: 44.5.1
+electronVersion: 44.12.1
 directories:
   app: build/desktop/app
   output: dist-desktop

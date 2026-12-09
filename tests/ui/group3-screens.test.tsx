@@ -133,6 +133,54 @@ const desk = (o: Partial<MoneyDesk> = {}): MoneyDesk => ({
   closes: [], discrepancies: [], changedSinceClose: [], ...o,
 });
 
+describe("money desk: offline counters (rc.10)", () => {
+  const C1 = 'counter "Till 1" has 2 offline bill(s) not sent yet';
+  const W1 = 'counter "Till 2" was last heard from at 22:31: if it billed offline after that, those bills arrive later and are flagged for review';
+
+  it("a quiet counter shows as a warning; the Owner can close past a counter that holds bills, only with a reason", async () => {
+    state.routes = {
+      "GET /api/finance/money-desk": () => desk({ blockers: [C1], readyToClose: false, offlineCounters: { blockers: [C1], warnings: [W1] } }),
+      "GET /api/finance/money-desk/closes": () => [],
+      "GET /api/finance/vendor-dues": () => [],
+      "POST /api/finance/money-desk/close": () => ({ id: "c1" }),
+    };
+    renderAs(<MoneyDeskScreen />, [...permissionsForRoles(["OWNER"])]);
+    expect(await screen.findByText(W1)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close day" })).toBeDisabled();
+    const past = screen.getByRole("button", { name: "Close without the counter" });
+    expect(past).toBeDisabled();
+    await setValue(screen.getByLabelText("Why close without the counter's bills"), "Till 1 PC broken; bills by hand");
+    expect(past).toBeEnabled();
+    await userEvent.click(past);
+    const confirm = await screen.findByRole("dialog", { name: /without the counter's bills/ });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close anyway" }));
+    await waitFor(() => expect(posts().find((c) => c.path === "/api/finance/money-desk/close")).toBeTruthy());
+    expect(posts().find((c) => c.path === "/api/finance/money-desk/close")!.body).toMatchObject({ businessDate: "2026-10-08", offlineOverride: { reason: "Till 1 PC broken; bills by hand" } });
+  });
+
+  it("a manager does not get the option", async () => {
+    state.routes = {
+      "GET /api/finance/money-desk": () => desk({ blockers: [C1], readyToClose: false, offlineCounters: { blockers: [C1], warnings: [] } }),
+      "GET /api/finance/money-desk/closes": () => [],
+      "GET /api/finance/vendor-dues": () => [],
+    };
+    renderAs(<MoneyDeskScreen />, MANAGER);
+    await screen.findByRole("button", { name: "Close day" });
+    expect(screen.queryByRole("button", { name: "Close without the counter" })).not.toBeInTheDocument();
+  });
+
+  it("other blockers hide it from the Owner too", async () => {
+    state.routes = {
+      "GET /api/finance/money-desk": () => desk({ blockers: [C1, "1 cash drawer session(s) are still open"], readyToClose: false, offlineCounters: { blockers: [C1], warnings: [] } }),
+      "GET /api/finance/money-desk/closes": () => [],
+      "GET /api/finance/vendor-dues": () => [],
+    };
+    renderAs(<MoneyDeskScreen />, [...permissionsForRoles(["OWNER"])]);
+    await screen.findByRole("button", { name: "Close day" });
+    expect(screen.queryByRole("button", { name: "Close without the counter" })).not.toBeInTheDocument();
+  });
+});
+
 describe("money desk", () => {
   it("open day: three-way figures, declared revenue body, deposit with a key, close disabled while blocked", async () => {
     state.routes = {

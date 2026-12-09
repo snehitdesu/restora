@@ -33,7 +33,7 @@ export type TableDTO = { id: string; code: string; capacity: number; status: str
 
 export type CustomerDTO = { id: string; name: string; phone: string | null; email: string | null };
 
-export type OrderItemDTO = { id: string; name: string; qty: Money; unitPrice: Money; lineTotal: Money; notes: string | null; menuItemId: string | null; modifiers: Array<{ name: string; priceDelta: Money }>; taxPct?: Money; discount?: Money };
+export type OrderItemDTO = { id: string; name: string; qty: Money; unitPrice: Money; lineTotal: Money; notes: string | null; menuItemId: string | null; /** CHARGE = a service / packaging / delivery charge line (services/orderCharges.ts). */ kind?: string; chargeKind?: string | null; modifiers: Array<{ name: string; priceDelta: Money }>; taxPct?: Money; discount?: Money };
 /** `shareIndex` / `shareCount`: an equal-share payment ("Share 2 of 4"); `provider` set = an online (gateway) payment. */
 export type PaymentDTO = { id: string; method: string; status: string; amount: Money; refunds?: Array<{ amount: Money }>; provider?: string | null; shareIndex?: number | null; shareCount?: number | null; tendered?: Money | null; createdAt?: string };
 

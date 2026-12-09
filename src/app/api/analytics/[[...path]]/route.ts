@@ -13,6 +13,9 @@ import { normalizeDates } from "@/server/services/reports";
 import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { daySalesSummary } from "@/server/services/daySummary";
 import { ownerDashboardHeadlines } from "@/server/services/ownerDashboard";
+import { profitCockpit } from "@/server/services/profitCockpit";
+import { OVERVIEW_PERIODS, ownerOverview } from "@/server/services/ownerOverview";
+import { SUMMARY_SECTIONS, pageCounts, sectionSummary } from "@/server/services/sectionSummary";
 
 export const runtime = "nodejs";
 
@@ -93,6 +96,39 @@ export const { GET } = createRouter([
     },
   },
   {
+    // Badges on the section tiles (UI pass 4): what waits on each page the user may open.
+    method: "GET",
+    path: "page-counts", access: "signed-in",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64) }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid outlet", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return pageCounts(prisma, ctx, q.data.outletId);
+    },
+  },
+  {
+    // A section page's key figures (UI phase 5): each section checks the permission of the pages it links to.
+    method: "GET",
+    path: "section-summary", access: "signed-in",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64), section: z.enum(SUMMARY_SECTIONS) }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid section", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return sectionSummary(prisma, ctx, q.data);
+    },
+  },
+  {
+    // Owner overview (UI phase 2): sales by order type, payment modes, tax and the watch list over a period.
+    method: "GET",
+    path: "owner-overview", permission: "dashboard.owner",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64), period: z.enum(OVERVIEW_PERIODS).optional() }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid overview filters", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return ownerOverview(prisma, ctx, q.data);
+    },
+  },
+  {
     method: "GET",
     path: "owner-headlines", permission: "dashboard.owner",
     handler: async ({ ctx, query }) => {
@@ -100,6 +136,17 @@ export const { GET } = createRouter([
       if (!q.success) throw new ValidationError("Invalid dashboard filters", q.error.flatten());
       await assertOutletInOrg(prisma, ctx, q.data.outletId);
       return ownerDashboardHeadlines(prisma, ctx, { outletId: q.data.outletId });
+    },
+  },
+  {
+    // Owner profit cockpit (roadmap G-20): the last 7 completed days' food cost, dishes, count loss, wastage, price rises.
+    method: "GET",
+    path: "owner-profit", permission: "dashboard.owner",
+    handler: async ({ ctx, query }) => {
+      const q = z.object({ outletId: z.string().min(1, "outletId is required").max(64) }).safeParse(query);
+      if (!q.success) throw new ValidationError("Invalid dashboard filters", q.error.flatten());
+      await assertOutletInOrg(prisma, ctx, q.data.outletId);
+      return profitCockpit(prisma, ctx, { outletId: q.data.outletId });
     },
   },
   {

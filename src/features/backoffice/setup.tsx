@@ -19,7 +19,58 @@ import { Card, PageHeader, Tabs } from "@/components/ui/Page";
 import { Field, FormAlert, Input, Textarea } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
 
-export type SetupStatus = { setupCompleted: boolean; menuItems: number; recipes: number; approvedRecipes: number; draftRecipes: number; openingStockLines: number; people?: number };
+export type SetupStatus = {
+  setupCompleted: boolean; menuItems: number; recipes: number; approvedRecipes: number; draftRecipes: number; openingStockLines: number; people?: number;
+  /** Roadmap G-40: the path to a first bill. */
+  tables?: number; printers?: number; firstBillAt?: string | null; startedAt?: string;
+};
+
+/** "12 minutes", "3 hours", "2 days": how long the first bill took after sign-up. */
+export function sinceText(fromIso: string, toIso: string): string {
+  const min = Math.max(0, Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 60_000));
+  if (min < 120) return `${min} minute${min === 1 ? "" : "s"}`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `${h} hours`;
+  return `${Math.round(h / 24)} days`;
+}
+
+/**
+ * Roadmap G-40: the shortest path to a first bill, each step read from what exists. Tables and a printer are optional
+ * (a takeaway counter needs no tables; a bill can be shown on screen until a printer is connected).
+ */
+export function FirstBillPath({ status, onMenu }: { status: SetupStatus; onMenu: () => void }) {
+  const steps = [
+    { key: "menu", done: status.menuItems > 0, title: "Add your menu", hint: "Import a list or start from the starter menu", action: <Button size="sm" onClick={onMenu}>Open menu step</Button> },
+    { key: "tables", done: (status.tables ?? 0) > 0, title: "Add your tables", hint: "Optional for a takeaway counter", action: <Link className="text-sm font-semibold underline underline-offset-2" href="/tables">Floors & tables</Link> },
+    { key: "printer", done: (status.printers ?? 0) > 0, title: "Connect a printer", hint: "Optional: bills show on screen until one is connected", action: <Link className="text-sm font-semibold underline underline-offset-2" href="/settings/printers">Printers</Link> },
+    { key: "bill", done: Boolean(status.firstBillAt), title: "Take your first bill", hint: "At the counter: choose dishes, take the payment", action: <Link className="text-sm font-semibold underline underline-offset-2" href="/pos">Open POS</Link> },
+  ];
+  const done = steps.filter((s) => s.done).length;
+  return (
+    <section aria-labelledby="first-bill-h" className="rounded-xl border border-ink-200/70 bg-paper p-4 shadow-card">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="first-bill-h" className="text-sm font-semibold text-ink-900">Your first bill</h2>
+        <p data-testid="first-bill-summary" className="text-xs text-ink-600">
+          {status.firstBillAt && status.startedAt ? `First bill taken ${sinceText(status.startedAt, status.firstBillAt)} after sign-up` : `${done} of ${steps.length} done · about 10 minutes from a menu to a bill`}
+        </p>
+      </div>
+      <ol className="mt-2 divide-y divide-ink-100">
+        {steps.map((s, i) => (
+          <li key={s.key} data-step={s.key} data-done={s.done ? "true" : "false"} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className="flex items-start gap-2">
+              <span aria-hidden className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${s.done ? "bg-ok-500 text-white" : "bg-ink-100 text-ink-700"}`}>{s.done ? "✓" : i + 1}</span>
+              <span>
+                <span className="block text-sm font-semibold text-ink-900">{s.title}{s.done && <span className="ml-2 text-xs font-medium text-ok-700">Done</span>}</span>
+                <span className="block text-xs text-ink-600">{s.hint}</span>
+              </span>
+            </span>
+            {!s.done && s.action}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
 
 /** Which of the four setup steps are done (Finish is the fifth). Staff counts once someone besides the owner is active. */
 export function setupProgress(s: SetupStatus): { menu: boolean; recipes: boolean; stock: boolean; staff: boolean; done: number } {
@@ -466,6 +517,7 @@ export function SetupScreen() {
       <PageHeader title="Restaurant setup" subtitle="Menu, recipes, opening stock and staff" badge={status?.setupCompleted ? <Badge tone="ok">Complete</Badge> : undefined}
         actions={status && !status.setupCompleted ? <FinishLater onDone={refresh} /> : undefined} />
       <FormAlert message={loadError} />
+      {status && <FirstBillPath status={status} onMenu={() => setStep("menu")} />}
       {status && (() => {
         const pr = setupProgress(status);
         return (

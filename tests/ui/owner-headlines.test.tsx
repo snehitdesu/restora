@@ -32,7 +32,7 @@ const full = (over: Partial<OwnerDashboardHeadlines> = {}): OwnerDashboardHeadli
   },
   target: { state: "NONE" },
   aov: { aov: 193.33, orders: 4, zeroValueOrders: 1, payingOrders: 3, numerator: 580 },
-  h2: { state: "COMPLETE", pct: 99.2, displayPct: 99.2, coveredValue: 575.36, soldValue: 580, uncoveredLines: 0 },
+  h2: { state: "COMPLETE", pct: 99.2, displayPct: 99.2, coveredValue: 575.36, soldValue: 580, uncoveredLines: 0, gaps: [], gapDishes: 0 },
   h3: { state: "COMPLETE", billed: 273, collected: 294, refunded: 21, netCollected: 273, gap: 0, incompleteOrders: 0, ordersConsidered: 2, excludedOrders: 2 },
   ...over,
 });
@@ -58,7 +58,32 @@ describe("Owner view: figures", () => {
     expect(t.getByText(/Matches the bills \(balanced\)/)).toBeInTheDocument();
     expect(t.getByRole("status")).toHaveTextContent(/As of .* day still open/);
     expect(t.queryByText(/Some figures are incomplete/)).not.toBeInTheDocument();
+    expect(t.queryByTestId("coverage-nudge")).not.toBeInTheDocument();
     expect(state.calls[0].query.get("outletId")).toBe(OUT_A);
+  });
+
+  it("partial recipe coverage names the dishes behind it, largest first, with what to do (roadmap G-24)", async () => {
+    const h2 = {
+      state: "PARTIAL" as const, pct: 71.43, displayPct: 71.4, coveredValue: 1000, soldValue: 1400, uncoveredLines: 4, gapDishes: 5,
+      gaps: [
+        { menuItemId: "m-idli", name: "Idli", lines: 1, value: 300, reason: "NOT_COSTED" as const },
+        { menuItemId: null, name: "Chef's special", lines: 1, value: 50, reason: "OPEN_ITEM" as const },
+        { menuItemId: "m-dosa", name: "Dosa", lines: 2, value: 40, reason: "NO_RECIPE" as const },
+      ],
+    };
+    state.routes = { [GET]: () => full({ h2 }) };
+    renderAs(<OwnerHeadlines outletId={OUT_A} timeZone="Asia/Kolkata" />, ["dashboard.owner"]);
+    const nudge = await screen.findByRole("region", { name: /Firm up food cost: 71\.4% of today's sales carry a recipe cost/ });
+    const rows = within(nudge).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^Idli.*300.*1 line.*has a recipe, but the sale recorded no cost/),
+      expect.stringMatching(/^Chef's special.*typed at the counter, not on the menu/),
+      expect.stringMatching(/^Dosa.*2 lines.*no recipe yet/),
+    ]);
+    expect(within(rows[0]).getByRole("link", { name: "Check recipe" })).toHaveAttribute("href", "/recipes");
+    expect(within(rows[1]).queryByRole("link")).toBeNull();
+    expect(within(rows[2]).getByRole("link", { name: "Add recipe" })).toHaveAttribute("href", "/recipes");
+    expect(nudge).toHaveTextContent("…and 2 more dishes.");
   });
 
   it("a bill without a payment record: Collected today (tax included) reads Incomplete, no gap, and the page says why", async () => {

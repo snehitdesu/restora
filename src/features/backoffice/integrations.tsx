@@ -39,9 +39,9 @@ export function ModeBadge({ mode }: { mode: Mode | string }) {
 
 // PAYMENT: razorpay is the restaurant's own Razorpay account (its keys, account id and webhook secret); sbi_upi is the
 // direct-bank UPI collection (adapter not implemented yet); upi_emulator / mock are test adapters.
-const PROVIDERS: Record<string, string[]> = { PAYMENT: ["sbi_upi", "razorpay", "upi_emulator", "mock"], AGGREGATOR: ["zomato", "swiggy", "mock"], POS: ["petpooja", "mock"], MESSAGING: ["smtp", "resend", "twilio", "mock"], ACCOUNTING: ["generic", "tally", "zoho", "tally_gateway", "zoho_books"], SHEETS: ["google_sheets", "mock"] };
+const PROVIDERS: Record<string, string[]> = { PAYMENT: ["sbi_upi", "razorpay", "upi_emulator", "mock"], AGGREGATOR: ["zomato", "swiggy", "mock"], POS: ["petpooja", "mock"], MESSAGING: ["smtp", "resend", "whatsapp_cloud", "twilio", "mock"], ACCOUNTING: ["generic", "tally", "zoho", "tally_gateway", "zoho_books"], SHEETS: ["google_sheets", "mock"] };
 /** How a provider is named in the form and the list (the stored value stays the provider id). */
-const PROVIDER_LABEL: Record<string, string> = { smtp: "E-mail: Gmail / SMTP", resend: "E-mail: Resend", twilio: "SMS / WhatsApp: Twilio" };
+const PROVIDER_LABEL: Record<string, string> = { smtp: "E-mail: Gmail / SMTP", resend: "E-mail: Resend", twilio: "SMS / WhatsApp: Twilio", whatsapp_cloud: "WhatsApp: Meta Cloud API" };
 const providerLabel = (p: string) => PROVIDER_LABEL[p] ?? p;
 const EMAIL_PROVIDERS = new Set(["smtp", "resend"]);
 /** Mailbox presets (server, port); the owner can still edit them. */
@@ -148,6 +148,13 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
   const [mailFrom, setMailFrom] = useState("");
   const [mailReplyTo, setMailReplyTo] = useState("");
   const [resendKey, setResendKey] = useState("");
+  // WhatsApp Cloud (roadmap G-35)
+  const [waPhoneId, setWaPhoneId] = useState("");
+  const [waToken, setWaToken] = useState("");
+  const [waAppSecret, setWaAppSecret] = useState("");
+  const [waVerify, setWaVerify] = useState("");
+  const [waTemplate, setWaTemplate] = useState("");
+  const [waLanguage, setWaLanguage] = useState("en");
   const [resendWebhook, setResendWebhook] = useState("");
   const [gEmail, setGEmail] = useState("");
   const [gKey, setGKey] = useState("");
@@ -155,6 +162,7 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
   const twilio = kind === "MESSAGING" && provider === "twilio";
   const smtp = kind === "MESSAGING" && provider === "smtp";
   const resend = kind === "MESSAGING" && provider === "resend";
+  const whatsappCloud = kind === "MESSAGING" && provider === "whatsapp_cloud";
   const emailProvider = kind === "MESSAGING" && EMAIL_PROVIDERS.has(provider);
   const pickPreset = (p: string) => {
     setSmtpPreset(p);
@@ -178,6 +186,9 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
             : {}),
           ...(resend && resendKey && mailFrom ? { credentials: { apiKey: resendKey.trim(), from: mailFrom.trim(), ...(opt(mailReplyTo) ? { replyTo: opt(mailReplyTo) } : {}), ...(opt(resendWebhook) ? { webhookSecret: opt(resendWebhook) } : {}) } } : {}),
           ...(razorpay && rzpKeyId && rzpKeySecret ? { credentials: { keyId: rzpKeyId.trim(), keySecret: rzpKeySecret.trim() } } : {}),
+          ...(whatsappCloud && waPhoneId && waToken && waAppSecret && waVerify
+            ? { credentials: { phoneNumberId: waPhoneId.trim(), accessToken: waToken.trim(), appSecret: waAppSecret.trim(), verifyToken: waVerify.trim(), ...(opt(waTemplate) ? { templateName: opt(waTemplate), templateLanguage: waLanguage.trim() || "en" } : {}) } }
+            : {}),
           ...(kind === "MESSAGING" ? { config: emailProvider ? { emailBill } : { channel, templates } } : {}),
           ...(provider === "tally_gateway" ? { config: { gatewayUrl: tallyUrl.trim(), company: tallyCompany.trim() } } : {}),
           ...(provider === "zoho_books" ? { config: { organizationId: zohoOrg.trim(), dataCenter: zohoDc }, ...(zohoClientId && zohoClientSecret && zohoRefresh ? { credentials: { clientId: zohoClientId.trim(), clientSecret: zohoClientSecret.trim(), refreshToken: zohoRefresh.trim() } } : {}) } : {}),
@@ -211,6 +222,19 @@ function ConnectionDialog({ open, onClose, onDone, initial }: { open: boolean; o
           <Field label="Auth token" name="authToken"><Input type="password" autoComplete="off" value={authToken} onChange={(e) => setAuthToken(e.target.value)} /></Field>
           <Field label="SMS sender (+E.164)" name="smsFrom"><Input value={smsFrom} onChange={(e) => setSmsFrom(e.target.value)} placeholder="+1…" /></Field>
           <Field label="WhatsApp sender (+E.164)" name="whatsappFrom"><Input value={whatsappFrom} onChange={(e) => setWhatsappFrom(e.target.value)} placeholder="+1…" /></Field>
+        </div>
+      )}
+      {whatsappCloud && (
+        <div className="space-y-2">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Phone number ID" name="phoneNumberId" hint={initial?.hasCredentials ? "Settings are saved (hidden) — fill all four to replace" : "Meta Business > WhatsApp > API setup"}><Input autoComplete="off" inputMode="numeric" value={waPhoneId} onChange={(e) => setWaPhoneId(e.target.value)} /></Field>
+            <Field label="Access token" name="accessToken" hint="A permanent token of a system user"><Input type="password" autoComplete="off" value={waToken} onChange={(e) => setWaToken(e.target.value)} /></Field>
+            <Field label="App secret" name="appSecret" hint="Signs the delivery receipts Meta sends"><Input type="password" autoComplete="off" value={waAppSecret} onChange={(e) => setWaAppSecret(e.target.value)} /></Field>
+            <Field label="Webhook verify token" name="verifyToken" hint="Any long random text; type the same in Meta"><Input type="password" autoComplete="off" value={waVerify} onChange={(e) => setWaVerify(e.target.value)} /></Field>
+            <Field label="Approved template name" name="templateName" hint="A UTILITY template whose body is one variable {{1}}. Without it, Meta only delivers to guests who wrote to you in the last 24 hours."><Input value={waTemplate} onChange={(e) => setWaTemplate(e.target.value)} placeholder="restora_update" /></Field>
+            <Field label="Template language" name="templateLanguage"><Input value={waLanguage} onChange={(e) => setWaLanguage(e.target.value)} placeholder="en" /></Field>
+          </div>
+          <p className="text-xs text-ink-600">In Meta, set the callback URL to <span className="font-mono">{typeof window === "undefined" ? "" : window.location.origin}/api/webhooks/messaging/whatsapp_cloud</span> and subscribe to the &quot;messages&quot; field.</p>
         </div>
       )}
       {provider === "tally_gateway" && (

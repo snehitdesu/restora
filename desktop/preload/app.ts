@@ -31,6 +31,19 @@ contextBridge.exposeInMainWorld("aharosDesktop", {
   testPrint: (printerName?: string) => ipcRenderer.invoke("aharos:testPrint", typeof printerName === "string" ? printerName : undefined),
   // Sign in with Google: opens ONLY Google's sign-in page, in the system browser (the main process checks the address).
   openGoogleSignIn: (url: string) => ipcRenderer.invoke("aharos:openGoogleSignIn", typeof url === "string" ? url : ""),
+  // Updates: the current/available version, and the Owner's "Install" (the main process asks for confirmation itself).
+  updateStatus: () => ipcRenderer.invoke("aharos:updateStatus"),
+  installUpdate: () => ipcRenderer.invoke("aharos:installUpdate"),
+  onUpdateAvailable: (handler: (u: { version: string }) => void) => {
+    if (typeof handler !== "function") return () => undefined;
+    const listener = (_e: unknown, msg: { version?: unknown }) => {
+      if (typeof msg?.version === "string") handler({ version: msg.version });
+    };
+    ipcRenderer.on("aharos:updateAvailable", listener);
+    return () => {
+      ipcRenderer.removeListener("aharos:updateAvailable", listener);
+    };
+  },
   onReauthRequest: (handler: (scope: string) => Promise<ReauthOutcome>) => {
     if (typeof handler !== "function") return () => undefined;
     reauthHandler = handler;

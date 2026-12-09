@@ -8,10 +8,14 @@
  */
 import { useEffect, useRef, useState } from "react";
 
-export type Chime = "newTicket" | "newOrder";
+export type Chime = "newTicket" | "newOrder" | "lateTicket";
 const KEY = "restora.sound";
-/** Notes (Hz) of each chime: two rising notes for a ticket, three for a guest's QR order. */
-const NOTES: Record<Chime, number[]> = { newTicket: [880, 1175], newOrder: [660, 880, 1320] };
+/**
+ * Notes (Hz) of each chime: two rising notes for a ticket, three for a guest's QR order. A ticket that has become late
+ * (roadmap G-12) falls instead of rising, lower and twice, on a harder wave, so it is not mistaken for a new ticket.
+ */
+const NOTES: Record<Chime, number[]> = { newTicket: [880, 1175], newOrder: [660, 880, 1320], lateTicket: [587, 440, 587, 440] };
+const WAVE: Record<Chime, OscillatorType> = { newTicket: "sine", newOrder: "sine", lateTicket: "triangle" };
 
 let ctx: AudioContext | null = null;
 const listeners = new Set<() => void>();
@@ -72,7 +76,7 @@ export function playChime(kind: Chime): boolean {
   for (const f of NOTES[kind]) {
     const o = c.createOscillator();
     const g = c.createGain();
-    o.type = "sine";
+    o.type = WAVE[kind];
     o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);

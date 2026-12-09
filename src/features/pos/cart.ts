@@ -49,6 +49,8 @@ export type CartAction =
   | { type: "add"; line: Omit<CartLine, "key"> }
   | { type: "inc" | "dec" | "remove" | "select"; key: string }
   | { type: "setQty"; key: string; qty: number }
+  /** Undo of Clear (UI pass 1): put back the cart exactly as it was. */
+  | { type: "restore"; state: CartState }
   | { type: "setLineNote"; key: string; notes: string }
   | { type: "setOrderType"; orderType: OrderType }
   | { type: "setTable"; tableId: string | null }
@@ -119,6 +121,8 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
       return { ...state, notes: action.notes.slice(0, 500) };
     case "clear":
       return emptyCart(action.orderType ?? state.orderType);
+    case "restore":
+      return action.state;
     case "restoreContext":
       return {
         ...emptyCart(action.orderType),

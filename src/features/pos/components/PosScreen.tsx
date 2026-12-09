@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, describeError } from "@/lib/api/client";
 import { useChimeOnIncrease } from "@/lib/sound";
-import { POS_DEFAULT_ORDER_TYPE, cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine } from "@/features/pos/cart";
+import { POS_DEFAULT_ORDER_TYPE, cartBlocker, cartContextFromOrder, cartFingerprint, cartReducer, emptyCart, toOrderItems, type CartLine, type CartState } from "@/features/pos/cart";
 import { needsConfiguration } from "@/features/pos/modifiers";
 import { createSubmitGuard } from "@/features/pos/submitGuard";
 import type { MenuItemDTO, OrderDTO, TableDTO } from "@/features/pos/types";
@@ -14,6 +14,7 @@ import { ModifierDialog } from "@/features/pos/components/ModifierDialog";
 import { TablePicker } from "@/features/pos/components/TablePicker";
 import { CustomerPicker } from "@/features/pos/components/CustomerPicker";
 import { PaymentDialog, type PaymentMode } from "@/features/pos/components/PaymentDialog";
+import { COUNTER_METHODS, type CounterMethod } from "@/features/pos/paymentMath";
 import { SplitBillDialog } from "@/features/pos/components/SplitBillDialog";
 import { MergeBillsDialog } from "@/features/pos/components/MergeBillsDialog";
 import { DiscountDialog } from "@/features/pos/components/DiscountDialog";
@@ -30,6 +31,7 @@ import { LoadingState, ErrorState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { withToken } from "@/domain/token";
 import { CounterAutoLock } from "@/features/pos/components/CounterAutoLock";
+import type { OutletChargeView } from "@/features/backoffice/outletCharges";
 
 /** `coupons`: the edition serves Growth (lib/edition.ts); RESTORA Desktop offers the manual discount only. */
 /** `modify`: split / merge running bills (order.modify). */
@@ -81,6 +83,15 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
   const [sentItem, setSentItem] = useState<OrderDTO["items"][number] | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
   const [payMode, setPayMode] = useState<PaymentMode>("amount");
+  // The "Pay by" row (UI phase 3): one tap opens payment with that method chosen.
+  const [payMethod, setPayMethod] = useState<CounterMethod>("CASH");
+  // The cart as it was before Clear, offered back for 5 seconds.
+  const [undoCart, setUndoCart] = useState<CartState | null>(null);
+  useEffect(() => {
+    if (!undoCart) return;
+    const t = setTimeout(() => setUndoCart(null), 5000);
+    return () => clearTimeout(t);
+  }, [undoCart]);
   const [busy, setBusy] = useState<Action>(null);
   const [reason, setReason] = useState("");
   const guard = useRef(createSubmitGuard());
@@ -130,6 +141,31 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     setRunning(["PAID", "CANCELLED", "REFUNDED"].includes(o.status) ? null : o);
     return o;
   }, []);
+
+  // UX plan 3.4: the outlet's most-sold dishes for the menu's "Popular" tab (none when offline or not allowed).
+  const [popular, setPopular] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api<{ menuItemIds: string[] }>("/api/menu/popular", { query: { outletId }, headers: { [BACKGROUND_HEADER]: "1" } }).then((r) => { if (live) setPopular(Array.isArray(r?.menuItemIds) ? r.menuItemIds : []); }).catch(() => { if (live) setPopular([]); });
+    return () => { live = false; };
+  }, [outletId]);
+
+  // The outlet's service / packaging / delivery charges (services/orderCharges.ts): offered on the running bill.
+  const [outletCharges, setOutletCharges] = useState<OutletChargeView[]>([]);
+  useEffect(() => {
+    let live = true;
+    api<OutletChargeView[]>(`/api/master/outlets/${outletId}/charges`).then((r) => { if (live) setOutletCharges(r.filter((c) => c.active)); }).catch(() => { if (live) setOutletCharges([]); });
+    return () => { live = false; };
+  }, [outletId]);
+  const setCharge = useCallback(async (kind: string, on: boolean) => {
+    if (!running) return;
+    try {
+      await api(`/api/orders/${running.id}/charges`, { method: "POST", body: { kind, on } });
+      await refreshRunning(running.id);
+    } catch (e) {
+      toast.show(describeError(e), "bad");
+    }
+  }, [running, refreshRunning, toast]);
 
   // Keyboard: "/" or F1 focuses search; Ctrl/Cmd+Enter or F2 sends to the kitchen; F4 sends and pays.
   // F2 / F4 obey exactly the rules of their buttons (shortcutRef is refreshed every render): no permission, nothing
@@ -326,7 +362,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_22rem] lg:grid-cols-[1fr_26rem]">
       {/* Enrolled counters lock after the Owner's auto-lock time, never mid-bill: unsent lines live only here. */}
       <CounterAutoLock busy={cart.lines.length > 0 || payingOrderId !== null || dialog !== null || configuring !== null || busy !== null} />
-      <MenuPanel ref={searchRef} items={menu} onPick={pick} />
+      <MenuPanel ref={searchRef} items={menu} onPick={pick} popular={popular} />
 
       <div className="flex min-h-0 flex-col border-l border-ink-200">
         <CartPanel
@@ -340,6 +376,8 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
           canRemoveVoided={perms.cancel}
           onRemoveVoided={setVoidedItem}
           onRemoveSent={perms.modify ? setSentItem : undefined}
+          charges={outletCharges}
+          onSetCharge={perms.modify ? (kind, on) => void setCharge(kind, on) : undefined}
           shortcuts={[{ key: "F1 or /", label: "Search menu" }, { key: "F2 or Ctrl+Enter", label: "Send to kitchen" }, ...(perms.pay ? [{ key: "F4", label: "Send & pay" }] : []), { key: "?", label: "All shortcuts" }]}
         />
         <UpsellStrip
@@ -363,13 +401,35 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
             {perms.pay && <Button onClick={() => { setPayMode("shares"); void pay(); }} disabled={busy !== null} title="Share the bill equally; each person pays their share">Equal shares</Button>}
           </div>
         )}
+        {perms.pay && (
+          <div className="flex items-center gap-1.5 border-t border-ink-200 bg-paper px-2 py-1.5" role="group" aria-label="Pay by">
+            <span className="px-1 text-xs font-semibold uppercase tracking-eyebrow text-ink-500">Pay by</span>
+            {COUNTER_METHODS.filter((m) => m.value === "CASH" || m.value === "CARD" || m.value === "UPI").map((m) => (
+              <Button key={m.value} size="lg" className="flex-1" disabled={(!hasLines && !running) || busy !== null}
+                onClick={() => { setPayMethod(m.value); setPayMode("amount"); void pay(); }}>
+                {m.label}
+              </Button>
+            ))}
+          </div>
+        )}
+        {undoCart && (
+          <div role="status" className="flex items-center justify-between gap-2 border-t border-ink-200 bg-vanilla-100 px-3 py-2 text-sm text-ink-900">
+            <span>Cart cleared ({undoCart.lines.length} {undoCart.lines.length === 1 ? "item" : "items"})</span>
+            <Button size="md" onClick={() => { dispatch({ type: "restore", state: undoCart }); setUndoCart(null); }}>Undo</Button>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2 border-t border-ink-200 bg-ink-50 p-2" role="toolbar" aria-label="Order actions">
           <Button size="lg" onClick={() => setDialog("orders")} aria-label={openOrdersLabel}>
             Open orders
             {incoming > 0 && <span aria-hidden className="ml-1.5 inline-block min-w-[1.5rem] rounded-full bg-warn-500 px-2 text-center text-xs font-bold text-white tabular-nums">{incoming}</span>}
             {held > 0 && <span aria-hidden className="ml-1.5 rounded-full bg-ink-200 px-2 text-xs font-semibold text-ink-700 tabular-nums">{held} held</span>}
           </Button>
-          <Button size="lg" onClick={() => (running ? (setRunning(null), dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE })) : dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE }))} disabled={!hasLines && !running}>
+          <Button size="lg" onClick={() => {
+            // Clear keeps the cart for 5 seconds so a mis-tap can be undone (UI pass 1); a running order just closes.
+            if (!running && hasLines) setUndoCart(cart);
+            if (running) setRunning(null);
+            dispatch({ type: "clear", orderType: POS_DEFAULT_ORDER_TYPE });
+          }} disabled={!hasLines && !running}>
             {running ? "Close" : "Clear"}
           </Button>
           {running ? (
@@ -467,6 +527,7 @@ export function PosScreen({ outletId, perms }: { outletId: string; perms: PosPer
         <PaymentDialog
           orderId={payingOrderId}
           initialMode={payMode}
+          initialMethod={payMethod}
           onClose={() => { setPayingOrderId(null); setPayMode("amount"); if (running) void refreshRunning(running.id).catch(() => undefined); }}
           onSettled={() => {
             setRunning(null);

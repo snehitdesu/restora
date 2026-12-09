@@ -111,6 +111,9 @@ describe("ownerDashboardHeadlines: figures", () => {
     expect(r.h2.coveredValue).toBe(535);
     expect(r.h2.soldValue).toBe(580);
     expect(r.h2.uncoveredLines).toBe(1);
+    // G-24: the uncovered line is an open item of ₹50 that carried ₹5 of the order's ₹20 discount.
+    expect(r.h2.gaps).toEqual([{ menuItemId: null, name: "Item 1", lines: 1, value: 45, reason: "OPEN_ITEM" }]);
+    expect(r.h2.gapDishes).toBe(1);
 
     expect(r.h3).toEqual({ state: "COMPLETE", billed: 273, collected: 294, refunded: 21, netCollected: 273, gap: 0, incompleteOrders: 0, ordersConsidered: 2, excludedOrders: 2 });
   });

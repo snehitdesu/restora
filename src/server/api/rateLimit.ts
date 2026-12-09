@@ -101,6 +101,7 @@ export const RATE_POLICIES = {
   emailVerifyPerIp: { name: "email-verify-ip", limit: 20, windowMs: 15 * 60_000 },
   webhook: { name: "webhook", limit: 600, windowMs: 60_000 },
   export: { name: "export", limit: 20, windowMs: 60_000 },
+  importPerUser: { name: "import-user", limit: 30, windowMs: 10 * 60_000 },
   report: { name: "report", limit: 120, windowMs: 60_000 },
   // The search box fires as people type (debounced); a runaway client is not a person.
   search: { name: "search", limit: 240, windowMs: 60_000 },

@@ -21,6 +21,8 @@ import { compareTrend } from "@/lib/trend";
 import { recoverySetupGaps, type RecoveryGap } from "@/server/auth/recoveryCodes";
 import { taxWithoutGstin } from "@/server/services/invoicing";
 import { OwnerHeadlines } from "@/features/dashboard/OwnerHeadlines";
+import { OwnerOverviewCards } from "@/features/dashboard/OwnerOverview";
+import { ProfitCockpit } from "@/features/dashboard/ProfitCockpit";
 import { OnlineOrderingSwitch } from "@/features/dashboard/OnlineOrderingSwitch";
 import { outletSetupStatus } from "@/server/services/outletSetup";
 import { takeawayWaitSummary } from "@/server/services/waitTimes";
@@ -171,23 +173,10 @@ export default async function DashboardPage() {
         </div>
       )}
 
-      {setup?.ok && setup.value.steps.some((s) => !s.done) && (
-        <section aria-label="Getting ready" data-testid="setup-card" className="rounded-lg border border-ink-200 bg-paper px-4 py-3">
-          <p className="text-sm font-medium text-ink-900">
-            Getting ready {setup.value.readyToOpen ? <Badge tone="ok">Ready to open</Badge> : <Badge tone="warn">Not ready to open</Badge>}
-          </p>
-          <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
-            {setup.value.steps.map((s) => (
-              <li key={s.id} className="flex items-start gap-2" data-done={s.done}>
-                <span aria-hidden className={s.done ? "text-ok-600" : s.required ? "text-bad-600" : "text-ink-400"}>{s.done ? "✓" : s.required ? "✗" : "○"}</span>
-                <span className={s.done ? "text-ink-500" : "text-ink-900"}>{s.label}{!s.done && <span className="text-ink-500"> ({s.required ? "needed" : "optional"}, in {s.where})</span>}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {ownerView && <OwnerHeadlines key={outlet.id} outletId={outlet.id} timeZone={outlet.timezone} />}
+      {ownerView && <ProfitCockpit key={`pc-${outlet.id}`} outletId={outlet.id} timeZone={outlet.timezone} />}
+      {ownerView && <OwnerOverviewCards key={`ov-${outlet.id}`} outletId={outlet.id} />}
 
       {onlinePause?.ok && <OnlineOrderingSwitch key={`${outlet.id}:${onlinePause.value.paused}`} outletId={outlet.id} initialPaused={onlinePause.value.paused} />}
 
@@ -198,20 +187,37 @@ export default async function DashboardPage() {
               hint={sales.ok ? `${sales.value.orders} settled orders${salesTrend ? ` \u00B7 vs ${VS}` : ""}` : undefined} />
           </div>
         )}
-        {openOrderCount && <MetricCard tone="brand" icon="receipt" label="Open orders" value={openOrderCount.ok ? openOrderCount.value : unavailable} hint="Not yet paid or cancelled" />}
+        {openOrderCount && <MetricCard tone="brand" icon="receipt" label="Open orders" info="Orders taken and not yet paid or cancelled, at the counter, at tables and from guests' QR codes." value={openOrderCount.ok ? openOrderCount.value : unavailable} hint="Not yet paid or cancelled" />}
         {kitchen && <MetricCard tone={kitchen.ok && kitchen.value.ready > 0 ? "ok" : "brand"} icon="kitchen" href={has.has("kot.view") ? "/kitchen" : undefined} label="Kitchen tickets" value={kitchen.ok ? kitchen.value.total : unavailable} hint={kitchen.ok ? `${kitchen.value.ready} ready to serve` : undefined} />}
-        {openBookings && <MetricCard tone="neutral" icon="calendar" href="/reservations" label="Reservations today" value={openBookings.ok ? openBookings.value : unavailable} hint="Booked, confirmed or seated" />}
-        {wait && <MetricCard tone="neutral" icon="clock" href="/analytics/prep-times" label="Takeaway order to bill" value={wait.ok ? (wait.value.averageMinutes === null ? <span className="text-base font-normal text-ink-600">No takeaway orders yet</span> : `${wait.value.averageMinutes} min`) : unavailable}
+        {openBookings && <MetricCard tone="neutral" icon="calendar" href="/reservations" label="Reservations today" info="Table bookings for today that are booked, confirmed or seated. Open Reservations to see them." value={openBookings.ok ? openBookings.value : unavailable} hint="Booked, confirmed or seated" />}
+        {wait && <MetricCard tone="neutral" icon="clock" href="/analytics/prep-times" label="Takeaway order to bill" info="How long takeaway guests wait, from the order to the paid bill, on average today." value={wait.ok ? (wait.value.averageMinutes === null ? <span className="text-base font-normal text-ink-600">No takeaway orders yet</span> : `${wait.value.averageMinutes} min`) : unavailable}
           hint={wait.ok && wait.value.count > 0 ? `${wait.value.count} paid takeaway ${wait.value.count === 1 ? "order" : "orders"} · 9 in 10 done within ${wait.value.p90Minutes} min` : "Average, today"} />}
         {soldOut?.ok && soldOut.value.count > 0 && <MetricCard tone="warn" icon="box" href="/menu" label="Sold out now" value={soldOut.value.count}
           hint={`${soldOut.value.names.join(", ")}${soldOut.value.more ? ` and ${soldOut.value.more} more` : ""}`} />}
-        {dataQuality?.ok && dataQuality.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/menu" label="Menu data to fix" value={dataQuality.value.problems}
+        {dataQuality?.ok && dataQuality.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/menu" label="Menu data to fix" info="Dishes that cannot be costed or taxed correctly yet: for example no approved recipe, an unusual GST rate, or ingredients without a cost. Fixing them makes food cost and stock right." value={dataQuality.value.problems}
           hint={dataQuality.value.checks.map((c) => `${c.count} ${DATA_CHECK_WORDS[c.key]}`).join("; ")} />}
         {devices?.ok && devices.value.problems > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Devices need attention" value={devices.value.problems}
           hint={devices.value.devices.filter((x) => x.state === "problem").map((x) => x.name).join(", ")} />}
-        {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
+        {failedPrints?.ok && failedPrints.value > 0 && <MetricCard tone="warn" icon="alert" href="/settings/printers" label="Failed prints (24 h)" info="Bills or kitchen tickets that did not reach a printer in the last 24 hours." value={failedPrints.value} hint="Check the printer: power, paper, connection" />}
         {onlineRequests && <MetricCard tone={onlineRequests.ok && onlineRequests.value > 0 ? "warn" : "neutral"} icon="calendar" href="/reservations" label="Table requests to confirm" value={onlineRequests.ok ? onlineRequests.value : unavailable} hint="Sent by guests from the QR page" />}
       </section>
+
+      {/* Setup items fold away once the outlet is ready to open (UI pass 8); the day's figures come first. */}
+      {setup?.ok && setup.value.steps.some((s) => !s.done) && (
+        <details open={!setup.value.readyToOpen} aria-label="Getting ready" data-testid="setup-card" className="rounded-lg border border-ink-200 bg-paper px-4 py-3">
+          <summary className="cursor-pointer text-sm font-medium text-ink-900">
+            Getting ready {setup.value.readyToOpen ? <Badge tone="ok">Ready to open</Badge> : <Badge tone="warn">Not ready to open</Badge>}
+          </summary>
+          <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+            {setup.value.steps.map((s) => (
+              <li key={s.id} className="flex items-start gap-2" data-done={s.done}>
+                <span aria-hidden className={s.done ? "text-ok-600" : s.required ? "text-bad-600" : "text-ink-400"}>{s.done ? "✓" : s.required ? "✗" : "○"}</span>
+                <span className={s.done ? "text-ink-500" : "text-ink-900"}>{s.label}{!s.done && <span className="text-ink-500"> ({s.required ? "needed" : "optional"}, in {s.where})</span>}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {(sales || tables || stockAlerts) && (
         <section aria-label="Supporting metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-3">

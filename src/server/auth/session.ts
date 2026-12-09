@@ -42,7 +42,8 @@ export function hashToken(token: string): string {
 export type CreatedSession = { token: string; sessionId: string; expiresAt: Date };
 
 /** How a session was opened: with the account password, or with a staff PIN at an enrolled terminal, or with Google (an existing account's verified address). */
-export type AuthMethod = "PASSWORD" | "PIN" | "GOOGLE" | "DEMO";
+/** OFFLINE: opened by a cloud-mode counter's own engine for the person signed in when the internet dropped (services/offlineEngine.ts). */
+export type AuthMethod = "PASSWORD" | "PIN" | "GOOGLE" | "DEMO" | "OFFLINE";
 
 /** Create a session and return the RAW token (only time it exists un-hashed). */
 export async function createSession(

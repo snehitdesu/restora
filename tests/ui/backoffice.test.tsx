@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Permission } from "@/server/auth/rbac";
-import { StockScreen, LedgerScreen, TransferDetail, StockCountDetail, WastageScreen, ProductionDetail, IssueDetail, ledgerSourceHref, changedEntries } from "@/features/backoffice/inventory";
+import { StockScreen, LedgerScreen, TransferDetail, StockCountDetail, WastageScreen, ProductionDetail, IssueDetail, ledgerSourceHref, changedEntries, countShortfalls } from "@/features/backoffice/inventory";
 import { PurchaseOrderDetail, IndentsScreen } from "@/features/backoffice/procurement";
 import { state, installFetch, teardown, renderAs as render, OUT_A, OUT_B, posts, setValue, type Call } from "./harness";
 
@@ -217,6 +217,30 @@ describe("inventory: stock counts", () => {
     unmount();
     renderAs(<StockCountDetail id="sc1" />, ["inventory.view", "master.view", "reports.view", "inventory.count", "inventory.approve_adjustment"]);
     expect(await screen.findByRole("button", { name: "Approve & post adjustments" })).toBeInTheDocument();
+  });
+
+  it("says where the count came up short in rupees, biggest first, with a link to see why (UX plan 6)", async () => {
+    const short = [
+      { id: "c1", materialId: "m-tom", bookQty: "10", physicalQty: "8", variance: "-2", costImpact: "-80" },
+      { id: "c2", materialId: "m-oil", bookQty: "5", physicalQty: "2", variance: "-3", costImpact: "-1240" },
+    ];
+    routes = { ...baseRoutes, "GET /api/inventory/counts/sc1": () => count("REVIEW", short) };
+    renderAs(<StockCountDetail id="sc1" />, ["inventory.view", "master.view", "reports.view", "inventory.count"]);
+    expect(await screen.findByRole("heading", { name: "You are ₹1,320.00 short on 2 materials" })).toBeInTheDocument();
+    const items = within(screen.getByRole("list", { name: "Biggest shortfalls" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("₹1,240.00 short on");
+    expect(within(items[0]).getByRole("link", { name: /See why/ })).toHaveAttribute("href", "/inventory/stock/m-oil");
+    expect(items[1]).toHaveTextContent("₹80.00 short on");
+  });
+
+  it("countShortfalls counts only losses, largest first", () => {
+    const r = countShortfalls([
+      { id: "a", materialId: "x", bookQty: "1", physicalQty: "2", variance: "1", costImpact: "50" },
+      { id: "b", materialId: "y", bookQty: "4", physicalQty: "3", variance: "-1", costImpact: "-20" },
+      { id: "c", materialId: "z", bookQty: "9", physicalQty: "5", variance: "-4", costImpact: "-300" },
+      { id: "d", materialId: "w", bookQty: "1", physicalQty: "1", variance: "0", costImpact: null },
+    ], 1);
+    expect(r).toEqual({ total: 320, materials: 2, top: [{ materialId: "z", qty: 4, rupees: 300 }] });
   });
 
   it("changedEntries ignores untouched, blank and unchanged values", () => {

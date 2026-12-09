@@ -22,7 +22,8 @@ import { Card } from "@/components/ui/Page";
 import { ActionButton } from "@/components/ui/Confirm";
 
 export const PRINT_STATIONS_PATH = "/api/print/stations";
-export type PrintStationRow = { id: string; outletId: string; name: string; createdAt: string; lastSeenAt: string | null; revoked: boolean };
+export type OfflineInfo = { enabled: boolean; series: string | null; lastSyncAt: string | null; pending: number; offlineSince: string | null };
+export type PrintStationRow = { id: string; outletId: string; name: string; createdAt: string; lastSeenAt: string | null; revoked: boolean; offline?: OfflineInfo };
 
 export function PrintStationsSection() {
   const { outletId, outlet, can } = useShell();
@@ -31,6 +32,9 @@ export function PrintStationsSection() {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
+  const [skipping, setSkipping] = useState<PrintStationRow | null>(null);
+  const [skipNumber, setSkipNumber] = useState("");
+  const [skipReason, setSkipReason] = useState("");
   const [copied, setCopied] = useState(false);
 
   if (!manage || !list.data?.enabled) return null;
@@ -59,8 +63,34 @@ export function PrintStationsSection() {
           { key: "c", header: "Created", cell: (r) => formatDateTime(r.createdAt, outlet?.timezone) },
           { key: "st", header: "Status", cell: (r) => (r.revoked ? <Badge tone="bad">Revoked</Badge> : <Badge tone="ok">Active</Badge>) },
           {
+            key: "o", header: "Offline billing", cell: (r) => {
+              if (r.revoked) return <span className="text-ink-400">—</span>;
+              const o = r.offline;
+              if (!o?.enabled) return <span className="text-ink-500">Off{o?.series ? ` (series ${o.series})` : ""}</span>;
+              return (
+                <span className="flex flex-col gap-0.5">
+                  <span><Badge tone="ok">On</Badge> <span className="font-medium text-ink-900">Series {o.series}</span></span>
+                  {o.offlineSince ? <span className="text-xs font-medium text-warn-700">Offline since {formatDateTime(o.offlineSince, outlet?.timezone)}</span> : null}
+                  {o.pending > 0 ? <span className="text-xs text-warn-700">{o.pending} bill(s) not sent yet</span> : null}
+                </span>
+              );
+            },
+          },
+          {
             key: "a", header: "", cell: (r) => !r.revoked ? (
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                {r.offline?.series && (r.offline.pending > 0 || r.offline.offlineSince) ? (
+                  <Button size="sm" variant="ghost" onClick={() => { setSkipping(r); setSkipNumber(""); setSkipReason(""); }}>Record invoice number as cancelled</Button>
+                ) : null}
+                {r.offline?.enabled ? (
+                  <ActionButton size="sm" variant="secondary" action={() => api(`${PRINT_STATIONS_PATH}/${r.id}/offline`, { method: "POST", body: { enabled: false } })}
+                    confirm={{ title: `Turn off offline billing on ${r.name}?`, message: `This counter stops billing when the internet is down. Its series ${r.offline.series ?? ""} is kept for later.`, confirmLabel: "Turn off" }}
+                    success="Offline billing turned off" onDone={list.reload}>Turn off offline</ActionButton>
+                ) : (
+                  <ActionButton size="sm" variant="secondary" action={() => api(`${PRINT_STATIONS_PATH}/${r.id}/offline`, { method: "POST", body: { enabled: true } })}
+                    confirm={{ title: `Turn on offline billing on ${r.name}?`, message: `When the internet is down, this counter keeps billing and sends the bills when it is back. Its offline bills get their own invoice series${r.offline?.series ? ` (${r.offline.series})` : ", e.g. CT1/2627/00001"}.`, confirmLabel: "Turn on" }}
+                    success="Offline billing turned on" onDone={list.reload}>Turn on offline</ActionButton>
+                )}
                 <ActionButton size="sm" variant="danger" action={() => api(`${PRINT_STATIONS_PATH}/${r.id}/revoke`, { method: "POST", body: {} })}
                   confirm={{ title: `Revoke ${r.name}?`, message: "That counter PC stops printing at once. To print from it again, add a new station and paste the new token there.", danger: true, confirmLabel: "Revoke" }}
                   success="Print station revoked" onDone={list.reload}>Revoke</ActionButton>
@@ -68,6 +98,23 @@ export function PrintStationsSection() {
             ) : null,
           },
         ]} />
+      <FormDialog
+        open={skipping !== null}
+        onClose={() => setSkipping(null)}
+        title={`Record an invoice number of ${skipping?.name ?? ""} as cancelled`}
+        description="Use this only when RESTORA cloud refused one of this counter's offline bills and it cannot be fixed. That number is then recorded as cancelled, with your reason, and the counter's later bills can be sent. You will be asked for your password."
+        submitLabel="Record as cancelled"
+        size="sm"
+        onSubmit={() => api(`${PRINT_STATIONS_PATH}/${skipping!.id}/skip-invoice`, { method: "POST", body: { number: skipNumber.trim().toUpperCase(), reason: skipReason.trim() } })}
+        onDone={() => { setSkipping(null); list.reload(); }}
+      >
+        <Field label="Invoice number" name="skipNumber" required hint={`As shown in the counter's notice, e.g. ${skipping?.offline?.series ?? "CT1"}/2627/00012`}>
+          <Input name="skipNumber" value={skipNumber} onChange={(e) => setSkipNumber(e.target.value)} maxLength={16} required />
+        </Field>
+        <Field label="Reason" name="skipReason" required hint="At least 10 characters; kept in the audit log">
+          <Input name="skipReason" value={skipReason} onChange={(e) => setSkipReason(e.target.value)} maxLength={500} required />
+        </Field>
+      </FormDialog>
       <FormDialog
         open={adding}
         onClose={() => { setAdding(false); setName(""); }}

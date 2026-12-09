@@ -8,6 +8,7 @@ import { placeOrder } from "@/server/services/orders";
 import { runPaymentReconciliationFromFile } from "@/server/services/reconciliation";
 import { ForbiddenError } from "@/server/db/scope";
 import { makeEnv, type Env } from "./growthSupport";
+import { toBusinessDate } from "@/domain/time";
 
 describe("reading a gateway report", () => {
   it("keeps payment rows, maps statuses and rupee amounts, finds columns by name", () => {
@@ -36,7 +37,7 @@ describe("matching the report against the outlet's payments", () => {
     await pay(`pay_ok_${RUN}`, 100);
     await pay(`pay_diff_${RUN}`, 100);
     await pay(`pay_gone_${RUN}`, 50);
-    day = new Date().toISOString().slice(0, 10);
+    day = toBusinessDate(new Date(), "Asia/Kolkata");
   });
 
   it("flags differences, payments the gateway does not know, and gateway payments we do not have", async () => {

@@ -10,6 +10,7 @@ const LINKS: Record<string, string> = {
   ANOMALY: "/anomalies",
   DAY_CLOSE: "/finance/money-desk",
   PRINT_FAILED: "/settings/printers",
+  KITCHEN_LATE: "/kitchen",
   WEEKLY_SUMMARY: "/reports",
   COST_RISE: "/analytics/menu-engineering",
   SUPPORT_ACCESS: "/audit",

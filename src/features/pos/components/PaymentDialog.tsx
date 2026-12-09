@@ -43,14 +43,15 @@ const REARM_MS = 700;
  * acknowledgment (/pos/payment/:id); the receipt with the invoice is printed
  * once the bill is paid in full.
  */
-export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amount" }: { orderId: string; onClose: () => void; onSettled: (order: OrderDTO, change: number) => void; initialMode?: PaymentMode }) {
+/** `initialMethod`: the method chosen on the till's "Pay by" row (UI phase 3); the cashier can still change it here. */
+export function PaymentDialog({ orderId, onClose, onSettled, initialMode = "amount", initialMethod = "CASH" }: { orderId: string; onClose: () => void; onSettled: (order: OrderDTO, change: number) => void; initialMode?: PaymentMode; initialMethod?: CounterMethod }) {
   const [order, setOrder] = useState<OrderDTO | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [mode, setMode] = useState<PaymentMode>(initialMode);
   const [shareCount, setShareCount] = useState(MIN_SHARES);
   const [next, setNext] = useState<NextShare | null>(null);
   const [nextError, setNextError] = useState<string | null>(null);
-  const [method, setMethod] = useState<CounterMethod>("CASH");
+  const [method, setMethod] = useState<CounterMethod>(initialMethod);
   // C / D / U / W choose the method while the cursor is not in a field (METHOD_KEYS); the latest rules via a ref.
   const chooseRef = useRef<((m: CounterMethod) => void) | null>(null);
   useEffect(() => {

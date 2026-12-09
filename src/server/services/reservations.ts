@@ -100,6 +100,7 @@ export async function lockSlots(tx: Tx, ctx: AccessContext, tableId: string, res
 }
 
 export async function releaseSlots(tx: Tx, reservationId: string) {
+  // tenant-scope: slots of the reservation the caller loaded and checked
   await tx.reservationSlot.deleteMany({ where: { reservationId } });
 }
 
@@ -131,21 +132,26 @@ function assertCapacity(partySize: number, capacity: number) {
 /** A table is free to seat now if it is AVAILABLE/RESERVED and has no running order. */
 async function assertTableFreeNow(tx: Tx, table: { id: string; status: string; code: string }) {
   if (!["AVAILABLE", "RESERVED"].includes(table.status)) throw new ValidationError(`Table ${table.code} is ${table.status}`);
+  // tenant-scope: the table the caller loaded and checked
   const running = await tx.order.count({ where: { tableId: table.id, status: { notIn: CLOSED_ORDER } } });
   if (running) throw new ValidationError(`Table ${table.code} has an active order`);
 }
 
 /** Release a table only if nothing is running on it any more. */
 async function releaseTableIfIdle(tx: Tx, tableId: string, completingReservationId: string) {
+  // tenant-scope: the table the caller loaded and checked
   const running = await tx.order.count({ where: { tableId, status: { notIn: CLOSED_ORDER } } });
   if (running) return false;
+  // tenant-scope: the table the caller loaded and checked
   const seatedElsewhere = await tx.reservation.count({ where: { tableId, status: "SEATED", id: { not: completingReservationId } } });
   if (seatedElsewhere) return false;
+  // tenant-scope: the table the caller loaded and checked
   await tx.restaurantTable.updateMany({ where: { id: tableId, status: { in: ["OCCUPIED", "BILLED", "BILL_REQUESTED"] } }, data: { status: "AVAILABLE" } });
   return true;
 }
 
 async function outletSettings(tx: Tx | PrismaClient, outletId: string) {
+  // tenant-scope: the outlet the caller checked
   const o = await tx.outlet.findUniqueOrThrow({ where: { id: outletId }, select: { timezone: true, reservationDurationMins: true, reservationGraceMins: true } });
   return { timezone: o.timezone, durationMins: o.reservationDurationMins ?? DEFAULT_DURATION_MINUTES, graceMins: o.reservationGraceMins ?? DEFAULT_GRACE_MINUTES };
 }
@@ -240,7 +246,7 @@ async function transition(ctx: AccessContext, reservationId: string, to: ResStat
     if (to === "COMPLETED" && res.tableId) tableReleased = await releaseTableIfIdle(tx, res.tableId, res.id);
     const stamp = STAMP[to];
     const updated = await tx.reservation.update({
-      where: { id: reservationId },
+      where: { organizationId: ctx.organizationId, id: reservationId },
       data: { status: to, ...(stamp ? { [stamp]: new Date() } : {}), ...(to === "CANCELLED" && opts.reason ? { cancelReason: opts.reason } : {}) },
     });
     if (to === "CANCELLED" || to === "NO_SHOW" || to === "COMPLETED") await releaseSlots(tx, reservationId);
@@ -278,8 +284,8 @@ export async function seatReservation(ctx: AccessContext, id: string, tableId?: 
     await assertNoTableConflict(tx, ctx, useTable, now, res.id, res.durationMins);
     await releaseSlots(tx, id);
     await lockSlots(tx, ctx, useTable, id, now, res.durationMins);
-    await tx.restaurantTable.update({ where: { id: useTable }, data: { status: "OCCUPIED" } });
-    const updated = await tx.reservation.update({ where: { id }, data: { status: "SEATED", tableId: useTable, seatedAt: now, arrivedAt: res.arrivedAt ?? now } });
+    await tx.restaurantTable.update({ where: { organizationId: ctx.organizationId, id: useTable }, data: { status: "OCCUPIED" } });
+    const updated = await tx.reservation.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "SEATED", tableId: useTable, seatedAt: now, arrivedAt: res.arrivedAt ?? now } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Reservation", entityId: id, outletId: res.outletId, before: { status: res.status, tableId: res.tableId }, after: { status: "SEATED", tableId: useTable } });
     return updated;
   });
@@ -347,7 +353,7 @@ export async function updateReservation(ctx: AccessContext, id: string, input: U
     }
     const text = (k: "guestName" | "guestPhone" | "notes" | "staffNotes") => (data[k] === undefined ? {} : { [k]: blankToNull(data[k]) });
     const updated = await tx.reservation.update({
-      where: { id },
+      where: { organizationId: ctx.organizationId, id },
       data: {
         ...next,
         ...(data.customerId !== undefined ? { customerId: data.customerId } : {}), ...(data.source ? { source: data.source } : {}),
@@ -385,7 +391,7 @@ async function seatNowTx(tx: Tx, ctx: AccessContext, outletId: string, tableId: 
   const durationMins = extra.durationMins ?? (await outletSettings(tx, outletId)).durationMins;
   const now = new Date();
   await assertNoTableConflict(tx, ctx, tableId, now, undefined, durationMins);
-  await tx.restaurantTable.update({ where: { id: tableId }, data: { status: "OCCUPIED" } });
+  await tx.restaurantTable.update({ where: { organizationId: ctx.organizationId, id: tableId }, data: { status: "OCCUPIED" } });
   const reservation = await tx.reservation.create({
     data: {
       organizationId: ctx.organizationId, outletId, tableId, partySize, reservedAt: now, durationMins, status: "SEATED", arrivedAt: now, seatedAt: now, source: extra.source,
@@ -426,7 +432,7 @@ export async function getReservationHistory(db: PrismaClient, ctx: AccessContext
       : Promise.resolve([]),
   ]);
   const actors = [...new Set(events.map((e) => e.actorId).filter((a): a is string => !!a))];
-  const users = actors.length ? await db.user.findMany({ where: { id: { in: actors } }, select: { id: true, name: true } }) : [];
+  const users = actors.length ? await db.user.findMany({ where: { organizationId: ctx.organizationId, id: { in: actors } }, select: { id: true, name: true } }) : [];
   const names = new Map(users.map((u) => [u.id, u.name]));
   const parse = (s: string | null) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
   return {
@@ -463,6 +469,7 @@ export async function runReservationLateCheck(db: PrismaClient = prisma, now = n
   const outlets = await db.outlet.findMany({ where: { id: { in: [...new Set(due.map((r) => r.outletId))] }, active: true }, select: { id: true, organizationId: true, timezone: true, reservationGraceMins: true } });
   const byId = new Map(outlets.map((o) => [o.id, o]));
   const tableIds = due.map((r) => r.tableId).filter((t): t is string => !!t);
+  // tenant-scope: tables of the reservations loaded above; each reservation is checked against its outlet's organization below
   const tables = tableIds.length ? await db.restaurantTable.findMany({ where: { id: { in: tableIds } }, select: { id: true, code: true } }) : [];
   const code = new Map(tables.map((t) => [t.id, t.code]));
   for (const r of due) {
@@ -472,7 +479,7 @@ export async function runReservationLateCheck(db: PrismaClient = prisma, now = n
     const late = lateness({ status: "BOOKED", reservedAt: r.reservedAt }, outlet.reservationGraceMins ?? DEFAULT_GRACE_MINUTES, now);
     if (late === null) continue;
     const told = await runInTx(db, async (tx) => {
-      const claimed = await tx.reservation.updateMany({ where: { id: r.id, lateNotifiedAt: null, status: { in: AWAITED }, arrivedAt: null }, data: { lateNotifiedAt: now } });
+      const claimed = await tx.reservation.updateMany({ where: { organizationId: r.organizationId, id: r.id, lateNotifiedAt: null, status: { in: AWAITED }, arrivedAt: null }, data: { lateNotifiedAt: now } });
       if (claimed.count !== 1) return false;
       const ctx: AccessContext = { userId: "system", organizationId: r.organizationId, outletIds: [r.outletId], roles: [], outletRoles: {}, orgRoles: [], isOrgWide: true, isSuperAdmin: false };
       const time = new Intl.DateTimeFormat("en-IN", { timeZone: outlet.timezone, hour: "numeric", minute: "2-digit", hour12: true }).format(r.reservedAt);
@@ -588,7 +595,7 @@ export async function updateReservationSettings(ctx: AccessContext, outletId: st
   return runInTx(db, async (tx) => {
     await assertOutletInOrg(tx, ctx, outletId);
     const before = await outletSettings(tx, outletId);
-    await tx.outlet.update({ where: { id: outletId }, data: { ...(data.durationMins !== undefined ? { reservationDurationMins: data.durationMins } : {}), ...(data.graceMins !== undefined ? { reservationGraceMins: data.graceMins } : {}) } });
+    await tx.outlet.update({ where: { organizationId: ctx.organizationId, id: outletId }, data: { ...(data.durationMins !== undefined ? { reservationDurationMins: data.durationMins } : {}), ...(data.graceMins !== undefined ? { reservationGraceMins: data.graceMins } : {}) } });
     const after = await outletSettings(tx, outletId);
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Outlet", entityId: outletId, outletId, before: { reservationDurationMins: before.durationMins, reservationGraceMins: before.graceMins }, after: { reservationDurationMins: after.durationMins, reservationGraceMins: after.graceMins } });
     return { durationMins: after.durationMins, graceMins: after.graceMins };
@@ -628,7 +635,7 @@ async function setWaitlistStatus(ctx: AccessContext, entryId: string, to: Exclud
   return runInTx(db, async (tx) => {
     const entry = await loadEntry(tx, ctx, entryId);
     assertTransition(WAITLIST_TRANSITIONS, entry.status as WaitStatus, to, "waitlist");
-    const updated = await tx.waitlistEntry.update({ where: { id: entryId }, data: { status: to } });
+    const updated = await tx.waitlistEntry.update({ where: { organizationId: ctx.organizationId, id: entryId }, data: { status: to } });
     await writeAudit(tx, ctx, { action: to === "CANCELLED" ? "VOID" : "UPDATE", entityType: "WaitlistEntry", entityId: entryId, outletId: entry.outletId, before: { status: entry.status }, after: { status: to } });
     return updated;
   });
@@ -652,7 +659,7 @@ export async function promoteWaitlistEntry(ctx: AccessContext, entryId: string, 
     const entry = await loadEntry(tx, ctx, entryId);
     assertTransition(WAITLIST_TRANSITIONS, entry.status as WaitStatus, "SEATED", "waitlist");
     const reservation = await seatNowTx(tx, ctx, entry.outletId, tableId, entry.partySize, { source: "WAITLIST", guestName: entry.customerName, guestPhone: entry.phone });
-    await tx.waitlistEntry.update({ where: { id: entryId }, data: { status: "SEATED" } });
+    await tx.waitlistEntry.update({ where: { organizationId: ctx.organizationId, id: entryId }, data: { status: "SEATED" } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "WaitlistEntry", entityId: entryId, outletId: entry.outletId, before: { status: entry.status }, after: { status: "SEATED", tableId, reservationId: reservation.id } });
     return reservation;
   });

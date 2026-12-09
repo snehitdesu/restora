@@ -94,10 +94,10 @@ describe("downloads", () => {
     expect(r.targetStatus("windows").available).toBe(false);
   });
 
-  it("the offered installer is the recorded rc.8 build (size and SHA-256)", async () => {
+  it("the offered installer is the recorded rc.10 build (size and SHA-256)", async () => {
     const r = await load();
-    expect(r.release.version).toBe("1.0.0-rc.8");
-    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.8.exe", bytes: 139921387, sha256: "913ad57ad401628e0827f617c0842dfb6ca72d9b18a187a3df2f3e2facfb4976" });
+    expect(r.release.version).toBe("1.0.0-rc.10");
+    expect(r.TARGETS.windows.artifact).toMatchObject({ file: "RESTORA-Setup-1.0.0-rc.10.exe", bytes: 140813078, sha256: "55993be28ec2c561ed345ed15de1371c7979c37e0ea8f6184eb18a685215462e" });
   });
 
   it("offers nothing to download until a release host is configured, even when verified", async () => {
@@ -172,10 +172,10 @@ describe("downloads", () => {
     const r = await load();
     const now = new Date("2026-11-02T10:00:00Z");
     const url = new URL(r.signedArtifactUrl("windows", now)!);
-    expect(`${url.origin}${url.pathname}`).toBe("https://storage.example.net/app.restora-download/releases/1.0.0-rc.8/RESTORA-Setup-1.0.0-rc.8.exe");
+    expect(`${url.origin}${url.pathname}`).toBe("https://storage.example.net/app.restora-download/releases/1.0.0-rc.10/RESTORA-Setup-1.0.0-rc.10.exe");
     expect(url.searchParams.get("X-Amz-Expires")).toBe(String(r.SIGNED_LINK_SECONDS));
     expect(r.SIGNED_LINK_SECONDS).toBeLessThanOrEqual(900);
-    expect(url.searchParams.get("response-content-disposition")).toBe('attachment; filename="RESTORA-Setup-1.0.0-rc.8.exe"');
+    expect(url.searchParams.get("response-content-disposition")).toBe('attachment; filename="RESTORA-Setup-1.0.0-rc.10.exe"');
     expect(url.href).not.toContain("test-secret-never-in-a-link");
     expect(r.signedArtifactUrl("windows-portable", now)).toBeNull();
     expect(r.targetStatus("windows").available).toBe(true);
@@ -197,6 +197,23 @@ describe("downloads", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/download?unavailable=windows-portable");
     expect((await GET(new NextRequest("https://localhost:3000/download/nope"), { params: Promise.resolve({ target: "nope" }) })).status).toBe(404);
+  });
+
+  it("/download/latest.json tells installed desktops the published version and installer checksum, or 404", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "");
+    const { GET } = await import("@/app/(site)/download/[target]/route");
+    const { NextRequest } = await import("next/server");
+    const ask = () => GET(new NextRequest("https://localhost:3000/download/latest.json"), { params: Promise.resolve({ target: "latest.json" }) });
+    expect((await ask()).status).toBe(404); // nothing published: installed copies are not told about it
+    vi.stubEnv("RESTORA_DOWNLOAD_BASE_URL", "https://downloads.example.net/r");
+    vi.resetModules();
+    const fresh = await import("@/app/(site)/download/[target]/route");
+    const res = await fresh.GET(new NextRequest("https://localhost:3000/download/latest.json"), { params: Promise.resolve({ target: "latest.json" }) });
+    expect(res.status).toBe(200);
+    const r = await load();
+    const a = r.TARGETS.windows.artifact!;
+    expect(await res.json()).toEqual({ version: r.release.version, testBuild: r.release.testBuild, windows: { file: a.file, bytes: a.bytes, sha256: a.sha256 } });
   });
 
   // The website advertises the release the owner approved, which may be older

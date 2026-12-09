@@ -116,7 +116,7 @@ export async function createStaff(ctx: AccessContext, input: z.input<typeof crea
     assertValidShape(data.role, data.outletId ?? null);
     if (data.outletId) await assertOutletInOrg(tx, ctx, data.outletId);
     const email = data.email.toLowerCase();
-    if (await tx.user.findUnique({ where: { email } })) throw new ValidationError("A user with this email already exists");
+    if (await tx.user.findUnique({ where: { organizationId: ctx.organizationId, email } })) throw new ValidationError("A user with this email already exists");
     // Unusable placeholder hash — the user must set a password via the setup link.
     const placeholder = await hashPassword(randomBytes(24).toString("hex"));
     const user = await tx.user.create({ data: { organizationId: ctx.organizationId, email, name: data.name, phone: data.phone, passwordHash: placeholder, active: true } });
@@ -156,7 +156,7 @@ export async function revokePasswordLink(ctx: AccessContext, userId: string, db:
     const user = await loadOrgUser(tx, ctx, userId);
     assertCanManageUser(ctx, user);
     const now = new Date();
-    const open = await tx.passwordToken.count({ where: { userId, usedAt: null, expiresAt: { gt: now }, purpose: { in: [...PASSWORD_PURPOSES] } } });
+    const open = await tx.passwordToken.count({ where: { organizationId: ctx.organizationId, userId, usedAt: null, expiresAt: { gt: now }, purpose: { in: [...PASSWORD_PURPOSES] } } });
     if (open === 0) throw new ValidationError("There is no outstanding password link to cancel");
     const revoked = await retireUserTokens(tx, userId, now, PASSWORD_PURPOSES, actor(ctx));
     await writeAudit(tx, ctx, { action: "PASSWORD_LINK_REVOKED", entityType: "User", entityId: userId, after: { revoked } });
@@ -211,9 +211,9 @@ export async function assignMembership(ctx: AccessContext, input: z.input<typeof
     assertValidShape(data.role, outletId);
     // Nullable outletId cannot be used in Prisma's compound-unique upsert, so
     // find-then-create/update handles both org-wide (null) and outlet roles.
-    const existing = await tx.membership.findFirst({ where: { userId: data.userId, outletId, role: data.role } });
+    const existing = await tx.membership.findFirst({ where: { organizationId: ctx.organizationId, userId: data.userId, outletId, role: data.role } });
     const membership = existing
-      ? await tx.membership.update({ where: { id: existing.id }, data: { active: true } })
+      ? await tx.membership.update({ where: { organizationId: ctx.organizationId, id: existing.id }, data: { active: true } })
       : await tx.membership.create({ data: { organizationId: ctx.organizationId, userId: data.userId, outletId, role: data.role, active: true } });
     await writeAudit(tx, ctx, { action: "ROLE_CHANGE", entityType: "Membership", entityId: membership.id, outletId, before: existing ? { active: existing.active } : undefined, after: { userId: data.userId, role: data.role, active: true } });
     return membership;
@@ -229,11 +229,11 @@ export async function revokeMembership(ctx: AccessContext, membershipId: string,
     assertCanGrant(ctx, m.role as RoleT, m.outletId);
     if (!m.active) return m; // idempotent
     if (m.role === "OWNER") await assertNotLastOwner(tx, ctx, m.userId);
-    const updated = await tx.membership.update({ where: { id: membershipId }, data: { active: false } });
+    const updated = await tx.membership.update({ where: { organizationId: ctx.organizationId, id: membershipId }, data: { active: false } });
     // A former owner's recovery codes are destroyed, so re-granting OWNER later never revives them.
-    const codes = m.role === "OWNER" && m.outletId === null ? (await tx.recoveryCode.deleteMany({ where: { userId: m.userId } })).count : 0;
+    const codes = m.role === "OWNER" && m.outletId === null ? (await tx.recoveryCode.deleteMany({ where: { organizationId: ctx.organizationId, userId: m.userId } })).count : 0;
     // The staff PIN goes with the access it was set under (re-granting a role never revives it); PIN sessions end now.
-    const remaining = await tx.membership.count({ where: { userId: m.userId, active: true, id: { not: membershipId } } });
+    const remaining = await tx.membership.count({ where: { organizationId: ctx.organizationId, userId: m.userId, active: true, id: { not: membershipId } } });
     if (remaining === 0) await dropPinOnAccessLoss(tx, m.userId);
     await writeAudit(tx, ctx, { action: "ROLE_CHANGE", entityType: "Membership", entityId: membershipId, outletId: m.outletId, before: { active: true }, after: { active: false, role: m.role, ...(codes ? { recoveryCodesDeleted: codes } : {}) } });
     return updated;
@@ -246,11 +246,11 @@ export async function setUserActive(ctx: AccessContext, userId: string, active: 
     assertCanManageUser(ctx, user);
     if (!active) await assertNotLastOwner(tx, ctx, userId);
     if (user.active === active) return { id: user.id, active };
-    const updated = await tx.user.update({ where: { id: userId }, data: { active } });
+    const updated = await tx.user.update({ where: { organizationId: ctx.organizationId, id: userId }, data: { active } });
     if (!active) {
       await revokeAllForUser(tx, userId); // deactivating kills active sessions
       await retireUserTokens(tx, userId); // and outstanding setup/reset links
-      await tx.recoveryCode.deleteMany({ where: { userId } }); // and owner recovery codes (reactivation does not revive them)
+      await tx.recoveryCode.deleteMany({ where: { organizationId: ctx.organizationId, userId } }); // and owner recovery codes (reactivation does not revive them)
       await dropPinOnAccessLoss(tx, userId); // and the staff PIN (reactivation does not revive it either)
     }
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "User", entityId: userId, before: { active: user.active }, after: { active } });
@@ -308,7 +308,7 @@ export async function checkOut(ctx: AccessContext, attendanceId: string, db: Cli
     assertOutletAccess(ctx, att.outletId);
     if (att.userId !== ctx.userId) assertCan(ctx, "staff.schedule", att.outletId);
     if (att.checkOut) throw new ValidationError("Already checked out");
-    const updated = await tx.attendance.update({ where: { id: attendanceId }, data: { checkOut: new Date() } });
+    const updated = await tx.attendance.update({ where: { organizationId: ctx.organizationId, id: attendanceId }, data: { checkOut: new Date() } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Attendance", entityId: attendanceId, outletId: att.outletId, after: { checkOut: updated.checkOut } });
     return updated;
   });
@@ -328,7 +328,7 @@ export async function correctAttendance(ctx: AccessContext, attendanceId: string
     const inAt = data.checkIn ?? att.checkIn;
     const outAt = data.checkOut ?? att.checkOut;
     if (outAt && outAt < inAt) throw new ValidationError("checkOut cannot be before checkIn");
-    const updated = await tx.attendance.update({ where: { id: attendanceId }, data: { checkIn: data.checkIn, checkOut: data.checkOut, status: data.status, note: data.note } });
+    const updated = await tx.attendance.update({ where: { organizationId: ctx.organizationId, id: attendanceId }, data: { checkIn: data.checkIn, checkOut: data.checkOut, status: data.status, note: data.note } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Attendance", entityId: attendanceId, outletId: att.outletId, before: { checkIn: att.checkIn, checkOut: att.checkOut, status: att.status }, after: data });
     return updated;
   });
@@ -385,7 +385,7 @@ async function setLeaveStatus(ctx: AccessContext, leaveId: string, status: "APPR
     assertCan(ctx, "staff.schedule", leave.outletId);
     if (leave.userId === ctx.userId) throw new ForbiddenError("You cannot decide your own leave request");
     if (leave.status !== "PENDING") throw new ValidationError(`Leave request is already ${leave.status}`);
-    const updated = await tx.leaveRequest.update({ where: { id: leaveId }, data: { status, approvedById: actor(ctx) } });
+    const updated = await tx.leaveRequest.update({ where: { organizationId: ctx.organizationId, id: leaveId }, data: { status, approvedById: actor(ctx) } });
     await writeAudit(tx, ctx, { action: status === "APPROVED" ? "APPROVE" : "REJECT", entityType: "LeaveRequest", entityId: leaveId, outletId: leave.outletId, before: { status: "PENDING" }, after: { status } });
     return updated;
   });
@@ -413,7 +413,7 @@ export async function createTask(ctx: AccessContext, input: z.input<typeof taskS
     if (data.assignedToId && !(await userCanWorkAt(tx, ctx, data.assignedToId, data.outletId))) throw new ValidationError("Assignee has no active membership at this outlet");
     // A task given to a role without task access (Cashier, Captain, Accountant) could never be seen or finished by them.
     if (data.assignedToId && !(await userHoldsAt(tx, ctx, data.assignedToId, data.outletId, "task.view"))) {
-      const who = await tx.user.findUnique({ where: { id: data.assignedToId }, select: { name: true } });
+      const who = await tx.user.findUnique({ where: { organizationId: ctx.organizationId, id: data.assignedToId }, select: { name: true } });
       throw new ValidationError(`${who?.name ?? "That person"} cannot see tasks at this outlet (their role has no access to Tasks). Assign it to someone who can, or leave it unassigned.`, { fieldErrors: { assignedToId: ["This person's role cannot see tasks"] } });
     }
     const task = await tx.task.create({ data: { organizationId: ctx.organizationId, outletId: data.outletId, title: data.title, description: data.description, assignedToId: data.assignedToId, priority: data.priority, dueAt: data.dueAt, status: "OPEN", createdById: actor(ctx) } });
@@ -439,7 +439,7 @@ async function applyTaskTransition(tx: Tx, ctx: AccessContext, taskId: string, t
   const data: Record<string, unknown> = { status: to };
   if (to === "DONE") { data.completedById = actor(ctx); data.completedAt = new Date(); }
   if (to === "VERIFIED") data.verifiedById = actor(ctx);
-  const updated = await tx.task.update({ where: { id: taskId }, data });
+  const updated = await tx.task.update({ where: { organizationId: ctx.organizationId, id: taskId }, data });
   await writeAudit(tx, ctx, { action: to === "CANCELLED" ? "VOID" : "UPDATE", entityType: "Task", entityId: taskId, outletId: task.outletId, before: { status: task.status }, after: { status: to } });
   return updated;
 }

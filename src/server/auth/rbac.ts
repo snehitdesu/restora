@@ -314,7 +314,18 @@ function coversEveryOutlet(ctx: AccessContext, permission: Permission): boolean 
  * org-wide actors are checked against their global role set. Catalogue and
  * org-admin permissions follow PERMISSION_SCOPE.
  */
+/**
+ * rc.10 offline billing (docs/rc10-offline-billing-plan.md §1): a cloud-mode counter billing offline runs its own engine
+ * with AHAROS_OFFLINE_COUNTER=1. There, whatever the person's role, only taking orders, kitchen tickets, bills, cash /
+ * counter UPI, discounts and cancelling unpaid orders are allowed. Refunds, menu, price, stock, staff, settings,
+ * reports and day close stay online-only. Enforced here, so every route and screen follows it.
+ */
+export const OFFLINE_COUNTER_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
+  "menu.view", "order.view", "order.create", "order.modify", "order.cancel", "order.discount", "payment.take", "kot.view", "kot.update", "kot.serve",
+]);
+
 export function can(ctx: AccessContext, permission: Permission, outletId?: string): boolean {
+  if (process.env.AHAROS_OFFLINE_COUNTER === "1" && !OFFLINE_COUNTER_PERMISSIONS.has(permission)) return false;
   if (ctx.isSuperAdmin) return true;
   const scope = PERMISSION_SCOPE[permission];
   // Org-admin needs an organization-wide role, whose outlets are the whole organization. As before Stage A, a foreign

@@ -158,3 +158,13 @@ export function wasRated(orderId: string, store: KV | null = local()): boolean {
 export function markRated(orderId: string, store: KV | null = local()) {
   write(store, RATED(orderId), true);
 }
+
+/** Roadmap G-18: the shared cart this phone is in (for this table), kept for a refresh of the page. */
+const SHARED = (token: string) => `aharos.guest.shared.${token}`;
+export function loadSharedCode(token: string): string | null {
+  const v = read<string>(session(), SHARED(token));
+  return typeof v === "string" ? v : null;
+}
+export function saveSharedCode(token: string, code: string | null) {
+  write(session(), SHARED(token), code);
+}

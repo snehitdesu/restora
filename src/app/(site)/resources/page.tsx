@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/site/metadata";
+import { PAGES } from "@/site/pages";
 import Link from "next/link";
 import { MODULES } from "@/site/content";
 import { release } from "@/site/release";
 
-export const metadata: Metadata = {
-  title: "Resources",
-  description: "RESTORA release notes, system requirements, security overview, product guides and legal documents.",
-  alternates: { canonical: "/resources" },
-};
+export const metadata: Metadata = pageMetadata(PAGES.resources);
 
 export default function ResourcesPage() {
   const groups: { title: string; items: [string, string, string][] }[] = [

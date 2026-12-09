@@ -324,6 +324,8 @@ function receiptBody(bill: Bill, width: number, opts: { reprint?: boolean; at: S
   }
   doc.push(rule, ...money("Subtotal", amt(bill.subtotal)));
   if (Number(bill.discount) > 0) doc.push(...money(discountLabel(bill.discount, bill.subtotal), `-${amt(bill.discount)}`));
+  // Service / packaging / delivery charges: after the discount, before tax (services/orderCharges.ts).
+  for (const ch of bill.charges ?? []) doc.push(...money(ascii(ch.name), amt(ch.amount)));
   // As on the screen bill (BillView): a GST-registered outlet's invoice prints its own frozen split (CGST + SGST, the
   // odd paisa on SGST, or IGST); an unpaid bill or an outlet without a GSTIN prints the tax per rate, not as GST.
   if (registered) {
@@ -533,19 +535,6 @@ export type KotData = {
   earlierKots?: number[];
   items: KotLine[];
 };
-
-/** "x3" at the end of an item's first line (Owner format); decimals as entered ("x0.5"). */
-const qtyTag = (qty: string | number) => `x${qtyText(qty)}`;
-
-/** "KITCHEN ORDER", "BAR ORDER", ... from the station the ticket was sent to. */
-const ticketTitle = (station: string | null) => `${kotText(station?.trim() || "KITCHEN").toUpperCase()} ORDER`;
-
-/**
- * Where the order goes: "Table: 6" (with its token, if any); without a table, the token AND the channel
- * ("Token: 12  Takeaway"), so the kitchen always knows a parcel from a plate.
- */
-const kotPlace = (kot: KotData) =>
-  [kot.table ? `Table: ${kotText(kot.table)}` : "", kot.token ? `Token: ${kotText(kot.token)}` : "", kot.table ? "" : channelText(kot.channel)].filter(Boolean).join("  ");
 
 /** The waiter as the kitchen calls them: the first name ("Raj"), at most 16 characters. */
 const waiterName = (name: string) => kotText(name).trim().split(/\s+/)[0].slice(0, 16);

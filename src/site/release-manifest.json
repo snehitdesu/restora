@@ -1,26 +1,27 @@
 {
-  "version": "1.0.0-rc.8",
-  "generatedAt": "2026-11-25",
+  "version": "1.0.0-rc.10",
+  "generatedAt": "2026-12-04",
   "verified": false,
-  "verifiedNote": "rc.8 (source 8568934, built 2026-11-25, unsigned; record: docs/desktop-release-rc8.md) has passed its automated screen and focused database tests and 44 packaged-app checks, but not the clean Windows machine checklist.",
+  "verifiedNote": "rc.10 (source dad6994 on feat/offline-billing, built 2026-12-04, unsigned; record: docs/desktop-release-rc10.md) has passed the automated tests for the changed areas, 44 packaged-app checks and an automated offline-billing drill (14/14), but not the clean Windows machine checklist or a real counter test.",
   "unverifiedTestBuild": {
     "offered": true,
-    "approvedBy": "owner, 2026-11-25: build, upload and offer the installer after the UX batches (offered as a clearly labelled unverified test build, as rc.6)",
+    "approvedBy": "owner, 2026-12-04: publish rc.10 (offered as a clearly labelled unverified test build, as rc.8 and rc.9)",
     "targets": [
       "windows"
     ],
     "knownLimits": [
       "It has not passed release verification: the clean installation, upgrade and data-preservation checklist has not been completed for this exact build on a fresh Windows computer.",
+      "Offline billing for cloud counters (new in this build) passed an automated drill on scratch data, but has not yet been tried with a real internet outage and a paper print at a counter.",
       "Printing from a counter PC for a cloud-hosted restaurant (print stations) has been tested in software only, not yet on a real receipt printer.",
       "The installer is not code-signed, so Windows SmartScreen asks for confirmation (More info, then Run anyway)."
     ]
   },
   "windows": {
     "installer": {
-      "file": "RESTORA-Setup-1.0.0-rc.8.exe",
-      "bytes": 139921387,
-      "sha256": "913ad57ad401628e0827f617c0842dfb6ca72d9b18a187a3df2f3e2facfb4976",
-      "builtAt": "2026-11-25"
+      "file": "RESTORA-Setup-1.0.0-rc.10.exe",
+      "bytes": 140813078,
+      "sha256": "55993be28ec2c561ed345ed15de1371c7979c37e0ea8f6184eb18a685215462e",
+      "builtAt": "2026-12-04"
     },
     "portable": null
   }

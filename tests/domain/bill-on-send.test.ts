@@ -11,6 +11,7 @@ import { addOrderRound, placeOrder } from "@/server/services/orders";
 import { createPayment, verifyPayment } from "@/server/services/payment";
 import { createMenuItem } from "@/server/services/menu";
 import { autoPrintBillOnSend, createPrinter, printReceipt, updatePrinter } from "@/server/services/printing";
+import { settleAfterCommit } from "@/server/services/afterCommit";
 
 const RUN = Date.now().toString(36);
 let orgId: string, A: string, OFF: string, sys: AccessContext, dosa: string, printerA: string;
@@ -69,6 +70,9 @@ describe("bill at Send to kitchen", () => {
 
   it("an order already paid prints no proforma bill (its receipt prints at payment instead)", async () => {
     const o = await send(A);
+    // Sending runs the real after-commit hook in the background (it prints this order's bill, still unpaid). Let it
+    // finish before paying, as it does at the till: under a loaded test run it otherwise interleaved with the payment.
+    await settleAfterCommit();
     const p = await createPayment(sys, o.id, { method: "CASH", amount: 100 });
     await verifyPayment(sys, p.id);
     const before = (await billJobs(o.id)).length;

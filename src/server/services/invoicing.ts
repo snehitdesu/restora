@@ -31,7 +31,7 @@ import { assertOutletInOrg } from "@/server/db/outletGuard";
 import { writeAudit } from "@/server/audit/log";
 import { type Client, type Tx, runInTx } from "@/server/services/_workflow";
 import { withKeyedLock } from "@/server/services/keyedLock";
-import { calculateOrderTotals } from "@/server/services/orders";
+import { calculateOrderTotals, totalsItemOf } from "@/server/services/orders";
 import { D, money, num } from "@/domain/money";
 import { DEFAULT_RESTAURANT_SAC, creditNoteDeadline, defaultSeries, fiscalYearOf, formatInvoiceNumber, splitTax, supplyTypeOf, validateGstin, type SupplyType } from "@/domain/gst";
 import { templateSnapshot } from "@/server/services/receiptTemplates";
@@ -57,6 +57,7 @@ async function nextSeq(tx: Tx, organizationId: string, outletId: string, fiscalY
 
 /** The seller's GST identity for an outlet: its own GSTIN, else the organization's; only a valid one counts. */
 async function sellerOf(tx: Tx | PrismaClient, outletId: string) {
+  // tenant-scope: the outlet of the order the caller loaded and checked
   const outlet = await tx.outlet.findUniqueOrThrow({ where: { id: outletId }, include: { organization: { select: { name: true, legalName: true, gstin: true } } } });
   const raw = outlet.gstin ?? outlet.organization.gstin;
   const check = raw ? validateGstin(raw) : null;
@@ -74,14 +75,14 @@ async function sellerOf(tx: Tx | PrismaClient, outletId: string) {
  * persisted tax (orders priced before the tax-after-discount rule keep their
  * original tax; the rounding residue goes to the largest rate).
  */
-function rateLines(order: { tax: unknown; discount: unknown; items: Array<{ qty: unknown; unitPrice: unknown; discount: unknown; taxPct: unknown; hsnSac: string | null; modifiers: Array<{ priceDelta: unknown }> }> }) {
-  const totals = calculateOrderTotals(
-    order.items.map((it) => ({ qty: it.qty as never, unitPrice: it.unitPrice as never, discount: it.discount as never, taxPct: it.taxPct as never, modifiersPerUnit: it.modifiers.reduce((a, m) => a.plus(D(m.priceDelta as never)), D(0)) })),
-    order.discount as never
-  );
+function rateLines(order: { tax: unknown; discount: unknown; items: Array<{ qty: unknown; unitPrice: unknown; discount: unknown; taxPct: unknown; hsnSac: string | null; kind?: string | null; modifiers: Array<{ priceDelta: unknown }> }> }) {
+  // Charge lines are ordinary priced lines here (services/orderCharges.ts); the discount is shared by the dishes only.
+  const totals = calculateOrderTotals(order.items.map((it) => totalsItemOf(it as never)), order.discount as never);
   const rows = totals.byRate.map((r) => {
-    const codes = new Set(order.items.filter((it) => D(it.taxPct as never).eq(r.ratePct)).map((it) => it.hsnSac ?? ""));
-    return { ratePct: r.ratePct, taxable: r.taxable, tax: r.tax, hsnSac: codes.size === 1 ? [...codes][0] || DEFAULT_RESTAURANT_SAC : null };
+    // A line without its own code is the restaurant service (996331): a dish with none and a charge marked 996331 are
+    // one code, not a mix.
+    const codes = new Set(order.items.filter((it) => D(it.taxPct as never).eq(r.ratePct)).map((it) => it.hsnSac || DEFAULT_RESTAURANT_SAC));
+    return { ratePct: r.ratePct, taxable: r.taxable, tax: r.tax, hsnSac: codes.size === 1 ? [...codes][0] : null };
   });
   const residue = money(D(order.tax as never)).minus(rows.reduce((a, r) => a.plus(r.tax), D(0)));
   if (!residue.isZero() && rows.length) {
@@ -98,7 +99,14 @@ const invoiceInclude = { lines: { orderBy: { ratePct: "asc" as const } } };
  * unique sourceKey "inv:<orderId>" means at most one invoice per order.
  * Returns null for orders invoiced by an external platform.
  */
-export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string) {
+/**
+ * rc.10 offline billing: an invoice a counter already printed while offline, in its own series (CT1/2627/00001). The
+ * caller (services/offlineOrders.ts) has checked that `seq` is exactly the next number of that series; the invoice
+ * keeps the time and financial year of the sale, not of the sync.
+ */
+export type CounterInvoice = { series: string; fiscalYear: string; seq: number; at: Date };
+
+export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string, opts: { counter?: CounterInvoice } = {}) {
   const sourceKey = `inv:${orderId}`;
   const existing = await tx.taxInvoice.findUnique({ where: { sourceKey }, include: invoiceInclude });
   if (existing) return existing;
@@ -111,9 +119,10 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
   const buyer = order.buyerGstin ? validateGstin(order.buyerGstin) : null;
   if (buyer && !buyer.valid) throw new ValidationError(`Buyer GSTIN: ${buyer.reason}`);
   const supplyType: SupplyType = supplyTypeOf(seller.stateCode, seller.stateCode); // restaurant service: place of supply = the outlet
-  const fiscalYear = fiscalYearOf(isoDayIn(new Date(), seller.outlet.timezone));
-  const seq = await nextSeq(tx, ctx.organizationId, order.outletId, fiscalYear, "INVOICE");
-  const number = formatInvoiceNumber(seller.series, fiscalYear, seq);
+  const counter = opts.counter;
+  const fiscalYear = counter ? counter.fiscalYear : fiscalYearOf(isoDayIn(new Date(), seller.outlet.timezone));
+  const seq = counter ? counter.seq : await nextSeq(tx, ctx.organizationId, order.outletId, fiscalYear, "INVOICE");
+  const number = formatInvoiceNumber(counter ? counter.series : seller.series, fiscalYear, seq);
   const rows = rateLines(order);
   // Without a seller GSTIN the tax charged is not GST: it stays per rate as unclassified tax (splitTax gives 0 CGST /
   // SGST / IGST), so the invoice still adds up to what the customer paid. Registered outlets: always 0.
@@ -126,14 +135,14 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
       sellerName: seller.name, sellerAddress: seller.outlet.address, sellerGstin: seller.gstin, sellerStateCode: seller.stateCode,
       buyerName: order.buyerName, buyerAddress: order.buyerAddress, buyerGstin: buyer?.valid ? buyer.gstin : null, placeOfSupply: seller.stateCode, supplyType,
       taxableValue: money(rows.reduce((a, r) => a.plus(r.taxable), D(0))), cgst: sum("cgst"), sgst: sum("sgst"), igst: sum("igst"), unclassifiedTax: sum("unclassifiedTax"),
-      totalTax: money(D(order.tax)), total: money(D(order.total)), createdById: actor(ctx),
+      totalTax: money(D(order.tax)), total: money(D(order.total)), createdById: actor(ctx), ...(counter ? { issuedAt: counter.at } : {}),
       // V6 increment 8: the receipt layout in force at issue, so this invoice always reprints as issued.
       templateSnapshot: await templateSnapshot(tx, ctx.organizationId, order.outletId),
       lines: { create: parts.map((p) => ({ organizationId: ctx.organizationId, ratePct: p.ratePct, hsnSac: p.hsnSac, taxableValue: p.taxable, cgst: p.cgst, sgst: p.sgst, igst: p.igst, unclassifiedTax: p.unclassifiedTax })) },
     },
     include: invoiceInclude,
   });
-  await tx.order.update({ where: { id: orderId }, data: { invoiceNo: number } });
+  await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { invoiceNo: number } });
   // An unregistered buyer on a bill of ₹50,000 or more needs the buyer's name and address on the invoice (Rule 46; the
   // threshold is from secondary sources: the CA confirms). The sale is never blocked: finance is told, once.
   if (!buyer?.valid && D(order.total).gte(LARGE_BILL_BUYER_DETAILS) && (!order.buyerName || !order.buyerAddress)) {
@@ -156,10 +165,10 @@ export async function issueInvoiceTx(tx: Tx, ctx: AccessContext, orderId: string
  */
 export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id: string; amount: unknown; paymentId: string }, reason?: string) {
   const sourceKey = `cn:${refund.id}`;
-  const existing = await tx.taxInvoice.findUnique({ where: { sourceKey } });
+  const existing = await tx.taxInvoice.findUnique({ where: { organizationId: ctx.organizationId, sourceKey } });
   if (existing) return existing;
-  const payment = await tx.payment.findUniqueOrThrow({ where: { id: refund.paymentId }, select: { orderId: true } });
-  const invoice = await tx.taxInvoice.findUnique({ where: { sourceKey: `inv:${payment.orderId}` }, include: { lines: true } });
+  const payment = await tx.payment.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: refund.paymentId }, select: { orderId: true } });
+  const invoice = await tx.taxInvoice.findUnique({ where: { organizationId: ctx.organizationId, sourceKey: `inv:${payment.orderId}` }, include: { lines: true } });
   if (!invoice) return null; // not invoiced here (e.g. external platform order)
   const amount = money(D(refund.amount as never));
   const ratio = D(invoice.total).isZero() ? D(0) : amount.div(D(invoice.total));
@@ -175,7 +184,7 @@ export async function issueCreditNoteTx(tx: Tx, ctx: AccessContext, refund: { id
     const largest = lines.reduce((a, l) => (l.taxable.gt(a.taxable) ? l : a));
     largest.taxable = largest.taxable.plus(residue);
   }
-  const outlet = await tx.outlet.findUniqueOrThrow({ where: { id: invoice.outletId }, select: { code: true, invoiceSeries: true, timezone: true } });
+  const outlet = await tx.outlet.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: invoice.outletId }, select: { code: true, invoiceSeries: true, timezone: true } });
   const today = isoDayIn(new Date(), outlet.timezone);
   const fiscalYear = fiscalYearOf(today);
   // Past the legal time limit a credit note no longer reduces the tax of the invoice's year: it is still issued (the
@@ -244,7 +253,7 @@ export async function setOrderBuyer(ctx: AccessContext, orderId: string, input: 
     assertOutletAccess(ctx, order.outletId);
     assertCan(ctx, "order.modify", order.outletId);
     if (order.invoiceNo || ["PAID", "CANCELLED", "REFUNDED"].includes(order.status)) throw new ValidationError("Buyer details can only be set before the order is paid and invoiced");
-    const updated = await tx.order.update({ where: { id: orderId }, data: { ...(gstin !== undefined ? { buyerGstin: gstin } : {}), ...(data.name !== undefined ? { buyerName: data.name } : {}), ...(data.address !== undefined ? { buyerAddress: data.address } : {}) } });
+    const updated = await tx.order.update({ where: { organizationId: ctx.organizationId, id: orderId }, data: { ...(gstin !== undefined ? { buyerGstin: gstin } : {}), ...(data.name !== undefined ? { buyerName: data.name } : {}), ...(data.address !== undefined ? { buyerAddress: data.address } : {}) } });
     await writeAudit(tx, ctx, { action: "UPDATE", entityType: "Order", entityId: orderId, outletId: order.outletId, before: { buyerGstin: order.buyerGstin, buyerName: order.buyerName, hasAddress: !!order.buyerAddress }, after: { buyerGstin: updated.buyerGstin, buyerName: updated.buyerName, hasAddress: !!updated.buyerAddress } });
     return updated;
   });
@@ -253,6 +262,7 @@ export async function setOrderBuyer(ctx: AccessContext, orderId: string, input: 
 // ---------------- queries ----------------
 
 export async function getOrderInvoices(db: PrismaClient | Tx, orderId: string) {
+  // tenant-scope: invoices of the order the caller loaded and checked
   return db.taxInvoice.findMany({ where: { orderId }, include: invoiceInclude, orderBy: [{ issuedAt: "asc" }, { seq: "asc" }] });
 }
 

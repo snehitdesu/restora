@@ -37,7 +37,10 @@ export default defineConfig({
   },
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
-    { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, dependencies: ["setup"] },
+    // A project's testIgnore replaces the top-level one, so it repeats it.
+    { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, dependencies: ["setup"], testIgnore: ["investor/**", "acceptance/**", /guest-phones\.spec\.ts/] },
+    // Roadmap G-28: the guest QR pages as a small Android phone shows them (Chromium, touch, 360 × 640 at 3×).
+    { name: "guest-phone", testMatch: /guest-phones\.spec\.ts/, use: { ...devices["Pixel 5"], viewport: { width: 360, height: 640 }, deviceScaleFactor: 3 }, dependencies: ["setup"] },
   ],
   webServer: {
     command: `npx tsx e2e/prepare-db.ts && npx next start -p ${PORT}`,

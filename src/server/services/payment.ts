@@ -87,6 +87,7 @@ const heldShares = (payments: Array<{ id: string; status: string; shareIndex: nu
  * split plan per bill: while shares of another plan are held, a different number of shares is refused.
  */
 export async function nextShareTx(tx: Tx, order: { id: string; total: Decimalish }, count: number) {
+  // tenant-scope: payments of the order the caller loaded and checked
   const payments = await tx.payment.findMany({ where: { orderId: order.id }, select: { id: true, status: true, amount: true, shareIndex: true, shareCount: true } });
   const held = heldShares(payments);
   const plan = held[0]?.shareCount;
@@ -169,6 +170,7 @@ export async function createPayment(ctx: AccessContext, orderId: string, input: 
  * fully paid split bill open; each stored amount reads back exactly, so the rows are added here.
  */
 async function collectedTx(tx: Tx, orderId: string): Promise<Prisma.Decimal> {
+  // tenant-scope: payments of the order the caller loaded and checked
   const rows = await tx.payment.findMany({ where: { orderId, status: { in: ["SUCCESS", "PARTIAL"] } }, select: { amount: true } });
   return rows.reduce((a, p) => a.plus(D(p.amount)), D(0));
 }
@@ -183,7 +185,7 @@ async function createPaymentTx(ctx: AccessContext, orderId: string, data: z.infe
   // Same per-outlet queue as verification: a payment created while another
   // payment at the outlet settles would otherwise collide with it on shared
   // Payment / Order index pages (SSI) and be retried.
-  const at = isRootClient(db) ? await db.order.findUnique({ where: { id: orderId }, select: { outletId: true } }) : null;
+  const at = isRootClient(db) ? await db.order.findUnique({ where: { organizationId: ctx.organizationId, id: orderId }, select: { outletId: true } }) : null;
   const lockKey = at ? `settle:${at.outletId}` : undefined;
   return runInTx(db, async (tx) => {
     const order = await tx.order.findUnique({ where: { id: orderId } });
@@ -303,6 +305,7 @@ async function askGateway(ctx: AccessContext, paymentId: string, opts: { provide
  */
 async function serialByOutlet<T>(db: Client, paymentId: string, fn: () => Promise<T>): Promise<T> {
   if (!isRootClient(db)) return fn();
+  // tenant-scope: only finds the outlet whose settle lock to take; the caller checks the payment inside the transaction
   const p = await db.payment.findUnique({ where: { id: paymentId }, select: { outletId: true } });
   return p ? withKeyedLock(`settle:${p.outletId}`, fn) : fn();
 }
@@ -352,7 +355,7 @@ function verifyPaymentTx(ctx: AccessContext, paymentId: string, opts: { provider
     // order row first makes concurrent verifications on one order conflict on
     // that row, so one commits and the other is retried (runInTx) against the
     // committed SUCCESS — on PostgreSQL this does not depend on the query plan.
-    await tx.order.update({ where: { id: payment.orderId }, data: { updatedAt: new Date() } });
+    await tx.order.update({ where: { organizationId: ctx.organizationId, id: payment.orderId }, data: { updatedAt: new Date() } });
     // Counter payments are refused outright when the order cannot take them. A
     // gateway payment is still checked with the gateway first: money it already
     // captured must be surfaced for a refund, not silently refused (a webhook
@@ -367,7 +370,7 @@ function verifyPaymentTx(ctx: AccessContext, paymentId: string, opts: { provider
     // An equal-share label is held by one collected payment at a time: two tills (or a retry after a restart) taking
     // "Share 2 of 4" cannot both succeed. Refused without effect; the payment stays PENDING (decline it, take the next share).
     if (payment.shareIndex !== null && payment.shareCount !== null) {
-      const clash = await tx.payment.findFirst({ where: { orderId: payment.orderId, id: { not: payment.id }, status: { in: ["SUCCESS", "PARTIAL"] }, shareCount: { not: null }, OR: [{ shareIndex: payment.shareIndex }, { shareCount: { not: payment.shareCount } }] }, select: { shareIndex: true, shareCount: true } });
+      const clash = await tx.payment.findFirst({ where: { organizationId: ctx.organizationId, orderId: payment.orderId, id: { not: payment.id }, status: { in: ["SUCCESS", "PARTIAL"] }, shareCount: { not: null }, OR: [{ shareIndex: payment.shareIndex }, { shareCount: { not: payment.shareCount } }] }, select: { shareIndex: true, shareCount: true } });
       if (clash) throw new ValidationError(clash.shareCount === payment.shareCount ? `Share ${payment.shareIndex} of ${payment.shareCount} has already been paid; take the next share instead` : `This bill is being paid in ${clash.shareCount} equal shares, not ${payment.shareCount}`);
     }
 
@@ -375,9 +378,9 @@ function verifyPaymentTx(ctx: AccessContext, paymentId: string, opts: { provider
 
     // Compare-and-set on the status read above: of two verifications that both got past the reads, one applies.
     const claim = async (data: Prisma.PaymentUpdateManyMutationInput) => {
-      const moved = await tx.payment.updateMany({ where: { id: paymentId, status: payment.status }, data });
+      const moved = await tx.payment.updateMany({ where: { organizationId: ctx.organizationId, id: paymentId, status: payment.status }, data });
       if (moved.count !== 1) throw new ConflictError(CHANGED_DURING_VERIFY);
-      return tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
+      return tx.payment.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: paymentId } });
     };
 
     // The bank says "paid", but not for this payment as we created it (merchant / reference / amount /
@@ -460,10 +463,10 @@ export async function declineCounterPayment(ctx: AccessContext, paymentId: strin
     if (gatewayFor(payment.provider)) throw new ValidationError("An online payment is decided by its payment gateway");
     if (payment.status === "FAILED") return { payment, replayed: true };
     if (payment.status !== "PENDING") throw new ValidationError("This payment is already confirmed; refund it instead");
-    const moved = await tx.payment.updateMany({ where: { id: paymentId, status: "PENDING" }, data: { status: "FAILED" } });
+    const moved = await tx.payment.updateMany({ where: { organizationId: ctx.organizationId, id: paymentId, status: "PENDING" }, data: { status: "FAILED" } });
     if (moved.count !== 1) throw new ConflictError(CHANGED_DURING_VERIFY);
     await writeAudit(tx, ctx, { action: "PAYMENT", entityType: "Payment", entityId: paymentId, outletId: payment.outletId, before: { status: "PENDING" }, after: { status: "FAILED", via: "counter", notReceived: true, ...(reason ? { reason } : {}) } });
-    return { payment: await tx.payment.findUniqueOrThrow({ where: { id: paymentId } }), replayed: false };
+    return { payment: await tx.payment.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: paymentId } }), replayed: false };
   }));
 }
 
@@ -473,7 +476,7 @@ export async function declineCounterPayment(ctx: AccessContext, paymentId: strin
  * verification completes the bill, and when staff send a held, already-paid guest QR order (orders.submitOrder).
  */
 export async function settleOrderTx(tx: Tx, ctx: AccessContext, order: { id: string; billedAt: Date | null; tableId: string | null }) {
-  await tx.order.update({ where: { id: order.id }, data: { status: "PAID", paidAt: new Date(), billedAt: order.billedAt ?? new Date() } });
+  await tx.order.update({ where: { organizationId: ctx.organizationId, id: order.id }, data: { status: "PAID", paidAt: new Date(), billedAt: order.billedAt ?? new Date() } });
   await assignOrderTokenTx(tx, order.id); // no-op when the kitchen ticket already issued it; a counter-only sale gets it here
   await closeTicketsWithoutKdsTx(tx, ctx, order.id); // no kitchen display at this outlet: paid = its printed tickets are done
   await releaseIfCompleteTx(tx, ctx, order.id); // cyclic tokens: paid with every kitchen ticket out = done
@@ -558,7 +561,7 @@ async function recordRefundTx(tx: Tx, ctx: AccessContext, paymentId: string, dat
   if (providerRef) {
     const known = await tx.refund.findUnique({ where: { organizationId_providerRef: { organizationId: ctx.organizationId, providerRef } } });
     if (known) {
-      if (opts.gatewayRefundId) await tx.gatewayRefund.update({ where: { id: opts.gatewayRefundId }, data: { status: "SUCCEEDED", providerRef, refundId: known.id } });
+      if (opts.gatewayRefundId) await tx.gatewayRefund.update({ where: { organizationId: ctx.organizationId, id: opts.gatewayRefundId }, data: { status: "SUCCEEDED", providerRef, refundId: known.id } });
       return { refund: known, payment, duplicate: true };
     }
   }
@@ -568,7 +571,7 @@ async function recordRefundTx(tx: Tx, ctx: AccessContext, paymentId: string, dat
   let gatewayRefundId = opts.gatewayRefundId;
   let actorId = ctx.userId === "system" ? null : ctx.userId;
   if (!gatewayRefundId && providerRef) {
-    const open = await tx.gatewayRefund.findMany({ where: { paymentId, status: { in: OPEN_GATEWAY_REFUNDS } }, orderBy: { createdAt: "asc" } });
+    const open = await tx.gatewayRefund.findMany({ where: { organizationId: ctx.organizationId, paymentId, status: { in: OPEN_GATEWAY_REFUNDS } }, orderBy: { createdAt: "asc" } });
     const answered = open.find((r) => D(r.amount).eq(D(data.amount)));
     if (answered) {
       // The refund staff asked for: it keeps their reason and name.
@@ -578,7 +581,7 @@ async function recordRefundTx(tx: Tx, ctx: AccessContext, paymentId: string, dat
     }
   }
   const alreadyRefunded = payment.refunds.reduce((a, r) => a.plus(D(r.amount)), D(0));
-  const reserved = (await tx.gatewayRefund.findMany({ where: { paymentId, status: { in: OPEN_GATEWAY_REFUNDS }, ...(gatewayRefundId ? { id: { not: gatewayRefundId } } : {}) }, select: { amount: true } }))
+  const reserved = (await tx.gatewayRefund.findMany({ where: { organizationId: ctx.organizationId, paymentId, status: { in: OPEN_GATEWAY_REFUNDS }, ...(gatewayRefundId ? { id: { not: gatewayRefundId } } : {}) }, select: { amount: true } }))
     .reduce((a, r) => a.plus(D(r.amount)), D(0));
   const remaining = D(payment.amount).minus(alreadyRefunded).minus(reserved);
   if (D(data.amount).gt(remaining)) {
@@ -588,26 +591,26 @@ async function recordRefundTx(tx: Tx, ctx: AccessContext, paymentId: string, dat
   const refund = await tx.refund.create({
     data: { organizationId: ctx.organizationId, outletId: payment.outletId, paymentId, amount: money(data.amount), reason: data.reason, idempotencyKey: data.idempotencyKey, providerRef, actorId },
   });
-  if (gatewayRefundId) await tx.gatewayRefund.update({ where: { id: gatewayRefundId }, data: { status: "SUCCEEDED", providerRef, refundId: refund.id, lastError: null } });
+  if (gatewayRefundId) await tx.gatewayRefund.update({ where: { organizationId: ctx.organizationId, id: gatewayRefundId }, data: { status: "SUCCEEDED", providerRef, refundId: refund.id, lastError: null } });
 
   // A refund on an invoiced order issues a credit note for the refunded amount.
   await issueCreditNoteTx(tx, ctx, refund, data.reason);
 
   const totalRefunded = alreadyRefunded.plus(D(data.amount));
   const fullyRefunded = totalRefunded.gte(D(payment.amount));
-  const updated = await tx.payment.update({ where: { id: paymentId }, data: { status: fullyRefunded ? "REFUNDED" : "PARTIAL" } });
+  const updated = await tx.payment.update({ where: { organizationId: ctx.organizationId, id: paymentId }, data: { status: fullyRefunded ? "REFUNDED" : "PARTIAL" } });
 
   // If every successful payment on the order is fully refunded, refund the order.
   if (fullyRefunded) {
     // PARTIAL payments still hold money, so they keep the order PAID.
-    const outstanding = await tx.payment.count({ where: { orderId: payment.orderId, status: { in: ["SUCCESS", "PARTIAL"] } } });
+    const outstanding = await tx.payment.count({ where: { organizationId: ctx.organizationId, orderId: payment.orderId, status: { in: ["SUCCESS", "PARTIAL"] } } });
     if (outstanding === 0 && (payment.order.status === "PAID")) {
-      await tx.order.update({ where: { id: payment.orderId }, data: { status: "REFUNDED" } });
+      await tx.order.update({ where: { organizationId: ctx.organizationId, id: payment.orderId }, data: { status: "REFUNDED" } });
       await releaseOrderTokenTx(tx, ctx, payment.orderId, "refunded");
       await reverseOrderLoyaltyTx(tx, ctx, payment.orderId);
       await reverseReferralRewardTx(tx, ctx, payment.orderId);
       // A fully refunded order frees its coupon (usage limits count only orders that stood).
-      await tx.couponRedemption.updateMany({ where: { orderId: payment.orderId, status: "APPLIED" }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Order refunded" } });
+      await tx.couponRedemption.updateMany({ where: { organizationId: ctx.organizationId, orderId: payment.orderId, status: "APPLIED" }, data: { status: "REVERSED", reversedAt: new Date(), reverseReason: "Order refunded" } });
     }
   }
   await writeAudit(tx, ctx, { action: "REFUND", entityType: "Payment", entityId: paymentId, outletId: payment.outletId, after: { amount: data.amount, status: updated.status, refundId: refund.id, providerRef, reason: data.reason, ...(gatewayRefundId ? { gatewayRefundId } : {}) } });
@@ -640,7 +643,7 @@ async function refundAtGateway(ctx: AccessContext, paymentId: string, data: Refu
       const asked = await tx.gatewayRefund.findUnique({ where: { organizationId_idempotencyKey: { organizationId: ctx.organizationId, idempotencyKey: data.idempotencyKey } } });
       if (asked) {
         if (asked.paymentId !== paymentId || !D(asked.amount).eq(D(data.amount))) throw new ValidationError("Idempotency key was already used for a different refund");
-        if (asked.status === "SUCCEEDED" && asked.refundId) return { done: { refund: await tx.refund.findUniqueOrThrow({ where: { id: asked.refundId } }), payment, duplicate: true } };
+        if (asked.status === "SUCCEEDED" && asked.refundId) return { done: { refund: await tx.refund.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id: asked.refundId } }), payment, duplicate: true } };
         if (asked.status === "FAILED") throw new ValidationError(`The gateway refused this refund${asked.lastError ? `: ${asked.lastError}` : ""}. Nothing was refunded; start a new refund to try again.`);
         throw new ConflictError(gatewayRefundNeedsCheck(asked) ? `The gateway has not confirmed this refund. Do not refund again. ${NEEDS_CHECKING}.` : "This refund is being sent to the gateway; check the refunds list in a minute.");
       }
@@ -648,9 +651,9 @@ async function refundAtGateway(ctx: AccessContext, paymentId: string, data: Refu
     if (payment.status !== "SUCCESS" && payment.status !== "PARTIAL") throw new ValidationError("Only successful payments can be refunded");
     // One request per payment waits for the gateway at a time: on PostgreSQL every instance passes here in turn.
     await lockInTx(tx, `gateway-refund:${paymentId}`);
-    const waiting = await tx.gatewayRefund.findFirst({ where: { paymentId, status: { in: OPEN_GATEWAY_REFUNDS } } });
+    const waiting = await tx.gatewayRefund.findFirst({ where: { organizationId: ctx.organizationId, paymentId, status: { in: OPEN_GATEWAY_REFUNDS } } });
     if (waiting) throw new ConflictError(gatewayRefundNeedsCheck(waiting) ? `An earlier refund of ₹${money(waiting.amount).toFixed(2)} on this payment was not confirmed by the gateway. Settle it before refunding again. ${NEEDS_CHECKING}.` : "Another refund of this payment is being sent to the gateway; try again in a minute.");
-    const refunded = (await tx.refund.findMany({ where: { paymentId }, select: { amount: true } })).reduce((a, r) => a.plus(D(r.amount)), D(0));
+    const refunded = (await tx.refund.findMany({ where: { organizationId: ctx.organizationId, paymentId }, select: { amount: true } })).reduce((a, r) => a.plus(D(r.amount)), D(0));
     if (D(data.amount).gt(D(payment.amount).minus(refunded))) throw new ValidationError("Refund exceeds refundable amount");
     const gateway = getPaymentProvider(payment.provider!);
     if (!gateway.refund) throw new ValidationError(`Provider ${payment.provider} cannot execute refunds`);
@@ -685,7 +688,7 @@ async function sendGatewayRefund(ctx: AccessContext, request: GatewayRefundRow, 
     const refused = !sent || e instanceof ProviderUnavailableError || (e instanceof IntegrationError && !e.retryable && (e.code === "REJECTED" || e.code === "NOT_CONFIGURED"));
     const why = safeError(e);
     await runInTx(db, async (tx) => {
-      const moved = await tx.gatewayRefund.updateMany({ where: { id: request.id, status: "PENDING" }, data: { status: refused ? "FAILED" : "UNKNOWN", lastError: why } });
+      const moved = await tx.gatewayRefund.updateMany({ where: { organizationId: ctx.organizationId, id: request.id, status: "PENDING" }, data: { status: refused ? "FAILED" : "UNKNOWN", lastError: why } });
       if (moved.count !== 1) return; // a webhook answered meanwhile
       await writeAudit(tx, ctx, { action: "REFUND", entityType: "GatewayRefund", entityId: request.id, outletId: request.outletId, after: { stage: refused ? "REFUSED" : "UNCONFIRMED", paymentId: request.paymentId, amount: amount.toFixed(2), error: why } });
       if (!refused) await raiseAnomaly(tx, ctx, { type: "RECONCILIATION_MISMATCH", severity: "HIGH", outletId: request.outletId, entityType: "GatewayRefund", entityId: request.id, message: `A refund of ₹${amount.toFixed(2)} was sent to ${request.provider} but not confirmed (${why}). The guest may or may not have been refunded: check the gateway's records, then settle it under Payments & refunds. Do not refund again until then.` });
@@ -704,7 +707,7 @@ async function finishGatewayRefund(ctx: AccessContext, request: GatewayRefundRow
     return await serialByOutlet(db, request.paymentId, () => runInTx(db, (tx) => recordRefundTx(tx, ctx, request.paymentId, { amount: num(request.amount), reason: request.reason, idempotencyKey: request.idempotencyKey ?? undefined }, { providerRef: refundRef, gatewayRefundId: request.id })));
   } catch (e) {
     const why = safeError(e);
-    await db.gatewayRefund.updateMany({ where: { id: request.id, status: "PENDING" }, data: { status: "UNKNOWN", providerRef: refundRef, lastError: `Refunded at the gateway (${refundRef}) but not recorded: ${why}` } }).catch(() => undefined);
+    await db.gatewayRefund.updateMany({ where: { organizationId: ctx.organizationId, id: request.id, status: "PENDING" }, data: { status: "UNKNOWN", providerRef: refundRef, lastError: `Refunded at the gateway (${refundRef}) but not recorded: ${why}` } }).catch(() => undefined);
     log.error("gateway refund made but not recorded", { event: "refund_unrecorded", gatewayRefundId: request.id, paymentId: request.paymentId, refundRef, error: why });
     throw new ConflictError(`The gateway refunded ₹${num(request.amount).toFixed(2)} (reference ${refundRef}) but it could not be recorded here. ${NEEDS_CHECKING}.`);
   }
@@ -732,7 +735,7 @@ export async function retryGatewayRefund(ctx: AccessContext, id: string, db: Pri
     const request = await claimForCheck(tx, ctx, id);
     if (!getPaymentProvider(request.provider).refundIdempotent) throw new ValidationError(`${request.provider} does not guarantee that a repeated refund is not paid twice. Check the refund in the gateway's records and settle it by hand.`);
     const now = new Date();
-    const moved = await tx.gatewayRefund.updateMany({ where: { id, status: request.status, attemptedAt: request.attemptedAt }, data: { status: "PENDING", attempts: { increment: 1 }, attemptedAt: now } });
+    const moved = await tx.gatewayRefund.updateMany({ where: { organizationId: ctx.organizationId, id, status: request.status, attemptedAt: request.attemptedAt }, data: { status: "PENDING", attempts: { increment: 1 }, attemptedAt: now } });
     if (moved.count !== 1) throw new ConflictError("Someone else is checking this refund; refresh");
     await writeAudit(tx, ctx, { action: "REFUND", entityType: "GatewayRefund", entityId: id, outletId: request.outletId, after: { stage: "RETRIED", attempt: request.attempts + 1 } });
     return { ...request, status: "PENDING", attempts: request.attempts + 1, attemptedAt: now };
@@ -760,12 +763,12 @@ export async function resolveGatewayRefund(ctx: AccessContext, id: string, input
     let result: { refund: unknown; payment: unknown; duplicate: boolean } | null = null;
     if (data.outcome === "REFUNDED") {
       result = await recordRefundTx(tx, ctx, request.paymentId, { amount: num(request.amount), reason: request.reason, idempotencyKey: request.idempotencyKey ?? undefined }, { providerRef: data.providerRef, gatewayRefundId: id });
-      await tx.gatewayRefund.update({ where: { id }, data: resolution });
+      await tx.gatewayRefund.update({ where: { organizationId: ctx.organizationId, id }, data: resolution });
     } else {
-      await tx.gatewayRefund.update({ where: { id }, data: { status: "FAILED", ...resolution } });
+      await tx.gatewayRefund.update({ where: { organizationId: ctx.organizationId, id }, data: { status: "FAILED", ...resolution } });
     }
     await writeAudit(tx, ctx, { action: "REFUND", entityType: "GatewayRefund", entityId: id, outletId: request.outletId, before: { status: request.status }, after: { stage: "SETTLED_BY_HAND", outcome: data.outcome, providerRef: data.outcome === "REFUNDED" ? data.providerRef : null, note: data.note } });
-    return { request: await tx.gatewayRefund.findUniqueOrThrow({ where: { id } }), ...(result ?? {}) };
+    return { request: await tx.gatewayRefund.findUniqueOrThrow({ where: { organizationId: ctx.organizationId, id } }), ...(result ?? {}) };
   }));
 }
 
@@ -775,7 +778,7 @@ export async function listGatewayRefunds(ctx: AccessContext, input: { outletId?:
   assertCan(ctx, "finance.view", f.outletId);
   const rows = await db.gatewayRefund.findMany({ where: { organizationId: ctx.organizationId, outletId: f.outletId }, orderBy: { createdAt: "desc" }, take: f.take });
   const now = Date.now();
-  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.actorId, r.resolvedById]).filter((x): x is string => !!x))] } }, select: { id: true, name: true } });
+  const users = await db.user.findMany({ where: { organizationId: ctx.organizationId, id: { in: [...new Set(rows.flatMap((r) => [r.actorId, r.resolvedById]).filter((x): x is string => !!x))] } }, select: { id: true, name: true } });
   const name = new Map(users.map((u) => [u.id, u.name]));
   const view = rows.map((r) => ({
     id: r.id, paymentId: r.paymentId, provider: r.provider, amount: num(r.amount), reason: r.reason, status: r.status, needsCheck: gatewayRefundNeedsCheck(r, now),
